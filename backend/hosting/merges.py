@@ -1,0 +1,198 @@
+"""Durable merge admission and recovery. All callers hold the repository lock."""
+
+from django.db import connection, transaction
+from django.db.models import Q
+
+from .access import Principal, auth_required, digest, reauthorize
+from .errors import Problem
+from .membership import log
+from .models import ACTIVE, MergeAttempt, PullLifecycle, Token
+from .publication import Conflict
+from .review_rules import effective, immediate_blockers, pinned, policy, requirements
+
+RECOVERY = "Ask the operator to reconcile this attempt."
+INTERRUPTED = "Publication was interrupted. Review the comparison and submit again."
+
+
+def credential(actor):
+    if token := actor.token:
+        return dict(
+            token_id=token.pk,
+            token_scope=token.scope,
+            token_digest=token.digest,
+            token_repo_id=token.repo_id,
+        )
+    key = digest(actor.session_key)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE django_session SET merge_session_digest=%s WHERE session_key=%s",
+            [key, actor.session_key],
+        )
+        if cursor.rowcount != 1:
+            raise auth_required()
+    return {"session_digest": key}
+
+
+def original_actor(attempt):
+    if attempt.token_id:
+        token = Token(
+            pk=attempt.token_id,
+            digest=attempt.token_digest,
+            scope=attempt.token_scope,
+            repo_id=attempt.token_repo_id,
+        )
+        return Principal(attempt.actor, token=token)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT session_key FROM django_session WHERE merge_session_digest=%s",
+            [attempt.session_digest],
+        )
+        row = cursor.fetchone()
+    if not row or digest(row[0]) != attempt.session_digest:
+        raise auth_required()
+    return Principal(attempt.actor, session_key=row[0])
+
+
+def eligible(repo, pull, revision, queued):
+    rule = policy(repo, pull.base)
+    return not any(requirements(rule, *effective(repo, pull, revision))) and (
+        queued or not any(immediate_blockers(repo, pull, rule))
+    )
+
+
+def accept(repo, pull, actor, revision, empty, method, queued):
+    if (
+        empty
+        or pull.mergeattempt_set.filter(status__in=ACTIVE).exists()
+        or not eligible(repo, pull, revision, queued)
+    ):
+        raise Problem(409, "merge_blocked", "Refresh the review and resolve the blockers.")
+    return MergeAttempt.objects.create(
+        **pinned(pull, revision),
+        actor=actor.user,
+        method=method,
+        queued=queued,
+        target_ref="refs/heads/" + pull.base,
+        source_ref="refs/heads/" + pull.head,
+        **credential(actor),
+    )
+
+
+def transition(attempt, status, reason=None):
+    attempt.status = status
+    attempt.reason = reason
+    attempt.save(update_fields=["status", "reason"])
+
+
+def cancel(attempt):
+    if attempt.status != "waiting":
+        raise Problem(409, "attempt_finished", "This attempt is no longer waiting.")
+    transition(attempt, "cancelled", "A writer cancelled the attempt.")
+
+
+def resolve(work, attempt):
+    try:
+        outcome = work.outcome(attempt)
+    except (Problem, OSError):
+        outcome = "recovery_required"
+    with transaction.atomic():
+        if outcome == "merged":
+            transition(attempt, "merged")
+            lifecycle = PullLifecycle.objects.get(pull_id=attempt.pull_id)
+            lifecycle.state = "merged"
+            lifecycle.save(update_fields=["state"])
+            log(
+                work.repo,
+                attempt.actor,
+                "Merge pull request",
+                f"#{attempt.pull.number} ({attempt.method}, attempt {attempt.pk}, {attempt.candidate_oid})",
+            )
+        elif outcome == "failed":
+            transition(attempt, "failed", INTERRUPTED)
+        else:
+            transition(attempt, "recovery_required", RECOVERY)
+
+
+def reconcile(work, *, operator=False):
+    rows = (
+        MergeAttempt.objects.filter(pull__repo=work.repo)
+        .filter(
+            Q(status__in=["publishing", "recovery_required"]) | Q(status="waiting", queued=False)
+        )
+        .select_related("actor", "pull")
+        .order_by("pk")
+    )
+    attempts = list(rows)
+    for attempt in attempts:
+        if attempt.status == "waiting":
+            transition(attempt, "failed", INTERRUPTED)
+        elif operator or attempt.status == "publishing":
+            resolve(work, attempt)
+    return attempts
+
+
+def ensure_resolved(work):
+    if any(row.status == "recovery_required" for row in reconcile(work)):
+        raise Problem(503, "recovery_required", "Ask the operator to reconcile the repository.")
+
+
+def authorize(work, attempt, revision=None):
+    try:
+        repo = reauthorize(original_actor(attempt), work.repo, "can_push")
+    except Problem:
+        transition(
+            attempt, "blocked", "The original credential or write access is no longer valid."
+        )
+        return False
+    lifecycle = PullLifecycle.objects.select_related("pull").get(pull_id=attempt.pull_id)
+    if (
+        lifecycle.state != "open"
+        or lifecycle.generation != attempt.generation
+        or (revision and not eligible(repo, lifecycle.pull, revision, attempt.queued))
+    ):
+        transition(attempt, "blocked", "Review the current state, decisions and required checks.")
+        return False
+    return True
+
+
+def dispatch(work, attempt):
+    with transaction.atomic():
+        if not authorize(work, attempt):
+            return
+    try:
+        revision = work.comparison(attempt.pull)
+        if (
+            not revision
+            or revision["base_oid"] != attempt.base_oid
+            or revision["head_oid"] != attempt.head_oid
+        ):
+            transition(
+                attempt, "stale", "A branch moved or disappeared. Review the new comparison."
+            )
+            return
+        with transaction.atomic():
+            if not authorize(work, attempt, revision):
+                return
+        work.prepare(attempt, revision)
+    except Conflict:
+        transition(attempt, "conflict", "Resolve the merge conflict and review the new comparison.")
+        return
+    except (Problem, OSError):
+        transition(
+            attempt,
+            "failed",
+            "Cannot prepare a verified change. Review the comparison and submit again.",
+        )
+        return
+    with transaction.atomic():
+        if not authorize(work, attempt, revision):
+            return
+        attempt.status = "publishing"
+        attempt.save(update_fields=["status", "candidate_oid", "tree_oid"])
+    try:
+        work.publish(attempt)
+    except (Problem, OSError):
+        # A failed process or missing acknowledgement says nothing about
+        # which refs Git committed. Apply the same proof as on restart.
+        pass
+    resolve(work, attempt)

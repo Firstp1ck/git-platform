@@ -8,6 +8,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from .base import git
+
 
 class UpgradeTests(unittest.TestCase):
     def setUp(self):
@@ -24,6 +26,7 @@ class UpgradeTests(unittest.TestCase):
 
         self.migrate = migrate
         self.database = root / "platform.sqlite3"
+        git(root, "init", "--bare", "--initial-branch=main", "repos/1.git")
         migrate("auth")
 
     def test_populated_upgrade_preserves_legacy_rows_and_relationship_guards(self):
@@ -114,8 +117,9 @@ class UpgradeTests(unittest.TestCase):
             INSERT INTO hosting_reply(thread_id,author_id,body,created_at)
               VALUES(1,1,'D','2020-01-01'),(1,1,'E','2019-12-31');
             """)
+        git(self.database.parent, "init", "--bare", "--initial-branch=main", "repos/2.git")
         for iteration in range(2):
-            self.migrate()
+            self.migrate("hosting", "0006")
             with closing(sqlite3.connect(self.database)) as db:
                 self.assertEqual(
                     db.execute(
@@ -154,3 +158,73 @@ class UpgradeTests(unittest.TestCase):
                     self.assertEqual(list(db.iterdump()), before)
                 db.execute(f"DELETE FROM hosting_{table}")
                 db.commit()
+
+    def test_landing_preflight_backfill_session_index_and_reversal(self):
+        self.migrate("hosting", "0006")
+        self.migrate("sessions")
+        root = self.database.parent
+        bare = root / "repos/1.git"
+        git(root, "init", "--bare", "--initial-branch=main", "repos/2.git")
+        pending = root / "repos/2.git"
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user
+              (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+              VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+              VALUES(1,1,'legacy',1,'public',5),(2,1,'copy',0,'private',0),(3,1,'reserved',0,'private',0);
+            INSERT INTO hosting_pull(id,repo_id,number,title,author_id,body,base,head,created_at,request_id)
+              VALUES(1,1,1,'PR',1,'','main','gone','2020-01-01',hex(randomblob(16)));
+            INSERT INTO django_session VALUES('session','data','2040-01-01');
+            """)
+            original = list(db.iterdump())
+            ref = "refs/git-platform/merges/123/result"
+            tree = git(bare, "hash-object", "-t", "tree", "-w", os.devnull)
+            git(bare, "update-ref", ref, tree)
+            git(bare, "pack-refs", "--all")
+            git(
+                pending,
+                "update-ref",
+                "refs/git-platform",
+                git(pending, "hash-object", "-t", "tree", "-w", os.devnull),
+            )
+            failure = self.migrate(check=False)
+            self.assertIn(b"repository IDs [1, 2]", failure.stderr)
+            self.assertEqual(original, list(db.iterdump()))
+            self.assertEqual(git(bare, "rev-parse", ref), tree)
+            git(bare, "update-ref", "-d", ref)
+            git(pending, "update-ref", "-d", "refs/git-platform")
+            (pending / "HEAD").rename(pending / "missing")
+            self.assertIn(b"repository IDs [2]", self.migrate(check=False).stderr)
+            (pending / "missing").rename(pending / "HEAD")
+            bare.rename(root / "offline")
+            self.assertIn(b"repository IDs [1]", self.migrate(check=False).stderr)
+            (root / "offline").rename(bare)
+            self.migrate()
+            self.assertEqual(
+                db.execute("SELECT pull_id,state,generation FROM hosting_pulllifecycle").fetchall(),
+                [(1, "open", 1)],
+            )
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertIn(
+                "merge_session_lookup",
+                db.execute(
+                    "EXPLAIN QUERY PLAN SELECT session_key FROM django_session WHERE merge_session_digest='digest'"
+                ).fetchone()[-1],
+            )
+            self.migrate("hosting", "0006")
+            self.assertEqual(
+                db.execute("SELECT * FROM django_session").fetchall(),
+                [("session", "data", "2040-01-01")],
+            )
+            self.migrate()
+            db.execute("UPDATE hosting_pulllifecycle SET state='closed'")
+            db.commit()
+            before = list(db.iterdump())
+            self.assertIn(
+                b"Removing landing would discard",
+                self.migrate("hosting", "0006", check=False).stderr,
+            )
+            self.assertEqual(list(db.iterdump()), before)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

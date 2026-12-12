@@ -1,9 +1,12 @@
+from django.db import transaction
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from .access import authorized, named, principal
+from .access import authorized, named, principal, reauthorize
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .git import HTTP_TIMEOUT, git, repository_path
+from .merges import ensure_resolved
+from .publication import locked
 
 SERVICES = ("git-upload-pack", "git-receive-pack")
 
@@ -63,9 +66,25 @@ def smart_http(request, owner, name, endpoint):
         raise invalid("Missing Git request body.")
 
     header_limit = 8192
-    result = git(
-        "http-backend", env=env, body=body, timeout=HTTP_TIMEOUT, limit=GIT_LIMIT + header_limit
-    )
+    options = dict(env=env, body=body, timeout=HTTP_TIMEOUT, limit=GIT_LIMIT + header_limit)
+    args = ["-c", "transfer.hideRefs=refs/git-platform"]
+    if capability and not discovery:
+        with locked(repo) as work:
+            with transaction.atomic():
+                reauthorize(actor, repo, capability)
+            ensure_resolved(work)
+            with transaction.atomic():
+                current = reauthorize(actor, repo, capability)
+                protected = list(
+                    current.mergepolicy_set.filter(protected=True).values_list("branch", flat=True)
+                )
+            # Discovery must advertise protected tips so senders omit shared history.
+            args.extend(["-c", "receive.hideRefs=HEAD"])
+            for branch in protected:
+                args.extend(["-c", "receive.hideRefs=refs/heads/" + branch])
+            result = git(*args, "http-backend", pass_fds=(work.fd,), **options)
+    else:
+        result = git(*args, "http-backend", **options)
     headers, delimiter, payload = result.partition(b"\r\n\r\n")
     kind = "advertisement" if discovery else "result"
     content_type = f"application/x-{service}-{kind}"

@@ -67,6 +67,7 @@ class ReviewTests(ReviewCase):
                 **{k: v for k, v in self.request.items() if k != "request_id"},
                 "number": 1,
                 "author": "lab",
+                "state": "open",
                 "created_at": pull["created_at"],
             },
         )
