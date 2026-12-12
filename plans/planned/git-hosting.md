@@ -16,3 +16,41 @@ Keep the current research intact and use the template selectively.
 The research moved into docs/github-research before planning. The seven files
 match the committed originals byte for byte. Keep this move outside implementation
 commits.
+
+## Confirmed scope and acceptance
+
+The user chose private repositories on a self-hosted loopback server, Git
+over HTTP, browsing, pull requests and review through the web and CLI.
+Use real local repositories and disposable accounts. No public deployment.
+
+- Create a private repository. Push a main branch and a topic branch from a
+  normal Git client. A second authorized account can clone and fetch both.
+- Browse a nested source file on each branch through the website and CLI.
+  A failed load must look different from an empty repository.
+- Open a pull request from one client, inspect its diff and comment from the
+  other. Reload and verify the same author, revision and comment. Repeat in
+  the opposite direction.
+- Revoke the second account's only grant. Previously valid credentials
+  must no longer give access to new requests through any client, including
+  an existing clone's next fetch. The owner's access must still work.
+- Check browser navigation and keyboard use at desktop and phone widths.
+  Exercise a failed comment and confirm the draft survives without a duplicate.
+
+The research move was committed separately with permission in 2599fe4.
+Context7 reported an exhausted monthly quota. Use upstream documentation
+and check the relevant behavior against installed tools.
+
+## Work split
+
+Review docs/architecture.md, docs/frontend.md and docs/contract.md together.
+The first two summarize the independent read-only Astra proposals. The contract
+settles shared wire types. Keep the application loopback-only and document
+bounds. A review means inspecting the diff and leaving a revision-bound
+comment. No merge button, inline threads, public signup or external deployment.
+
+After council agreement, assign separate worktrees for backend/ (Django,
+storage, access, Git, reviews, tests), frontend/ (frontend-design, UI,
+production build, interaction tests) and cli/ (Python client and tests).
+Integrate in that order. The parent owns top-level setup, documentation,
+cross-client verification and the review ledger. Use fresh Sol reviews
+for server correctness and client integration.

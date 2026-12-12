@@ -1,0 +1,75 @@
+# Repository browsing and review
+
+A developer should be able to return to the exact file they were reviewing.
+Use links for routes, file selection and tabs. The URL keeps the repository,
+branch, path or pull request and selected file separate. Back and Forward
+restore the selection. Keep code selectable and preserve the reading position
+when returning from discussion.
+
+## From sign-in to review
+
+After sign-in, show the active account, Sign out, accessible repositories and
+New repository. The creation form names the owner and private visibility.
+Keep the name editable after a conflict. Cancel returns to the list.
+
+Code opens the default branch or the first available branch. Give the clone
+URL a copy action with a selectable fallback. For an empty repository show
+push instructions using the actual remote and a Refresh action. Otherwise
+show the branch picker, copyable commit, path breadcrumbs and directory links.
+Keep slashes in branch names separate from path separators. Show text with
+line numbers. Explain binary files and size limits.
+
+Pull requests lists linked titles, numbers, authors and branches. Carry the
+selected branch into New pull request. Label the choices From and Into.
+Include title and description. Keep input when correcting identical branches,
+a missing branch or an empty comparison. Cancel returns to the list.
+
+```text
+Repositories / lab / relay                       alex   Sign out
+Code    Pull requests
+#42  Preserve retry headers                                Open
+From fix/http   7bd10ef      →      Into main   38fa021
+Changed files       Discussion
+src/http.ts          │ src/http.ts                 Previous  Next
+tests/http.ts        │ 41  41    const headers = …
+                     │ 42      − return retry()
+                     │     42  + return retry(headers)
+```
+
+Use a 248px file index beside the unified diff. Each link loads one patch.
+Previous and Next follow that index. Show the comparison base separately
+when it differs from the target tip. Discussion shows the description,
+chronological comments and a labeled multiline field with Post comment.
+Keep the draft in memory across the tabs. If the revision changes, offer
+an explicit refresh and keep the draft for review. Never silently submit
+it against new code.
+
+## Visual direction
+
+Carry the two line-number columns into the patch heading as fine tracks
+ending at the old and new commit IDs. This ties a particular diff to its
+revisions without taking space away from code. Use white #FFFFFF for the
+reading surface over mist #E8EFF4, ink #172D40 for text and violet #4734BB
+for the primary action and focus. Pair spruce #006346 and cranberry #A52844
+with signs or words for additions, deletions and errors.
+
+Use Space Grotesk semibold 26/32 for titles, IBM Plex Sans 15/22 for prose
+and IBM Plex Mono 14/21 for code. Serve fonts locally. Lift the sticky file
+heading with a shallow shadow. Below 760px, move the file index into a
+disclosure above the patch. Wrap paths, stack branch labels and confine
+horizontal scrolling to labeled code regions. Keep focus clear of sticky
+elements. Disable the brief selection fade under reduced motion.
+
+## Acceptance
+
+- Compare the displayed file and revision with Git. Deny clipboard access
+  and verify manual selection. Distinguish loading, empty, denied and failed
+  states. On sign-out or lost access clear private content.
+- Open a PR in either client and inspect it in the other. Delay one file
+  request, switch files and confirm the late result cannot replace the
+  selection. Exercise direct links, Back, Forward, refresh and retry.
+- Prevent duplicate submission. Confirm a comment only after the server
+  acknowledges it. Retry uncertain writes with the same request ID. Verify
+  one stored comment after reload and retain rejected text.
+- Check focus order and dismissal by keyboard, announced errors, long paths,
+  320px width, 200% zoom and reduced motion. Inspect desktop and phone views.
