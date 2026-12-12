@@ -13,7 +13,7 @@ from http.client import HTTPSConnection
 from pathlib import Path
 from urllib.request import HTTPSHandler
 
-from acceptance import BACKEND, MANAGE, PYTHON, ROOT, run, server
+from acceptance import BACKEND, MANAGE, PYTHON, ROOT, git_askpass, run, server
 from identity import Session
 
 
@@ -28,6 +28,7 @@ pid server.pid;
 events {{}}
 http {{
   access_log off;
+  client_max_body_size 65m;
   client_body_temp_path body;
   proxy_temp_path proxy;
   fastcgi_temp_path fcgi;
@@ -69,6 +70,22 @@ http {{
                 process.kill()
                 process.wait(timeout=5)
                 raise
+
+
+def push_private(folder, admin, remote):
+    env = dict(admin, GIT_ASKPASS=git_askpass(folder), TEST_ACTOR="alice")
+
+    def git(*args):
+        return run("git", *args, cwd=folder / "source", env=env)
+
+    run("git", "init", "-b", "main", "source", cwd=folder, env=env)
+    git("config", "user.name", "Alice")
+    git("config", "user.email", "alice@example.invalid")
+    (folder / "source/sample.bin").write_bytes(os.urandom(2 * 1024 * 1024))
+    git("add", "sample.bin")
+    git("commit", "-m", "Exercise HTTPS upload")
+    git("-c", "http.postBuffer=65536", "push", remote, "main")
+    return git("rev-parse", "HEAD")
 
 
 def verify(folder):
@@ -129,6 +146,8 @@ def verify(folder):
         admin = dict(trusted, GIT_PLATFORM_TOKEN=token)
         repo = json.loads(run(*gp, "repo", "create", "demo", env=admin))
         assert repo["clone_url"] == origin + "/git/alice/demo.git"
+        tip = push_private(folder, admin, repo["clone_url"])
+        run("git", "ls-remote", repo["clone_url"], env=trusted, cwd=folder, denied=True)
         run(
             *gp,
             "repo",
@@ -139,7 +158,13 @@ def verify(folder):
             "alice/demo",
             env=admin,
         )
-        run("git", "ls-remote", repo["clone_url"], env=trusted, cwd=folder)
+        run("git", "clone", repo["clone_url"], "public", env=trusted, cwd=folder)
+        assert (
+            run("git", "rev-parse", "HEAD", env=trusted, cwd=folder / "public") == tip
+        )
+        assert (folder / "public/sample.bin").read_bytes() == (
+            folder / "source/sample.bin"
+        ).read_bytes()
         context = ssl.create_default_context(cafile=ca)
         client = HTTPSConnection("localhost", port, timeout=5, context=context)
         try:

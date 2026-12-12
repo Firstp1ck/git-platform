@@ -155,6 +155,19 @@ def collaboration(cli, rid, number, tips, path, updated):
     return attempt, thread, done, first
 
 
+def git_askpass(folder):
+    ask = folder / "askpass"
+    ask.write_text("""#!/bin/sh
+case "$1" in
+    Username*) echo "$TEST_ACTOR" ;;
+    Password*) echo "$GIT_PLATFORM_TOKEN" ;;
+    *) exit 1 ;;
+esac
+""")
+    ask.chmod(0o700)
+    return str(ask)
+
+
 def exercise(folder, browser, screenshots):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
@@ -178,15 +191,7 @@ def exercise(folder, browser, screenshots):
         tokens[name] = manage("issue_token", name)
         assert tokens[name] and "\n" not in tokens[name]
 
-    ask = folder / "askpass"
-    ask.write_text("""#!/bin/sh
-case "$1" in
-    Username*) echo "$TEST_ACTOR" ;;
-    Password*) echo "$GIT_PLATFORM_TOKEN" ;;
-    *) exit 1 ;;
-esac
-""")
-    ask.chmod(0o700)
+    ask = git_askpass(folder)
 
     def guest_git(*args, denied=False):
         return run("git", *args, cwd=folder, denied=denied, env=env)
@@ -199,7 +204,7 @@ esac
             denied=denied,
             env=dict(
                 env,
-                GIT_ASKPASS=str(ask),
+                GIT_ASKPASS=ask,
                 TEST_ACTOR=actor,
                 GIT_PLATFORM_TOKEN=token or tokens[actor],
             ),
