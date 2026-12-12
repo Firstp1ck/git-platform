@@ -1,4 +1,5 @@
 {
+  "branch": {"name": "fix/http", "oid": "7777777777777777777777777777777777777777"},
   "tags": {"items": [{"name": "build/v1", "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "kind": "tag", "target_kind": "commit", "commit": "7777777777777777777777777777777777777777", "release_id": 8}, {"name": "latest", "oid": "7777777777777777777777777777777777777777", "kind": "commit", "target_kind": "commit", "commit": "7777777777777777777777777777777777777777", "release_id": null}, {"name": "manual", "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "blob", "target_kind": "blob", "commit": null, "release_id": null}]},
   "tag": {"name": "build/v1", "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "kind": "tag", "target_kind": "commit", "commit": "7777777777777777777777777777777777777777", "release_id": 8},
   "tree": {"oid": "7777777777777777777777777777777777777777", "items": [{"name": "notes.txt", "kind": "blob"}]},

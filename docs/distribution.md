@@ -169,6 +169,10 @@ Release ID is null unless the published tag name and raw OID both match.
 A fork copies Git tags only. Releases, assets, discussion files, packages
 and credentials remain in the original repository.
 
+- GET R/branch?name=NAME returns {name,oid} for one exact branch head
+  or 404 ref_not_found. Use this to pin package source even when a full
+  listing overflows or contains unsupported filenames. A same-named tag
+  has no effect on the selected branch.
 - GET R/tags returns {items}, ordered by raw name bytes, maximum 1,000.
   On overflow return 413 and offer exact lookup, which still works.
 - GET R/tag?name=NAME returns one Tag or 404 ref_not_found.

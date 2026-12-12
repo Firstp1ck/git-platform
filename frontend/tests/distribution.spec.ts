@@ -268,9 +268,11 @@ test("generic package pins an exact branch and verifies bytes before download ev
     },
     [pkg + "/content"]: (r) =>
       r.fulfill({ headers: fileHeaders, body: ++downloads === 1 ? "bad" : "abc" }),
-    [repo + "/tree"]: (r, q) => {
-      expect(q.get("ref")).toBe("fix/http");
-      return r.fulfill({ json: sample.tree });
+    [repo + "/branches"]: (r) => failure(r, 413, "limit_exceeded"),
+    [repo + "/tree"]: (r) => failure(r, 400, "invalid_input"),
+    [repo + "/branch"]: (r, q) => {
+      expect(Object.fromEntries(q)).toEqual({ name: "fix/http" });
+      return r.fulfill({ json: sample.branch });
     },
   });
   await page.getByLabel("Package name").fill("relay");

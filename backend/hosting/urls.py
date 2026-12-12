@@ -35,6 +35,7 @@ FILE = rf"/(?P<file_id>{ID})(?P<content>/content)?\Z"
 urlpatterns = [
     re_path(ATTACHMENTS + r"\Z", distribution.attachments),
     re_path(ATTACHMENTS + FILE, distribution.file_detail),
+    re_path(REPO + r"/branch\Z", distribution.branch),
     re_path(REPO + r"/tags\Z", distribution.tags),
     re_path(REPO + r"/(?P<view>tag)\Z", distribution.tags),
     re_path(REPO + r"/tag/(?P<view>tree|blob)\Z", distribution.tags),

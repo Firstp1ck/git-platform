@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Access, branches, Failure, request, tree, type Repo, useRead, validLength } from "./api";
-import { type Source, packagePart, tag, tags } from "./distribution";
+import { Access, branches, Failure, request, type Repo, useRead, validLength } from "./api";
+import { type Source, branchTip, packagePart, tag, tags } from "./distribution";
 import { CopyValue, LeaveGuard, Loading, Problem } from "./ui";
 import { useSubmission, usePicker } from "./submission";
 
@@ -80,20 +80,15 @@ function Editor({ kind, repo }: PublicationProps) {
           throw new Failure("source_unavailable", "Choose an exact tag that points to a commit.");
         pin({ kind: refKind, name: ref, commit: item.commit, oid: item.oid });
       } else {
-        // Tag and branch names may coincide. The branch browser resolves heads only.
         const branch = await request(
-          root + "/tree?" + new URLSearchParams({ ref, path: "" }),
-          tree,
+          root + "/branch?" + new URLSearchParams({ name: ref }),
+          branchTip,
           { signal },
-        ).catch(async (error) => {
-          if (signal.aborted || !(error instanceof Failure) || error.status !== 413) throw error;
-          // A large root directory can exceed the listing limit independently of refs.
-          const refs = await request(root + "/branches", branches, { signal });
-          const match = refs.items.find((item) => item.name === ref);
-          if (!match) throw new Failure("ref_not_found", "This branch is missing.");
-          return match;
-        });
-        if (!signal.aborted) pin({ kind: refKind, name: ref, commit: branch.oid, oid: branch.oid });
+        );
+        if (signal.aborted) return;
+        if (branch.name !== ref)
+          throw new Failure("bad_response", "The server returned a different branch.");
+        pin({ kind: refKind, name: ref, commit: branch.oid, oid: branch.oid });
       }
     } catch (error) {
       if (signal.aborted) return;

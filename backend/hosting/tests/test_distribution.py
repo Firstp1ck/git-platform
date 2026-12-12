@@ -120,6 +120,26 @@ class DistributionCase(ReviewCase):
 
 
 class SourceTests(DistributionCase):
+    def test_branch_pin_is_independent_of_unreadable_tree_and_branch_list(self):
+        (self.work / "bad\udcff").write_bytes(BODY)
+        tip = self.push()
+        (self.bare / "refs/heads" / "bad\udcff").write_text(tip + "\n")
+        git(self.bare, "tag", "fix/http", self.base)
+        self.error(self.owner.get(self.url + "/branches"), 400, "invalid_input")
+        self.error(
+            self.owner.get(self.url + "/tree", {"ref": "fix/http", "path": ""}),
+            400,
+            "invalid_input",
+        )
+        url = self.url + "/branch"
+        self.error(self.member.get(url, {"name": "inner"}), 404, "ref_not_found")
+        self.assertEqual(
+            self.member.get(url, {"name": "fix/http"}).json(), {"name": "fix/http", "oid": tip}
+        )
+        self.assertEqual(
+            send(self.owner, self.packages, dict(self.package, oid=tip)).json(), {"id": 1}
+        )
+
     def test_fork_inherits_refs_without_publications_files_or_credentials(self):
         self.visibility("public")
         self.release["visibility"] = self.package["visibility"] = "public"

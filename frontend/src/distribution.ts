@@ -2,6 +2,7 @@ import { z } from "zod";
 import { id, name } from "./api";
 
 const gitId = z.string().regex(/^[0-9a-f]{40}$/);
+export const branchTip = z.object({ name, oid: gitId });
 export const tag = z.object({
   name,
   oid: gitId,

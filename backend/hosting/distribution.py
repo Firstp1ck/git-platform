@@ -133,6 +133,16 @@ def download(actor, repo, row, *, discussion=False):
 
 
 @endpoint("GET")
+def branch(request, repo):
+    actor = request.principal
+    with transaction.atomic():
+        read_access(actor, repo)
+    name = fields(request, "name")["name"]
+    with checked_read(actor, repo), locked(repo) as work:
+        return {"name": name, "oid": sources.exact(work, "branch", name)}
+
+
+@endpoint("GET")
 def tags(request, repo, view=None):
     actor = request.principal
     with transaction.atomic():
