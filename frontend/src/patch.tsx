@@ -37,7 +37,7 @@ function Index({ files, path, link }: FilesProps) {
 type LineReview = {
   threads: Thread[];
   locked: boolean;
-  select: (anchor: Selection & Revision & { path: string }) => void;
+  select?: (anchor: Selection & Revision & { path: string }) => void;
 };
 
 export function Files({
@@ -140,7 +140,7 @@ function Patch({
   const available = parsed.blocks.some((block) => block.old[0] || block.next[0]);
   function pick(value?: Selection) {
     setInvalid(!value);
-    if (!value || locked) return;
+    if (!select || !value || locked) return;
     setSide(value.side);
     setLine(String(value.line));
     select({ ...revision, path, ...value });
@@ -151,7 +151,7 @@ function Patch({
       className="diff"
       style={{ "--gutter": `calc(${parsed.digits}ch + 1.4rem)` } as CSSProperties}
     >
-      {available && (
+      {available && select && (
         <form
           className="row line-picker"
           onSubmit={(e) => {
@@ -219,7 +219,7 @@ function Patch({
               <span className={"block " + block.tone}>
                 {(["old", "new"] as const).map((side) => {
                   const values = side === "old" ? block.old : block.next;
-                  const enabled = !!values[0] && !locked;
+                  const enabled = !!select && !!values[0] && !locked;
                   return (
                     <span
                       key={side}

@@ -11,9 +11,15 @@ type Visit = Revision & { key: string };
 
 // Keep source out of URLs and browser history. A selected line may consume
 // the entire 512 KiB search budget, so bound excerpts separately from tips.
-export function useSearchHistory() {
+export function useSearchHistory(scope: string) {
+  const [previousScope, setPreviousScope] = useState(scope);
   const [recent, setRecent] = useState<Visit[]>([]);
   const [excerpts, setExcerpts] = useState<Selection[]>([]);
+  if (scope !== previousScope) {
+    setPreviousScope(scope);
+    setRecent([]);
+    setExcerpts([]);
+  }
   const remember = useCallback((result: Visit) => {
     setRecent((previous) =>
       [result, ...previous.filter((r) => r.key !== result.key)].slice(0, 100),
@@ -37,8 +43,8 @@ export function useSearchHistory() {
   return { recent, remember, excerpts, select };
 }
 
-type SearchProps = { root: string; history: ReturnType<typeof useSearchHistory> };
-export function SearchPage({ root, history }: SearchProps) {
+type SearchProps = { canPush: boolean; root: string; history: ReturnType<typeof useSearchHistory> };
+export function SearchPage({ root, history, canPush }: SearchProps) {
   const list = useRead(root + "/branches", branches, true);
   const location = useLocation();
   return (
@@ -55,6 +61,7 @@ export function SearchPage({ root, history }: SearchProps) {
           key={location.key}
           root={root}
           history={history}
+          canPush={canPush}
           names={list.data.items.map((b) => b.name)}
         />
       ) : (
@@ -64,8 +71,9 @@ export function SearchPage({ root, history }: SearchProps) {
   );
 }
 
-function SearchForm({ root, names, history }: SearchProps & { names: string[] }) {
+function SearchForm({ root, names, history, canPush }: SearchProps & { names: string[] }) {
   const [params] = useSearchParams();
+
   const navigate = useNavigate();
   const original = params.get("q");
   const initialRef = params.get("ref") || (names.includes("main") ? "main" : (names[0] ?? ""));
@@ -180,8 +188,10 @@ function SearchForm({ root, names, history }: SearchProps & { names: string[] })
             <>
               Branch <code>{branch}</code> no longer exists.
             </>
-          ) : (
+          ) : canPush ? (
             "Push a branch to search this repository."
+          ) : (
+            "Search is available once this repository has a branch."
           )}
         </p>
       )}

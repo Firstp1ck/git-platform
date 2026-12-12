@@ -1,0 +1,446 @@
+import { useContext, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import {
+  Access,
+  ack,
+  audit,
+  grants,
+  positiveId,
+  type Grants,
+  type Repo,
+  useRead,
+  useWrite,
+} from "./api";
+import { CopyValue, LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
+
+type Change = (path: string, fields: Record<string, string>, action: string) => void;
+const slug = "[a-z0-9][a-z0-9_\\-]{0,63}";
+
+function Visibility({ repo, change }: { repo: Repo; change: Change }) {
+  const target = repo.owner + "/" + repo.name;
+  const next = repo.visibility === "private" ? "public" : "private";
+  const [confirm, setConfirm] = useState("");
+  return (
+    <section className="panel pad stack">
+      <h2>Visibility</h2>
+      <span>
+        <strong>{target}</strong> is {repo.visibility}. Changing to <strong>{next}</strong> affects
+        everyone with the link.
+      </span>
+      <span>
+        {next === "public"
+          ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments."
+          : "Only members will be able to read and clone this repository."}{" "}
+        Making a repository private cannot recall existing clones.
+      </span>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (confirm === target)
+            change("/visibility", { visibility: next, confirm }, "Make " + target + " " + next);
+        }}
+      >
+        <div>
+          Type <CopyValue label="repository name" value={target} /> to confirm.
+        </div>
+        <label>
+          Confirm repository name
+          <input
+            required
+            value={confirm}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoComplete="off"
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </label>
+        <button className={next === "public" ? "danger" : ""} disabled={confirm !== target}>
+          Make {next}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function AddGrant({ team = false, change }: { team?: boolean; change: Change }) {
+  const [name, setName] = useState("");
+  const [role, setRole] = useState("reader");
+  return (
+    <form
+      className="row grant"
+      onSubmit={(e) => {
+        e.preventDefault();
+        change(
+          team ? "/teams" : "/access",
+          team ? { name, role } : { user: name, role },
+          "Set " + name + " to " + role,
+        );
+      }}
+    >
+      <label>
+        {team ? "Team name" : "Username"}
+        <input
+          required
+          pattern={slug}
+          autoCapitalize="none"
+          spellCheck={false}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <div>
+        <label htmlFor={team ? "team-role" : "direct-role"}>
+          {team ? "Team role" : "Direct role"}
+        </label>
+        <select
+          id={team ? "team-role" : "direct-role"}
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
+        >
+          <option value="reader">Reader</option>
+          <option value="writer">Writer</option>
+        </select>
+      </div>
+      <button>{team ? "Save team" : "Set access"}</button>
+    </form>
+  );
+}
+
+function Remove({ label, detail, remove }: { label: string; detail: string; remove: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const focus = useRef<HTMLButtonElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (confirm || opened.current) focus.current?.focus();
+    opened.current = confirm;
+  }, [confirm]);
+  return confirm ? (
+    <div
+      className="row notice"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setConfirm(false);
+      }}
+    >
+      <span>
+        {label}? {detail}
+      </span>
+      <button ref={focus} onClick={() => setConfirm(false)}>
+        Cancel
+      </button>
+      <button
+        className="danger"
+        onClick={() => {
+          setConfirm(false);
+          remove();
+        }}
+      >
+        Confirm removal
+      </button>
+    </div>
+  ) : (
+    <button ref={focus} className="danger" aria-label={label} onClick={() => setConfirm(true)}>
+      Remove
+    </button>
+  );
+}
+
+function Team({ team, change }: { team: Grants["teams"][number]; change: Change }) {
+  const [user, setUser] = useState("");
+  const { name, role, members } = team;
+  const next = role === "reader" ? "writer" : "reader";
+  return (
+    <article className="record stack">
+      <div className="row">
+        <strong>
+          {name} · {role}
+        </strong>
+        <button
+          className="push"
+          aria-label={"Make team " + name + " " + next}
+          onClick={() => change("/teams", { name, role: next }, "Make team " + name + " " + next)}
+        >
+          Make {next}
+        </button>
+        <Remove
+          label={"Remove team " + name}
+          detail="Members will lose this team’s grant."
+          remove={() => change("/teams", { name, role: "none" }, "Remove team " + name)}
+        />
+      </div>
+      {members.map((member) => (
+        <div key={member} className="row">
+          <span>{member}</span>
+          <div className="push">
+            <Remove
+              label={"Remove " + member + " from " + name}
+              detail="Other grants still apply."
+              remove={() =>
+                change(
+                  "/teams/members",
+                  { name, user: member, action: "remove" },
+                  "Remove " + member + " from " + name,
+                )
+              }
+            />
+          </div>
+        </div>
+      ))}
+      {!members.length && <span className="subtle">No members yet.</span>}
+      <form
+        className="row grant"
+        onSubmit={(e) => {
+          e.preventDefault();
+          change("/teams/members", { name, user, action: "add" }, "Add " + user + " to " + name);
+        }}
+      >
+        <label>
+          Username for {name}
+          <input
+            required
+            pattern={slug}
+            value={user}
+            autoCapitalize="none"
+            spellCheck={false}
+            onChange={(e) => setUser(e.target.value)}
+          />
+        </label>
+        <button>Add member</button>
+      </form>
+    </article>
+  );
+}
+
+function Direct({ data, change }: { data: Grants; change: Change }) {
+  const inherited = new Map<string, string[]>();
+  for (const team of data.teams) {
+    for (const user of team.members) {
+      const roles = inherited.get(user) ?? [];
+      roles.push(team.name + " (" + team.role + ")");
+      inherited.set(user, roles);
+    }
+  }
+  return (
+    <>
+      <h2>Direct access</h2>
+      <span>
+        The strongest grant applies. Removing direct access leaves grants from teams in place. The
+        owner always retains access.
+      </span>
+      <AddGrant change={change} />
+      {!data.members.length && <span>No direct grants on this page.</span>}
+      {data.members.map(({ user, role }) => {
+        const next = role === "writer" ? "reader" : "writer";
+        const teams = inherited.get(user);
+        return (
+          <div key={user} className="row record">
+            <div>
+              <strong>
+                {user} · {role}
+              </strong>
+              {teams && <div className="subtle">Also via {teams.join(", ")}</div>}
+            </div>
+            <button
+              className="push"
+              aria-label={"Make " + user + " " + next}
+              onClick={() => change("/access", { user, role: next }, "Make " + user + " " + next)}
+            >
+              Make {next}
+            </button>
+            <Remove
+              label={"Remove direct access for " + user}
+              detail={
+                teams
+                  ? "Team grants will remain."
+                  : "This ends membership unless another grant applies."
+              }
+              remove={() =>
+                change("/access", { user, role: "none" }, "Remove direct access for " + user)
+              }
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function Settings({ repo }: { repo: Repo }) {
+  const [query] = useSearchParams();
+  const root = "/repos/" + repo.id;
+  const path = root + "/settings";
+  const after = query.get("after");
+  const cursor = query.get("before");
+  const before = cursor && positiveId.test(cursor) ? cursor : null;
+  const access = useRead(
+    root + "/access" + (after ? "?" + new URLSearchParams({ after }) : ""),
+    grants,
+    true,
+  );
+  const events = useRead(root + "/audit" + (before ? "?before=" + before : ""), audit, true);
+  const update = useWrite("", ack, true);
+  const [action, setAction] = useState("");
+  const [saved, setSaved] = useState(false);
+  const { checking } = useContext(Access);
+  const feedback = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!checking && (update.error || saved)) feedback.current?.focus();
+  }, [update.error, saved, checking]);
+  function send(target: string, fields: Record<string, string>) {
+    setSaved(false);
+    update.send(
+      fields,
+      () => {
+        setSaved(true);
+        access.retry();
+        events.retry();
+      },
+      (problem) => {
+        if (problem.code === "not_found") access.retry();
+      },
+      target,
+    );
+  }
+  const change: Change = (suffix, fields, action) => {
+    setAction(action);
+    send(root + suffix, fields);
+  };
+  function page(key: string, value: string | null) {
+    const params = new URLSearchParams(query);
+    if (value) params.set(key, value);
+    else params.delete(key);
+    return path + (params.size ? "?" + params : "");
+  }
+  const { data } = access;
+  const attempt = update.attempt;
+  return (
+    <>
+      <div className="heading">
+        <h1>Repository settings</h1>
+        <button
+          disabled={update.locked}
+          onClick={() => {
+            access.retry();
+            events.retry();
+          }}
+        >
+          Refresh settings
+        </button>
+      </div>
+      <LeaveGuard
+        active={update.locked}
+        message="Leaving discards the request ID. The change may still finish."
+      />
+      <div ref={feedback} tabIndex={-1}>
+        <WriteProblem {...update} />
+        {attempt && (
+          <button disabled={update.pending} onClick={() => send(attempt.path, attempt.payload)}>
+            Retry {action}
+          </button>
+        )}
+        {update.pending && <Loading>{action}</Loading>}
+        {saved && (
+          <p className="notice" role="status">
+            Change confirmed. Check current settings below.
+          </p>
+        )}
+      </div>
+      <fieldset className="security" disabled={update.locked}>
+        <div className="stack">
+          <Visibility key={repo.visibility} repo={repo} change={change} />
+          <section className="panel pad stack">
+            <h2>Audit log</h2>
+            {events.error && <Problem error={events.error} retry={events.retry} />}
+            {events.refreshing && <Loading>Updating audit log</Loading>}
+            {!events.data && !events.error && <Loading>Loading audit log</Loading>}
+            {events.data && !events.data.items.length && <span>No events on this page.</span>}
+            {events.data?.items.map((event) => (
+              <article key={event.id} className="record">
+                <div className="row subtle">
+                  {event.actor ?? "Operator"} · <Timestamp date={event.created_at} />
+                </div>
+                <div className="event">
+                  <strong>{event.action}</strong> · {event.subject}
+                </div>
+              </article>
+            ))}
+            <nav className="row" aria-label="Audit pages">
+              {before && <Link to={page("before", null)}>Newest</Link>}
+              {events.data?.next && (
+                <Link className="button push" to={page("before", String(events.data.next))}>
+                  Older
+                </Link>
+              )}
+            </nav>
+          </section>
+        </div>
+        <div className="stack">
+          {access.error && <Problem error={access.error} retry={access.retry} />}
+          {access.refreshing && <Loading>Updating access</Loading>}
+          {!data && !access.error && <Loading>Loading access</Loading>}
+          {data && (
+            <fieldset className="stack" disabled={!!access.error || access.refreshing}>
+              <section className="panel pad stack">
+                <h2>Access requests</h2>
+                {!data.requests.length && <span>No pending requests.</span>}
+                {data.requests.map(({ user, created_at }) => (
+                  <div className="row record" key={user}>
+                    <div>
+                      <strong>{user}</strong> · Reader <br />
+                      <Timestamp date={created_at} />
+                    </div>
+                    <div className="row push">
+                      <button
+                        aria-label={"Approve " + user}
+                        onClick={() =>
+                          change(
+                            "/requests/decision",
+                            { user, decision: "approve" },
+                            "Approve " + user,
+                          )
+                        }
+                      >
+                        Approve
+                      </button>
+                      <button
+                        aria-label={"Deny " + user}
+                        onClick={() =>
+                          change("/requests/decision", { user, decision: "deny" }, "Deny " + user)
+                        }
+                      >
+                        Deny
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+              <section className="panel pad stack">
+                <Direct data={data} change={change} />
+                <nav className="row" aria-label="Direct access pages">
+                  {after && <Link to={page("after", null)}>First page</Link>}
+                  {data.next && (
+                    <Link className="button push" to={page("after", data.next)}>
+                      Next page
+                    </Link>
+                  )}
+                </nav>
+              </section>
+              <section className="panel pad stack">
+                <h2>Teams</h2>
+                <span>
+                  Each team grants its role to all members in this repository. Use an existing name
+                  to update a team.
+                </span>
+                <AddGrant team change={change} />
+                {!data.teams.length && <span>No teams yet.</span>}
+                {data.teams.map((team) => (
+                  <Team key={team.name} team={team} change={change} />
+                ))}
+              </section>
+            </fieldset>
+          )}
+        </div>
+      </fieldset>
+    </>
+  );
+}

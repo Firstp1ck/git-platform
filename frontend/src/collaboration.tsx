@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ack, type Failure, useWrite, validLength } from "./api";
+import { useContext, useState } from "react";
+import { Access, ack, type Failure, useWrite, validLength } from "./api";
 import { WriteProblem } from "./ui";
 
 export function validBody(value: string) {
@@ -7,8 +7,13 @@ export function validBody(value: string) {
 }
 export const bodyHint = "Enter a message of up to 4,000 characters.";
 
-export function useChange(refresh: () => void, rejected: (error: Failure) => void) {
-  const write = useWrite("", ack, true);
+export function useChange(
+  refresh: () => void,
+  rejected: (error: Failure) => void,
+  permitted = true,
+) {
+  const { checking } = useContext(Access);
+  const write = useWrite("", ack, true, permitted || checking);
   const [label, setLabel] = useState("");
   const [saved, setSaved] = useState(false);
   function change(path: string, fields: Record<string, string>, action: string) {
@@ -25,10 +30,10 @@ export function useChange(refresh: () => void, rejected: (error: Failure) => voi
     );
   }
   const { attempt, pending, locked } = write;
-  const feedback = (
+  const feedback = !checking && (
     <>
       <WriteProblem {...write} />
-      {attempt && !pending && (
+      {permitted && attempt && !pending && (
         <button type="button" onClick={() => change(attempt.path, attempt.payload, label)}>
           Retry {label}
         </button>

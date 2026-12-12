@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, GitPullRequest, Plus } from "lucide-react";
-import { branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
+import { Access, branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
 import { LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 export function newPullLink(repo: Repo, branch: string | null) {
   return (
@@ -17,7 +17,7 @@ export function Pulls({ repo }: { repo: Repo }) {
     <>
       <div className="heading">
         <h1>Pull requests</h1>
-        {repo.role !== "reader" && (
+        {repo.can_push && (
           <Link className="button primary" to={newPullLink(repo, query.get("ref"))}>
             <Plus />
             New pull request
@@ -34,7 +34,7 @@ export function Pulls({ repo }: { repo: Repo }) {
             <GitPullRequest />
             <h2>No pull requests yet</h2>
             <p>
-              {repo.role === "reader"
+              {!repo.can_push
                 ? "Reviews will appear here."
                 : "Push a topic branch to compare it with your target branch."}
             </p>
@@ -65,7 +65,7 @@ export function Pulls({ repo }: { repo: Repo }) {
 }
 
 export function NewPull({ repo }: { repo: Repo }) {
-  const canCreate = repo.role !== "reader";
+  const canCreate = repo.can_push;
   const [startedWithAccess] = useState(canCreate);
   if (!canCreate && !startedWithAccess)
     return (
@@ -79,7 +79,8 @@ export function NewPull({ repo }: { repo: Repo }) {
 function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
   const root = "/repos/" + id;
   const { data, error, retry } = useRead(root + "/branches", branches);
-  const create = useWrite(root + "/pulls", pull, true);
+  const checking = useContext(Access).checking;
+  const create = useWrite(root + "/pulls", pull, true, canCreate || checking);
   const navigate = useNavigate();
   const [query] = useSearchParams();
   const [source, setSource] = useState(query.get("ref"));
@@ -196,7 +197,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
             {validation}
           </p>
         )}
-        <WriteProblem {...create} />
+        {!checking && <WriteProblem {...create} />}
         <LeaveGuard active={!created && (!!title || !!body || create.locked)} />
         <div className="actions">
           <Link to={list}>Cancel</Link>
@@ -212,7 +213,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
                   : "Create pull request"}
             </button>
           ) : (
-            <span role="status">Only writers and owners can submit this draft.</span>
+            !checking && <span role="status">Only writers and owners can submit this draft.</span>
           )}
         </div>
       </form>

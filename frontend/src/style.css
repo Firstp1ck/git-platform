@@ -1083,3 +1083,73 @@ mark {
     padding: 8px;
   }
 }
+
+.pages:not(:empty) {
+  margin-top: 16px;
+}
+
+/* Account and repository settings */
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.security {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.25fr);
+  gap: 20px;
+}
+.security .pad {
+  padding: clamp(14px, 2vw, 24px);
+  gap: 16px;
+}
+.security .record {
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  gap: 12px;
+}
+.security .event {
+  white-space: pre-wrap;
+}
+.security button.danger:enabled {
+  color: var(--red);
+}
+.security button.danger:enabled:hover {
+  border-color: var(--red);
+  background: #fff5f6;
+}
+.confirm,
+.grant {
+  align-items: end;
+}
+.confirm label,
+.grant label:first-child {
+  flex: 1 1 150px;
+}
+.confirm button,
+.grant button {
+  min-height: 42px;
+}
+.security nav:empty {
+  display: none;
+}
+.security .notice {
+  gap: 10px;
+}
+@media (max-width: 960px) {
+  .security {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .grant label:first-child,
+  .grant > div,
+  .confirm label {
+    flex: 1 0 100%;
+  }
+  .tabs[aria-label="Workspace"] {
+    justify-content: flex-start;
+    gap: 4px 11px;
+  }
+}

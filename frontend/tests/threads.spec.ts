@@ -134,7 +134,10 @@ test("historical discussion survives unavailable comparisons, retries replies an
   let gone = false;
   const attempts: Record<string, string>[] = [];
   await open(page, discussion + "&thread=5", {
-    [repo]: (route) => route.fulfill({ json: { ...fixtures.repo, role: "reader" } }),
+    [repo]: (route) =>
+      route.fulfill({
+        json: { ...fixtures.repo, role: "reader", can_push: false, can_administer: false },
+      }),
     [pull + "/files"]: (route) =>
       gone ? failure(route, 409, "comparison_unavailable") : route.fulfill({ json: updated }),
     [threads]: (route) => route.fulfill({ json: { items: [sample.old_thread, thread] } }),
@@ -203,7 +206,14 @@ test("rejected management rights leave the reader's unsent reply available until
   let writer = true;
   await open(page, discussion + "&thread=5", {
     [repo]: (route) =>
-      route.fulfill({ json: { ...fixtures.repo, role: writer ? "writer" : "reader" } }),
+      route.fulfill({
+        json: {
+          ...fixtures.repo,
+          role: writer ? "writer" : "reader",
+          can_push: writer,
+          can_administer: false,
+        },
+      }),
     [threads]: (route) => route.fulfill({ json: sample.threads }),
     [threads + "/5/state"]: (route) => {
       writer = false;
@@ -247,7 +257,10 @@ test("demotion while opening a pull request hides submission and preserves the p
 }) => {
   let role = "writer";
   await open(page, repo + "/pulls/new", {
-    [repo]: (route) => route.fulfill({ json: { ...fixtures.repo, role } }),
+    [repo]: (route) =>
+      route.fulfill({
+        json: { ...fixtures.repo, role, can_push: role === "writer", can_administer: false },
+      }),
     [repo + "/pulls"]: (route) => {
       role = "reader";
       return failure(route, 403, "forbidden");

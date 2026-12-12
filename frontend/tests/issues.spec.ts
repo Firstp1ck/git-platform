@@ -45,7 +45,10 @@ test("reader creates, discusses and exits deliberately after rejected and uncert
   const requests: Record<string, string>[] = [];
   const comments: typeof sample.issue.comments = [];
   await open(page, list, {
-    [repo]: (route) => route.fulfill({ json: { ...fixtures.repo, role: "reader" } }),
+    [repo]: (route) =>
+      route.fulfill({
+        json: { ...fixtures.repo, role: "reader", can_push: false, can_administer: false },
+      }),
     [list]: (route) => {
       if (route.request().method() === "GET") return route.fulfill({ json: { items: [] } });
       requests.push(route.request().postDataJSON());
@@ -187,7 +190,14 @@ test("role loss releases a locked attempt, hides management and retains an unrel
   let attempts = 0;
   await open(page, issue, {
     [repo]: (route) =>
-      route.fulfill({ json: { ...fixtures.repo, role: attempts > 1 ? "reader" : "writer" } }),
+      route.fulfill({
+        json: {
+          ...fixtures.repo,
+          role: attempts > 1 ? "reader" : "writer",
+          can_push: attempts <= 1,
+          can_administer: false,
+        },
+      }),
     [issue + "/state"]: (route) =>
       ++attempts === 1 ? route.abort() : failure(route, 403, "forbidden"),
     [issue + "/comments"]: (route) => failure(route, 404, "repository_not_found"),

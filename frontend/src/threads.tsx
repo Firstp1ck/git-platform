@@ -176,6 +176,7 @@ export function Conversation({
   revision,
   fileLink,
   canManage,
+  canComment,
   updating,
   refresh,
   target,
@@ -186,6 +187,7 @@ export function Conversation({
   revision?: Revision;
   fileLink?: string;
   canManage: boolean;
+  canComment: boolean;
   updating: boolean;
   refresh: () => void;
   target: boolean;
@@ -200,9 +202,14 @@ export function Conversation({
   const article = useRef<HTMLElement>(null);
   const [writing, setWriting] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  const state = useChange(refresh, (problem) => {
-    if (problem.code === "not_found" || problem.code === "forbidden") refresh();
-  });
+  const canResolve = canComment && (canManage || user === item.author);
+  const state = useChange(
+    refresh,
+    (problem) => {
+      if (problem.code === "not_found" || problem.code === "forbidden") refresh();
+    },
+    canResolve,
+  );
   const unsent = !!text || reply.locked || state.locked;
   useEffect(() => {
     if (!unsent) return;
@@ -262,7 +269,7 @@ export function Conversation({
       ))}
       {state.feedback}
       <div className="row">
-        {!writing && (
+        {canComment && !writing && (
           <button
             onClick={() => {
               setWriting(true);
@@ -273,7 +280,7 @@ export function Conversation({
           </button>
         )}
         {posted && <span role="status">Reply posted.</span>}
-        {(canManage || user === item.author) && (
+        {canResolve && (
           <button
             className="push"
             disabled={state.locked || updating}
@@ -289,7 +296,7 @@ export function Conversation({
           </button>
         )}
       </div>
-      {writing && (
+      {canComment && writing && (
         <form
           className="stack"
           onSubmit={(e) => {
