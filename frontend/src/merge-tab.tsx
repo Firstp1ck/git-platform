@@ -10,7 +10,16 @@ import {
   validLength,
 } from "./api";
 import { created } from "./discovery";
-import { attempt, checkPattern, fingerprint, pin, type ReviewSummary } from "./landing";
+import {
+  attempt,
+  checkPattern,
+  fingerprint,
+  pin,
+  type Receipt,
+  matchesReceipt,
+  newerStatus,
+  type ReviewSummary,
+} from "./landing";
 import { AttemptBrowser, Evidence, Inputs, ReviewHistory } from "./merge-history";
 import { sameTips } from "./threads";
 import { Loading, Person, Problem, Timestamp, WriteProblem } from "./ui";
@@ -140,7 +149,7 @@ export function MergeTab({
   dirty,
 }: Props) {
   const { checking, generation = 0 } = useContext(Access);
-  const { state, attempt: latest } = summary;
+  const { state, attempt: snapshot } = summary;
   const repository = "/repos/" + repo.id;
   const canDecide = repo.can_push && summary.can_decide;
   const canReport = repo.can_administer && summary.can_report;
@@ -156,13 +165,23 @@ export function MergeTab({
   const [method, setMethod] = useState("merge");
   const [message, setMessage] = useState("");
   const [action, setAction] = useState<Action>();
-  const [receipt, setReceipt] = useState<number>();
+  const [submitted, setReceipt] = useState<Receipt>();
+  const receipt = submitted?.id;
   const result = useRead(receipt ? repository + "/merges/" + receipt : null, attempt, true, null, {
     version: generation,
   });
-  const received =
-    result.data?.id === receipt && result.data?.number === pull.number ? result.data : undefined;
-  const current = received && (!latest || latest.id === receipt) ? received : latest;
+  const latest =
+    snapshot &&
+    snapshot.number === pull.number &&
+    (!submitted || snapshot.id !== receipt || matchesReceipt(snapshot, pull.number, submitted))
+      ? snapshot
+      : null;
+  const detail =
+    result.data && submitted && matchesReceipt(result.data, pull.number, submitted)
+      ? result.data
+      : undefined;
+  const received = detail && latest?.id === detail.id ? newerStatus(detail, latest) : detail;
+  const current = received && (!latest || latest.id <= received.id) ? received : latest;
   const [confirm, setConfirm] = useState<Action>();
   const trigger = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -301,10 +320,11 @@ export function MergeTab({
     setConfirm(undefined);
     if (next === "merge" || next === "queue") {
       if (!publish.attempt && (!canLand || (next === "merge" && summary.blockers.length))) return;
+      const payload = publish.attempt?.payload ?? { ...pair!, method };
       publish.send(
-        publish.attempt?.payload ?? { ...pair!, method },
+        payload,
         (data) => {
-          setReceipt(data.id);
+          setReceipt({ id: data.id, queued: next === "queue", payload });
           success("Submission accepted. Check attempt #" + data.id + " for the result.");
         },
         reject,
@@ -370,7 +390,7 @@ export function MergeTab({
             Refresh review
           </button>
         </div>
-        {stale && <span role="status">Showing the previous review. Actions are paused.</span>}
+        {stale && <span role="status">Showing the previous review. New actions are paused.</span>}
         {moved && (
           <p className="problem" role="alert">
             The comparison or generation changed. Refresh the comparison and review the new inputs
@@ -424,7 +444,7 @@ export function MergeTab({
           </div>
         )}
         {retry && (
-          <button disabled={suspended || pending} onClick={retry}>
+          <button disabled={!!checking || pending} onClick={retry}>
             Retry {retryLabel}
           </button>
         )}

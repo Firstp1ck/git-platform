@@ -501,3 +501,44 @@ test("a lost decision grant alone drops a pending vote, preserving manual check 
   await expect(page.getByLabel("Review message")).toHaveValue("");
   await expect(page.getByText(/result is uncertain/)).toHaveCount(0);
 });
+
+test("retry survives a failed review and the verified summary supersedes a waiting receipt", async ({
+  page,
+}) => {
+  const writes: unknown[] = [];
+  let unavailable = false;
+  await open(page, tab, {
+    [review]: (r) =>
+      unavailable
+        ? failure(r, 503, "service_unavailable")
+        : r.fulfill({ json: writes.length === 2 ? s.missing_source : s.review }),
+    [pull + "/queue"]: (r) => {
+      writes.push(r.request().postDataJSON());
+      unavailable = writes.length === 1;
+      return unavailable ? r.abort() : r.fulfill({ json: s.accepted });
+    },
+    [merges + "/23"]: (r) => r.fulfill({ json: s.waiting }),
+  });
+  await page.getByLabel("Check name", { exact: true }).fill("Tests");
+  await expect(page.getByLabel("Check name", { exact: true })).toHaveJSProperty(
+    "willValidate",
+    true,
+  );
+  expect(
+    await page
+      .getByLabel("Check name", { exact: true })
+      .evaluate((el) => (el as HTMLInputElement).validity.patternMismatch),
+  ).toBe(true);
+  await page.getByLabel("Check name", { exact: true }).fill("");
+  await page.getByLabel("Method").selectOption("squash");
+  await button(page, "Add to queue").click();
+  await button(page, "Confirm add to queue").click();
+  await expect(button(page, "Retry add to queue")).toBeEnabled();
+  await button(page, "Refresh review").click();
+  await expect(page.getByText(/Could not refresh the review/)).toBeVisible();
+  await button(page, "Retry add to queue").click();
+  await expect(page.getByText("Merge verified")).toBeVisible();
+  await expect(page.getByText("Receipt for attempt #23")).toBeVisible();
+  await expect(page.getByText(/Waiting for an operator/)).toHaveCount(0);
+  expect(writes).toEqual([writes[0], writes[0]]);
+});

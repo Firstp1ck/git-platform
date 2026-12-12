@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { id, lifecycle, name } from "./api";
 
-export const checkPattern = "[a-z0-9][a-z0-9_-]{0,31}";
+export const checkPattern = "[a-z0-9][a-z0-9_\\-]{0,31}";
 const context = z.string().regex(new RegExp("^" + checkPattern + "$"));
 export const policy = z.object({
   branch: name,
@@ -45,17 +45,26 @@ const attemptRow = record.extend({
   reason: name.nullable(),
 });
 export const attempts = z.object({ items: z.array(attemptRow), next: id.nullable() });
-export const attempt = attemptRow.extend({
-  result: z
-    .object({
-      oid: sha,
-      tree: sha,
-      parents: z.array(sha).min(1).max(2),
-      verified: z.boolean(),
-      reachable: z.boolean().nullable(),
-    })
-    .nullable(),
-});
+export const attempt = attemptRow
+  .extend({
+    result: z
+      .object({
+        oid: sha,
+        tree: sha,
+        parents: z.array(sha).min(1).max(2),
+        verified: z.boolean(),
+        reachable: z.boolean().nullable(),
+      })
+      .nullable(),
+  })
+  .refine(({ status, result, method, base_oid, head_oid }) =>
+    result === null
+      ? status !== "merged"
+      : status === "merged" &&
+        (result.verified || result.reachable === null) &&
+        result.parents[0] === base_oid &&
+        (method === "merge" ? result.parents[1] === head_oid : result.parents.length === 1),
+  );
 export type Attempt = z.infer<typeof attempt>;
 export const review = z.object({
   state: lifecycle,
@@ -97,4 +106,34 @@ export function pin(summary: ReviewSummary) {
 }
 export function fingerprint(summary: ReviewSummary) {
   return [summary.generation, summary.revision?.base_oid, summary.revision?.head_oid].join("/");
+}
+
+export type Receipt = { id: number; queued: boolean; payload: Record<string, string> };
+export function matchesReceipt(item: Attempt, number: number, { id, queued, payload }: Receipt) {
+  return (
+    item.number === number &&
+    item.id === id &&
+    item.queued === queued &&
+    item.method === payload.method &&
+    String(item.generation) === payload.generation &&
+    item.base_oid === payload.base_oid &&
+    item.head_oid === payload.head_oid
+  );
+}
+
+// Status can advance between the summary and receipt reads in either order.
+export function newerStatus(detail: Attempt, summary: Attempt) {
+  const rank = (item: Attempt) => {
+    switch (item.status) {
+      case "waiting":
+        return 0;
+      case "publishing":
+        return 1;
+      case "recovery_required":
+        return 2;
+      default:
+        return 3;
+    }
+  };
+  return rank(summary) > rank(detail) ? summary : detail;
 }

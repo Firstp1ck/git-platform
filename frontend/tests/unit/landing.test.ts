@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { attempt, attempts, checks, decisions, policies, review } from "../../src/landing";
+import {
+  attempt,
+  attempts,
+  matchesReceipt,
+  newerStatus,
+  checks,
+  decisions,
+  policies,
+  review,
+} from "../../src/landing";
 import sample from "../../../docs/fixtures/landing.json";
 import { pull } from "../../src/api";
 import { project, targets } from "../../src/discovery";
@@ -51,4 +60,35 @@ test("an attempt list or receipt cannot stand in for verified evidence", () => {
     sample.stale,
   ])
     expect<unknown>(attempt.parse(item)).toEqual(item);
+});
+
+test("only the submitted pair, method and ordered parents can verify a receipt", () => {
+  const merged = attempt.parse(sample.merge);
+  const receipt = {
+    id: merged.id,
+    queued: merged.queued,
+    payload: {
+      generation: String(merged.generation),
+      method: merged.method,
+      base_oid: merged.base_oid,
+      head_oid: merged.head_oid,
+    },
+  };
+  expect(matchesReceipt(merged, merged.number, receipt)).toBe(true);
+  for (const mismatch of [
+    { generation: merged.generation + 1 },
+    { method: "squash" as const },
+    { queued: !merged.queued },
+    { base_oid: "0".repeat(40) },
+    { head_oid: "0".repeat(40) },
+  ]) {
+    expect(matchesReceipt({ ...merged, ...mismatch }, merged.number, receipt)).toBe(false);
+  }
+  for (const result of [null, { ...merged.result, parents: [merged.head_oid, merged.base_oid] }]) {
+    expect(attempt.safeParse({ ...merged, result }).success).toBe(false);
+  }
+  expect(attempt.safeParse({ ...merged, method: "squash" }).success).toBe(false);
+  const waiting = attempt.parse({ ...merged, status: "waiting", result: null });
+  expect(newerStatus(waiting, merged)).toEqual(merged);
+  expect(newerStatus(merged, waiting)).toEqual(merged);
 });

@@ -886,3 +886,15 @@ The CLI worker returned 0e0e5c8 with 76 isolated tests passing. The parent
 ran that CLI against the Stage 3 server before integration. The existing
 non-browser acceptance run passed, including fallback for board reads,
 Git, permissions, aliases, search, replay and restore.
+
+### Manual check name validation
+
+1. A maintainer entering Tests in a manual report can submit invalid input.
+2. The generic HTTP rejection costs a round trip with an unclear correction.
+3. The author can correct the name and try again.
+4. The rejection is visible, the ignored browser pattern is silent.
+5. Escaping one hyphen in the shared pattern requires one line in landing.ts.
+6. Every browser using Unicode Sets ignores the invalid pattern on this form.
+7. Server validation rejects the input without storing it.
+8. Escaping the hyphen keeps the accepted language unchanged.
+9. Fix the pattern directly and exercise the browser's native validation.

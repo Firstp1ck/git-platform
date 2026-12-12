@@ -52,6 +52,8 @@ test("owner preserves draft on conflict, retries uncertain save and rereads poli
   await expect(checks).toHaveValue("tests,lint");
   await page.evaluate(() => window.scrollTo(0, 0));
   await capture(page, "policy-conflict");
+  await expect(save).toBeDisabled();
+  await page.getByText("Apply my draft to version 4").click();
   await save.click();
   await expect(page.getByText(/result is uncertain/)).toBeVisible();
   await expect(save).toBeDisabled();
@@ -128,4 +130,28 @@ test("a missing protected branch can be removed by name, manual entry works when
   await page.getByText("Load rule").click();
   await expect(page.getByText(/topic\/new · Version 2/)).toBeVisible();
   await fits(page);
+});
+
+test("refreshing settings cannot silently rebase a rule edited in another tab", async ({
+  page,
+}) => {
+  let policy = s.policy;
+  const writes: unknown[] = [];
+  await open(page, settings, {
+    [repo + "/access"]: (r) => r.fulfill({ json: identity.access }),
+    [repo + "/audit"]: (r) => r.fulfill({ json: identity.audit }),
+    [path]: (r, q) => {
+      if (r.request().method() === "POST") writes.push(r.request().postDataJSON());
+      return r.fulfill({ json: q.has("branch") ? policy : s.policies });
+    },
+  });
+  await page.getByRole("combobox", { name: "Branch", exact: true }).selectOption("main");
+  await page.getByLabel("Required approvals").fill("3");
+  policy = { ...policy, version: 4, checks: ["tests", "lint"] };
+  await page.getByRole("button", { name: "Refresh settings" }).click();
+  await expect(page.getByText("Apply my draft to version 4")).toBeVisible();
+  await expect(page.getByText("Save rule", { exact: true })).toBeDisabled();
+  await page.getByText("Discard edits", { exact: true }).click();
+  await expect(page.getByLabel("Required manual checks")).toHaveValue("tests,lint");
+  expect(writes).toEqual([]);
 });

@@ -4,9 +4,10 @@ import { checkPattern, policies, policy, type Policy } from "./landing";
 import { CopyValue, Loading, Problem, WriteProblem } from "./ui";
 
 const validCheck = new RegExp("^" + checkPattern + "$");
-type Draft = { approvals: string; checks: string; queue: boolean };
+type Draft = { version: number; approvals: string; checks: string; queue: boolean };
 function fields(rule: Policy): Draft {
   return {
+    version: rule.version,
     approvals: String(rule.approvals),
     checks: rule.checks.join(","),
     queue: rule.queue_only,
@@ -87,6 +88,7 @@ export function MergePolicy({
       },
     );
   }
+  const outdated = draft && rule && draft.version !== rule.version;
   const values = draft ?? (rule && fields(rule));
   function change(next: Partial<Draft>) {
     if (values) setDraft({ ...values, ...next });
@@ -186,7 +188,9 @@ export function MergePolicy({
       {rule && values && (
         <>
           <div className="notice stack">
-            {conflict && <strong>Review the current rule before saving again.</strong>}
+            {(conflict || outdated) && (
+              <strong role="alert">Review the current rule before saving again.</strong>
+            )}
             <strong>
               <bdi>{branch}</bdi> · Version {rule.version} ·{" "}
               {rule.protected ? "Protected" : "Unprotected"}
@@ -199,15 +203,27 @@ export function MergePolicy({
               </span>
             )}
           </div>
+          {outdated && !save.locked && (
+            <button
+              disabled={unavailable}
+              onClick={() => {
+                setDraft({ ...draft, version: rule.version });
+                setConflict(false);
+                save.clearError();
+              }}
+            >
+              Apply my draft to version {rule.version}
+            </button>
+          )}
           <fieldset className="stack" disabled={unavailable || confirm !== undefined}>
             <form
               className="stack"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (valid)
+                if (valid && !outdated && !unavailable)
                   submit({
                     branch,
-                    version: String(rule.version),
+                    version: String(values.version),
                     protected: "true",
                     approvals: values.approvals,
                     checks: values.checks,
@@ -250,7 +266,7 @@ export function MergePolicy({
                 Require the merge queue
               </label>
               <div className="row">
-                <button className="primary" disabled={!valid}>
+                <button className="primary" disabled={!valid || outdated}>
                   {rule.protected ? "Save rule" : "Protect branch"}
                 </button>
                 {draft && (
