@@ -1,0 +1,33 @@
+{
+  "private": {
+    "id": 7, "owner": "lab", "name": "relay", "visibility": "private",
+    "role": "owner", "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+  },
+  "explore": {
+    "items": [{
+      "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+      "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
+    }],
+    "next": null
+  },
+  "access": {
+    "members": [{"user": "alex", "role": "reader"}],
+    "teams": [{"name": "maintainers", "role": "writer", "members": ["alex", "river"]}],
+    "requests": [{"user": "jules", "created_at": "2026-12-12T18:03:00Z"}]
+  },
+  "audit": {
+    "items": [
+      {"id": 2, "actor": "lab", "action": "Add team member", "subject": "maintainers / alex", "created_at": "2026-12-12T18:02:00Z"},
+      {"id": 1, "actor": null, "action": "Grant reader", "subject": "alex", "created_at": "2026-12-12T18:01:00Z"}
+    ],
+    "next": null
+  },
+  "tokens": {
+    "items": [
+      {"id": 2, "repo_id": 7, "scope": "read"},
+      {"id": 1, "repo_id": null, "scope": "account"}
+    ]
+  },
+  "ack": {"ok": true},
+  "limited": {"code": "rate_limited", "detail": "Try again in a minute."}
+}

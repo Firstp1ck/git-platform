@@ -190,3 +190,23 @@ every reauthorization inside reviews.submit and threads.threads, plus
 the Grant.Role.READER checks in the existing API, without granting
 visitors any member action. The CLI validates response shapes in
 gp_response.py before applying local filters.
+
+## Collaboration server review
+
+Sol examined the integrated backend and CLI at 912361b. Accepted and
+reproduced all three findings.
+
+- A retry could return a saved thread when membership was revoked during
+  request parsing. 74c7fde checks access and reads the receipt atomically.
+- Git can return descendants of a missing branch. 29984b0 compares raw
+  names before decoding so an unrelated invalid name cannot mask that miss.
+- Direct database writes bypassed the API's same-repository relationship
+  checks. 6ecd44e adds reversible SQLite triggers in 0003 and tests inserts,
+  edge updates and repository changes. Preserve those triggers if later
+  migrations rebuild the issue or pull tables.
+
+At 6ecd44e all 47 Django and 23 CLI tests passed. Reversing and reapplying
+0003, checking migration drift, opening the backup with 337c733, upgrading
+populated data and running the live Git and CLI acceptance checks passed.
+Context7 was out of quota for the migration. The installed Django RunSQL
+implementation and actual migration commands verified the behavior.

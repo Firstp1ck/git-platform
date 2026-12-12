@@ -169,3 +169,10 @@ through a second team, operator audit, recovery replay and session loss.
 Check direct links, paged results, current access on replay and old token
 compatibility. Exercise host validation and HTTPS through a disposable
 proxy. A successful local test never authorizes public deployment.
+
+Use the [response examples](fixtures/identity.json) for both clients.
+For example, Alex has a direct reader grant and also belongs to the
+maintainers team with writer access. Removing the direct grant leaves
+Alex a writer. Removing Alex from that team as well ends membership.
+A read token cannot push at any point. Changing a public repository to
+private must also hide it from a visitor who knows the existing ID.
