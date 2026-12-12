@@ -1,0 +1,23 @@
+{
+  "issues": {"items":[{"number":1,"title":"Clarify retry notes","author":"alex","created_at":"2026-12-12T17:30:00Z","state":"open","parent":null}]},
+  "issue": {
+    "number":1,"title":"Clarify retry notes","author":"alex","created_at":"2026-12-12T17:30:00Z",
+    "state":"open","parent":null,"body":"Explain the fallback.",
+    "comments":[{"id":1,"author":"lab","created_at":"2026-12-12T18:02:00Z","body":"See the proposed change."}],
+    "children":[],"blocks":[],"blocked_by":[],"pulls":[42]
+  },
+  "threads": {"items":[{
+    "id":5,"author":"alex","created_at":"2026-12-12T18:03:00Z","body":"After which step?",
+    "base_oid":"3333333333333333333333333333333333333333",
+    "head_oid":"7777777777777777777777777777777777777777",
+    "merge_base_oid":"3333333333333333333333333333333333333333",
+    "path":"notes.txt","side":"new","line":2,"excerpt":"after","state":"open",
+    "replies":[{"id":9,"author":"lab","created_at":"2026-12-12T18:04:00Z","body":"After retry."}]
+  }]},
+  "notifications": {"items":[{
+    "id":12,"repo_id":7,"owner":"lab","repo":"relay","kind":"thread","number":42,
+    "title":"Update notes","thread_id":5,"actor":"alex","created_at":"2026-12-12T18:03:00Z","state":"inbox"
+  }],"next":null},
+  "search":{"oid":"7777777777777777777777777777777777777777","items":[{"path":"notes.txt","line":2,"text":"after"}]},
+  "ack":{"ok":true}
+}
