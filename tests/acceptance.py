@@ -82,6 +82,72 @@ def server(env):
                 raise RuntimeError("The test server did not shut down cleanly")
 
 
+def collaboration(cli, rid, number, tips, path, updated):
+    hits = cli("search", rid, "--ref", "fix/http", "--query", "429", actor="bob")
+    assert hits["oid"] == tips[3]
+    assert hits["items"] == [{"path": path, "line": 2, "text": updated.splitlines()[1]}]
+    assert cli("search", rid, "--ref", "main", "--query", "429")["items"] == []
+    issue = cli("issue", "create", rid, "--title", "Check retry behavior", actor="bob")
+    child = cli("issue", "create", rid, "--title", "Cover status 429")
+    first, second = str(issue["number"]), str(child["number"])
+    cli("issue", "link", rid, second, "parent", first)
+    cli("issue", "link", rid, first, "blocks", second)
+    cli("issue", "link", rid, first, "pull", number)
+    cli("issue", "link", rid, first, "parent", second, error="relationship_conflict")
+    cli("issue", "link", rid, second, "blocks", first, error="relationship_conflict")
+    assert cli("issue", "list", rid, "--top-level", actor="bob")["items"] == [issue]
+    assert cli("pr", "issues", rid, number, actor="bob")["items"] == [issue]
+    assert cli("issue", "show", rid, second)["blocked_by"] == [int(first)]
+    cli("issue", "close", rid, first, actor="bob", error="forbidden")
+    close = ["issue", "close", rid, first, "--request-id", str(uuid.uuid4())]
+    cli(*close)
+    cli("issue", "reopen", rid, first)
+    cli(*close)
+    assert cli("issue", "show", rid, first)["state"] == "open"
+    cli("issue", "comment", rid, first, "--body", "Linked the fix.")
+    command = ["pr", "thread", rid, number, "--path", path, "--line", "2", *tips]
+    old = cli(*command, "--side", "old", "--body", "Why did this change?", actor="bob")
+    assert old["excerpt"] == "    return response.status >= 500"
+    attempt = [
+        *command,
+        "--side",
+        "new",
+        "--body",
+        "Should 429 retry?",
+        "--request-id",
+        str(uuid.uuid4()),
+    ]
+    thread = cli(*attempt, actor="bob")
+    assert thread["excerpt"] == updated.splitlines()[1]
+    assert cli(*attempt, actor="bob") == thread
+    tid = str(thread["id"])
+    reply = cli("pr", "reply", rid, number, tid, "--body", "Yes, after a delay.")
+    inbox = cli("notifications", "list", actor="bob")["items"]
+    notice = next(
+        row
+        for row in inbox
+        if row["kind"] == "reply" and row["thread_id"] == thread["id"]
+    )
+    notice_id = str(notice["id"])
+    cli("notifications", "done", notice_id, error="not_found")
+    done = ["notifications", "done", notice_id, "--request-id", str(uuid.uuid4())]
+    cli(*done, actor="bob")
+    assert cli("notifications", "list", "--state", "done", actor="bob")["items"] == [
+        dict(notice, state="done")
+    ]
+    cli("notifications", "restore", notice_id, actor="bob")
+    cli(*done, actor="bob")
+    assert notice in cli("notifications", "list", actor="bob")["items"]
+    assert cli("pr", "threads", rid, number)["items"] == [
+        old,
+        dict(thread, replies=[reply]),
+    ]
+    print(
+        "Literal search, linked issues, old/new anchors, inbox isolation and replay passed."
+    )
+    return attempt, thread, done, first
+
+
 def exercise(folder, browser, screenshots):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
@@ -244,6 +310,9 @@ esac
         saved = cli(*comment, actor="bob")
         assert saved["author"] == "bob" and saved["head_oid"] == head
 
+        thread_attempt, thread, done, first = collaboration(
+            cli, rid, number, tips, path, updated
+        )
         if browser:
             run(
                 "node",
@@ -293,6 +362,32 @@ esac
         git("-C", "review", "fetch", actor="bob")
         assert cli(*comment, actor="bob") == saved
         cli(*comment[:-1], str(uuid.uuid4()), actor="bob", error="revision_changed")
+        assert cli(*thread_attempt, actor="bob") == thread
+        cli(
+            *thread_attempt[:-1],
+            str(uuid.uuid4()),
+            actor="bob",
+            error="revision_changed",
+        )
+        tid = str(thread["id"])
+        cli(
+            "pr",
+            "reply",
+            rid,
+            number,
+            tid,
+            "--body",
+            "Original revision reviewed.",
+            actor="bob",
+        )
+        cli("pr", "resolve", rid, number, tid, actor="bob")
+        threads = cli("pr", "threads", rid, number)["items"]
+        historical = next(row for row in threads if row["id"] == thread["id"])
+        assert historical["head_oid"] == head and historical["state"] == "resolved"
+        assert historical["replies"][-1]["body"] == "Original revision reviewed."
+        print(
+            "Historical thread retained its excerpt and accepted a reply after a push."
+        )
         discussion = cli("pr", "show", rid, number)["comments"]
         assert [c for c in discussion if c["author"] == "bob"] == [saved]
         print("Native diff, revision-bound comments and replay after a push passed.")
@@ -316,6 +411,22 @@ esac
         else:
             manage("revoke", "alice/relay", "bob")
         cli(*comment, actor="bob", error="repository_not_found")
+        cli(*thread_attempt, actor="bob", error="repository_not_found")
+        cli(*done, actor="bob", error="not_found")
+        cli("issue", "show", rid, first, actor="bob", error="repository_not_found")
+        cli(
+            "search",
+            rid,
+            "--ref",
+            "main",
+            "--query",
+            "retry",
+            actor="bob",
+            error="repository_not_found",
+        )
+        assert cli("notifications", "list", actor="bob") == {"items": [], "next": None}
+        issue_detail = cli("issue", "show", rid, first)
+        assert issue_detail["pulls"] == [int(number)]
         git("-C", "review", "fetch", actor="bob", denied=True)
         assert cli("repo", "list", actor="bob")["items"] == []
         assert git("-C", "source", "ls-remote", "origin", "refs/heads/main").startswith(
@@ -332,6 +443,8 @@ esac
             "ls-remote", url + "/git/alice/relay.git", "refs/heads/main"
         ).startswith(main)
         assert cli("repo", "list", actor="bob")["items"] == []
+        assert cli("pr", "threads", rid, number)["items"] == threads
+        assert cli("issue", "show", rid, first) == issue_detail
         print("Stopped-server restore preserved comments, refs and access.")
 
 
