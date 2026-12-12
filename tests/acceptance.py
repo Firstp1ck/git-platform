@@ -17,6 +17,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from discovery import after_restart, exercise_discovery
 from identity import public_access
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,7 +169,7 @@ esac
     return str(ask)
 
 
-def exercise(folder, browser, screenshots):
+def exercise(folder, browser, screenshots, large_fork=False):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
     }
@@ -223,7 +224,8 @@ def exercise(folder, browser, screenshots):
         )
         if error is not None:
             # Review writes also emit a request ID before the final error.
-            assert json.loads(out.splitlines()[-1])["code"] == error
+            code = json.loads(out.splitlines()[-1])["code"]
+            assert code == error, (args[:2], code, error)
             return None
         return json.loads(out)
 
@@ -514,14 +516,65 @@ def exercise(folder, browser, screenshots):
             done,
             check_web if browser else None,
         )
+        # The account recovery check invalidated every earlier Bob credential.
+        tokens["bob"] = manage("issue_token", "bob")
+
+        def check_discovery(project, oid):
+            password = secrets.token_urlsafe(24)
+            manage("create_user", "casey", "--password-stdin", stdin=password + "\n")
+            manage("grant", "alice/relay", "casey", "writer")
+            run(
+                "node",
+                ROOT / "tests/browser_discovery.mjs",
+                env=os.environ,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "rid": rid,
+                        "project": project,
+                        "oid": oid,
+                        "password": password,
+                        "screenshots": str(screenshots) if screenshots else None,
+                    }
+                ),
+                timeout=60,
+            )
+            manage("revoke", "alice/relay-core", "casey")
+            cards = cli("project", "show", rid, project)["items"]
+            assert [(card["kind"], card["column"]) for card in cards] == [
+                ("pull", "active"),
+                ("issue", "done"),
+            ]
+            print(
+                "Mobile alias, profile, symbol return and web-to-CLI board move passed."
+            )
+
+        pending = exercise_discovery(
+            restored,
+            cli,
+            git,
+            guest_git,
+            manage,
+            first,
+            number,
+            source,
+            large_fork,
+            check_discovery if browser else None,
+        )
+    if pending:
+        with server(env) as url:
+            after_restart(cli, rid, pending)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--large-fork", action="store_true", help="exercise the 64 MiB fork boundary"
+    )
     args = parser.parse_args()
     if not PYTHON.is_file():
         parser.error("Install the backend dependencies first")
     with tempfile.TemporaryDirectory(prefix="git-accept-") as temp:
-        exercise(Path(temp), args.browser, args.screenshots)
+        exercise(Path(temp), args.browser, args.screenshots, args.large_fork)

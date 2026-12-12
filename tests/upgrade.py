@@ -82,7 +82,20 @@ def seed_collaboration(db):
     assert db.execute("SELECT COUNT(*) FROM hosting_notice").fetchone() == (0,)
 
 
-def upgrade(root, previous_backend=None):
+def schema(data):
+    with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        return (
+            db.execute(
+                "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+            ).fetchall(),
+            db.execute(
+                "SELECT app,name FROM django_migrations ORDER BY app,name"
+            ).fetchall(),
+        )
+
+
+def upgrade(root, previous_backend=None, identity_backend=None):
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
@@ -171,6 +184,12 @@ def upgrade(root, previous_backend=None):
         seed_collaboration(db)
         guards = triggers(db)
         assert len(guards) == 12
+    if identity_backend:
+        shutil.copytree(data, root / "before-discovery")
+    manage("migrate", "hosting", "0006", "--noinput")
+    manage("migrate", "hosting", "0005", "--noinput")
+    with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
+        assert triggers(db) == guards
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
@@ -188,7 +207,11 @@ def upgrade(root, previous_backend=None):
             req = Request(
                 url
                 + "/api/v1"
-                + ("" if path.startswith("/notifications") else "/repos/1")
+                + (
+                    ""
+                    if path.startswith(("/notifications", "/activity", "/resolve/"))
+                    else "/repos/1"
+                )
                 + path,
                 headers={
                     "Authorization": "Bearer " + credential,
@@ -225,6 +248,16 @@ def upgrade(root, previous_backend=None):
         assert api("/pulls/1")["comments"] == [saved]
         inbox = "/notifications?state=inbox"
         assert api(inbox, credential=owner_token) == {"items": [], "next": None}
+        history = api("/activity")["items"]
+        assert [(row["kind"], row["actor"]) for row in history] == [
+            ("reply", "alice"),
+            ("thread", "bob"),
+            ("comment", "bob"),
+            ("pull", "alice"),
+            ("issue_comment", "alice"),
+            ("issue", "bob"),
+        ]
+        assert len({row["created_at"] for row in history}) == 1
         issue = api(
             "/issues", {"title": "Upgrade", "body": "", "request_id": str(uuid4())}
         )
@@ -249,6 +282,17 @@ def upgrade(root, previous_backend=None):
         assert old["replies"][0]["body"] == "Old reply"
         notices = api(inbox, credential=owner_token)["items"]
         assert [item["kind"] for item in notices] == ["thread", "issue"]
+        latest = api("/activity")["items"]
+        assert [row["kind"] for row in latest[:2]] == ["thread", "issue"]
+        assert latest[2:] == history
+        print(
+            "All six tied contribution kinds survived clean reversal and reapplication."
+        )
+        api(
+            "/rename",
+            {"name": "relay-next", "request_id": str(uuid4())},
+            credential=owner_token,
+        )
         legacy_access(url, owner_password)
         if previous_backend:
             manage("revoke_token", "bob")
@@ -261,6 +305,55 @@ def upgrade(root, previous_backend=None):
                 raise AssertionError(
                     "The upgraded installation still accepts a revoked token"
                 )
+    before = schema(data)
+    run(
+        *MANAGE,
+        "migrate",
+        "hosting",
+        "0005",
+        "--noinput",
+        env=env,
+        cwd=BACKEND,
+        denied=True,
+    )
+    assert schema(data) == before
+    with server(env) as url:
+        assert (
+            api("/resolve/alice/relay", credential=owner_last)["name"] == "relay-next"
+        )
+        assert api("/activity", credential=owner_last)["items"] == [
+            dict(row, repo="relay-next") for row in latest
+        ]
+    print("Refused downgrade preserved the schema, alias and contribution history.")
+    if identity_backend:
+        restored = shutil.copytree(
+            root / "before-discovery", root / "restored-identity"
+        )
+        run(
+            sys.executable,
+            identity_backend / "manage.py",
+            "shell",
+            "-c",
+            """
+from django.test import Client
+from hosting.browse import refs
+from hosting.models import Repository, Comment
+repo = Repository.objects.get()
+review = Comment.objects.get()
+assert repo.name == 'relay' and repo.visibility == 'private'
+assert refs(repo) == {'main': review.base_oid, 'topic': review.head_oid}
+client = Client(HTTP_HOST='127.0.0.1', HTTP_AUTHORIZATION='Bearer ' + input())
+assert client.get('/api/v1/repos/1/issues/1').json()['comments'][0]['body'] == 'Issue response'
+threads = client.get('/api/v1/repos/1/pulls/1/threads').json()['items']
+assert threads[0]['replies'][0]['body'] == 'Old reply'
+""",
+            stdin=owner_last + "\n",
+            cwd=identity_backend,
+            env=dict(env, GIT_PLATFORM_DATA=str(restored)),
+        )
+        print(
+            "Pre-discovery application read the offline backup with its original name and Git refs."
+        )
     if previous_backend:
         restored = shutil.copytree(root / "before", root / "restored")
         check = """
@@ -311,4 +404,4 @@ assert Comment.objects.get().body == 'Original review'
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gp-upgrade-") as temp:
-        upgrade(Path(temp), Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
+        upgrade(Path(temp), *(Path(path).resolve() for path in sys.argv[1:]))
