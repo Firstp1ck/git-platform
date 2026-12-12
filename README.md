@@ -1,0 +1,87 @@
+# Git Platform
+
+Host private Git repositories on one Linux machine. Push a branch with Git,
+browse the source and discuss a pull request in the browser or terminal.
+The server listens on loopback. Anyone who can sign in on this installation
+can create a private repository. The operator controls collaborator access.
+
+This first release uses plain HTTP on 127.0.0.1. Keep it on the local machine.
+Do not expose it through a tunnel or public reverse proxy. Review comments
+refer to a particular pair of commits. Merge changes with Git.
+
+## Install and start
+
+Use Git with git-http-backend, uv, Python 3.13, Bun and Node. The
+[architecture guide](docs/architecture.md) explains the storage model.
+Choose a private data directory outside the checkout. Use the same setting
+for every server and administration command.
+
+```bash
+export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
+./scripts/setup.sh
+cd backend
+uv run --locked python manage.py create_user alice
+uv run --locked python manage.py serve --port 8000
+```
+
+Open [the local site](http://127.0.0.1:8000), sign in and create a private
+repository named relay. Keep the server running. Use a second terminal at
+the checkout root for the next commands.
+
+## Push a branch
+
+Issue an access token for Alice. Keep it out of Git URLs and shell history.
+Git asks for the username and the token as its HTTP password. The CLI reads
+the same token from the environment.
+
+```bash
+export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
+(cd backend && uv run --locked python manage.py issue_token alice)
+read -rsp 'Paste the issued token: ' GIT_PLATFORM_TOKEN
+echo
+export GIT_PLATFORM_TOKEN
+backend/.venv/bin/python cli/gp.py repo list
+```
+
+From a local repository with a main branch, add the clone URL shown on
+the Code page. Push main and a branch containing at least one change.
+
+```bash
+git remote add platform http://127.0.0.1:8000/git/alice/relay.git
+git push platform main
+git push platform fix/http
+```
+
+Refresh Code, choose the branch and open **New pull request**. Select
+fix/http as the source and main as the target. Review the files, then use
+Discussion to leave a comment. If either tip moves, refresh the comparison
+and review the new changes before posting.
+
+## Give a reviewer access
+
+Run these commands from backend with the same data directory. A reader
+can fetch, browse and comment. A writer can also push and open pull requests.
+
+```bash
+uv run --locked python manage.py create_user bob
+uv run --locked python manage.py grant alice/relay bob reader
+```
+
+Remove the grant with `uv run --locked python manage.py revoke alice/relay bob`.
+This blocks future requests. It cannot erase earlier clones. Use
+`uv run --locked python manage.py revoke_token alice` to revoke Alice's
+issued tokens, then unset GIT_PLATFORM_TOKEN in the client shell.
+
+## Verification and recovery
+
+Run `./scripts/check.sh` at the checkout root to check the clients, server
+and migrations and run a disposable Git and review workflow. The integrated
+test creates its own users, data directory and loopback port.
+
+Stop the server before backing up or restoring. Copy the complete private
+data directory, including hidden files, database, keys and bare repositories.
+Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
+Verify refs, comments and grants before retiring the previous copy.
+
+See the [HTTP contract and size limits](docs/contract.md),
+[frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).

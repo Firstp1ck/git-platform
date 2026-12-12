@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+temp="$(mktemp -d)"
+trap 'rm -rf -- "$temp"' EXIT
+export GIT_PLATFORM_DATA="$temp/check"
+(
+    cd frontend
+    bun install --frozen-lockfile
+    bun run typecheck
+    bun run test
+    bun run build
+)
+(
+    cd backend
+    uv sync --locked --python 3.13
+    uv run --locked python manage.py makemigrations --check --dry-run
+    uv run --locked python manage.py test
+)
+backend/.venv/bin/python -m unittest discover -s cli/tests
+backend/.venv/bin/python tests/acceptance.py
