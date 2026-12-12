@@ -831,3 +831,12 @@ with the management command, a stalled receive across restart, and an
 offline 931b7cb backup with missing branch and reserved ref cases. Extend
 scripts/check-restore.sh alongside tests/upgrade.py. Old board clients
 will display open on every PR until upgraded.
+
+The restore suite now opens a third offline backup with the discovery
+release at 931b7cb. The test removes the source branch, preserves a
+packed ref at refs/git-platform/merges/1/result and adds an active PR
+card through the old application. All three releases read their backups.
+The old discovery client retained the discussion, reported a missing
+comparison and showed the card in Active. Once 0007 exists, verify
+migration refusal on a separate copy with that ref and successful
+upgrade after removing it from only the disposable test copy.

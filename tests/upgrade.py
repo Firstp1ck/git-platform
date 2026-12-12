@@ -95,7 +95,63 @@ def schema(data):
         )
 
 
-def upgrade(root, previous_backend=None, identity_backend=None):
+def discovery_backup(root, data, backend, env, git, head):
+    before = shutil.copytree(data, root / "before-landing")
+    bare = before / "repos/1.git"
+    git("-C", bare, "update-ref", "refs/git-platform/merges/1/result", head)
+    git("-C", bare, "update-ref", "-d", "refs/heads/topic", head)
+    git("-C", bare, "pack-refs", "--all", "--prune")
+    run(
+        sys.executable,
+        backend / "manage.py",
+        "shell",
+        "-c",
+        """
+from hosting.models import Card, Project, Pull
+pull = Pull.objects.get()
+board = Project.objects.create(repo=pull.repo, name="Release review")
+Card.objects.create(project=board, pull=pull, column="active")
+""",
+        cwd=backend,
+        env=dict(env, GIT_PLATFORM_DATA=str(before)),
+    )
+    return before
+
+
+def restore_discovery(root, before, backend, env, git, token, head):
+    restored = shutil.copytree(before, root / "restored-discovery")
+    bare = restored / "repos/1.git"
+    assert git("-C", bare, "rev-parse", "refs/git-platform/merges/1/result") == head
+    run(
+        sys.executable,
+        backend / "manage.py",
+        "shell",
+        "-c",
+        """
+from django.test import Client
+from hosting.browse import refs
+from hosting.models import Comment, Repository
+repo = Repository.objects.get()
+assert refs(repo) == {"main": Comment.objects.get().base_oid}
+client = Client(HTTP_HOST="127.0.0.1", HTTP_AUTHORIZATION="Bearer " + input())
+root = "/api/v1/repos/1"
+pull = client.get(root + "/pulls/1").json()
+assert pull["head"] == "topic" and pull["comments"][0]["body"] == "Original review"
+assert client.get(root + "/pulls/1/files").json()["code"] == "comparison_unavailable"
+board = client.get(root + "/projects/1").json()
+assert board["name"] == "Release review"
+assert board["items"] == [dict(kind="pull", number=1, title="Old pull", state="open", column="active")]
+""",
+        stdin=token + "\n",
+        cwd=backend,
+        env=dict(env, GIT_PLATFORM_DATA=str(restored)),
+    )
+    print(
+        "Discovery backup retained a packed ref, project and review after branch deletion."
+    )
+
+
+def upgrade(root, previous_backend=None, identity_backend=None, discovery_backend=None):
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
@@ -190,6 +246,9 @@ def upgrade(root, previous_backend=None, identity_backend=None):
     manage("migrate", "hosting", "0005", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert triggers(db) == guards
+    if discovery_backend:
+        manage("migrate", "hosting", "0006", "--noinput")
+        before_landing = discovery_backup(root, data, discovery_backend, env, git, head)
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
@@ -325,6 +384,10 @@ def upgrade(root, previous_backend=None, identity_backend=None):
             dict(row, repo="relay-next") for row in latest
         ]
     print("Refused downgrade preserved the schema, alias and contribution history.")
+    if discovery_backend:
+        restore_discovery(
+            root, before_landing, discovery_backend, env, git, owner_last, head
+        )
     if identity_backend:
         restored = shutil.copytree(
             root / "before-discovery", root / "restored-identity"
