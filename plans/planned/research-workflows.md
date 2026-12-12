@@ -807,3 +807,27 @@ vote bodies, policy reads, project targets and ordered commit parents.
 With the new shared Pull examples the existing CLI passed 61 tests and
 the frontend passed typecheck, 12 unit tests, build and 78 Chromium
 scenarios. These checks establish fixture compatibility only.
+
+Opus raised four blockers at 931b7cb. Accepted the protected branch,
+lifecycle, credential and downgrade concerns. Use the session digest
+lookup above and plain token metadata with exactly one credential per
+active attempt. Migration 0007 checks for existing refs before changing
+schema. Give every PR a lifecycle row by trigger and refuse reversal when
+any history, changed policy version or noninitial lifecycle exists.
+
+A smart HTTP test used three fresh bare repositories each with a single
+main branch and 65 MiB of random history. A first topic push with one small
+file sent 453 bytes normally. Hiding main during discovery raised that to
+68,178,870 bytes and hit the 64 MiB limit. Advertising main while applying
+receive.hideRefs only during the POST restored the 453-byte transfer and
+rejected a direct update to main. Use Git’s own receive checks. Verify
+again with the production transport and authentication.
+
+Use the backend test harness to interrupt publication at controlled
+boundaries with real SQLite and Git, including before and after the ref
+transaction and before SQL completion. Keep interruption controls out of
+the production server. The parent checks recovery from prepared states
+with the management command, a stalled receive across restart, and an
+offline 931b7cb backup with missing branch and reserved ref cases. Extend
+scripts/check-restore.sh alongside tests/upgrade.py. Old board clients
+will display open on every PR until upgraded.

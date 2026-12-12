@@ -57,15 +57,20 @@ policy version on edits so an old settings page cannot overwrite a new
 rule. Retain a monotonic version after removing protection.
 
 Serialize receive-pack RPC and merge publication with one bounded lock
-per immutable repository ID, including aliases. Take the lock before any
-write transaction. Resolve the principal and refresh current rights and
-policy after acquiring it. Apply server-controlled receive.hideRefs for
-each protected ref on receive discovery and RPC. Apply transfer.hideRefs
-for refs/git-platform on both Git services, including the prefix itself.
-Reserve refs/git-platform/merges/{id}/result and /source under the same
-attempt directory. Reject migration on a collision anywhere in the reserved
-namespace. Hide HEAD on receive-pack. Keep HEAD available for clone. Leave
-hooks disabled and replacement objects off. Verify actual refs following
+per immutable repository ID, including aliases. Authenticate and authorize
+both discovery and RPC. Read the bounded request body before locking.
+Acquire the repository lock before any write transaction. Revalidate
+the principal, access and current policy after acquiring the lock.
+
+Advertise protected branches on receive discovery. The sender needs
+their tips to exclude shared history from the pack. On the receive-pack
+POST only, set server-controlled receive.hideRefs for HEAD and every
+protected refs/heads/NAME. Git enforces the rule even if policy changed
+since discovery. Keep HEAD available for clone. Apply transfer.hideRefs
+for refs/git-platform including the prefix itself on discovery and RPC
+for both services. Reserve refs/git-platform/merges/{id}/result and
+refs/git-platform/merges/{id}/source. Keep hooks disabled and replacement
+objects off. Verify actual refs following
 a rejected mixed push. Git can accept other refs in a non-atomic push.
 Keep the lock effective while a Git writer can still run if its parent
 is terminated. Do not hold a SQLite transaction while waiting for Git.
@@ -78,7 +83,8 @@ three-second acquisition deadline. Never unlink and recreate a live lock.
 Share one ten-second Git deadline across the work for a single review
 operation, including reconciliation and verification. Keep the existing
 60-second RPC limit for Git transport. Return 503 service_unavailable
-on lock timeout. Never spend a fresh budget on each child process.
+on lock timeout. This includes votes, manual reports and policy edits
+during a long push. Never spend a fresh budget on each child process.
 
 ## Landing one change
 
@@ -157,6 +163,9 @@ Reconcile every unresolved intent under the same lock before admitting
 another writer. First check HEAD.lock, packed-refs.lock and the lock
 files for the source, target and both evidence refs. An abandoned lock
 requires operator recovery, even when all four refs look unchanged.
+Report recovery_required and the attempt and repository IDs without paths.
+Only the operator may remove abandoned locks after stopping writers,
+checking Git processes and inspecting the refs against the offline backup.
 Never remove a Git lock based on a dead parent PID.
 If target and evidence match the verified candidate,
 finish SQL exactly once even if the original credential has expired.
@@ -172,18 +181,33 @@ interrupted merges. Report per-repository outcomes and exit nonzero when
 operator action is needed. No background service starts implicitly.
 
 Stop old writers and back up the complete installation before migration.
-Add separate tables after 0006 for lifecycle, decisions, checks, policy
-and attempts. Preserve the existing relationship and discovery triggers.
-Give old PRs the same initial state as new ones. Protect Pull.base,
-Pull.head and Pull.number against update or replacement in SQL, even
+Start 0007 with a read-only check of every existing bare repository,
+including unpublished copies. Look for refs/git-platform itself and any
+descendant in loose and packed refs. Abort before schema changes on any
+collision or unreadable repository. Report the affected repository IDs.
+Do not rename, adopt or delete a ref. A reservation without Git storage
+is permissible only if the repository is not ready.
+
+Add separate tables for lifecycle, decisions, checks, policy and attempts.
+Keep the existing relationship and discovery triggers. Backfill one
+open generation-one lifecycle per PR. An AFTER INSERT trigger on
+hosting_pull creates that row for every new PR. Enforce one row per PR
+and prevent deletion, replacement and reassignment. Protect Pull.base,
+Pull.head and Pull.number against update or replacement in SQL even
 when two names refer to the same commit. Bind each attempt to those
-names from acceptance through historical verification. Enforce enums, foreign
-keys, attempt consistency and uniqueness of active and merged attempts
-in the database. Check for pre-existing evidence namespace collisions
-before reserving it. Refuse reversal before dropping any meaningful new
-state. Permit reversal with only initial open generation-one rows.
-Remove the session index and added column on reversal. Roll back from an
-offline backup and verify actual Git refs before reopening the host.
+names from acceptance through historical verification.
+
+Enforce enums, foreign keys, attempt consistency and uniqueness of active
+and merged attempts in SQL. An active attempt must identify exactly one
+original credential. Reference tokens by plain metadata columns only.
+Revocation cannot delete history or be blocked by it.
+
+Refuse reversal before any destructive step if any decision, check or
+attempt exists, any policy version is positive, or any PR differs from
+open generation one. Allow reversal of a clean migration with only the
+initial lifecycle rows. Remove the session index and added column on
+reversal. Roll back from an offline backup and verify actual Git refs
+before reopening the host.
 
 ## HTTP contract draft
 
@@ -203,7 +227,8 @@ GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=K&lifecycle=1
 for K equal to issue or pull. Accept only the literal 1 when supplied.
 Return 400 invalid_input for other values, repeated or unknown fields.
 With this flag report the actual PR state. Without it preserve the old
-representation. Issue state stays independent of PR state and column.
+representation. Older board clients will therefore label closed or
+merged PRs as open. Issue state stays independent of PR state and column.
 
 For an older server retry each of these two GETs once without lifecycle
 only on 400 invalid_input. Preserve other errors. Accept a legacy Pull
@@ -393,6 +418,9 @@ credentials. Recovery must work without a running web process.
 ## Integration checks
 
 Exercise a protected main through its current name and two aliases.
+With only main on the server and history above the push cap, verify a
+small first topic push succeeds. Reject direct updates and deletion of
+main while keeping a fresh clone and fetch usable.
 Show a required check blocking the author's merge until another writer
 approves and the owner reports success. Change one tip after approval
 and show why publication is blocked. Queue two squashes at the same
@@ -409,7 +437,9 @@ Try a competing writer on restart. Verify session expiry, logout, rotation,
 recovery with an old session row, token replacement and removal of one
 of two writer grants. Race a summary and verification against a private
 interval. Test both directions of client compatibility. Verify
-old data and guard SQL on upgrade and offline restore. Cover author,
+old data and guard SQL on upgrade and offline restore. Check lifecycle
+counts after backfill and direct inserts. Include an old PR with a deleted
+branch and a collision in a populated Stage 3 backup. Cover author,
 reviewer, guest, reader, scoped writer and revoked access in both clients.
 
 ## Website
