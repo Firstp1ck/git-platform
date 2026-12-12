@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.core.management import call_command
 
 from hosting.browse import refs
+from hosting.collaboration import submission
 from hosting.models import Reply, ReviewThread
 
 from .base import git
@@ -109,6 +110,18 @@ class ThreadTests(ReviewCase):
         self.error(
             self.post(self.owner, state, state="closed", request_id=key()), 400, "invalid_input"
         )
+
+    def test_revocation_during_request_parsing_denies_saved_thread(self):
+        attempt = key()
+        self.assertEqual(self.start(request_id=attempt).status_code, 200)
+
+        def revoke(*args):
+            parsed = submission(*args)
+            call_command("revoke", "lab/relay", "alex")
+            return parsed
+
+        with patch("hosting.threads.submission", revoke):
+            self.error(self.start(request_id=attempt), 404, "repository_not_found")
 
     def test_retry_committed_during_git_validation_and_revocation(self):
         attempt = key()

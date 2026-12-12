@@ -85,6 +85,12 @@ def create(repo, pull, user, **data):
     return thread_data(thread, [])
 
 
+def authorized_replay(repo, attempt):
+    with transaction.atomic():
+        authorized(attempt.author, pk=repo.pk)
+        return replay(attempt)
+
+
 @endpoint("GET", "POST")
 def threads(request, repo, number):
     if request.method == "GET":
@@ -99,7 +105,7 @@ def threads(request, repo, number):
         return {"items": [thread_data(root, root.reply_set.all()) for root in roots]}
 
     attempt, data = submission(request, "path", "side", "line", "base_oid", "head_oid", "body")
-    previous = replay(attempt)
+    previous = authorized_replay(repo, attempt)
     if previous is not None:
         return previous
     pull = reviews.get_pull(repo, number)
@@ -107,11 +113,9 @@ def threads(request, repo, number):
         verified = anchor(repo, pull, data)
     except Problem:
         # A concurrent retry can commit before the tips move.
-        with transaction.atomic():
-            authorized(request.user, pk=repo.pk)
-            previous = replay(attempt)
-            if previous is not None:
-                return previous
+        previous = authorized_replay(repo, attempt)
+        if previous is not None:
+            return previous
         raise
     with transaction.atomic():
         repo = authorized(request.user, pk=repo.pk)
