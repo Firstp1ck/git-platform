@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
 )("@playwright/test");
-const { url, rid, project, password, oid, screenshots } = JSON.parse(
+const { url, rid, project, push, password, oid, screenshots } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const browser = await chromium.launch({ headless: true });
@@ -60,13 +61,33 @@ try {
   await expect(original).toBeVisible();
   if (!(await hit.isVisible())) await original.click();
   await expect(hit).toBeVisible();
+  await expect(original).toContainText(/1 likely definition of 1 match$/);
   await capture(mobile, "code-search-phone");
   await hit.click();
   await expect(mobile.locator("mark#L1")).toContainText("def retry(response):");
   const current = new URL(mobile.url());
   assert.equal(current.searchParams.get("oid"), oid);
   assert.equal(current.searchParams.get("path"), "src/retry.py");
+  execFileSync(
+    "git",
+    ["-C", push.source, "push", push.remote, "HEAD:refs/heads/main"],
+    {
+      timeout: 15000,
+      stdio: "pipe",
+      env: {
+        PATH: process.env.PATH,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_ASKPASS: push.ask,
+        TEST_ACTOR: "alice",
+        GIT_PLATFORM_TOKEN: push.token,
+      },
+    },
+  );
   await mobile.locator('a[href^="/search/code?"]').first().click();
+  await expect(mobile.getByText(/The branch moved/)).toBeVisible();
+  await expect(hit).not.toHaveAttribute("href", new RegExp(oid));
   await expect(mobile).toHaveURL(/\/search\/code\?/);
   const query = new URL(mobile.url()).searchParams;
   assert.equal(query.get("mode"), "symbol");
@@ -88,7 +109,12 @@ try {
   });
   await expect(card).toHaveValue("planned");
   await card.selectOption("active");
-  await writer.getByRole("button", { name: /^move/i }).first().click();
+  await writer
+    .getByRole("button", { name: /^Apply change to Pull request #/i })
+    .click();
+  await expect(
+    writer.locator("section[aria-labelledby=active] article[id^=pull-]"),
+  ).toBeFocused();
   await expect(card).toHaveValue("active");
   await writer.reload();
   await expect(card).toHaveValue("active");

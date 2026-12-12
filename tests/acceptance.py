@@ -532,6 +532,12 @@ def exercise(folder, browser, screenshots, large_fork=False):
                         "url": url,
                         "rid": rid,
                         "project": project,
+                        "push": {
+                            "source": str(source),
+                            "remote": restored["clone_url"],
+                            "ask": ask,
+                            "token": tokens["alice"],
+                        },
                         "oid": oid,
                         "password": password,
                         "screenshots": str(screenshots) if screenshots else None,

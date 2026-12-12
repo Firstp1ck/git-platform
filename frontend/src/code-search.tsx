@@ -221,6 +221,7 @@ function Results({
   const visible = query.definitions
     ? items.filter((hit) => "definition" in hit && hit.definition)
     : items;
+  const count = items.length + (items.length === 1 ? " match" : " matches");
   const moved = previous && oid && previous.get("oid") !== oid;
   const selected = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -249,9 +250,8 @@ function Results({
                     " likely " +
                     (visible.length === 1 ? "definition" : "definitions") +
                     " of " +
-                    items.length +
-                    " matches"
-                  : items.length + (items.length === 1 ? " match" : " matches")}
+                    count
+                  : count}
         </span>
       </summary>
       <div className="row tip">
