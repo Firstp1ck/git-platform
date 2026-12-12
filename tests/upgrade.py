@@ -35,6 +35,7 @@ def upgrade(root):
             stdin=secrets.token_urlsafe() + "\n",
         )
     token = manage("issue_token", "bob")
+    owner_token = manage("issue_token", "alice")
     data = root / "data"
     bare = data / "repos/1.git"
     work = root / "work"
@@ -88,11 +89,14 @@ def upgrade(root):
     http = build_opener(ProxyHandler({}))
     with server(env) as url:
 
-        def api(path, payload=None):
+        def api(path, payload=None, *, credential=token):
             req = Request(
-                url + "/api/v1/repos/1" + path,
+                url
+                + "/api/v1"
+                + ("" if path.startswith("/notifications") else "/repos/1")
+                + path,
                 headers={
-                    "Authorization": "Bearer " + token,
+                    "Authorization": "Bearer " + credential,
                     "Content-Type": "application/json",
                 },
                 data=json.dumps(payload).encode() if payload else None,
@@ -120,6 +124,28 @@ def upgrade(root):
             == saved
         )
         assert api("/pulls/1")["comments"] == [saved]
+        inbox = "/notifications?state=inbox"
+        assert api(inbox, credential=owner_token) == {"items": [], "next": None}
+        issue = api(
+            "/issues", {"title": "Upgrade", "body": "", "request_id": str(uuid4())}
+        )
+        assert api("/issues")["items"] == [issue]
+        thread = api(
+            "/pulls/1/threads",
+            {
+                "path": "notes",
+                "side": "new",
+                "line": "1",
+                "base_oid": base,
+                "head_oid": head,
+                "body": "Verify the change",
+                "request_id": str(uuid4()),
+            },
+        )
+        assert thread["excerpt"] == "topic"
+        assert api("/pulls/1/threads")["items"] == [thread]
+        notices = api(inbox, credential=owner_token)["items"]
+        assert [item["kind"] for item in notices] == ["thread", "issue"]
     print(
         "Upgrade retained repository, role, token, Git refs, review and retry identity."
     )
