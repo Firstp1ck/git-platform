@@ -15,6 +15,18 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+Before the distribution implementation, Waitress accepted a chunked
+upload of 1 MiB through the size filter and the old host returned 404.
+At 16 MiB it returned 413. The live distribution check first stopped at
+the old CLI's unknown tag command. Repeat with integrated clients.
+The expected result is 200 for 16 MiB at each authorized binary POST,
+413 for an extra byte and no change to ordinary JSON limits.
+
+On the automation host bubblewrap 0.13.1 rejected --disable-userns when
+combined only with --unshare-all. Explicit --unshare-user in addition
+to --unshare-all passed. Verify this combination on the runner before
+starting any job. Do not fall back to invoking a job on the host.
+
 The first upgrade run used a token revoked by the test itself. The
 compatibility check now uses the last issued owner token. An earlier
 revision of migration 0007 existed on the development branch only.
@@ -1033,3 +1045,33 @@ as Review already does. Use checking separately to pause actions. Test
 a pending attachment across refresh, confirmed writer loss without
 losing membership, guest navigation without attachment requests, and
 masked errors for package credential operations.
+
+
+### Distribution implementation
+
+The council approved 701f743 for all three isolated Astra workers.
+Astra went from 7.5 to 9.5, Neon from 7.5 to 9 and Opus from 8 to 8.5.
+The parent acceptance checks include a private package larger than
+1 MiB, private and anonymous HTTPS transfers, a changed retry file,
+permission loss and a backup taken before an operator withdrawal.
+Run tests/distribution.py with --load for four concurrent 16 MiB uploads
+and a discussion comment. Keep the withdrawal record outside the
+database so the operator can apply it again after a restore.
+
+## Automation feasibility observations
+
+On 13 December an isolated local test read a disposable source file,
+wrote a scratch file and saw only the loopback interface. A synthetic
+environment variable, the host home directory, a file outside the
+source folder and the Docker socket were absent. This tests the
+environment only. It does not establish resource limits or cleanup for
+an actual runner. Verify those independently before enabling jobs.
+
+Codex, Antigravity (agy) and Claude Code printed their installed help
+inside a separate network namespace with an empty temporary home.
+Codex supports stdin, ephemeral execution and read-only mode. Antigravity
+lists print mode, a print timeout, structured input and sandbox options.
+Claude Code lists print mode, explicit tool selection and disabled session
+persistence. No provider received a prompt. Authentication, subscription
+eligibility and API use remain unverified. Test adapters with local
+fixtures and leave all external requests disabled by default.
