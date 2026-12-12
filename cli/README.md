@@ -47,7 +47,8 @@ python3.13 cli/gp.py repo show 7
 Use `--anonymous` before the command to ignore the token and omit
 Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
 `blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
-`patch`, `issues` or `threads`. It also works with `repo resolve`, `repo social`,
+`patch`, `issues`, `threads`, `review`, `reviews` or `checks`. It also works with
+`merge list`, `merge show`, `repo resolve`, `repo social`,
 `profile show`, `profile repos`, `profile activity`, `project list`, `project show`
 and `code-search`. Other commands reject the flag. Without it,
 every command requires a token. A bad credential fails even for public reads.
@@ -178,7 +179,11 @@ python3.13 cli/gp.py project move 8 15 issue 1 none
 `move` adds or moves a card to `triage`, `planned`, `active` or `done`.
 Use `none` to remove it. Each board holds up to 1,000 cards. Closing an
 issue leaves its position unchanged. After replaying a move, use
-`project show` for the current board.
+`project show` for the current board. A PR card can be open, closed or
+merged in any column. If an older server rejects `lifecycle=1` with
+`400 invalid_input`, gp reads the board once without that option. Older
+servers label every PR open, so gp displays `unknown` for those cards.
+JSON preserves the server's original values.
 
 ## Search across repositories
 
@@ -301,6 +306,126 @@ On `revision_changed`, refresh the files and review the new patch before
 submitting a new comment. On `comparison_unavailable`, `pr show` still
 displays the discussion and each comment's original tips.
 
+## Review a specific comparison
+
+`pr list` and `pr show` display recorded state, or `unknown` when an older
+server omits it. A replay of `pr create` still describes the PR at creation.
+Use `pr review` for current blockers, permissions, effective votes and checks.
+The [review API](../docs/landing.md) can show earlier merge evidence even
+when a missing branch prevents a new comparison.
+
+```bash
+python3.13 cli/gp.py --json pr review 7 42
+python3.13 cli/gp.py pr reviews 7 42
+python3.13 cli/gp.py pr checks 7 42
+```
+
+The two histories include superseded entries. Compare their generation and
+both tips with the summary. Histories and `merge list` return up to 50 rows,
+newest first. Pass `--before ID` with the returned `next` value to continue.
+
+Read the patch for the exact tips in `pr review`. Set `G`, `BASE` and `HEAD`
+from that same summary's `generation`, `revision.base_oid` and
+`revision.head_oid`. Use full lowercase SHA-1 IDs. Stop if `revision` is null.
+The following decisions are alternatives for a writer other than the author
+with `can_decide`. A read token cannot vote.
+
+```bash
+pin=(--generation "$G" --base-oid "$BASE" --head-oid "$HEAD")
+python3.13 cli/gp.py pr decide 7 42 approve "${pin[@]}"
+python3.13 cli/gp.py pr decide 7 42 request_changes "${pin[@]}" --body 'Cover the retry limit.'
+python3.13 cli/gp.py pr decide 7 42 withdraw "${pin[@]}"
+```
+
+Only your latest eligible decision counts. A change request needs a nonblank
+body and blocks merging even without branch protection. Other decisions can
+omit `--body`. The limit is 4,000 characters. Voting leaves discussion threads
+unchanged.
+
+Only the owner using an account token can report a manual check
+(`can_report`). Choose `pending`, `success`, `failure` or `cancelled`.
+The latest report for each required name must be `success`.
+
+```bash
+python3.13 cli/gp.py pr check 7 42 tests success "${pin[@]}"
+```
+
+## Submit and verify a merge
+
+Writers with `can_manage` can merge, queue, cancel waiting work, close or
+reopen. Choose one submission. A merge commit has the base and head as
+parents, in that order. A squash has only the base as its parent. Either
+method accepts `--queue`. The blockers `queue_only` and `queue_waiting`
+prevent direct submission.
+
+```bash
+python3.13 cli/gp.py pr merge 7 42 "${pin[@]}" --method merge
+python3.13 cli/gp.py --json pr merge 7 42 "${pin[@]}" --method squash --queue
+```
+
+An operator must run the queue. The original token and permissions must
+still be valid at dispatch. On a conflict, refresh `pr review` and inspect
+any new comparison before making a new submission. Never change the pins
+on a retry.
+
+**Exit 0 on submission means the server accepted an attempt.** Even a direct
+attempt can end in conflict or fail. Human output prints the attempt ID
+and reads its status once. JSON returns only the receipt. Use its `id` in
+place of 23 below. If the lookup fails, repeat `merge show` for that ID.
+Do not submit another merge.
+
+```bash
+python3.13 cli/gp.py merge list 7
+python3.13 cli/gp.py --json merge show 7 23
+```
+
+The list shows recorded status. To confirm landing, require `status` equal
+to `merged` and `result.verified` equal to true on the individual attempt.
+Check the commit, tree and ordered parents. `result.reachable` reports
+whether the current target still contains that commit in its history.
+A later commit may have reverted the change. A null value means reachability
+is unknown, for example after target deletion or failed verification.
+
+To stop a waiting attempt, use `merge cancel`. Closing also cancels waiting
+work. Reopening increments the generation and requires fresh reviews.
+Use the current generation for each action. Merged PRs are final.
+
+```bash
+python3.13 cli/gp.py merge cancel 7 23
+python3.13 cli/gp.py pr close 7 42 --generation "$G"
+python3.13 cli/gp.py pr reopen 7 42 --generation "$G"
+```
+
+On a structured `503 recovery_required`, the server refused the new write.
+Contact the operator with the repository ID and any known attempt ID.
+For `503 service_unavailable`, a lost response or a malformed reply to a
+write, follow [the retry instructions](#recovery-and-automation) with
+the original UUID and identical fields.
+
+## Protect an exact branch
+
+All policy commands require the owner's account token. Protection blocks
+direct pushes and deletion even by the owner. `policy list` includes rules
+for branches that have disappeared. You can still inspect and remove them.
+
+```bash
+python3.13 cli/gp.py policy list 7
+python3.13 cli/gp.py policy show 7 --branch main
+python3.13 cli/gp.py policy set 7 --branch main --version 0 --approvals 1 --checks tests,build --queue-only
+python3.13 cli/gp.py policy remove 7 --branch retired --version 1
+```
+
+Use the version from `policy show` for each edit. It starts at zero and
+survives removal. On `policy_changed`, read the rule again before editing.
+Human output refreshes it once after acknowledgement. With `--json`, run
+`policy show` separately since a replay can acknowledge an older edit.
+
+`policy set` replaces the whole rule for an existing branch. Supply 0 to 10 approvals
+and up to 16 unique check names matching `[a-z0-9][a-z0-9_-]{0,31}`, separated
+by commas without spaces. Omitting `--checks` clears the list. Omitting
+`--queue-only` allows direct merges. You can protect up to 32 branches with
+names of at most 255 UTF-8 bytes.
+
 ## Search a branch and track a fix
 
 ```bash
@@ -393,9 +518,10 @@ If the outcome is unknown, repeat the **identical** command as the same
 account with `--request-id UUID` using that UUID, even after a push. You
 can also supply a fresh UUID on the first attempt. Changing the target or
 payload of a saved submission gives `request_id_conflict`. Omitting the
-flag generates a new UUID and can create a duplicate. There are no automatic
-retries. A replay acknowledges the original request, even after another
-change. The server checks current permissions before replay. Refresh with
+flag generates a new UUID and can create a duplicate. The client never
+retries a write automatically. A replay acknowledges the original request,
+even after another change. The server checks current permissions before
+replay. Refresh with
 `repo show`, `access list`, `issue show`, `pr threads` or `notifications list`
 to see current state. Use a new UUID for every new action. After an
 uncertain `repo create`, check `repo list` before retrying the same name.
@@ -403,8 +529,9 @@ uncertain `repo create`, check `repo list` before retrying the same name.
 Put `--json` before the command to receive the [API response](../docs/contract.md)
 on stdout. Human output escapes control characters and preserves line breaks
 in previews and discussion bodies. Use JSON for exact text. Treat decoded
-values as untrusted. Errors leave stdout empty. With `--json`, stderr has
-one JSON object per line, including the visibility preview when applicable,
+values as untrusted. A failed request leaves stdout empty. If a follow-up
+read fails after acknowledgement, gp keeps the receipt. With `--json`,
+stderr has one JSON object per line, including the visibility preview when applicable,
 the `request_id` notice (with a `warning` for star, biography, rename
 and fork submissions) and any error with `code`,
 `detail` and, when available, HTTP `status`.

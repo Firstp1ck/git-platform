@@ -32,7 +32,18 @@ def items(values, check, limit=1000):
 CAPABILITIES = ("can_collaborate", "can_push", "can_administer", "can_request_access")
 COLUMNS = ("triage", "planned", "active", "done")
 REPO = {"id", "owner", "name", "role", "visibility", "clone_url", *CAPABILITIES}
+LANDING_WRITES = {
+    "decide",
+    "check",
+    "pull_state",
+    "merge",
+    "cancel_merge",
+    "policy_set",
+    "policy_remove",
+}
+PULL_STATES = ("open", "closed", "merged")
 ACKNOWLEDGEMENTS = {
+    *(LANDING_WRITES - {"merge"}),
     "issue_state",
     "issue_link",
     "thread_state",
@@ -117,6 +128,7 @@ def pull(row):
         and name(row["base"])
         and name(row["head"])
         and row["base"] != row["head"]
+        and ("state" not in row or row["state"] in PULL_STATES)
         and name(row["title"])
         and bool(row["title"].strip())
         and len(row["title"]) <= 200
@@ -508,7 +520,7 @@ def card(row):
         and row["kind"] in ("issue", "pull")
         and positive(row["number"])
         and text(row["title"], 200)
-        and (row["state"] == "open" or (row["kind"] == "issue" and row["state"] == "closed"))
+        and row["state"] in (PULL_STATES if row["kind"] == "pull" else ("open", "closed"))
         and row["column"] in COLUMNS
     )
 
@@ -522,6 +534,193 @@ def board(data, project_id):
         return False
     keys = [(COLUMNS.index(row["column"]), row["kind"], row["number"]) for row in data["items"]]
     return keys == sorted(keys) and len({key[1:] for key in keys}) == len(keys)
+
+
+def sha1(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}", value))
+
+
+def branch_name(value, limit=255):
+    return (
+        name(value)
+        and len(value.encode()) <= limit
+        and not re.search(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{", value)
+        and not value.endswith(".")
+        and all(
+            part and not part.startswith(".") and not part.endswith(".lock")
+            for part in value.split("/")
+        )
+    )
+
+
+def check_name(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", value))
+
+
+def policy(row, *, summary=False):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"branch", "version", "protected", "approvals", "checks", "queue_only"}
+        and branch_name(row["branch"], 4096 if summary and not row["protected"] else 255)
+        and type(row["version"]) is int
+        and 0 <= row["version"] < 10**18
+        and type(row["protected"]) is bool
+        and type(row["queue_only"]) is bool
+        and type(row["approvals"]) is int
+        and 0 <= row["approvals"] <= 10
+        and items(row["checks"], check_name, limit=16)
+        and row["checks"] == sorted(set(row["checks"]))
+        and (row["protected"] or not (row["approvals"] or row["checks"] or row["queue_only"]))
+    )
+
+
+REVIEW_ENTRY = {"id", "actor", "generation", "base_oid", "head_oid", "created_at"}
+BLOCKERS = (
+    "recovery_required",
+    "merged",
+    "closed",
+    "comparison_unavailable",
+    "empty_change",
+    "active_attempt",
+    "changes_requested",
+    "approvals_missing",
+    "checks_required",
+    "queue_only",
+    "queue_waiting",
+)
+ATTEMPT_STATES = (
+    "waiting",
+    "publishing",
+    "merged",
+    "cancelled",
+    "stale",
+    "blocked",
+    "conflict",
+    "failed",
+    "recovery_required",
+)
+
+
+def review_entry(row, fields):
+    return (
+        isinstance(row, dict)
+        and row.keys() == REVIEW_ENTRY | fields
+        and positive(row["id"])
+        and slug(row["actor"])
+        and utc(row["created_at"])
+        and positive(row["generation"])
+        and sha1(row["base_oid"])
+        and sha1(row["head_oid"])
+    )
+
+
+def decision(row, *, summary=False):
+    if summary:
+        return review_entry(row, {"decision"}) and row["decision"] in ("approve", "request_changes")
+    return (
+        review_entry(row, {"decision", "body"})
+        and row["decision"] in ("approve", "request_changes", "withdraw")
+        and text(row["body"], 4000, blank=row["decision"] != "request_changes")
+    )
+
+
+def check(row):
+    return (
+        review_entry(row, {"producer", "name", "status"})
+        and row["producer"] == "manual"
+        and check_name(row["name"])
+        and row["status"] in ("pending", "success", "failure", "cancelled")
+    )
+
+
+def attempt(row, *, listing=False):
+    fields = {"number", "method", "queued", "status", "reason"}
+    if not listing:
+        fields.add("result")
+    if not (
+        review_entry(row, fields)
+        and positive(row["number"])
+        and row["method"] in ("merge", "squash")
+        and type(row["queued"]) is bool
+        and row["status"] in ATTEMPT_STATES
+        and (row["reason"] is None or text(row["reason"], 200))
+    ):
+        return False
+    if listing:
+        return True
+    result = row["result"]
+    if row["status"] != "merged":
+        return result is None
+    parents = [row["base_oid"]]
+    if row["method"] == "merge":
+        parents.append(row["head_oid"])
+    return (
+        isinstance(result, dict)
+        and result.keys() == {"oid", "tree", "parents", "verified", "reachable"}
+        and sha1(result["oid"])
+        and sha1(result["tree"])
+        and result["parents"] == parents
+        and type(result["verified"]) is bool
+        and (
+            result["reachable"] is None
+            or (result["verified"] and type(result["reachable"]) is bool)
+        )
+    )
+
+
+def review(data, args):
+    flags = ("can_decide", "can_report", "can_manage")
+    if not (
+        data.keys()
+        == {
+            "state",
+            "generation",
+            "revision",
+            "policy",
+            "decisions",
+            "checks",
+            "blockers",
+            "attempt",
+            *flags,
+        }
+        and data["state"] in PULL_STATES
+        and positive(data["generation"])
+        and policy(data["policy"], summary=True)
+        and all(type(data[key]) is bool and not (args.anonymous and data[key]) for key in flags)
+        and items(data["blockers"], lambda key: key in BLOCKERS, limit=len(BLOCKERS))
+        and data["blockers"] == [key for key in BLOCKERS if key in data["blockers"]]
+        and ordered(data["decisions"], "actor", lambda row: decision(row, summary=True))
+        and ordered(data["checks"], "name", check)
+        and len(data["checks"]) <= 100
+        and (
+            data["attempt"] is None
+            or (attempt(data["attempt"]) and data["attempt"]["number"] == args.number)
+        )
+    ):
+        return False
+    if data["state"] != "open":
+        if data["blockers"] not in ([data["state"]], ["recovery_required", data["state"]]):
+            return False
+    elif "closed" in data["blockers"] or "merged" in data["blockers"]:
+        return False
+    revision = data["revision"]
+    if revision is None:
+        return (
+            not data["decisions"]
+            and not data["checks"]
+            and (data["state"] != "open" or "comparison_unavailable" in data["blockers"])
+        )
+    return (
+        isinstance(revision, dict)
+        and revision.keys() == {"base_oid", "head_oid", "merge_base_oid"}
+        and all(map(sha1, revision.values()))
+        and all(
+            row["generation"] == data["generation"]
+            and row["base_oid"] == revision["base_oid"]
+            and row["head_oid"] == revision["head_oid"]
+            for row in data["decisions"] + data["checks"]
+        )
+    )
 
 
 def validate(args, data, origin):
@@ -568,7 +767,7 @@ def validate(args, data, origin):
                     len({row[key] for row in data["items"]}) == len(data["items"])
                     for key in ("request_id", "name")
                 )
-            case "fork" | "project_create":
+            case "fork" | "project_create" | "merge":
                 return (
                     data.keys() == {"id"}
                     and positive(data["id"])
@@ -594,6 +793,26 @@ def validate(args, data, origin):
                 )
             case "project_show":
                 return board(data, args.project)
+            case "policies":
+                return (
+                    data.keys() == {"items"}
+                    and len(data["items"]) <= 32
+                    and ordered(
+                        data["items"], "branch", lambda row: policy(row) and row["protected"]
+                    )
+                )
+            case "policy":
+                return policy(data) and data["branch"] == args.branch
+            case "review":
+                return review(data, args)
+            case "reviews":
+                return page(data, args.before, decision)
+            case "checks":
+                return page(data, args.before, check)
+            case "merges":
+                return page(data, args.before, lambda row: attempt(row, listing=True))
+            case "attempt":
+                return attempt(data) and data["id"] == args.attempt
             case "code_search":
                 return search_page(data, args, origin)
             case "access":
@@ -619,8 +838,12 @@ def validate(args, data, origin):
             case "pulls":
                 return items(data["items"], pull)
             case "pull":
-                return pull(data) and all(
-                    data[key] == getattr(args, key) for key in ("base", "head", "title", "body")
+                return (
+                    pull(data)
+                    and data.get("state", "open") == "open"
+                    and all(
+                        data[key] == getattr(args, key) for key in ("base", "head", "title", "body")
+                    )
                 )
             case "detail":
                 return (
@@ -712,7 +935,7 @@ def pull_line(row):
     return (
         f"#{row['number']}  {safe(row['title'])}  "
         f"{safe(row['head'])} -> {safe(row['base'])}  "
-        f"by {row['author']}  {safe(row['created_at'])}"
+        f"by {row['author']}  {safe(row['created_at'])}  state {row.get('state', 'unknown')}"
     )
 
 
@@ -847,13 +1070,12 @@ def project_line(row):
     return f"{row['id']}  {safe(row['name'])}"
 
 
-def board_block(data):
+def board_block(data, legacy):
     lines = [project_line(data)]
     for row in data["items"]:
         target = "Issue" if row["kind"] == "issue" else "PR"
-        lines.append(
-            f"  {row['column']}  {target} #{row['number']}  {row['state']}  {safe(row['title'])}"
-        )
+        state = "unknown" if legacy and row["kind"] == "pull" else row["state"]
+        lines.append(f"  {row['column']}  {target} #{row['number']}  {state}  {safe(row['title'])}")
     return "\n".join(lines) if data["items"] else lines[0] + "\nNo cards."
 
 
@@ -888,6 +1110,91 @@ def search_block(args, data):
     if data["next"] is not None:
         lines.append(f"Next page: repeat the same search with --before {data['next']}")
     return "\n".join(lines) or "No repositories scanned."
+
+
+def policy_line(row):
+    branch = f"{safe(row['branch'])}  version {row['version']}"
+    if not row["protected"]:
+        return f"{branch}  unprotected"
+    queue = "queue only" if row["queue_only"] else "direct or queued"
+    checks = ", ".join(row["checks"]) or "none"
+    return f"{branch}  protected  approvals {row['approvals']}  required checks {checks}  {queue}"
+
+
+def report_line(row):
+    label = row["decision"] if "decision" in row else f"manual {row['name']}  {row['status']}"
+    return f"{row['id']}  {label}  by {row['actor']}  {safe(row['created_at'])}"
+
+
+def history_block(row):
+    block = f"{report_line(row)}  generation {row['generation']}\n{tip_lines(row)}"
+    if row.get("body"):
+        block += "\n" + body_block(row["body"])
+    return block
+
+
+def attempt_block(args, row):
+    route = "queued" if row["queued"] else "direct"
+    lines = [
+        f"Attempt {row['id']}  PR #{row['number']}  {route} {row['method']}  "
+        f"by {row['actor']}  {safe(row['created_at'])}",
+        f"Recorded status {row['status']}  generation {row['generation']}",
+        tip_lines(row),
+    ]
+    if row["reason"]:
+        lines.append(safe(row["reason"]))
+    if row["status"] == "recovery_required":
+        lines.append("Contact the operator before another submission.")
+    elif row["status"] == "waiting" and row["queued"]:
+        lines.append(
+            "An operator must run the queue while the submitter's original access is valid."
+        )
+    if "result" not in row:
+        prefix = "--anonymous " if args.anonymous else ""
+        lines.append(f"Check evidence with gp {prefix}merge show {args.id} {row['id']}")
+    elif result := row["result"]:
+        evidence = "verified" if result["verified"] else "unverified"
+        reachable = {None: "unknown", True: "yes", False: "no"}[result["reachable"]]
+        lines.extend(
+            [
+                f"Historical merge evidence {evidence}",
+                f"Result commit  {result['oid']}",
+                f"Tree  {result['tree']}",
+                "Parents  " + " ".join(result["parents"]),
+                f"Reachable from current target  {reachable}",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def review_block(args, data):
+    blockers = ", ".join(data["blockers"]) or "none reported"
+    lines = [
+        f"PR #{args.number}  state {data['state']}  generation {data['generation']}",
+        f"Blockers  {blockers}",
+    ]
+    if "recovery_required" in data["blockers"]:
+        lines.append("Contact the operator before another submission.")
+    if revision := data["revision"]:
+        lines.extend([tip_lines(revision), f"merge_base_oid  {revision['merge_base_oid']}"])
+    else:
+        lines.append("Current comparison unavailable.")
+    lines.append(policy_line(data["policy"]))
+    lines.append(
+        "  ".join(
+            f"{flag} {'yes' if data[flag] else 'no'}"
+            for flag in ("can_decide", "can_report", "can_manage")
+        )
+    )
+    lines.extend(report_line(row) for row in data["decisions"])
+    reports = {row["name"]: row for row in data["checks"]}
+    for name in data["policy"]["checks"]:
+        row = reports.pop(name, None)
+        lines.append("Required  " + (report_line(row) if row else f"{name}  missing"))
+    lines.extend("Optional  " + report_line(row) for row in reports.values())
+    if data["attempt"]:
+        lines.append(attempt_block(args, data["attempt"]))
+    return "\n".join(lines)
 
 
 def human(args, data):
@@ -942,7 +1249,31 @@ def human(args, data):
         case "project_create":
             return f"Project ID: {data['id']}"
         case "project_show":
-            return board_block(data)
+            return board_block(data, args.legacy_board)
+        case "policies":
+            return "\n".join(map(policy_line, data["items"])) or "No protected branches."
+        case "policy":
+            return policy_line(data)
+        case "review":
+            return review_block(args, data)
+        case "reviews" | "checks" | "merges":
+            prefix = "--anonymous " if args.anonymous else ""
+            if action == "merges":
+                return page_lines(
+                    data,
+                    lambda row: attempt_block(args, row),
+                    f"{prefix}merge list {args.id}",
+                    "No attempts.",
+                )
+            return page_lines(
+                data, history_block, f"{prefix}pr {action} {args.id} {args.number}", f"No {action}."
+            )
+        case "attempt":
+            return attempt_block(args, data)
+        case "merge":
+            return (
+                f"Attempt {data['id']} accepted. Verify with gp merge show {args.id} {data['id']}."
+            )
         case "code_search":
             return search_block(args, data)
         case "access":
@@ -968,6 +1299,10 @@ def human(args, data):
             return "\n".join(map(pull_line, data["items"])) or "No pull requests."
         case "pull" | "detail":
             blocks = [pull_line(data)]
+            if action == "pull":
+                blocks.append(
+                    f"PR creation snapshot. Check current state with gp pr show {args.id} {data['number']}."
+                )
             if data["body"]:
                 blocks.append(body_block(data["body"]))
             if action == "detail":

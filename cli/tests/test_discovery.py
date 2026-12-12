@@ -565,7 +565,7 @@ class DiscoveryTests(LoopbackCase):
             (PROJECT, dict(EXAMPLES["project"], id=16)),
             (PROJECT, dict(EXAMPLES["project"], items=[card, dict(card, column="done")])),
             (PROJECT, dict(EXAMPLES["project"], items=[dict(card, column="none")])),
-            (PROJECT, dict(EXAMPLES["project"], items=[dict(card, kind="pull", state="closed")])),
+            (PROJECT, dict(EXAMPLES["project"], items=[dict(card, kind="pull", state="resolved")])),
             (
                 PROJECT,
                 dict(EXAMPLES["project"], items=list(reversed(EXAMPLES["project"]["items"]))),
