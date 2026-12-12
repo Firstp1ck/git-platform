@@ -1109,3 +1109,25 @@ Context7 still reported an exhausted quota. The planning notes link
 the vendor references for noninteractive runs and API choices. Compare
 them with the installed clients again when integrating. Do not assume
 the local installation means an account has a paid entitlement.
+
+### Stage 6a workflow agreement
+
+Review [the proposed runner contract](../../docs/runs.md) and
+[shared examples](../../docs/fixtures/runs.json) after distribution
+integration. Keep stage 6b delivery and provider connections separate.
+The backend owns migration 0009, trigger observations, job identities,
+runner containment, cleanup, access and protected merge checks. The CLI
+owns submission, recovery and reading member logs. The web worker uses
+frontend-design for Runs, PR checks, account credentials and owner
+settings. Each worker owns tests inside their own directory.
+
+Parent checks cover a populated distribution upgrade and restore, older
+clients, real Git pushes, manual and automatic work on the same PR,
+a failed latest run blocking a queued merge, revocation, interrupted
+execution, private logs and two live clients. Exercise scheduling twice
+per slot and across a skipped slot, check reusable version pinning and
+observe disappearance and return of a ref. Use harmless local commands
+with the actual runner to check resource ceilings, lack of network and
+host state, deadline enforcement, cleanup and cancellation. Keep
+operator execution off for the rest of the suite. Record separately
+whether the installed host can enforce the required controls.

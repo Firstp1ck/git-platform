@@ -1,0 +1,333 @@
+# Workflow and runner contract
+
+Proposal for the first part of [automation](automation.md). An owner
+publishes a test definition once. A writer can request it on a specific
+branch tip or open PR. An operator runs the queue in a bounded Linux
+sandbox. A new PR attempt blocks a required check immediately. Failing
+to start the sandbox cannot turn into a passing check.
+
+Use the existing /api/v1 prefix. R means /repos/{id}, A means R/automation,
+P means R/pulls/{number}. Preserve [identity](identity.md), [collaboration
+receipts](collaboration.md) and [merge guarantees](landing.md). JSON
+POST fields are strings. Include request_id on every mutation except
+credential operations. Only the nested definition uses native JSON
+types inside a string. Reject unknown or repeated keys and noncanonical
+UUIDs. Use positive decimal IDs of up to 18 digits, lowercase full SHA-1
+commit IDs and UTC timestamps as before. Successful responses use 200.
+Pages are {items,next}, up to 50 rows newest ID first. Use optional
+exclusive before. Return null for next on the last page.
+
+## Authority and lifetime
+
+All automation reads require membership. Scoped repository credentials
+retain their normal read and write ceiling. Repository and PR reads by
+visitors must never fetch private automation data. Unrestricted owners
+control workflows and requirements. Writers can dispatch, rerun and
+cancel. Current rights apply before any target lookup and receipt replay.
+Keep private repository and public visitor errors as in the automation
+proposal. A missing in-repository target gets 404 not_found.
+
+Authorize the original operation again under the final SQL write lock.
+Bind receipts to the full request path and canonical fields. The original
+authorized replay precedes version, state, grant-to-run and tip checks.
+Do not repeat an external effect. Capture visibility_version before
+reading Git. Compare it after fresh authorization inside the transaction.
+Use 503 service_unavailable on an intervening visibility change.
+Acquire the existing repository writer lock before SQL whenever checking
+or publishing a source pin. Keep transactions short and free of Git I/O.
+
+Migration 0009 follows 0008. Preserve all existing SQL guards. Protect
+repository identity, immutable revisions, input pins, foreign keys,
+unique dispatch keys, receipt ownership and terminal status in SQL.
+Allow reversal only before automation history or credentials exist.
+Disable execution by default. Require GIT_PLATFORM_RUNNER=1 for operator
+execution. No request handler may start a job. Control execution through
+the worker command, independently of the web process.
+
+## Publishing workflows
+
+A name matches [a-z0-9][a-z0-9_-]{0,31}. Each repository has at most
+32 names. Each name has one latest revision. Publishing requires the
+expected latest version, 0 for a new name. Success appends version + 1.
+Disabling creates a new disabled version with the same definition.
+Old IDs remain readable and cannot be dispatched directly. To re-enable,
+publish a new version. A stale or superseded version gets 409
+workflow_changed. An inactive latest definition gets 409 workflow_disabled.
+
+- GET A/workflows returns {items} with the latest version per name,
+  sorted by name. A Workflow is {id,name,version,enabled,author,
+  created_at,definition,expanded,next_at}. The definition is a JSON
+  object in responses. Expanded is an array of command steps. Next_at
+  is the next UTC schedule boundary or null.
+- GET A/workflows/{id} returns one Workflow. GET A/workflows/{id}/history
+  pages versions of that name.
+- POST A/workflows/validate accepts {name,version,definition} without
+  request_id. This owner-only CSRF-protected read returns {expanded}.
+  POST A/workflows takes the same inputs plus request_id. Revalidate
+  the complete definition before publishing. Return {id} for the new
+  revision. POST A/workflows/{id}/disable requires only request_id,
+  returns {id} for the disabled revision. Audit both changes.
+
+The definition requires {branch,triggers,interval,steps}. Use a valid
+branch name up to 255 UTF-8 bytes. This sets the target for branch runs
+and the base for PR runs. The branch can be missing when configuring
+the workflow. Triggers is a unique array drawn from manual, external,
+branch, pull and schedule. An empty list creates a reusable definition
+only. Interval is integer minutes from 5 to 10,080 for schedule and
+zero otherwise. Anyone with dispatch rights can manually request a
+pull check when pull is enabled. Manual is for a branch run.
+
+A step is either {name,argv,seconds} or {uses}. A command name follows
+the workflow name grammar. Argv is a nonempty array of up to 32 strings
+of at most 512 UTF-8 bytes each, without NUL. Use an absolute executable
+under /usr/bin, without path traversal. Seconds is an integer from 1
+to 60. Uses is a positive integer ID of an enabled, earlier, reusable
+version in this repository. It expands in place without importing
+triggers. Require 1–8 expanded commands, unique names after expansion,
+at most four levels of inclusion, no cycles and at most 120 seconds
+total. Bound both submitted and expanded compact JSON to 16 KiB UTF-8
+each. Use 400 invalid_input for invalid definitions and 413 limit_exceeded
+for size or count overflow.
+
+A newer published version of a dependency leaves existing callers
+pinned. Disabling its name invalidates every active caller that uses it,
+including transitive dependencies. Publishing a new version must never
+silently restore a disabled revision. Require callers to republish with
+a valid dependency. Expose enabled=false for a blocked caller as well
+as a disabled workflow. Never treat such a run as a passing requirement.
+
+## Admission and observation
+
+A manual branch POST A/workflows/{id}/dispatch accepts {oid,request_id}.
+An open PR POST P/runs accepts {workflow_id,generation,base_oid,head_oid,
+request_id}. Use current tip pins and the existing PR generation. Return
+{id} for the run. Reject a moved tip or generation with 409 revision_changed,
+a missing branch with 404 ref_not_found and an unavailable PR comparison
+with 409 comparison_unavailable. A closed PR, wrong trigger or incompatible
+target gets 409 run_unavailable. Bound waiting and running work together
+to 64 per repository. Reject additional work with 413 before any new
+receipt. Limit each repository to one executing attempt at a time.
+
+POST A/runs/{id}/rerun creates another run on exactly the same source
+and workflow revision, only after a terminal result. Require request_id.
+A writer rerun of an external or scheduled branch run requires the manual
+trigger. Revalidate the entire pin. Keep the previous ID as retry_of.
+POST A/runs/{id}/cancel takes request_id and returns {ok:true}. Cancel
+queued work immediately. Mark running work cancelling until stopped.
+Repeated cancellation of a cancelled or cancelling run succeeds. Use
+409 run_unavailable for other terminal states or an invalid rerun.
+
+Use `manage.py scan_workflows REPO_ID` for one bounded observation.
+Evaluate branch changes, pull changes and UTC schedules on enabled
+latest revisions, under the authority granted by the owner when publishing.
+Observe the current branch on first scan and whenever its tip changes.
+Observe each matching open PR on first scan, reopen or a new pair of
+tips. Track absence as well as presence. Key schedule slots by integer
+UTC minutes since the epoch divided by interval, rounded down. Admit
+the current slot at most once, without a backlog of missed slots.
+A missing branch has no runnable input. A full queue leaves the
+observation pending. Report counts and pending work without sensitive
+data. Rescans and concurrent scanners must converge. Give later PRs
+and workflows a turn even if an earlier target is unavailable.
+
+Give each scan a 10-second deadline and a durable cursor. Examine at
+most 100 workflow and source pairs per call, in revision ID then PR
+number order. Resume incomplete scans and wrap on the following pass.
+On a busy repository, exit with a retryable error. Only advance the
+cursor past a full-queue target if it remains eligible for a later pass.
+A changed trigger or definition starts a new observation history.
+
+## External dispatch
+
+Mirror the [package credential lifecycle](distribution.md) for
+/account/dispatch-tokens. GET pages active tokens. A row contains
+{id,repo_id,workflow_id,issuance_id}. Session-only POST takes
+{repo_id,workflow_id,password,issuance_id}. Require an unrestricted owner,
+a current enabled revision with the external trigger and the existing
+password checks, throttling and global issuance reservation. Return that
+row plus token, shown once. Store only a digest of a random 32-byte
+base64url value without padding prefixed with run_. Cap active dispatch
+tokens at 1,000 per issuer. POST /account/dispatch-tokens/{id}/revoke
+takes {password} and returns {ok:true}. Permit listing and revocation
+after the definition changes. Include this family in account recovery.
+
+Only POST A/workflows/{id}/dispatch accepts this bearer family. Use the
+same {oid,request_id} and {id} response as a manual dispatch. Enforce an
+exact repository and version match before replay. Reject invalid,
+revoked and misplaced credentials with 401 invalid_credentials. A valid
+dispatch token never enables the manual trigger. Require external on
+that revision. Revalidate the issuing owner and token on every use.
+A replay may return an already admitted ID after supersession but cannot
+admit another job. No CLI or web code may follow a redirect with a token.
+
+## Running work
+
+Use `manage.py process_automation REPO_ID [--limit N]` with a default of
+one run, maximum eight. Claim the oldest waiting job under the repository
+lock and an immediate SQL transaction. Keep a separate nonblocking
+per-repository execution lock through cleanup. Revalidate the exact
+credential, actor, role, current workflow including dependencies, branch
+or open PR generation and both tips at claim and finalization. Reuse the
+merge queue's session digest lookup and token checks for user requests.
+Automatic work depends on the publishing owner's active authority.
+Never hold the writer lock across test execution. A later attempt may
+enter the queue while an earlier one is running.
+
+Export the branch tip or PR head, without merging. Allow at most
+4,096 regular files of 8 MiB each and 32 MiB total per run. Reject
+unsafe paths, duplicate paths, .git components, symlinks, submodules
+and missing objects. Never evaluate filters or hooks. Supervise Git
+with a shared 10-second export deadline. Use a fresh mode 0700 workspace
+per claim and leave the bare repository out of the sandbox.
+
+A trusted launcher runs each command in a fresh transient systemd user
+scope under the worker's slice. Generate a random claim and unique scope
+identity, commit them before launch and check them before every update.
+Use one CPU, 256 MiB RAM, no swap, 32 tasks, OOMPolicy=kill, runtime
+of step seconds plus five seconds and TimeoutStopSec=2s. Verify the
+scope's actual limits and membership before running untrusted code.
+Measure the step timeout independently. Set an overall 180-second
+deadline per run including export and cleanup. Use bubblewrap with
+explicit user, PID, IPC, network, UTS and cgroup namespaces, no further
+user namespaces, no capabilities, new session and parent-death handling.
+Mount trusted /usr read-only with applicable runtime symlinks, private
+/proc and /dev, read-only /src as cwd and an empty 8 MiB tmpfs at /tmp.
+Each step starts clean. Provide only PATH=/usr/bin, HOME=/tmp and
+LANG=C.UTF-8. Use closed stdin and no host descriptors, project settings
+or secrets. Refuse execution on missing isolation or resource controls.
+
+Stop on the first failed step. Merge stdout and stderr into a single
+ordered pipe. Retain the first 256 KiB across the run, including line
+breaks. A byte beyond the limit stops the run with reason output_limit
+and truncated=true. Decode as UTF-8 with replacement. Preserve blank
+lines. Record progress after each step. Check cancellation and claim
+ownership at least once a second during execution. Stop the whole scope
+on cancellation, timeout, loss of claim or output overflow. Verify no
+remaining tasks and remove only the verified workspace before recording
+a terminal state. Treat uncertain launch, containment or cleanup as
+recovery_required. Keep that repository's execution blocked until resolved.
+
+Use `manage.py reconcile_automation REPO_ID` with the execution lock to
+recover abandoned running, cancelling and recovery_required jobs. Check
+durable identity against the actual scope before stopping it, handle
+already absent scopes and finish cleanup. Refuse ambiguous ownership.
+Record interrupted jobs as failed with reason interrupted, or cancelled
+if cancellation was requested. Never automatically execute them again.
+For offline restore, disarm execution, stop old workers, reconcile and
+cancel outstanding waiting jobs before resuming. Support a
+`--cancel-waiting` switch for that last step. Recovery works with the
+runner disabled. Test repeated recovery after abrupt worker exit.
+
+## Results
+
+- GET A/runs accepts optional before, name, trigger, status and ref
+  filters. Match exact values and combine filters. Ref is the source
+  branch name, including the head branch for PRs. Accept historical names.
+- GET A/runs/{id} returns a Run plus steps. A Run contains
+  {id,workflow_id,name,version,trigger,actor,ref,oid,number,generation,
+  base_oid,retry_of,status,reason,created_at,started_at,finished_at}.
+  Oid is always the tested commit. Number, generation and base_oid are
+  null for branch jobs. Use the publisher as actor for automatic jobs.
+  Retry_of and timestamps for events that have not happened are null.
+  Triggers are manual, external, branch, schedule and pull. Manual PR
+  jobs use pull. Reruns use pull for PRs and manual for branches.
+- Use waiting, running, cancelling and recovery_required for nonterminal
+  states. Terminal states are success, failed, cancelled, stale and
+  blocked. Report stale for moved or missing source or changed PR state.
+  Report blocked for lost authority or disabled or superseded workflows.
+  Discard output on these failed rechecks. Cancellation takes precedence
+  over successful completion. Use null reason for normal progress and
+  success. Otherwise use a short stable value from cancelled, interrupted,
+  exit, timeout, output_limit, isolation, export, source_changed,
+  permission_changed, workflow_changed or recovery_required. Never send
+  raw launcher diagnostics, environment or file paths to clients.
+- Steps in definition order have {name,status,duration_ms,exit_code}.
+  Use waiting, running, success, failed, cancelled or skipped. Duration
+  and exit code are nullable integers. Never manufacture an exit code.
+- GET A/runs/{id}/log returns {chunks,truncated,expired}. A chunk has
+  {step,text}. Return at most one per started step in definition order.
+  Keep logs for 30 days after completion. Thereafter return empty chunks
+  and expired=true. Purge expired bytes in bounded batches during worker
+  maintenance. Search locally within returned text. Use literal,
+  case-sensitive matching and one-based step-relative line numbers.
+  Show the matching step, surrounding lines and links to the selected
+  line. Render controls visibly in web and terminal output. JSON keeps
+  original data. Escape terminal sequences even when no search is active.
+
+## Protected branch requirements
+
+GET A/requirements?branch=NAME is owner-only. Return {branch,version,
+workflows} with the existing merge-policy version and a sorted list of
+required workflow names. POST A/requirements takes {branch,version,
+workflows,request_id} with comma-separated names or the empty string.
+Accept up to 16 distinct enabled pull workflows targeting that protected
+branch. Reject unknown names and wrong target branches with 400
+invalid_input. Return {ok:true}. Bump the shared policy version and
+audit actual changes. Use 409 policy_changed for stale edits. Keep
+requirements across legacy manual edits. Reject removing protection
+with outstanding requirements with 409 requirements_present. Explicitly
+clear requirements first. Disabling or changing a required workflow
+leaves an unsatisfied requirement until repaired or removed.
+
+GET P/runner-checks returns {generation,revision,items} with the review
+summary's current generation and revision or null revision. A row is
+{name,workflow_id,enabled,run_id,status}. Sort required names, include
+the latest workflow ID, and set enabled=false for an incompatible
+definition. Use null run_id and status when no applicable run exists.
+Recheck authority and visibility as for GET P/review. Require success
+of the highest admitted pull run ID per required name on the current
+enabled revision, PR generation, base and head. Apply the same predicate
+in summary, immediate admission, queue dispatch and final publication.
+Emit checks_required once across both kinds. Maintain manual result
+history independently. Keep private data out of guest responses.
+
+## Clients
+
+Expose the [Runs and Settings workflows](automation.md#reading-and-operating-a-run)
+under /repos/{id}/runs, /runs/{runId} relative to the repository and
+/settings?tab=automation. Keep /account dispatch pagination independent
+with dispatchBefore. Show the exact expanded commands, target, triggers
+and time budget before publishing. Label a scan as an observation which
+can miss intermediate changes. Confirm dispatch with the selected commit,
+confirm rerun or cancellation with the attempt number. Keep request IDs
+and submissions through uncertain errors. Clear private data on confirmed
+access loss. Suppress writes while checking permissions. Include
+runner checks and a link to each applicable run alongside manual checks
+on the PR for members. With older servers an absent automation route
+must not break existing workflows. Use the [examples](fixtures/runs.json)
+for request and response shapes.
+
+Use these gp commands with the existing --json and error conventions.
+R is a repository ID. W is a workflow revision ID. N is a run ID.
+All writes support --request-id. Print the UUID before submission.
+Use --before on paged lists. No anonymous access. The dispatch credential
+can only be used with workflow dispatch. Never suggest a repository read
+with that credential.
+
+```text
+workflow list R
+workflow show R W
+workflow history R W
+workflow validate R NAME --version V --file FILE
+workflow publish R NAME --version V --file FILE
+workflow disable R W
+workflow dispatch R W --oid OID
+workflow requirements R --branch BRANCH
+workflow require R --branch BRANCH --version V --workflows CSV
+run list R [--name NAME] [--trigger TRIGGER] [--status STATUS] [--ref REF]
+run show R N
+run logs R N [--step NAME] [--find TEXT] [--context LINES]
+run rerun R N
+run cancel R N
+pr run R NUMBER W --generation G --base-oid OID --head-oid OID
+pr runner-checks R NUMBER
+auth dispatch-tokens
+```
+
+Read the definition file once, bounded to 16 KiB. Bind publication
+retries to identical inputs. The log command prints the complete JSON
+response with --json, rejecting output filters in that mode. In human
+mode accept a nonempty search up to 200 characters and 0–10 context
+lines, default two. Report no matches separately from expired output.
+List tokens without showing secrets. Credential creation and revocation
+use the browser session only.
