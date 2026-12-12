@@ -6,6 +6,13 @@ branch, path or pull request and selected file separate. Back and Forward
 restore the selection. Keep code selectable and preserve the reading position
 when returning from discussion.
 
+Use / for the list, /login for sign-in and /new for creation. Under
+/repos/{id}, use the root for Code with ref, path and view=tree or view=blob
+as query parameters. Use /pulls, /pulls/new and /pulls/{number} with tab
+and path query parameters for the review. Routes resolve by repository ID.
+Code follows the selected branch and shows the actual returned commit
+on every read. A saved link follows subsequent pushes to that branch.
+
 ## From sign-in to review
 
 After sign-in, show the active account, Sign out, accessible repositories and
@@ -27,7 +34,7 @@ a missing branch or an empty comparison. Cancel returns to the list.
 ```text
 Repositories / lab / relay                       alex   Sign out
 Code    Pull requests
-#42  Preserve retry headers                                Open
+#42  Preserve retry headers
 From fix/http   7bd10ef      →      Into main   38fa021
 Changed files       Discussion
 src/http.ts          │ src/http.ts                 Previous  Next

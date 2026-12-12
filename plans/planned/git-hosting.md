@@ -65,3 +65,39 @@ Round 1 reviewed 3256db3. Astra scored 7/10. Accepted all three findings.
   after checking access, separate from losing repository access.
 - A string alone did not specify the two diff gutters. Use unified Git
   patches, an unsupported kind and the shared change.diff fixture.
+
+Opus scored 6/10. Accepted numeric IDs for direct links, exact sizes and
+errors, a shared patch format, and a reproducible build and test layout.
+The patch format overlaps Astra's finding. Removed the redundant Open label
+since there is no lifecycle transition. Branch links follow the branch and
+display the returned ID. Comparison failure is already distinct from denial.
+
+A disposable transport probe on Linux used Git 2.56.1, Python 3.13, Django
+5.2.20 and Waitress 3.0.2. With http.postBuffer set to 65536, the trace
+confirmed chunked transfer. Django received 2,098,188 bytes on the main RPC
+and the remote tip matched the source. Repeat through the authenticated
+implementation. This probe did not test permissions or the finished server.
+
+## Integration layout
+
+Use Python 3.13 with uv and a locked backend environment. Run Django 5.2
+through Waitress 3 on loopback. Backend owns backend/manage.py, including a
+serve command that takes --port. Use GIT_PLATFORM_DATA for a private state
+directory. Serve frontend/dist/assets under /assets/ and the built index for
+web routes. Never fall through to the index on API, asset or Git errors.
+
+Use Bun 1.4.5, Node 26 and Vite for frontend/dist. Keep local fonts in the
+bundle. Use Python 3.13 standard library for cli/gp.py. Use the response
+examples in docs/fixtures/responses.json for client tests. Keep environment
+and build ignores within each worker's directory.
+
+- Backend runs uv sync --locked, uv run python manage.py test and
+  uv run python manage.py makemigrations --check --dry-run in backend.
+- Frontend runs bun install --frozen-lockfile, bun run typecheck,
+  bun run test and bun run build in frontend. Use Playwright Chromium
+  for headless integration on disposable data.
+- CLI runs python3 -m unittest discover -s cli/tests from the project root.
+- Parent runs the integrated acceptance sequence above after all three
+  builds exist. Use an isolated data directory and port, exercise a 2 MiB
+  incompressible push with a 64 KiB post buffer, compare the resulting ref
+  and stop the server on all exits. No live accounts or external services.

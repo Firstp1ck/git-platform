@@ -7,6 +7,22 @@ IDs and numbers are positive integers. Commit IDs are full hex strings.
 All dates are UTC ISO 8601 strings. Usernames and repository names are
 lowercase ASCII slugs, 1 to 64 characters, starting with a letter or digit,
 then letters, digits, underscores or hyphens.
+Use the integer repository ID in API, CLI and web routes. The repository
+list supplies IDs alongside owner and name. A direct link needs only the ID.
+Only Git remotes use owner/name as the lookup key. See [example responses](fixtures/responses.json).
+
+## Bounds for the local release
+
+- Allow 200 characters in a title and 16,000 in a description or comment,
+  counted as Unicode code points. Require nonblank titles and comments.
+  Reject invalid fields with 400. Allow an empty description.
+- Return at most 1,000 items per list, including embedded comments, and
+  500 changed paths per comparison. Exceeding either returns 413 limit_exceeded
+  with no partial list. Prevent writes that would make a discussion unreadable.
+- Limit each blob or patch preview to 512 KiB. Return 200 with kind too_large
+  and null text beyond that limit. Use 413 for oversized requests. Allow
+  1 MiB JSON bodies and 64 MiB Git requests and responses. A transport-level
+  rejection may be plain text. The CLI and browser must handle non-JSON errors.
 
 ## Identity and errors
 
@@ -66,7 +82,9 @@ returns 409. Enforce uniqueness in SQL. Clients retain the key for retry.
   file list and patch. A moved file appears as deletion and addition.
 - GET /pulls/{number}/patch?path=&base_oid=&head_oid= returns
   {kind,text} using the blob kinds plus unsupported. Only text has a
-  non-null payload. Return an uncolored unified Git patch from merge base
+  non-null payload. Use git diff --no-color --no-ext-diff --no-textconv
+  --no-renames --unified=3 with the two resolved IDs and a literal path.
+  Return an uncolored unified Git patch from merge base
   to head, including Git file headers and hunk ranges. Require the requested
   path to be in the comparison. Use [this example](fixtures/change.diff)
   to check that removing old line 2 and adding new line 2 advances each
