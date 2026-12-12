@@ -133,6 +133,16 @@ try {
     );
     await expect(text("Should 429 retry?")).toBeVisible();
     await expect(text("Yes, after a delay.")).toBeVisible();
+    await page
+      .getByRole("article")
+      .filter({ hasText: "Should 429 retry?" })
+      .getByRole("button", { name: "Reply", exact: true })
+      .click();
+    await label("Reply to thread #" + thread).fill("I will test the delay.");
+    await text("Post reply").click();
+    await expect(text("Reply posted.")).toBeVisible();
+    await page.reload();
+    await expect(text("I will test the delay.")).toBeVisible();
     await capture("thread");
     await page.goto(repo + "/search?ref=fix%2Fhttp&q=429");
     const match = page.getByRole("link", { name: /src\/retry\.py/ });
@@ -150,7 +160,7 @@ try {
     await expect(issueNotice).toBeVisible();
     await capture("inbox");
     await page
-      .getByRole("listitem")
+      .locator(".notification")
       .filter({ has: issueNotice })
       .getByRole("button", { name: /Done/i })
       .click();
@@ -163,6 +173,11 @@ try {
     await label("Comment").fill("Verified against the current patch.");
     await text("Post comment").click();
     await expect(text("Verified against the current patch.")).toBeVisible();
+    await page.reload();
+    await expect(text("Verified against the current patch.")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Cover status 429/ }).first(),
+    ).toBeVisible();
     await capture("issue");
     await page.setViewportSize({ width: 375, height: 812 });
     await capture("issue-mobile");

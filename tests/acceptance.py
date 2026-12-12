@@ -340,6 +340,13 @@ esac
                 "Linked the fix.",
                 "Verified against the current patch.",
             ]
+            conversations = cli("pr", "threads", rid, number, actor="bob")["items"]
+            saved_thread = next(t for t in conversations if t["id"] == thread["id"])
+            assert [row["body"] for row in saved_thread["replies"]] == [
+                "Yes, after a delay.",
+                "I will test the delay.",
+            ]
+            assert saved_thread["replies"][-1]["author"] == "alice"
             comments = cli("pr", "show", rid, number, actor="bob")["comments"]
             assert len(comments) == 2 and comments[1]["author"] == "alice"
             assert comments[1]["head_oid"] == head
