@@ -1,6 +1,8 @@
 """Validate complete API responses before rendering any repository data."""
 
+import json
 import re
+import shlex
 import uuid
 from datetime import datetime, timedelta
 
@@ -28,6 +30,7 @@ def items(values, check, limit=1000):
 
 
 CAPABILITIES = ("can_collaborate", "can_push", "can_administer", "can_request_access")
+COLUMNS = ("triage", "planned", "active", "done")
 REPO = {"id", "owner", "name", "role", "visibility", "clone_url", *CAPABILITIES}
 ACKNOWLEDGEMENTS = {
     "issue_state",
@@ -40,6 +43,12 @@ ACKNOWLEDGEMENTS = {
     "decision",
     "team",
     "member",
+    "star",
+    "unstar",
+    "rename",
+    "cancel_fork",
+    "profile_edit",
+    "project_move",
 }
 
 
@@ -72,7 +81,7 @@ def repository(row, args, origin):
     collaborate, push, admin, request = (row[key] for key in CAPABILITIES)
     if row["role"] == "visitor":
         return (
-            args.action in ("repo_show", "explore")
+            args.action not in ("repos", "repo")
             and row["visibility"] == "public"
             and not (collaborate or push or admin)
             and request == (not args.anonymous)
@@ -241,22 +250,31 @@ def thread(row):
 
 
 def search_results(data, query):
-    if not (data.keys() == {"oid", "items"} and is_oid(data["oid"])):
-        return False
-    rows = data["items"]
+    return (
+        data.keys() == {"oid", "items"}
+        and is_oid(data["oid"])
+        and search_hits(data["items"], query, "literal")
+    )
+
+
+def search_hits(rows, query, mode):
     if not isinstance(rows, list) or len(rows) > 200:
         return False
+    fields = {"path", "line", "text"}
+    if mode == "symbol":
+        fields.add("definition")
     seen = set()
     size = 0
     for row in rows:
-        if not isinstance(row, dict) or row.keys() != {"path", "line", "text"}:
+        if not isinstance(row, dict) or row.keys() != fields:
             return False
         path, line, source = row["path"], row["line"], row["text"]
         if not (
             relative_path(path)
             and positive(line)
-            and name(source)
-            and query in source
+            and isinstance(source, str)
+            and (mode == "regex" or query in source)
+            and (mode != "symbol" or type(row["definition"]) is bool)
             and "\n" not in source
             and (path, line) not in seen
         ):
@@ -267,10 +285,51 @@ def search_results(data, query):
     return size <= 512 * 1024
 
 
-def notice(row):
+def search_row(row, args, origin):
+    if not (
+        isinstance(row, dict)
+        and row.keys() == {"repo", "ref", "oid", "status", "items"}
+        and repository(row["repo"], args, origin)
+    ):
+        return False
+    if row["status"] != "ok":
+        return (
+            row["status"] in ("empty", "too_large", "unsupported", "unavailable")
+            and row["ref"] is None
+            and row["oid"] is None
+            and row["items"] == []
+        )
+    return (
+        name(row["ref"])
+        and len(row["ref"].encode()) <= 4096
+        and (args.ref is None or row["ref"] == args.ref)
+        and is_oid(row["oid"])
+        and search_hits(row["items"], args.query, args.mode)
+        and len(json.dumps(row)) <= 1_572_864
+    )
+
+
+def search_page(data, args, origin):
+    if data.keys() != {"items", "next"} or not items(
+        data["items"], lambda row: search_row(row, args, origin), limit=5
+    ):
+        return False
+    ids = [row["repo"]["id"] for row in data["items"]]
+    cursor = data["next"]
+    if args.repo is not None:
+        return ids == [args.repo] and cursor is None
+    # The scan is newest first. Display order groups originals before forks.
+    return (
+        len(ids) == len(set(ids))
+        and all(args.before is None or key < args.before for key in ids)
+        and (cursor is None or (positive(cursor) and bool(ids) and cursor == min(ids)))
+    )
+
+
+def notice(row, fields=NOTICE):
     return (
         isinstance(row, dict)
-        and row.keys() == NOTICE
+        and row.keys() == fields
         and positive(row["id"])
         and positive(row["repo_id"])
         and slug(row["owner"])
@@ -379,6 +438,92 @@ def token_metadata(row):
     )
 
 
+def social(data, args, origin):
+    flags = {"starred", "can_star", "can_fork"}
+    if not (
+        data.keys() == {"stars", "source", *flags}
+        and type(data["stars"]) is int
+        and data["stars"] >= 0
+        and all(type(data[key]) is bool for key in flags)
+        and (not args.anonymous or not any(data[key] for key in flags))
+        and (not data["starred"] or data["stars"] > 0)
+        and (not data["can_fork"] or data["can_star"])
+    ):
+        return False
+    source = data["source"]
+    return source is None or (repository(source, args, origin) and source["id"] != args.id)
+
+
+def stargazer(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"id", "user"}
+        and positive(row["id"])
+        and slug(row["user"])
+    )
+
+
+def pending_fork(row, args, origin):
+    if not (
+        isinstance(row, dict)
+        and row.keys() == {"id", "name", "request_id", "source"}
+        and positive(row["id"])
+        and slug(row["name"])
+        and name(row["request_id"])
+        and str(uuid.UUID(row["request_id"])) == row["request_id"]
+    ):
+        return False
+    source = row["source"]
+    return source is None or (
+        repository(source, args, origin)
+        and source["visibility"] == "public"
+        and source["id"] != row["id"]
+    )
+
+
+def profile(data, user):
+    return (
+        data.keys() == {"user", "bio", "repositories", "contributions"}
+        and data["user"] == user
+        and text(data["bio"], 500, blank=True)
+        and all(
+            type(data[key]) is int and data[key] >= 0 for key in ("repositories", "contributions")
+        )
+    )
+
+
+def project(row, fields):
+    return (
+        isinstance(row, dict)
+        and row.keys() == fields
+        and positive(row["id"])
+        and text(row["name"], 80)
+    )
+
+
+def card(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"kind", "number", "title", "state", "column"}
+        and row["kind"] in ("issue", "pull")
+        and positive(row["number"])
+        and text(row["title"], 200)
+        and (row["state"] == "open" or (row["kind"] == "issue" and row["state"] == "closed"))
+        and row["column"] in COLUMNS
+    )
+
+
+def board(data, project_id):
+    if not (
+        project(data, {"id", "name", "items"})
+        and data["id"] == project_id
+        and items(data["items"], card)
+    ):
+        return False
+    keys = [(COLUMNS.index(row["column"]), row["kind"], row["number"]) for row in data["items"]]
+    return keys == sorted(keys) and len({key[1:] for key in keys}) == len(keys)
+
+
 def validate(args, data, origin):
     if not isinstance(data, dict):
         return False
@@ -401,8 +546,56 @@ def validate(args, data, origin):
                 )
             case "repo_show":
                 return repository(data, args, origin) and data["id"] == args.id
-            case "explore":
-                return page(data, args.before, lambda row: repository(row, args, origin))
+            case "resolve":
+                return repository(data, args, origin) and data["owner"] == args.slug.split("/")[0]
+            case "explore" | "starred" | "profile_repos":
+                return page(
+                    data,
+                    args.before,
+                    lambda row: (
+                        repository(row, args, origin)
+                        and (args.action != "profile_repos" or row["owner"] == args.user)
+                    ),
+                )
+            case "social":
+                return social(data, args, origin)
+            case "stargazers":
+                return page(data, args.before, stargazer) and len(
+                    {row["user"] for row in data["items"]}
+                ) == len(data["items"])
+            case "pending_forks":
+                return page(data, args.before, lambda row: pending_fork(row, args, origin)) and all(
+                    len({row[key] for row in data["items"]}) == len(data["items"])
+                    for key in ("request_id", "name")
+                )
+            case "fork" | "project_create":
+                return (
+                    data.keys() == {"id"}
+                    and positive(data["id"])
+                    and (args.action != "fork" or data["id"] != args.id)
+                )
+            case "profile":
+                return profile(data, args.user)
+            case "activity" | "profile_activity":
+                return page(
+                    data,
+                    args.before,
+                    lambda row: (
+                        notice(row, NOTICE - {"state"})
+                        and (args.action != "profile_activity" or row["actor"] == args.user)
+                    ),
+                )
+            case "projects":
+                return (
+                    data.keys() == {"items"}
+                    and len(data["items"]) <= 100
+                    and ordered(data["items"], "id", lambda row: project(row, {"id", "name"}))
+                    and len({row["name"] for row in data["items"]}) == len(data["items"])
+                )
+            case "project_show":
+                return board(data, args.project)
+            case "code_search":
+                return search_page(data, args, origin)
             case "access":
                 return access(data, args.after)
             case "audit":
@@ -585,8 +778,9 @@ def thread_block(row):
 def notice_line(row):
     target = "Issue" if row["kind"] in ("issue", "issue_comment") else "PR"
     thread = f" thread {row['thread_id']}" if row["thread_id"] else ""
+    state = f"{row['state']}  " if "state" in row else ""
     return (
-        f"{row['id']}  {row['state']}  {row['owner']}/{row['repo']} (ID {row['repo_id']})  "
+        f"{row['id']}  {state}{row['owner']}/{row['repo']} (ID {row['repo_id']})  "
         f"{target} #{row['number']}{thread}  {safe(row['title'])}  "
         f"{row['kind']} by {row['actor']}  {safe(row['created_at'])}"
     )
@@ -627,6 +821,75 @@ def page_lines(data, render, command, empty):
     return "\n".join(lines) or empty
 
 
+def social_block(data):
+    state = "starred" if data["starred"] else "not starred"
+    lines = [
+        f"Stars: {data['stars']}  {state}",
+        f"Can star: {'yes' if data['can_star'] else 'no'}  Can fork: {'yes' if data['can_fork'] else 'no'}",
+    ]
+    if data["source"]:
+        lines.append("Source: " + repo_line(data["source"]))
+        lines.append(f"git remote add upstream {data['source']['clone_url']}")
+    return "\n".join(lines)
+
+
+def pending_line(row):
+    target, name, key = row["id"], row["name"], row["request_id"]
+    lines = [f"{target}  {name}  request_id {key}"]
+    if source := row["source"]:
+        lines.append("  Source: " + repo_line(source))
+        lines.append(f"  Retry: gp repo fork {source['id']} {name} --request-id {key}")
+    lines.append(f"  Cancel: gp repo cancel-fork {target} --confirm {name}")
+    return "\n".join(lines)
+
+
+def project_line(row):
+    return f"{row['id']}  {safe(row['name'])}"
+
+
+def board_block(data):
+    lines = [project_line(data)]
+    for row in data["items"]:
+        target = "Issue" if row["kind"] == "issue" else "PR"
+        lines.append(
+            f"  {row['column']}  {target} #{row['number']}  {row['state']}  {safe(row['title'])}"
+        )
+    return "\n".join(lines) if data["items"] else lines[0] + "\nNo cards."
+
+
+def display_hits(row, definitions):
+    if definitions:
+        return [hit for hit in row["items"] if hit["definition"]]
+    return row["items"]
+
+
+def search_block(args, data):
+    lines = []
+    for row in data["items"]:
+        lines.append(repo_line(row["repo"]))
+        if row["status"] != "ok":
+            lines.append(
+                "  Empty repository."
+                if row["status"] == "empty"
+                else f"  Scan failed: {row['status']}"
+            )
+            continue
+        hits = display_hits(row, args.definitions)
+        if args.definitions and row["items"]:
+            unit = "likely definition" if len(hits) == 1 else "likely definitions"
+        else:
+            unit = "match" if len(hits) == 1 else "matches"
+        lines.append(f"  {safe(row['ref'])}  {row['oid']}  {len(hits)} {unit}")
+        for hit in hits:
+            label = ""
+            if args.mode == "symbol":
+                label = "likely definition  " if hit["definition"] else "reference  "
+            lines.append(f"  {label}{safe(hit['path'])}:{hit['line']}: {safe(hit['text'])}")
+    if data["next"] is not None:
+        lines.append(f"Next page: repeat the same search with --before {data['next']}")
+    return "\n".join(lines) or "No repositories scanned."
+
+
 def human(args, data):
     action = args.action
     if action in ACKNOWLEDGEMENTS:
@@ -634,11 +897,54 @@ def human(args, data):
     match action:
         case "repos":
             return "\n".join(map(repo_line, data["items"])) or "No repositories."
-        case "repo" | "repo_show":
+        case "repo" | "repo_show" | "resolve":
             return repo_line(data)
         case "explore":
             command = "--anonymous explore" if args.anonymous else "explore"
+            if args.query is not None:
+                command += f" --query={shlex.quote(args.query)}"
+            if args.kind is not None:
+                command += f" --kind {args.kind}"
             return page_lines(data, repo_line, command, "No public repositories.")
+        case "starred":
+            return page_lines(data, repo_line, "starred", "No starred repositories.")
+        case "social":
+            return social_block(data)
+        case "stargazers":
+            return page_lines(
+                data,
+                lambda row: f"{row['id']}  {row['user']}",
+                f"repo stargazers {args.id}",
+                "No stargazers.",
+            )
+        case "fork":
+            return f"Fork acknowledged. Repository ID: {data['id']}"
+        case "pending_forks":
+            return page_lines(data, pending_line, "repo pending-forks", "No pending forks.")
+        case "profile":
+            return (
+                f"{data['user']}  Repositories: {data['repositories']}  Contributions: {data['contributions']}\n"
+                + (body_block(data["bio"]) if data["bio"] else "No biography.")
+            )
+        case "profile_repos" | "profile_activity":
+            prefix = "--anonymous " if args.anonymous else ""
+            if action == "profile_repos":
+                return page_lines(
+                    data, repo_line, f"{prefix}profile repos {args.user}", "No repositories."
+                )
+            return page_lines(
+                data, notice_line, f"{prefix}profile activity {args.user}", "No contributions."
+            )
+        case "activity":
+            return page_lines(data, notice_line, "activity", "No activity.")
+        case "projects":
+            return "\n".join(map(project_line, data["items"])) or "No projects."
+        case "project_create":
+            return f"Project ID: {data['id']}"
+        case "project_show":
+            return board_block(data)
+        case "code_search":
+            return search_block(args, data)
         case "access":
             return access_block(data, args.id)
         case "audit":
