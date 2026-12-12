@@ -1,0 +1,69 @@
+from django.conf import settings
+from django.core.exceptions import DisallowedHost, RequestDataTooBig
+from django.db import DatabaseError
+from django.http import FileResponse
+from django.utils.cache import add_never_cache_headers
+
+from .errors import JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
+
+
+def csrf_failure(request, reason=""):
+    return Problem(403, "csrf_failed", "Refresh the session and try again.").response()
+
+
+class PrivateOrigin:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        try:
+            origin = "http://" + request.get_host()
+            length = int(request.META.get("CONTENT_LENGTH") or 0)
+        except (DisallowedHost, ValueError):
+            response = invalid().response()
+        else:
+            if request.headers.get("Origin", origin) != origin:
+                response = csrf_failure(request)
+            elif request.path.startswith("/api/") and length > JSON_LIMIT:
+                response = Limit().response()
+            else:
+                response = self.get_response(request)
+        add_never_cache_headers(response)
+        return response
+
+    def process_exception(self, request, exception):
+        if isinstance(exception, Problem):
+            return exception.response()
+        if isinstance(exception, RequestDataTooBig):
+            return Limit().response()
+        if isinstance(exception, (OSError, DatabaseError)):
+            return Unavailable("Storage operation").response()
+
+
+def not_found(request, exception):
+    return missing().response()
+
+
+def bad_request(request, exception):
+    return invalid().response()
+
+
+def failure(request):
+    return Unavailable("Request").response()
+
+
+def web(request, asset=None):
+    if request.method not in ("GET", "HEAD"):
+        raise missing()
+    if asset is None:
+        file = settings.WEB_ROOT / "index.html"
+        if not file.is_file():
+            raise Unavailable("Loading the web build")
+    else:
+        root = (settings.WEB_ROOT / "assets").resolve()
+        if "\0" in asset:
+            raise missing()
+        file = (root / asset).resolve()
+        if not file.is_relative_to(root) or not file.is_file():
+            raise missing()
+    return FileResponse(file.open("rb"))
