@@ -35,6 +35,13 @@ reading Git. Compare it after fresh authorization inside the transaction.
 Use 503 service_unavailable on an intervening visibility change.
 Acquire the existing repository writer lock before SQL whenever checking
 or publishing a source pin. Keep transactions short and free of Git I/O.
+Use the same lock for publishing and disabling definitions, edits to
+requirements, new admissions and terminal results. Follow the merge
+writer's reconciliation and recovery rules for changes affecting
+publication. A worker must still stop its processes and clean up when
+publication is blocked. Never expose a success until it can be committed
+under the lock. Acquire the execution lock before the writer lock when
+both are needed. HTTP handlers never acquire the execution lock.
 
 Migration 0009 follows 0008. Preserve all existing SQL guards. Protect
 repository identity, immutable revisions, input pins, foreign keys,
@@ -110,8 +117,13 @@ receipt. Limit each repository to one executing attempt at a time.
 
 POST A/runs/{id}/rerun creates another run on exactly the same source
 and workflow revision, only after a terminal result. Require request_id.
-A writer rerun of an external or scheduled branch run requires the manual
-trigger. Revalidate the entire pin. Keep the previous ID as retry_of.
+Every branch rerun requires the manual trigger, including observed,
+scheduled and external originals. A PR rerun requires the pull trigger.
+Require the current revision (409 workflow_changed if superseded)
+and enabled dependencies (409 workflow_disabled if disabled or blocked).
+Reject an ineligible trigger with 409 run_unavailable. Revalidate the
+entire pin using the original dispatch's source and PR error rules.
+Keep the previous ID as retry_of.
 POST A/runs/{id}/cancel takes request_id and returns {ok:true}. Cancel
 queued work immediately. Mark running work cancelling until stopped.
 Repeated cancellation of a cancelled or cancelling run succeeds. Use
@@ -160,6 +172,22 @@ that revision. Revalidate the issuing owner and token on every use.
 A replay may return an already admitted ID after supersession but cannot
 admit another job. No CLI or web code may follow a redirect with a token.
 
+Derive the dispatch kind from the authenticated principal. Include
+manual or external in the receipt fingerprint and include the immutable
+dispatch token ID for external submissions. An otherwise identical
+request from a different dispatch token or the other kind gets
+409 request_id_conflict after authorization. Replaying a manual receipt
+with another authorized user credential of the same account cannot
+replace the original credential on the job.
+
+Store the authority separately from the displayed trigger. Use one of
+automatic (publishing owner), session (user and session digest), ordinary
+token (user, ID, digest, repository and scope as in the merge queue) or
+dispatch token (issuer, ID, digest, repository and revision). Keep these
+pins immutable without preventing credential revocation. A manual PR
+run and an automatic PR run both display pull but must revalidate their
+own authority. A rerun always captures the requesting writer's authority.
+
 ## Running work
 
 Use `manage.py process_automation REPO_ID [--limit N]` with a default of
@@ -196,9 +224,36 @@ Each step starts clean. Provide only PATH=/usr/bin, HOME=/tmp and
 LANG=C.UTF-8. Use closed stdin and no host descriptors, project settings
 or secrets. Refuse execution on missing isolation or resource controls.
 
+### Launch and interruption
+
+Before spawning, persist the run, claim, step index, unique unit name
+and a pending launch state. Start a trusted helper in the transient
+scope with a private one-way permit pipe. Only the worker holds its
+write end. Do not inherit it into a child or pass it to another worker.
+Start from a trusted directory outside the workspace. The helper must
+neither open the workspace nor run a job until granted permission.
+After registration and limit checks it signals readiness and waits at
+most five seconds for one exact permit byte. EOF, timeout or malformed
+input aborts the launch. Consume and close this channel before sandbox
+entry. No job can signal readiness or obtain a second permit.
+
+The worker verifies the registered unit and cgroup, rechecks the claim
+and cancellation, then commits the unit's systemd InvocationID and
+authorized launch state before sending the byte. All operations have
+deadlines within the run budget. Never reissue a permit. If the worker
+dies before registration, the pending helper can only observe EOF.
+If it dies after authorization, the unit was already registered and
+can be identified by its stored name and invocation. Reconciliation
+requires exclusive execution lock ownership and proof the old permit
+writer is gone. Check the actual unit and tasks before releasing the
+workspace. An absent unit is safe only if a late launch cannot run.
+Treat ambiguous claims, mismatched identities and failed inspections
+as recovery_required. Never stop an unrelated invocation.
+
 Stop on the first failed step. Merge stdout and stderr into a single
-ordered pipe. Retain the first 256 KiB across the run, including line
-breaks. A byte beyond the limit stops the run with reason output_limit
+ordered pipe inside the sandbox. Keep launcher and isolation diagnostics
+on a separate bounded channel. Retain the first 256 KiB across the run,
+including line breaks. A byte beyond the limit stops the run with reason output_limit
 and truncated=true. Decode as UTF-8 with replacement. Preserve blank
 lines. Record progress after each step. Check cancellation and claim
 ownership at least once a second during execution. Stop the whole scope
@@ -246,6 +301,13 @@ runner disabled. Test repeated recovery after abrupt worker exit.
   and exit code are nullable integers. Never manufacture an exit code.
 - GET A/runs/{id}/log returns {chunks,truncated,expired}. A chunk has
   {step,text}. Return at most one per started step in definition order.
+  Keep captured bytes in the worker until cleanup and final checks
+  succeed. Publish output in the same transaction as the terminal
+  result. Step progress can be visible earlier. For nonterminal states,
+  stale or blocked jobs and interrupted attempts without authorized
+  output, return {chunks:[],truncated:false,expired:false} until expiry.
+  Never persist output on a failed authorization or source recheck.
+  Permission checks apply to every read, including expired logs.
   Keep logs for 30 days after completion. Thereafter return empty chunks
   and expired=true. Purge expired bytes in bounded batches during worker
   maintenance. Search locally within returned text. Use literal,

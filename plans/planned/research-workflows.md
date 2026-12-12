@@ -15,6 +15,11 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+Antigravity reported a five-hour third-party usage limit before Opus
+returned any automation round-one findings. The configured fallback
+was GPT Sol through Codex. This reduced the panel to two inference
+providers. Sol agreed with Astra's four objections and found no others.
+
 Distribution acceptance on disposable archives of the backend (123f652),
 web (ac2f99e) and integrated CLI hit intermittent stalls on the shared
 Btrfs volume. A visibility change, offline withdrawal, fresh migration
@@ -1280,3 +1285,28 @@ same bytes after migration and after restore. Isolate the populated
 0008 downgrade guard before testing subsequent migrations. The full
 five-baseline restore passed with 0008 current. Repeat with 0009 and
 the new clients to verify an actual version transition.
+
+### Automation review and launch probe
+
+The distribution workers returned the tested heads 123f652 and ac2f99e.
+Saved their UI captures and removed both clean, merged worktrees.
+
+Astra and Sol identified four gaps in the first automation proposal.
+Every branch rerun requires manual, even after a scan. Dispatch receipts
+identify the server-derived kind and dedicated credential. Keep original
+authority independent of the trigger. Never release logs until cleanup
+and final checks succeed. Tests must cover a lost response followed by
+a different credential, a blocked rerun and log reads during a second
+step and after a failed final check.
+
+A trusted local Python probe under a transient systemd user scope
+exited 74 when its permit pipe closed before readiness or just after it.
+Only the positive control produced job output, with launcher diagnostics
+on a separate descriptor. A second probe confirmed a 32-character
+InvocationID, active scope, expected cgroup and parent slice, kill on
+out-of-memory, eight-second runtime and two-second stop timeout. This
+only demonstrates the proposed handoff mechanism. Kill the real worker
+before registration, after readiness, after recording permission and
+during execution. Require no late job start after reconciliation, no
+workspace reuse and no surviving scope. Exercise mismatched invocation
+identity and verify the reconciler leaves the unrelated unit alone.

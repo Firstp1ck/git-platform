@@ -14,6 +14,8 @@
   "waiting": {"id": 52, "workflow_id": 8, "name": "tests", "version": 2, "trigger": "pull", "actor": "river", "ref": "fix/http", "oid": "7777777777777777777777777777777777777777", "number": 42, "generation": 2, "base_oid": "3333333333333333333333333333333333333333", "retry_of": 51, "status": "waiting", "reason": null, "created_at": "2026-12-12T19:03:00Z", "started_at": null, "finished_at": null, "steps": [{"name": "unit", "status": "waiting", "duration_ms": null, "exit_code": null}]},
   "log": {"chunks": [{"step": "unit", "text": "Checking HTTP\n\nRan 4 tests\nOK\n"}], "truncated": false, "expired": false},
   "expired": {"chunks": [], "truncated": false, "expired": true},
+  "unpublished_log": {"chunks": [], "truncated": false, "expired": false},
+  "request_id_conflict": {"code": "request_id_conflict", "detail": "The request ID was already used."},
   "requirements": {"branch": "main", "version": 4, "workflows": ["tests"]},
   "runner_checks": {"generation": 2, "revision": {"base_oid": "3333333333333333333333333333333333333333", "head_oid": "7777777777777777777777777777777777777777", "merge_base_oid": "3333333333333333333333333333333333333333"}, "items": [{"name": "tests", "workflow_id": 8, "enabled": true, "run_id": 52, "status": "waiting"}]},
   "dispatch_tokens": {"items": [{"id": 3, "repo_id": 7, "workflow_id": 8, "issuance_id": "90cd07fc-9e7c-4c48-b014-b943f30f61ec"}], "next": null},
