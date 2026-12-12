@@ -966,7 +966,8 @@ through the actual server with four uploads and a concurrent comment.
 1. Backend owns backend/ including migration 0008, authentication, quota
    enforcement, Git tag resolution, publication, bytes and tests. Keep
    existing requests within their original limits. Narrow the middleware
-   exception to the three binary POST routes. Return binary responses
+   exception to octet-stream POSTs on the four file URL patterns.
+   Return binary responses
    through authenticated view handling without wrapping bytes in JSON.
    Test SQL invariants, concurrent quota enforcement, rollback on a storage
    error and a lost response. Test scoped reads, revocation, recovery,
@@ -1020,3 +1021,15 @@ on separate disposable copies. Keep the server offline after a restore
 until an operator has reconciled withdrawals and credential revocations.
 Allow enough free space for SQLite writes and journals across repositories.
 The per-repository limit cannot protect a full installation by itself.
+
+The first Neon review clarified what each client receives. The package
+download prints the nested file. Audit subjects match the response ID.
+Test the 16 MiB limit on issue files, PR files, assets and packages,
+including chunked transfers. Reject zero sizes before reading bytes.
+Suppress unrelated repository hints for dedicated package tokens.
+
+The web worker should pass the last confirmed repository to IssuePage
+as Review already does. Use checking separately to pause actions. Test
+a pending attachment across refresh, confirmed writer loss without
+losing membership, guest navigation without attachment requests, and
+masked errors for package credential operations.

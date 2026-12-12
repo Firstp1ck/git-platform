@@ -75,13 +75,19 @@ the write lock. Use 503 service_unavailable for storage failures.
 
 Limit filenames to a full match of [A-Za-z0-9][A-Za-z0-9._ -]{0,119}
 without trailing space or dot. Show the proposed name before submitting.
-Preserve case. Use binary bodies only on the three file POST routes.
+Preserve case. Only four URL patterns allow binary POSTs, namely
+R/issues/{number}/attachments, R/pulls/{number}/attachments,
+R/releases/{id}/assets and R/packages. Apply the 16 MiB middleware
+limit only to octet-stream POSTs on those exact paths.
 Keep the 1 MiB JSON limit everywhere else in the API and the existing
 Git limit. Waitress buffers requests before application authentication.
-Authorize and bound the upload before reading request.body. Require a
-positive WSGI content length equal to the declared size. Missing or
-malformed lengths give 400 invalid_input. Use digest_mismatch for
-a disagreement and 413 when either exceeds the transfer limit.
+Authorize before reading the request stream. Require a positive WSGI
+content length equal to the declared size, including after Waitress
+decodes a chunked upload. A missing, malformed or zero length in either
+field gives 400 invalid_input. Reject either length over 16 MiB with
+413 limit_exceeded. Read at most 16 MiB plus one byte, even if an
+upstream supplied an incorrect length. Reject overflow with 413 and
+any other disagreement with 400 digest_mismatch.
 Compute hashes outside the SQL write lock. Reauthorize before receipt
 lookup, then replay before checking mutable state, conflicts and quotas.
 Use the existing author and UUID uniqueness across operations. Bind
@@ -276,7 +282,9 @@ restore must never silently expand credential authority.
   never authorizes account access.
 - Audit release creation, asset addition and package publication with
   the actions Publish release, Add release asset and Publish package
-  respectively. Use the decimal receipt ID as subject. No file bytes,
+  respectively. Use the decimal ID from the response as subject, namely
+  the release ID, asset file ID or package ID. The internal Receipt
+  primary key stays private. No file bytes,
   unpublished ref names, filenames or credentials belong in the audit.
   Apply the existing visibility version check to publication metadata
   and bytes. Replays need current authority, even if the source has moved.
@@ -323,6 +331,15 @@ checks. Bind each attempt to its exact endpoint, fields and bytes.
 Warn before leaving with unsaved work. Clear affected state on confirmed
 loss of access. A failed file request must leave ordinary discussion usable.
 
+Skip attachment requests for visitors, including signed-out readers.
+This keeps public discussions open without a login redirect. Use the
+last confirmed capabilities for issue and PR drafts while permission
+checks pause new writes. On confirmed loss of can_push, discard
+publication drafts and retries even when can_collaborate remains true.
+Keep unrelated discussion drafts for a member who can still comment.
+Apply the existing credential error masking to /account/package-tokens
+and every child route.
+
 Use the browser's secure context on loopback or configured HTTPS for
 SHA-256. If digest verification is unavailable, disable transfers and
 explain why. Fetch bytes on user action only. Verify before offering a download or
@@ -365,6 +382,9 @@ gp auth package-tokens [--before ID]
 Use --anonymous for all new tag, release and package reads including
 downloads. For a dedicated credential use GIT_PLATFORM_TOKEN on package
 commands only. Avoid preflighting unrelated repository routes with it.
+On denial with a dedicated credential, suggest checking its package
+scope and repository membership. Omit the gp repo show hint because
+that credential cannot read repository details.
 Keep issuance and revocation in Account. Default the attachment target
 to the root. Require both target options together. Default a filename
 to the local basename, notes to the empty string and tree path to root.
@@ -386,5 +406,7 @@ response before making a final file visible. Use a private temporary
 file in the destination directory and publish without replacement,
 including when another writer wins a race. Remove partial files on
 failure. JSON success prints the verified file metadata, including
-target fields for attachments. Keep stdout empty on failure in JSON
+target fields for attachments. For a package print only the nested file
+object (ID 53 in the example), even though the download command takes
+the package ID (9). Keep stdout empty on failure in JSON
 mode and use the existing error envelope on stderr.
