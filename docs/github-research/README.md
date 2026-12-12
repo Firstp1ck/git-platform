@@ -22,3 +22,9 @@ Research on recurring praise for GitHub's website, APIs, and `gh` CLI, collected
 - [Evidence coverage chart](github-praise-chart.html)
 
 Discussion counts describe the collected sample and do not establish population-wide praise frequencies.
+
+## Developer perspectives
+
+[Ten accounts on GitHub hosting, review, APIs and gh](developer-perspectives.md)
+covers public comments and project changes. Shared incidents and follow-ups
+are grouped separately from the praise and criticism counts.
