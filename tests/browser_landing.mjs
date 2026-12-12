@@ -73,6 +73,15 @@ try {
   });
   await button(author, "Merge now").click();
   await expect(button(author, "Confirm merge now")).toBeEnabled();
+  const question = author.getByRole("heading", { name: "Merge now?" });
+  await expect(question).toBeInViewport({ ratio: 1 });
+  assert(
+    await question.evaluate((heading) => {
+      const { x, y, width } = heading.getBoundingClientRect();
+      return heading.contains(document.elementFromPoint(x + width / 2, y + 1));
+    }),
+    "Sticky tabs cover the confirmation heading",
+  );
   await capture(author, "confirmation");
   await button(author, "Confirm merge now").click();
   await button(author, "Retry merge now").click();

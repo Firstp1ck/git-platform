@@ -256,7 +256,12 @@ export function MergeTab({
     }
   }, [canManage]);
   useEffect(() => {
-    if (confirm) cancel.current?.focus();
+    if (!confirm || !cancel.current) return;
+    const panel = cancel.current.closest("section");
+    if (panel && panel.offsetHeight + 120 <= window.innerHeight) {
+      panel.scrollIntoView({ block: "center" });
+    }
+    cancel.current.focus();
   }, [confirm]);
   useEffect(() => {
     setConfirm(undefined);
