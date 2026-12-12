@@ -5,6 +5,7 @@ import uuid
 from test_gp import FIXTURES, REPOS, TOKEN, LoopbackCase
 
 EXAMPLES = json.loads((FIXTURES / "discovery.json").read_text())
+BRANCHES = json.loads((FIXTURES / "responses.json").read_text())["branches"]
 REPO = REPOS + "/8"
 GUEST = EXAMPLES["guest_resolve"]
 PRIVATE = EXAMPLES["profile_repos"]["items"][0]
@@ -230,26 +231,29 @@ class DiscoveryTests(LoopbackCase):
         result = self.invoke(
             shlex.split(retry)[1:],
             EXAMPLES["fork_created"],
-            followups=[(200, PRIVATE), (200, EXAMPLES["fork_social"])],
-            calls=3,
+            followups=[(200, PRIVATE), (200, BRANCHES), (200, EXAMPLES["fork_social"])],
+            calls=4,
         )
         self.assertEqual(self.server.calls[0][4], dict(request_id=key, name="retry-work"))
         self.assertEqual(
             [call[1] for call in self.server.calls],
-            [REPO + "/forks", REPOS + "/9", REPOS + "/9/social"],
+            [REPO + "/forks", REPOS + "/9", REPOS + "/9/branches", REPOS + "/9/social"],
         )
         self.assertIn("git clone " + PRIVATE["clone_url"], result.stdout)
         self.assertIn("git remote add upstream " + GUEST["clone_url"], result.stdout)
         hidden = self.invoke(
             FORK,
             EXAMPLES["fork_created"],
-            followups=[(200, PRIVATE), (200, EXAMPLES["hidden_source"])],
-            calls=3,
+            followups=[(200, PRIVATE), (200, BRANCHES), (200, EXAMPLES["hidden_source"])],
+            calls=4,
         )
         self.assertNotIn("upstream", hidden.stdout)
         wrong = dict(EXAMPLES["fork_social"], source=dict(EXAMPLES["fork_social"]["source"], id=7))
         mismatch = self.invoke(
-            FORK, EXAMPLES["fork_created"], followups=[(200, PRIVATE), (200, wrong)], calls=3
+            FORK,
+            EXAMPLES["fork_created"],
+            followups=[(200, PRIVATE), (200, BRANCHES), (200, wrong)],
+            calls=4,
         )
         self.assertNotIn("upstream", mismatch.stdout)
         self.assertIn("Unexpected fork source", mismatch.stderr)
@@ -257,6 +261,20 @@ class DiscoveryTests(LoopbackCase):
         self.assertIn("Repository ID: 9", unavailable.stdout)
         self.assertNotIn("Outcome unknown", unavailable.stderr)
         self.assertIn("gp repo show 9", unavailable.stderr)
+
+    def test_fork_clone_selects_a_shell_quoted_branch_when_main_is_absent(self):
+        branch = "topic/it's-$ready"
+        refs = {"items": [{"name": branch, "oid": "d" * 40}]}
+        result = self.invoke(
+            FORK,
+            EXAMPLES["fork_created"],
+            followups=[(200, PRIVATE), (200, refs), (200, EXAMPLES["fork_social"])],
+            calls=4,
+        )
+        clone = next(line for line in result.stdout.splitlines() if line.startswith("git clone"))
+        self.assertEqual(
+            shlex.split(clone), ["git", "clone", "--branch", branch, PRIVATE["clone_url"]]
+        )
 
     def test_recovery_after_access_change_overflow_and_busy_lock(self):
         for args, status, error in (

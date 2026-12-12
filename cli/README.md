@@ -99,14 +99,17 @@ at one point in time. Issues, reviews and permissions stay with the source.
 python3.13 cli/gp.py repo social 8
 python3.13 cli/gp.py repo fork 8 retry-work
 python3.13 cli/gp.py repo show 9
+python3.13 cli/gp.py branches 9
 python3.13 cli/gp.py repo social 9
 ```
 
 Use the returned ID in place of 9. Human output fetches the current clone
-URL and, when readable, the upstream URL. Run the printed `git clone`
+URL, branches and, when readable, the upstream URL. If the fork has
+branches but lacks `main`, the clone command selects the first branch.
+Run the printed `git clone`
 command yourself, then run `git remote add upstream` inside the clone.
 The CLI never edits your checkout. If a follow-up read fails, the fork is
-still acknowledged. Refresh with the two reads above. With `--json` the
+still acknowledged. Refresh with the three reads above. With `--json` the
 command returns just the fork receipt and skips those reads.
 
 After a lost response, check `repo list` for a completed copy and

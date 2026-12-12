@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import ssl
@@ -762,18 +763,28 @@ def announce_write(args, request_id):
 
 
 def fork_commands(repo_id, source_id, origin, token):
-    for action in ("repo_show", "social"):
+    clone_url = None
+    for action in ("repo_show", "branches", "social"):
         lookup = argparse.Namespace(action=action, id=repo_id, anonymous=False, json=False)
         path, _ = endpoint(lookup)
         result, data = request(lookup, origin, token, path)
         if result:
             print(
-                f"Fork acknowledged. Refresh with gp repo show {repo_id} and gp repo social {repo_id}.",
+                f"Fork acknowledged. Refresh with gp repo show {repo_id}, gp branches {repo_id} and gp repo social {repo_id}.",
                 file=sys.stderr,
             )
             return
         if action == "repo_show":
-            print(f"git clone {data['clone_url']}")
+            clone_url = data["clone_url"]
+        elif action == "branches":
+            names = [item["name"] for item in data["items"]]
+            command = ["git", "clone"]
+            if names and "main" not in names:
+                if not names[0].isprintable():
+                    print(f"Choose a branch with gp branches {repo_id}.", file=sys.stderr)
+                    return
+                command.extend(["--branch", names[0]])
+            print(shlex.join([*command, clone_url]))
         elif data["source"]:
             if data["source"]["id"] != source_id:
                 print(
