@@ -22,7 +22,7 @@ import { Loading, Missing, Privacy, Problem } from "./ui";
 import { Code } from "./code";
 import { NewPull, Pulls } from "./pulls";
 import { Issues, IssuePage, NewIssue } from "./issues";
-import { SearchPage, type LastSearch } from "./search";
+import { SearchPage, useSearchHistory } from "./search";
 import { Review } from "./review";
 
 export function Repositories() {
@@ -129,7 +129,7 @@ export function Repository() {
 function RepoRoutes({ root }: { root: string }) {
   const { data: current, error, retry, refreshing } = useRead(root, repo, true);
   const access = useContext(Access);
-  const [lastSearch, remember] = useState<LastSearch>();
+  const history = useSearchHistory();
   const fail = useCallback(
     (problem: Failure) => {
       if (problem.code === "forbidden") retry();
@@ -190,10 +190,7 @@ function RepoRoutes({ root }: { root: string }) {
       </nav>
       <Routes>
         <Route index element={<Code repo={data} />} />
-        <Route
-          path="search"
-          element={<SearchPage root={root} last={lastSearch} remember={remember} />}
-        />
+        <Route path="search" element={<SearchPage root={root} history={history} />} />
         <Route path="issues" element={<Issues root={root} />} />
         <Route path="issues/new" element={<NewIssue root={root} />} />
         <Route path="issues/:number" element={<IssuePage repo={data} />} />

@@ -68,12 +68,12 @@ export async function capture(page: Page, name: string) {
   }
   await paint();
   await page.screenshot({ path: "test-results/" + name + ".png", fullPage });
-  if (!name.startsWith("anchored")) return;
+  if (!name.startsWith("anchored") && name !== "original-match") return;
   await page.evaluate(() => {
     const frame = document.createElement("style");
     frame.id = "capture-frame";
     frame.textContent =
-      ".line-picker, .anchor-note { outline: 2px solid #ae5300; outline-offset: -2px }";
+      '.line-picker, .anchor-note, [aria-label="Original match"] { outline: 2px solid #ae5300; outline-offset: -2px }';
     document.head.append(frame);
   });
   await paint();

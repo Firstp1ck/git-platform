@@ -1,12 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, Search } from "lucide-react";
 import { branches, results, useRead, validLength } from "./api";
 import { CopyValue, Loading, Problem } from "./ui";
 
-export type LastSearch = { ref: string; query: string; oid: string };
-type SearchProps = { root: string; last?: LastSearch; remember: (search: LastSearch) => void };
-export function SearchPage({ root, last, remember }: SearchProps) {
+type Revision = { ref: string; query: string; oid: string };
+type Selection = Revision & { path: string; line: number; text: string };
+
+// Keep source out of URLs and browser history. The keyed repository owns
+// just one selected excerpt and the last 100 query revisions.
+export function useSearchHistory() {
+  const [recent, setRecent] = useState<Revision[]>([]);
+  const [selected, select] = useState<Selection>();
+  const remember = useCallback((result: Revision) => {
+    setRecent((previous) =>
+      [result, ...previous.filter((r) => r.ref !== result.ref || r.query !== result.query)].slice(
+        0,
+        100,
+      ),
+    );
+  }, []);
+  return { recent, remember, selected, select };
+}
+
+type SearchProps = { root: string; history: ReturnType<typeof useSearchHistory> };
+export function SearchPage({ root, history }: SearchProps) {
   const list = useRead(root + "/branches", branches, true);
   const location = useLocation();
   return (
@@ -22,8 +40,7 @@ export function SearchPage({ root, last, remember }: SearchProps) {
         <SearchForm
           key={location.key}
           root={root}
-          last={last}
-          remember={remember}
+          history={history}
           names={list.data.items.map((b) => b.name)}
         />
       ) : (
@@ -33,7 +50,7 @@ export function SearchPage({ root, last, remember }: SearchProps) {
   );
 }
 
-function SearchForm({ root, names, last, remember }: SearchProps & { names: string[] }) {
+function SearchForm({ root, names, history }: SearchProps & { names: string[] }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const original = params.get("q");
@@ -51,9 +68,9 @@ function SearchForm({ root, names, last, remember }: SearchProps & { names: stri
     searching ? root + "/search?" + new URLSearchParams({ ref: branch, q: query }) : null,
     results,
   );
+  const { recent, remember, selected, select } = history;
   const previous = useRef(
-    params.get("oid") ??
-      (last && last.ref === branch && last.query === query ? last.oid : undefined),
+    params.get("oid") ?? recent.find((r) => r.ref === branch && r.query === query)?.oid,
   );
   const target = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -143,6 +160,23 @@ function SearchForm({ root, names, last, remember }: SearchProps & { names: stri
           )}
         </p>
       )}
+      {!dirty &&
+        selected &&
+        selected.ref === branch &&
+        selected.query === original &&
+        selected.oid === params.get("oid") &&
+        selected.path === params.get("path") &&
+        String(selected.line) === params.get("line") &&
+        (missing || search.error || (search.data && search.data.oid !== selected.oid)) && (
+          <section aria-label="Original match" className="panel pad stack">
+            <strong>Original match</strong>
+            <div>
+              <bdi>{selected.path}</bdi> · Line {selected.line}
+            </div>
+            <code className="excerpt">{selected.text}</code>
+            <CopyValue label="original commit ID" value={selected.oid} />
+          </section>
+        )}
       {search.error ? (
         <Problem
           error={search.error}
@@ -186,6 +220,9 @@ function SearchForm({ root, names, last, remember }: SearchProps & { names: stri
                   key={path + ":" + line}
                   className="entry result reveal"
                   ref={match ? target : undefined}
+                  onClick={() =>
+                    select({ ref: branch, query, oid: search.data!.oid, path, line, text })
+                  }
                   to={
                     root +
                     "?" +

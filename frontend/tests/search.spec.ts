@@ -158,6 +158,30 @@ test("large and unsupported previews return to the exact result at 320px", async
   }
 });
 
+test("a large preview preserves the selected excerpt when a push removes the match", async ({
+  page,
+}) => {
+  let moved = false;
+  await open(page, route, {
+    [search]: (request) =>
+      request.fulfill({ json: moved ? { oid: next, items: [] } : sample.search }),
+    [repo + "/blob"]: (request) =>
+      request.fulfill({ json: { kind: "too_large", text: null, oid: sample.search.oid } }),
+  });
+  await page.getByRole("link", { name: /notes.txt/ }).click();
+  await expect(page.getByText(/512 KiB/)).toBeVisible();
+  moved = true;
+  await page.getByText("Back to search results").click();
+  await expect(page.getByText("No matches")).toBeVisible();
+  const original = page.getByRole("region", { name: "Original match" });
+  await expect(original).toContainText("notes.txt · Line 2");
+  await expect(original).toContainText("after");
+  await expect(original).toContainText(sample.search.oid);
+  await page.setViewportSize({ width: 320, height: 710 });
+  await fits(page);
+  await capture(page, "original-match");
+});
+
 test("Back after a push distinguishes refreshed results from the previous revision", async ({
   page,
 }) => {
@@ -174,6 +198,28 @@ test("Back after a push distinguishes refreshed results from the previous revisi
   await page.goBack();
   await expect(page.getByText(/different revision/)).toBeVisible();
   await expect(page.getByText("No matches")).toBeVisible();
+});
+
+test("Back remembers the first query's revision after a second search", async ({ page }) => {
+  let moved = false;
+  await open(page, route, {
+    [search]: (request, params) => {
+      if (params.get("q") === "other") {
+        return request.fulfill({ json: { oid: sample.search.oid, items: [] } });
+      }
+      return request.fulfill({ json: moved ? { oid: next, items: [] } : sample.search });
+    },
+  });
+  await expect(page.getByRole("link", { name: /notes.txt/ })).toBeVisible();
+  const input = page.getByLabel("Query");
+  await input.fill("other");
+  await input.press("Enter");
+  await expect(page.getByText("No matches")).toBeVisible();
+  moved = true;
+  await page.goBack();
+  await expect(input).toHaveValue("after");
+  await expect(page.getByText("No matches")).toBeVisible();
+  await expect(page.getByText(/different revision/)).toBeVisible();
 });
 
 test("empty search keeps edits through a new branch and a transient error", async ({ page }) => {
