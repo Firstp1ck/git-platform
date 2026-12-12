@@ -1,5 +1,9 @@
 # GitHub platform research
 
+## Architecture
+
+- [When to use the shared template for Git hosting](template-fit.md)
+
 ## Criticism
 
 Research on recurring developer and user criticism of GitHub's website, APIs, and `gh` CLI, collected on 2026-12-12.
