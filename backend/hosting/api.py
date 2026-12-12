@@ -192,9 +192,10 @@ def submission_data(row):
     return {"author": row.author.username, "body": row.body, "created_at": row.created_at}
 
 
-def pull_data(pull):
+def pull_data(pull, *, creation=False):
     return {
         **submission_data(pull),
+        "state": "open" if creation else pull.lifecycle.state,
         "number": pull.number,
         "base": pull.base,
         "head": pull.head,
@@ -215,8 +216,8 @@ def comment_data(comment):
 def pulls(request, repo):
     if request.method == "POST":
         data = fields(request, "title", "body", "base", "head", "request_id")
-        return pull_data(reviews.submit(repo, request.principal, data))
-    return items(repo.pull_set.select_related("author").order_by("-number"), pull_data)
+        return pull_data(reviews.submit(repo, request.principal, data), creation=True)
+    return items(repo.pull_set.select_related("author", "lifecycle").order_by("-number"), pull_data)
 
 
 @endpoint("GET")

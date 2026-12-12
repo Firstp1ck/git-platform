@@ -291,3 +291,175 @@ class SmartHTTPTests(unittest.TestCase):
         self.assertEqual(self.api(path + "/1", "lab")["comments"], results[:1])
         self.assertEqual(len(self.api(path + "/1/threads", "lab")["items"]), 1)
         self.assertEqual(len(self.api("/notifications?state=inbox", "lab")["items"]), 2)
+
+    def test_protected_push_aliases_hidden_evidence_and_concurrent_merge_replay(self):
+        import base64
+
+        repo = self.api("/repos", "lab", {"name": "relay"})
+        url = repo["clone_url"]
+        env = self.users["lab"]
+        source = self.root / "source"
+        bare = self.root / "repos/1.git"
+        git(self.root, "init", "-b", "main", str(source))
+        (source / "payload").write_text("original")
+        git(source, "add", "payload")
+        git(source, "commit", "-m", "base")
+        git(source, "push", url, "main", env=env)
+        base = git(source, "rev-parse", "HEAD")
+        self.api(
+            "/repos/1/merge-policy",
+            "lab",
+            dict(
+                branch="main",
+                protected="true",
+                approvals="0",
+                checks="",
+                queue_only="false",
+                version="0",
+                request_id=str(uuid4()),
+            ),
+        )
+        for name in ("first", "last"):
+            self.api("/repos/1/rename", "lab", dict(name=name, request_id=str(uuid4())))
+        (source / "payload").write_text("change")
+        git(source, "commit", "-am", "topic")
+        head = git(source, "rev-parse", "HEAD")
+        for name in ("relay", "first", "last"):
+            remote = url.replace("relay", name)
+            git(source, "push", remote, "HEAD:main", env=env, success=False)
+            git(source, "push", remote, ":main", env=env, success=False)
+            self.assertEqual(git(bare, "rev-parse", "main"), base)
+        git(source, "push", url, "HEAD:main", "HEAD:refs/heads/mainline", env=env, success=False)
+        self.assertEqual(git(bare, "rev-parse", "main"), base)
+        self.assertEqual(git(bare, "rev-parse", "mainline"), head)
+        for name in ("refs/git-platform", "refs/git-platform/merges/1/result"):
+            git(source, "push", url, "HEAD:" + name, env=env, success=False)
+        self.assertEqual(git(bare, "for-each-ref", "refs/git-platform"), "")
+        self.api(
+            "/repos/1/pulls",
+            "lab",
+            dict(base="main", head="mainline", title="Land", body="", request_id=str(uuid4())),
+        )
+        command = dict(
+            generation="1", method="squash", base_oid=base, head_oid=head, request_id=str(uuid4())
+        )
+        barrier = Barrier(3, timeout=5)
+
+        def submit():
+            barrier.wait()
+            return self.api("/repos/1/pulls/1/merge", "lab", command)
+
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            results = [workers.submit(submit) for _ in range(3)]
+            self.assertEqual([future.result(timeout=8) for future in results], [{"id": 1}] * 3)
+        result = self.api("/repos/1/merges/1", "lab")["result"]
+        self.assertTrue(result["verified"])
+        self.assertEqual(git(bare, "rev-parse", "main"), result["oid"])
+        self.assertEqual(git(bare, "rev-parse", "refs/git-platform/merges/1/source"), head)
+        self.assertNotIn("refs/git-platform", git(source, "ls-remote", url, env=env))
+        auth = base64.b64encode(("lab:" + env["TOKEN"]).encode()).decode()
+        request = Request(
+            url + "/info/refs?service=git-receive-pack", headers={"Authorization": "Basic " + auth}
+        )
+        with self.http.open(request, timeout=5) as response:
+            output = response.read()
+        self.assertIn((result["oid"] + " refs/heads/main").encode(), output)
+        self.assertNotIn(b"refs/git-platform", output)
+        git(self.root, "clone", url, "clone", env=env)
+        self.assertEqual((self.root / "clone/payload").read_text(), "change")
+        git(source, "push", url, ":refs/git-platform/merges/1/source", env=env, success=False)
+        self.assertEqual(git(bare, "rev-parse", "refs/git-platform/merges/1/source"), head)
+
+    def test_restart_with_durable_intent_and_interrupted_sql_completion(self):
+        repo = self.api("/repos", "lab", {"name": "relay"})
+        source = self.root / "source"
+        bare = self.root / "repos/1.git"
+        git(self.root, "init", "-b", "main", str(source))
+        git(source, "commit", "--allow-empty", "-m", "base")
+        base = git(source, "rev-parse", "HEAD")
+        (source / "file").write_text("topic")
+        git(source, "add", "file")
+        git(source, "commit", "-m", "topic")
+        head = git(source, "rev-parse", "HEAD")
+        git(
+            source,
+            "push",
+            repo["clone_url"],
+            "HEAD:refs/heads/topic",
+            *(f"{base}:refs/heads/base-{n}" for n in range(1, 5)),
+            env=self.users["lab"],
+        )
+        # Abrupt exit bypasses Python finalizers and transaction cleanup.
+        # Inject only in a disposable process pointing at the on-disk database.
+        script = """
+import django, os
+django.setup()
+from django.test import Client
+from django.contrib.auth.models import User
+from hosting import merges
+from hosting.publication import Publication
+
+def stop(*args, **kwargs):
+    os._exit(71)
+
+where=os.environ["BOUNDARY"]
+if where in ("prepare","publish"):
+    setattr(Publication,where,stop)
+else:
+    setattr(merges,where,stop)
+client=Client(HTTP_HOST="127.0.0.1:8000")
+client.force_login(User.objects.get(username="lab"))
+client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="application/json")
+"""
+        with closing(sqlite3.connect(self.root / "platform.sqlite3")) as db:
+            for n, boundary in enumerate(("prepare", "publish", "resolve", "log"), 1):
+                target = f"base-{n}"
+                self.api(
+                    "/repos/1/pulls",
+                    "lab",
+                    dict(base=target, head="topic", title="Test", body="", request_id=str(uuid4())),
+                )
+                path = f"/repos/1/pulls/{n}/merge"
+                data = dict(
+                    generation="1",
+                    method="merge",
+                    base_oid=base,
+                    head_oid=head,
+                    request_id=str(uuid4()),
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-c", script],
+                    env=dict(
+                        self.env,
+                        DJANGO_SETTINGS_MODULE="hosting.settings",
+                        BOUNDARY=boundary,
+                        ROUTE="/api/v1" + path,
+                        PAYLOAD=json.dumps(data),
+                    ),
+                    timeout=10,
+                )
+                self.assertEqual(proc.returncode, 71)
+                status, candidate = db.execute(
+                    "SELECT status,candidate_oid FROM hosting_mergeattempt WHERE id=?", (n,)
+                ).fetchone()
+                self.assertEqual(status, "waiting" if boundary == "prepare" else "publishing")
+                self.assertEqual(
+                    db.execute(
+                        "SELECT state FROM hosting_pulllifecycle WHERE pull_id=?", (n,)
+                    ).fetchone(),
+                    ("open",),
+                )
+                published = boundary in ("resolve", "log")
+                self.assertEqual(git(bare, "rev-parse", target), candidate if published else base)
+                expected = "merged" if published else "failed"
+                result = self.manage("reconcile_merges", "1")
+                self.assertIn(f"attempt {n}: {expected}", result)
+                self.assertEqual(self.api(path, "lab", data), {"id": n})
+                self.assertEqual(self.api(f"/repos/1/merges/{n}", "lab")["status"], expected)
+                self.assertEqual(git(bare, "rev-parse", target), candidate if published else base)
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM hosting_audit WHERE action='Merge pull request'"
+                ).fetchone(),
+                (2,),
+            )

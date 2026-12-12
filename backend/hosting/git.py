@@ -41,7 +41,7 @@ def drain():
 
 
 @contextmanager
-def _running(command, environment, stream):
+def _running(command, environment, stream, pass_fds):
     with _workers:
         if _stopping:
             raise Unavailable("Server shutdown")
@@ -53,6 +53,7 @@ def _running(command, environment, stream):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            pass_fds=pass_fds,
         )
         _active.add(process)
     try:
@@ -108,6 +109,7 @@ def git(
     timeout=READ_TIMEOUT,
     missing_ok=False,
     deadline=None,
+    pass_fds=(),
 ):
     environment = {
         "PATH": os.defpath,
@@ -143,7 +145,7 @@ def git(
                 deadline = time.monotonic() + timeout
             elif time.monotonic() >= deadline:
                 raise Unavailable("Git timeout")
-            with _running(command, environment, stream) as process:
+            with _running(command, environment, stream, pass_fds) as process:
                 output = _output(process, deadline, limit)
     except (OSError, subprocess.TimeoutExpired):
         raise Unavailable("Git operation") from None

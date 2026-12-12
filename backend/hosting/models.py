@@ -375,3 +375,175 @@ class Activity(models.Model):
             )
         ]
         indexes = [models.Index(fields=["actor", "id"]), models.Index(fields=["repo", "id"])]
+
+
+class PullLifecycle(models.Model):
+    pull = models.OneToOneField(
+        Pull, primary_key=True, on_delete=models.PROTECT, related_name="lifecycle"
+    )
+    state = models.CharField(max_length=6, default="open")
+    generation = models.PositiveBigIntegerField(default=1)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=["open", "closed", "merged"]), name="pull_state"
+            ),
+            models.CheckConstraint(condition=Q(generation__gt=0), name="positive_generation"),
+        ]
+
+
+class MergePolicy(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    branch = models.TextField()
+    version = models.PositiveBigIntegerField(default=0)
+    protected = models.BooleanField(default=False)
+    approvals = models.PositiveSmallIntegerField(default=0)
+    checks = models.JSONField(default=list)
+    queue_only = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "branch"], name="one_branch_rule"),
+            models.CheckConstraint(condition=Q(approvals__lte=10), name="max_approvals"),
+            models.CheckConstraint(
+                condition=Q(protected=True, version__gt=0)
+                | Q(protected=False, approvals=0, checks=[], queue_only=False),
+                name="valid_protection",
+            ),
+        ]
+
+
+class PinnedAction(models.Model):
+    pull = models.ForeignKey(Pull, on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    generation = models.PositiveBigIntegerField()
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        abstract = True
+        constraints = [
+            models.CheckConstraint(condition=Q(generation__gt=0), name="%(class)s_generation")
+        ]
+
+
+class Decision(PinnedAction):
+    decision = models.CharField(max_length=15)
+    body = models.TextField(max_length=4000)
+
+    class Meta(PinnedAction.Meta):
+        indexes = [
+            models.Index(fields=["pull", "generation", "base_oid", "head_oid", "actor", "id"])
+        ]
+        constraints = PinnedAction.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(decision__in=["approve", "request_changes", "withdraw"]),
+                name="valid_decision",
+            )
+        ]
+
+
+class CheckReport(PinnedAction):
+    producer = models.CharField(max_length=6, default="manual")
+    name = models.CharField(max_length=32)
+    status = models.CharField(max_length=9)
+
+    class Meta(PinnedAction.Meta):
+        indexes = [
+            models.Index(fields=["pull", "generation", "base_oid", "head_oid", "name", "id"])
+        ]
+        constraints = PinnedAction.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(
+                    producer="manual", status__in=["pending", "success", "failure", "cancelled"]
+                ),
+                name="valid_report",
+            )
+        ]
+
+
+ACTIVE = ("waiting", "publishing", "recovery_required")
+INTENT = ("publishing", "recovery_required", "merged")
+
+
+class MergeAttempt(PinnedAction):
+    method = models.CharField(max_length=6)
+    queued = models.BooleanField()
+    status = models.CharField(max_length=20, default="waiting")
+    reason = models.CharField(max_length=200, null=True)
+    target_ref = models.TextField()
+    source_ref = models.TextField()
+    candidate_oid = models.CharField(max_length=40, null=True)
+    tree_oid = models.CharField(max_length=40, null=True)
+    # Historical identity must survive token deletion. Never retain the session key.
+    token_id = models.PositiveBigIntegerField(null=True)
+    token_digest = models.CharField(max_length=64, null=True)
+    token_scope = models.CharField(max_length=7, null=True)
+    token_repo_id = models.PositiveBigIntegerField(null=True)
+    session_digest = models.CharField(max_length=64, null=True)
+
+    class Meta(PinnedAction.Meta):
+        indexes = [models.Index(fields=["status", "id"])]
+        constraints = PinnedAction.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=["pull"], condition=Q(status__in=ACTIVE), name="one_active_attempt"
+            ),
+            models.UniqueConstraint(
+                fields=["pull"], condition=Q(status="merged"), name="one_merged_attempt"
+            ),
+            models.CheckConstraint(
+                condition=Q(method__in=["merge", "squash"]), name="merge_method"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status__in=[
+                        *ACTIVE,
+                        "merged",
+                        "cancelled",
+                        "stale",
+                        "blocked",
+                        "conflict",
+                        "failed",
+                    ]
+                ),
+                name="merge_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status__in=[*INTENT, "failed"],
+                    candidate_oid__isnull=False,
+                    tree_oid__isnull=False,
+                )
+                | Q(
+                    status__in=["waiting", "cancelled", "stale", "blocked", "conflict", "failed"],
+                    candidate_oid__isnull=True,
+                    tree_oid__isnull=True,
+                ),
+                name="merge_intent",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    session_digest__isnull=False,
+                    token_id__isnull=True,
+                    token_digest__isnull=True,
+                    token_scope__isnull=True,
+                    token_repo_id__isnull=True,
+                )
+                | (
+                    Q(
+                        session_digest__isnull=True,
+                        token_id__isnull=False,
+                        token_id__gt=0,
+                        token_digest__isnull=False,
+                        token_scope__isnull=False,
+                    )
+                    & (
+                        Q(token_scope="account", token_repo_id__isnull=True)
+                        | Q(token_scope="write", token_repo_id__isnull=False)
+                    )
+                ),
+                name="merge_credential",
+            ),
+        ]

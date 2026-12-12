@@ -1,6 +1,6 @@
 from .access import auth_required, forbidden, permissions
 from .api import endpoint, fields, items
-from .collaboration import positive, record, submission
+from .collaboration import optional_fields, positive, record, submission
 from .errors import Limit, Problem, invalid, missing
 from .membership import ensure_space
 from .models import Card
@@ -25,21 +25,32 @@ def projects(request, repo):
     return record(attempt, create, repo, **data)
 
 
-def targets(repo, kind):
+def targets(repo, kind, lifecycle=False):
     if kind == "issue":
         return repo.issue_set.only("number", "title", "state")
     if kind == "pull":
+        if lifecycle:
+            return repo.pull_set.select_related("lifecycle").only(
+                "number", "title", "lifecycle__state"
+            )
         return repo.pull_set.only("number", "title")
     raise invalid()
 
 
-def target_data(kind, row):
+def target_data(kind, row, lifecycle=False):
     return {
         "kind": kind,
         "number": row.number,
         "title": row.title,
-        "state": row.state if kind == "issue" else "open",
+        "state": row.state if kind == "issue" else row.lifecycle.state if lifecycle else "open",
     }
+
+
+def options(request, *keys):
+    data = optional_fields(request, *keys, optional=("lifecycle",))
+    if data.get("lifecycle", "1") != "1":
+        raise invalid()
+    return data, "lifecycle" in data
 
 
 @endpoint("GET", atomic_read=True)
@@ -48,8 +59,12 @@ def picker(request, repo):
         raise auth_required()
     if not permissions(request.principal, repo).can_push:
         raise forbidden()
-    kind = fields(request, "kind")["kind"]
-    return items(targets(repo, kind).order_by("-number"), lambda row: target_data(kind, row))
+    data, lifecycle = options(request, "kind")
+    kind = data["kind"]
+    return items(
+        targets(repo, kind, lifecycle).order_by("-number"),
+        lambda row: target_data(kind, row, lifecycle),
+    )
 
 
 def get_project(repo, project_id):
@@ -61,15 +76,23 @@ def get_project(repo, project_id):
 
 @endpoint("GET", atomic_read=True)
 def board(request, repo, project_id):
-    fields(request)
+    _, lifecycle = options(request)
     project = get_project(repo, project_id)
-    cards = project.card_set.select_related("issue", "pull").only(
-        "column", "issue__title", "issue__number", "issue__state", "pull__title", "pull__number"
+    cards = project.card_set.select_related("issue", "pull__lifecycle").only(
+        "pull__lifecycle__state",
+        "column",
+        "issue__title",
+        "issue__number",
+        "issue__state",
+        "pull__title",
+        "pull__number",
     )
     rows = []
     for card in cards:
         target = (
-            target_data("issue", card.issue) if card.issue_id else target_data("pull", card.pull)
+            target_data("issue", card.issue)
+            if card.issue_id
+            else target_data("pull", card.pull, lifecycle)
         )
         rows.append({**target, "column": card.column})
     rows.sort(
