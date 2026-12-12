@@ -1,7 +1,7 @@
-# Review local repositories with gp
+# Browse and manage repositories with gp
 
 Run from the checkout root on Linux with Python 3.13. The client uses only
-the standard library. In Bash, read your operator-issued token without
+the standard library. In Bash, read your account or repository token without
 putting it in a command argument or shell history.
 
 ```bash
@@ -12,10 +12,116 @@ export GIT_PLATFORM_URL=http://127.0.0.1:8000
 python3.13 cli/gp.py repo list
 ```
 
-The URL above is the default. Set the port to match your trusted local
-server. The client accepts only HTTP on literal `127.0.0.1` with an explicit
-port. It ignores proxies and refuses redirects. Run `unset GIT_PLATFORM_TOKEN`
-when finished. Keep tokens out of clone URLs.
+The URL above is the default. `GIT_PLATFORM_URL` accepts HTTP on literal
+`127.0.0.1` with an explicit port. To use a trusted HTTPS installation,
+check the host before sending a token and set only the HTTPS origin.
+
+```bash
+unset GIT_PLATFORM_URL
+export GIT_PLATFORM_HTTPS_ORIGIN=https://git.example.org:8443
+python3.13 cli/gp.py --anonymous explore
+```
+
+Use an ASCII DNS name such as `localhost` without a trailing dot, slash,
+path, query, fragment or credentials. IP addresses and all-numeric hosts
+are invalid. Ports range from 1 to 65535 without leading zeroes. The
+client lowercases the host and omits port 443. It verifies the certificate
+and hostname, ignores proxy settings and refuses redirects. For a private
+CA set `SSL_CERT_FILE` to its trusted PEM file. Git uses `GIT_SSL_CAINFO`.
+Unset `GIT_PLATFORM_HTTPS_ORIGIN` to return to the loopback default.
+Run `unset GIT_PLATFORM_TOKEN` when finished. Keep tokens out of clone URLs.
+
+## Find a public repository
+
+```bash
+python3.13 cli/gp.py --anonymous explore
+python3.13 cli/gp.py --anonymous --json repo show 8
+python3.13 cli/gp.py --anonymous issue list 8
+python3.13 cli/gp.py explore --before 8
+python3.13 cli/gp.py repo show 7
+```
+
+`repo list` shows your memberships. `explore` shows public repositories.
+Use `--anonymous` before the command to ignore the token and omit
+Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
+`blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
+`patch`, `issues` or `threads`. Other commands reject the flag. Without it,
+every command requires a token. A bad credential fails even for public reads.
+
+Repository rows show the ID, owner/name, visibility, effective role and
+clone URL. A reader can normally comment. A read token is read-only even
+for the owner. A write token follows your current permissions in one
+repository and cannot manage settings. Check the four `can_*` fields in
+`--json repo show ID` before scripting a change. Run the command again on
+`forbidden` to see your current access.
+
+## Publish or restrict a repository
+
+New repositories are private. Publishing exposes every reachable branch
+and its history, issues and reviews. Anyone can clone the repository.
+Making it private again stops future public reads but cannot recall clones.
+
+Only the owner with an account token can change visibility. Check the
+target with `repo show` first. The CLI reads the current visibility and
+prints the change to stderr before sending it. The exact `--confirm`
+value authorizes the change without a prompt.
+
+```bash
+python3.13 cli/gp.py repo show 7
+python3.13 cli/gp.py repo visibility 7 public --confirm lab/relay
+python3.13 cli/gp.py repo visibility 7 private --confirm lab/relay
+```
+
+## Request and manage access
+
+A signed-in visitor with an account token can request reader access to a
+public repository with `python3.13 cli/gp.py access request 8`. Repeating
+a pending request leaves one request for the owner.
+
+As the owner, use an account token to review requests, grant access
+directly or manage teams. Use `approve` or `deny` for a pending request.
+Approval grants at least reader access. You can grant private access by
+username without a request.
+
+```bash
+python3.13 cli/gp.py access list 7
+python3.13 cli/gp.py access decide 7 jules approve
+python3.13 cli/gp.py access set 7 alex reader
+python3.13 cli/gp.py team set 7 maintainers writer
+python3.13 cli/gp.py team member 7 maintainers alex add
+python3.13 cli/gp.py access set 7 alex none
+python3.13 cli/gp.py team member 7 maintainers alex remove
+python3.13 cli/gp.py team set 7 maintainers none
+python3.13 cli/gp.py access audit 7
+```
+
+The strongest current grant wins. Removing Alex's direct reader grant
+leaves Alex a writer through the maintainers team. Both `set`
+commands take `reader`, `writer` or `none`. Removing a team drops all its
+memberships. The owner cannot be assigned or removed.
+
+`access list` returns up to 1,000 direct grants. Pass the returned `next`
+username to `access list 7 --after USER` for the next page. Every page
+includes all teams and pending requests. The repository limit of 1,000
+applies separately to direct grants, teams, total team memberships and
+pending requests. You can still reduce larger sets of older grants.
+The audit log records actual changes. An actor of `null` means an operator.
+
+## Identify a token after a lost response
+
+Use an account token to run `python3.13 cli/gp.py auth tokens`. This lists
+active token IDs, scopes, repository numbers and issuance UUIDs. Account
+tokens have no repository or issuance ID. No token secret is returned.
+
+If the Account page lost a response while creating a token, find the exact
+`issuance_id` it displayed before submission. Revoke the matching token on
+Account before issuing another one. Repository and scope alone can match
+several tokens. Credential changes and recovery stay on the website or
+with the local operator.
+
+`auth tokens`, `access audit` and `explore` return up to 50 items, newest
+first. Use the last page's `next` ID as the exclusive `--before ID`. Stop
+when `next` is null. Keep the same credentials or `--anonymous` setting.
 
 ## Browse and review
 
@@ -49,7 +155,7 @@ python3.13 cli/gp.py pr patch 7 42 --path src/notes.txt --base-oid "$BASE" --hea
 python3.13 cli/gp.py pr comment 7 42 --body 'That clarifies the change.' --base-oid "$BASE" --head-oid "$HEAD"
 ```
 
-A reader can comment. Opening a pull request requires owner or writer access.
+Opening a pull request requires push access.
 On `revision_changed`, refresh the files and review the new patch before
 submitting a new comment. On `comparison_unavailable`, `pr show` still
 displays the discussion and each comment's original tips.
@@ -72,7 +178,8 @@ path and line. A later `blob` read can show a different commit. Use one
 nonblank line of up to 200 characters. Narrow the query on HTTP 413
 (more than 200 matches or 512 KiB of raw search output).
 
-Readers can open issues and comment. The CLI lists all issues by default.
+Users with `can_collaborate` can open issues and comment. The CLI lists
+all issues by default.
 Use `--state open`, `closed` or `all` and add `--top-level` to omit children.
 Filters apply locally to both human output and the JSON `items` list.
 
@@ -113,9 +220,10 @@ python3.13 cli/gp.py pr resolve 7 42 5
 python3.13 cli/gp.py pr reopen-thread 7 42 5
 ```
 
-Replace 5 with the returned thread ID. Readers can start threads and
-reply, even after resolution or a push. A reply leaves the state unchanged.
-The thread starter, a writer or the owner can resolve and reopen a thread.
+Replace 5 with the returned thread ID. With `can_collaborate`, you can
+start threads, reply even after resolution or a push, and resolve or
+reopen your own threads. Writers and owners can change any thread's
+state. A reply leaves the state unchanged.
 `pr threads` shows the stored context even when a branch is gone. Compare
 both saved tips with `pr files` to check freshness. On `revision_changed`,
 review the new patch and select a line again for a new submission.
@@ -133,8 +241,9 @@ python3.13 cli/gp.py notifications restore 12
 Listing defaults to inbox and leaves each item untouched. Use the returned
 `next` ID as the exclusive `--before` cursor with the same state. Each page
 has up to 50 items, newest first. Stop when `next` is null. Use the
-notification ID for Done and Restore. The repository ID, issue or PR number
-and optional thread ID identify the discussion.
+notification ID for Done and Restore. A read token cannot change inbox
+state. The repository ID, issue or PR number and optional thread ID
+identify the discussion.
 
 ## Recovery and automation
 
@@ -144,18 +253,19 @@ account with `--request-id UUID` using that UUID, even after a push. You
 can also supply a fresh UUID on the first attempt. Changing the target or
 payload of a saved submission gives `request_id_conflict`. Omitting the
 flag generates a new UUID and can create a duplicate. There are no automatic
-retries. State and link writes acknowledge the original request, even
-when replayed after another change. Refresh with `issue show`, `pr threads`
-or `notifications list` to see current state. Use a new UUID for every
-new action. After an uncertain `repo create`, check `repo list` before retrying
-the same name.
+retries. A replay acknowledges the original request, even after another
+change. The server checks current permissions before replay. Refresh with
+`repo show`, `access list`, `issue show`, `pr threads` or `notifications list`
+to see current state. Use a new UUID for every new action. After an
+uncertain `repo create`, check `repo list` before retrying the same name.
 
 Put `--json` before the command to receive the [API response](../docs/contract.md)
 on stdout. Human output escapes control characters and preserves line breaks
 in previews and discussion bodies. Use JSON for exact text. Treat decoded
 values as untrusted. Errors leave stdout empty. With `--json`, stderr has
-one JSON object per line, including the initial `request_id` notice for
-retryable writes and any error with `code`, `detail` and, when available, HTTP `status`.
+one JSON object per line, including the visibility preview when applicable,
+the `request_id` notice for retryable writes and any error with `code`,
+`detail` and, when available, HTTP `status`.
 
 | Exit | Meaning |
 | --- | --- |
@@ -178,5 +288,6 @@ per issue description, issue comment, thread or reply, 1,000 issues per
 repository, 100 comments per issue and 100 thread messages per PR including
 replies. Anchors allow 1,024 UTF-8 bytes per path and 1,000 characters per line.
 
-Run the isolated HTTP tests with
+The isolated HTTP and HTTPS tests use OpenSSL to generate disposable
+certificates for loopback listeners. Run them with
 `uv run --no-project --python 3.13 python -m unittest discover -s cli/tests`.

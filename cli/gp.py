@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback client for the Git platform API."""
+"""Git platform client for loopback HTTP or a trusted HTTPS origin."""
 
 import argparse
 import http.client
@@ -7,11 +7,30 @@ import json
 import os
 import re
 import signal
+import socket
+import ssl
 import sys
 import uuid
 from urllib.parse import urlencode
 
-from gp_response import human, is_oid, relative_path, safe, validate
+from gp_response import human, is_oid, relative_path, safe, slug, validate
+
+PUBLIC_READS = {
+    "explore",
+    "repo_show",
+    "branches",
+    "tree",
+    "blob",
+    "search",
+    "issues",
+    "issue_detail",
+    "pulls",
+    "detail",
+    "files",
+    "patch",
+    "pull_issues",
+    "threads",
+}
 
 
 class UsageError(Exception):
@@ -23,7 +42,7 @@ class Once(argparse.Action):
         if getattr(self, "seen", False):
             raise UsageError(f"Specify {option_string} only once.")
         self.seen = True
-        setattr(namespace, self.dest, values)
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
 
 
 class Parser(argparse.ArgumentParser):
@@ -38,6 +57,19 @@ def positive(value):
     if not re.fullmatch(r"[1-9][0-9]{0,17}", value):
         raise argparse.ArgumentTypeError("expected 1–18 digits without a leading zero")
     return int(value)
+
+
+def identifier(value):
+    if not slug(value):
+        raise argparse.ArgumentTypeError("expected a lowercase account or team slug")
+    return value
+
+
+def confirmation(value):
+    parts = value.split("/")
+    if len(parts) != 2 or not all(map(slug, parts)):
+        raise argparse.ArgumentTypeError("expected the exact owner/name")
+    return value
 
 
 def oid(value):
@@ -112,12 +144,16 @@ def issue_commands(commands):
         retryable(link)
 
 
+def paged(parser):
+    parser.option("--before", type=positive, help="exclusive ID from the previous page")
+
+
 def notification_commands(commands):
     notices = commands.add_parser("notifications").add_subparsers(required=True)
     listing = notices.add_parser("list", allow_abbrev=False)
     listing.set_defaults(action="notifications")
     listing.option("--state", choices=("inbox", "done"), default="inbox")
-    listing.option("--before", type=positive, help="exclusive ID from the previous page")
+    paged(listing)
     for name, state in (("done", "done"), ("restore", "inbox")):
         change = notices.add_parser(name, allow_abbrev=False)
         change.set_defaults(action="notification_state", state=state)
@@ -125,17 +161,60 @@ def notification_commands(commands):
         retryable(change)
 
 
-def arguments(argv):
-    for arg in argv:
-        arg.encode("utf-8")
-    root = Parser(prog="gp", description=__doc__, allow_abbrev=False)
-    root.add_argument("--json", action="store_true", help="write API JSON to stdout")
-    commands = root.add_subparsers(required=True)
+def repository_commands(commands):
+    explore = commands.add_parser("explore", allow_abbrev=False)
+    explore.set_defaults(action="explore")
+    paged(explore)
     repos = commands.add_parser("repo").add_subparsers(required=True)
     repos.add_parser("list").set_defaults(action="repos")
     create = repos.add_parser("create")
     create.set_defaults(action="repo")
     create.add_argument("name", metavar="NAME")
+    command(repos, "show", "repo_show")
+    visibility = command(repos, "visibility", "visibility")
+    visibility.add_argument("visibility", choices=("private", "public"))
+    visibility.option("--confirm", required=True, type=confirmation, metavar="OWNER/NAME")
+    retryable(visibility)
+
+    roles = ("reader", "writer", "none")
+    access = commands.add_parser("access").add_subparsers(required=True)
+    listing = command(access, "list", "access")
+    listing.option("--after", type=identifier, metavar="USER", help="exclusive direct grant cursor")
+    paged(command(access, "audit", "audit"))
+    grant = command(access, "set", "grant")
+    grant.add_argument("user", type=identifier)
+    grant.add_argument("role", choices=roles)
+    retryable(grant)
+    retryable(command(access, "request", "request_access"))
+    decide = command(access, "decide", "decision")
+    decide.add_argument("user", type=identifier)
+    decide.add_argument("decision", choices=("approve", "deny"))
+    retryable(decide)
+
+    teams = commands.add_parser("team").add_subparsers(required=True)
+    team = command(teams, "set", "team")
+    team.add_argument("name", type=identifier)
+    team.add_argument("role", choices=roles)
+    retryable(team)
+    member = command(teams, "member", "member")
+    member.add_argument("name", type=identifier)
+    member.add_argument("user", type=identifier)
+    member.add_argument("operation", choices=("add", "remove"))
+    retryable(member)
+
+
+def arguments(argv):
+    for arg in argv:
+        arg.encode("utf-8")
+    root = Parser(prog="gp", description=__doc__, allow_abbrev=False)
+    root.add_argument("--json", action="store_true", help="write API JSON to stdout")
+    root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
+    commands = root.add_subparsers(required=True)
+    repository_commands(commands)
+    auth = commands.add_parser("auth").add_subparsers(required=True)
+    tokens = auth.add_parser("tokens", allow_abbrev=False)
+    tokens.set_defaults(action="tokens")
+    paged(tokens)
 
     command(commands, "branches", "branches")
     for name in ("tree", "blob"):
@@ -154,7 +233,10 @@ def arguments(argv):
     issue_commands(commands)
     notification_commands(commands)
     pull_commands(commands)
-    return root.parse_args(argv)
+    args = root.parse_args(argv)
+    if args.anonymous and args.action not in PUBLIC_READS:
+        raise UsageError("--anonymous is only available for Explore and public repository reads.")
+    return args
 
 
 def pull_commands(commands):
@@ -193,24 +275,53 @@ def pull_commands(commands):
         retryable(parser)
 
 
-def configuration():
+def dns_host(host):
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    if not all(re.fullmatch(label, part) for part in host.split(".")):
+        return False
+    # The Linux resolver also treats hexadecimal names like 0x7f.1 as IPv4.
+    try:
+        socket.inet_aton(host)
+    except OSError:
+        return not re.fullmatch(r"[0-9.]+", host)
+    return False
+
+
+def configured_origin():
+    if "GIT_PLATFORM_HTTPS_ORIGIN" in os.environ:
+        if "GIT_PLATFORM_URL" in os.environ:
+            raise UsageError("Set only one of GIT_PLATFORM_URL and GIT_PLATFORM_HTTPS_ORIGIN.")
+        match = re.fullmatch(
+            r"https://([A-Za-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?",
+            os.environ["GIT_PLATFORM_HTTPS_ORIGIN"],
+        )
+        if not match or not dns_host(match[1]) or int(match[2] or 443) > 65535:
+            raise UsageError(
+                "GIT_PLATFORM_HTTPS_ORIGIN must be https://HOST[:PORT] with a DNS name."
+            )
+        port = f":{match[2]}" if match[2] not in (None, "443") else ""
+        return f"https://{match[1].lower()}{port}"
     origin = os.environ.get("GIT_PLATFORM_URL", "http://127.0.0.1:8000")
     match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})/?", origin)
     if not match or not 1 <= int(match[1]) <= 65535:
         raise UsageError("GIT_PLATFORM_URL must be http://127.0.0.1:PORT (1-65535).")
-    token = os.environ.get("GIT_PLATFORM_TOKEN", "")
-    if not re.fullmatch(r"[!-~]+", token):
-        raise UsageError("Set GIT_PLATFORM_TOKEN to an operator-issued token.")
-    return int(match[1]), token
+    return f"http://127.0.0.1:{int(match[1])}"
+
+
+def page(path, before, **params):
+    if before is not None:
+        params["before"] = before
+    return (path + "?" + urlencode(params) if params else path), None
 
 
 def endpoint(args):
+    if args.action == "explore":
+        return page("/api/v1/explore", args.before)
+    if args.action == "tokens":
+        return page("/api/v1/account/tokens", args.before)
     notices = "/api/v1/notifications"
     if args.action == "notifications":
-        params = {"state": args.state}
-        if args.before is not None:
-            params["before"] = args.before
-        return notices + "?" + urlencode(params), None
+        return page(notices, args.before, state=args.state)
     if args.action == "notification_state":
         return f"{notices}/{args.notice}/state", {"state": args.state}
     repos = "/api/v1/repos"
@@ -219,6 +330,24 @@ def endpoint(args):
     if args.action == "repo":
         return repos, {"name": args.name}
     repo = f"{repos}/{args.id}"
+    if args.action == "repo_show":
+        return repo, None
+    if args.action == "visibility":
+        return repo + "/visibility", dict(visibility=args.visibility, confirm=args.confirm)
+    if args.action == "access":
+        return repo + "/access" + (f"?after={args.after}" if args.after else ""), None
+    if args.action == "audit":
+        return page(repo + "/audit", args.before)
+    if args.action == "grant":
+        return repo + "/access", dict(user=args.user, role=args.role)
+    if args.action == "request_access":
+        return repo + "/requests", {}
+    if args.action == "decision":
+        return repo + "/requests/decision", dict(user=args.user, decision=args.decision)
+    if args.action == "team":
+        return repo + "/teams", dict(name=args.name, role=args.role)
+    if args.action == "member":
+        return repo + "/teams/members", dict(name=args.name, user=args.user, action=args.operation)
     if args.action == "branches":
         return repo + "/branches", None
     if args.action in ("tree", "blob"):
@@ -299,12 +428,20 @@ def unique_fields(pairs):
     return fields
 
 
-def exchange(port, token, path, body, action):
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+def exchange(origin, token, path, body, action):
+    headers = {"Accept": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
     if body is not None:
         headers["Content-Type"] = "application/json"
     # Connect directly. No proxy discovery, URL resolution or redirect handling.
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    scheme, host = origin.split("://")
+    if scheme == "https":
+        connection = http.client.HTTPSConnection(
+            host, timeout=15, context=ssl.create_default_context()
+        )
+    else:
+        connection = http.client.HTTPConnection(host, timeout=15)
     # A socket timeout alone allows a peer to keep the CLI waiting byte by byte.
     signal.signal(signal.SIGALRM, deadline_expired)
     signal.alarm(30)
@@ -338,8 +475,7 @@ def exchange(port, token, path, body, action):
     return status, result
 
 
-def report(as_json, code, detail, *, status=None, request_id=None, uncertain=False):
-    token = os.environ.get("GIT_PLATFORM_TOKEN")
+def report(as_json, code, detail, *, token=None, status=None, request_id=None, uncertain=False):
     if token:
         detail = detail.replace(token, "[redacted]")
     if uncertain and request_id:
@@ -357,40 +493,20 @@ def report(as_json, code, detail, *, status=None, request_id=None, uncertain=Fal
     )
 
 
-def main(argv):
-    try:
-        args = arguments(argv)
-        port, token = configuration()
-        path, payload = endpoint(args)
-        request_id = None
-        if hasattr(args, "request_id"):
-            request_id = str(args.request_id or uuid.uuid4())
-            payload["request_id"] = request_id
-        body = json.dumps(payload).encode() if payload is not None else None
-        if body and len(body) > 1024 * 1024:
-            raise UsageError("JSON request exceeds 1 MiB.")
-    except (UsageError, UnicodeError) as error:
-        report("--json" in argv, "usage", str(error))
-        return 2
-
-    if request_id:
-        notice = (
-            json.dumps({"request_id": request_id}) if args.json else f"Request ID: {request_id}"
-        )
-        print(notice, file=sys.stderr, flush=True)
-
+def request(args, origin, token, path, body=None, request_id=None):
     write = body is not None
     try:
-        status, data = exchange(port, token, path, body, args.action)
+        status, data = exchange(origin, token, path, body, args.action)
     except (OSError, http.client.HTTPException, KeyboardInterrupt) as error:
         report(
             args.json,
             "transport_error",
-            f"Request to 127.0.0.1:{port} failed ({type(error).__name__}).",
+            f"Request to {origin} failed ({type(error).__name__}).",
+            token=token,
             request_id=request_id,
             uncertain=write,
         )
-        return 130 if isinstance(error, KeyboardInterrupt) else 3
+        return (130 if isinstance(error, KeyboardInterrupt) else 3), None
 
     if not 200 <= status < 300:
         if 300 <= status < 400:
@@ -399,24 +515,27 @@ def main(argv):
             isinstance(data, dict)
             and isinstance(data.get("code"), str)
             and isinstance(data.get("detail"), str)
-            and token not in data["code"]
+            and (token is None or token not in data["code"])
         ):
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
         if args.action == "search" and status == 413:
             detail += " Narrow the query and search again."
+        if not args.json and code == "forbidden" and hasattr(args, "id"):
+            detail += f" Check your current access with gp repo show {args.id}."
         report(
             args.json,
             code,
             detail,
+            token=token,
             status=status,
             request_id=request_id,
             uncertain=write and (status >= 500 or status < 400 or status == 408),
         )
-        return 1
+        return 1, None
 
-    if not (status == 200 or (write and status == 201)) or not validate(args, data):
+    if not (status == 200 or (write and status == 201)) or not validate(args, data, origin):
         report(
             args.json,
             "invalid_response",
@@ -425,7 +544,69 @@ def main(argv):
             request_id=request_id,
             uncertain=write,
         )
-        return 3
+        return 3, None
+    return 0, data
+
+
+def preview_visibility(args, origin, token):
+    lookup = argparse.Namespace(action="repo_show", id=args.id, anonymous=False, json=args.json)
+    path, _ = endpoint(lookup)
+    result, repo = request(lookup, origin, token, path)
+    if result:
+        return result
+    target = f"{repo['owner']}/{repo['name']}"
+    if args.confirm != target:
+        raise UsageError(f"Confirmation does not match repository {args.id} ({target}).")
+    warning = (
+        "Anyone can clone all reachable branches and history and read issues and reviews."
+        if args.visibility == "public"
+        else "Existing clones cannot be recalled."
+    )
+    current = repo["visibility"]
+    if args.json:
+        notice = json.dumps(
+            dict(repository=target, current=current, intended=args.visibility, warning=warning)
+        )
+    else:
+        notice = f"{target}  {current} -> {args.visibility}. {warning}"
+    print(notice, file=sys.stderr, flush=True)
+    return 0
+
+
+def main(argv):
+    try:
+        args = arguments(argv)
+        origin = configured_origin()
+        token = None
+        if not args.anonymous:
+            token = os.environ.get("GIT_PLATFORM_TOKEN", "")
+            if not re.fullmatch(r"[!-~]+", token):
+                raise UsageError("Set GIT_PLATFORM_TOKEN to an account or repository token.")
+        path, payload = endpoint(args)
+        request_id = None
+        if hasattr(args, "request_id"):
+            request_id = str(args.request_id or uuid.uuid4())
+            payload["request_id"] = request_id
+        body = json.dumps(payload).encode() if payload is not None else None
+        if body and len(body) > 1024 * 1024:
+            raise UsageError("JSON request exceeds 1 MiB.")
+        if args.action == "visibility":
+            result = preview_visibility(args, origin, token)
+            if result:
+                return result
+    except (UsageError, UnicodeError) as error:
+        report("--json" in argv, "usage", str(error), token=os.environ.get("GIT_PLATFORM_TOKEN"))
+        return 2
+
+    if request_id:
+        notice = (
+            json.dumps({"request_id": request_id}) if args.json else f"Request ID: {request_id}"
+        )
+        print(notice, file=sys.stderr, flush=True)
+
+    result, data = request(args, origin, token, path, body, request_id)
+    if result:
+        return result
     if args.action == "issues":
         data["items"] = [
             row
@@ -436,7 +617,7 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        output = human(args.action, data)
+        output = human(args, data)
         print(output, end="" if output.endswith("\n") else "\n")
     return 0
 
