@@ -12,6 +12,8 @@ from .errors import Unavailable, invalid
 from .git import READ_TIMEOUT, GitFailure, git, repository_path
 
 LOCK_TIMEOUT = 3
+# Git defaults to a smaller inexact rename search in diff-tree than in merge-tree.
+RENAME_LIMIT = 7000
 OID = r"[0-9a-f]{40}"
 
 
@@ -125,6 +127,7 @@ class Publication:
             "--no-abbrev",
             "-z",
             "--find-renames",
+            f"-l{RENAME_LIMIT}",
             "--no-ext-diff",
             "--no-textconv",
             ancestor,
@@ -165,7 +168,16 @@ class Publication:
         if self.run("merge-base", "--all", base, head) != f"{common}\n".encode():
             raise Unavailable("Unique merge base")
         try:
-            tree = oid(self.run("merge-tree", "--write-tree", base, head))
+            tree = oid(
+                self.run(
+                    "-c",
+                    f"merge.renameLimit={RENAME_LIMIT}",
+                    "merge-tree",
+                    "--write-tree",
+                    base,
+                    head,
+                )
+            )
         except GitFailure as error:
             if error.returncode == 1:
                 raise Conflict from None

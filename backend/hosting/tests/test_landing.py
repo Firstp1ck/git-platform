@@ -410,6 +410,30 @@ class LandingTests(LandingCase):
         self.assertEqual(git(self.bare, "show", "main:renamed.txt"), "first\nafter\nlast")
         self.assertEqual(git(self.bare, "ls-tree", "main", "notes.txt"), "")
 
+    def test_inexact_renames_above_default_diff_limit_keep_both_edits(self):
+        git(self.work, "switch", "main")
+        for i in range(1001):
+            (self.work / f"old{i}").write_text(
+                "first\n" + "".join(f"file {i} row {n}\n" for n in range(16)) + "last\n"
+            )
+        self.push()
+        git(self.work, "switch", "-c", "other")
+        path = self.work / "old0"
+        path.write_text(path.read_text().replace("last", "head"))
+        self.pin["head_oid"] = self.push()
+        git(self.work, "switch", "main")
+        for i in range(1001):
+            path = (self.work / f"old{i}").rename(self.work / f"new{i}")
+            path.write_text(path.read_text().replace("first", "base"))
+        self.pin["base_oid"] = self.push()
+        self.request.update(request_id=key(), head="other")
+        self.create()
+        self.detail = self.pulls + "/2"
+        self.assertEqual(self.show(self.submit())["status"], "merged")
+        text = git(self.bare, "show", "main:new0").splitlines()
+        self.assertEqual((text[0], text[-1]), ("base", "head"))
+        self.assertEqual(git(self.bare, "ls-tree", "main", "old0"), "")
+
     def test_database_identity_guards(self):
         for sql in (
             "UPDATE hosting_pull SET head='other'",
