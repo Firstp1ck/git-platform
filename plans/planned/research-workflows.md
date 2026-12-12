@@ -1185,3 +1185,26 @@ migration, and verify replay of an actual published release afterwards.
 The revised test passed on the four archived baselines without an
 unapplied migration warning. Include live browser distribution acceptance
 in the normal check script. Keep concurrent load opt-in.
+
+### Distribution review decisions
+
+Sol flagged leading zeros in the HTTP Content-Length header.
+
+1. A third-party upload client can send a padded positive decimal length.
+2. Rejecting the header blocks an otherwise valid file upload.
+3. It is recoverable if the user controls the client's formatting.
+4. The visible 400 gives no remedy for an HTTP formatting problem.
+5. Normalizing the transport value costs two lines in one existing file.
+6. This is uncommon, but repeated retries from that client always fail.
+7. Waitress and the middleware already parse decimal transport lengths.
+8. Restrict normalization to transport and keep strict metadata and byte checks.
+9. An error message cannot change a third-party client's request.
+
+Check with a real fixed-length request. If reproduced, accept the legal
+transport representation while preserving the canonical metadata rule.
+
+The added Waitress case sent one byte with Content-Length 0001 and
+canonical metadata. It received 400 invalid_input before the fix and
+the original 200 receipt after it, even with no remaining quota. All
+19 focused transport and distribution tests passed. The backend Sol
+review had no other material findings at 716065c.

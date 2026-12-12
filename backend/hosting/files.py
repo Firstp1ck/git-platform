@@ -71,7 +71,9 @@ def metadata(request, *keys):
         )
     if not re.fullmatch(r"[a-f0-9]{64}", data["sha256"]):
         raise invalid()
-    if length(data["size"]) != length(request.META.get("CONTENT_LENGTH")):
+    # HTTP allows leading zeros. The upload metadata size stays canonical.
+    transport_length = (request.META.get("CONTENT_LENGTH") or "").lstrip("0")
+    if length(data["size"]) != length(transport_length):
         raise mismatch()
     return make_submission(request, data)
 

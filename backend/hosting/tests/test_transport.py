@@ -523,7 +523,7 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
             ),
         }
 
-        def upload(path, body, request_id):
+        def upload(path, body, request_id, *, fixed_length=None):
             metadata = dict(
                 request_id=request_id,
                 filename="file.bin",
@@ -537,14 +537,16 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
                 "Content-Type": "application/octet-stream",
                 "X-Upload-Metadata": encoded,
             }
+            if fixed_length is not None:
+                headers["Content-Length"] = fixed_length
             with closing(HTTPConnection(self.origin.removeprefix("http://"), timeout=15)) as client:
                 chunks = (body[i : i + 65536] for i in range(0, len(body), 65536))
                 client.request(
                     "POST",
                     "/api/v1/repos/1/" + path,
                     headers=headers,
-                    body=chunks,
-                    encode_chunked=True,
+                    body=chunks if fixed_length is None else body,
+                    encode_chunked=fixed_length is None,
                 )
                 with client.getresponse() as response:
                     return response.status, json.load(response)
@@ -587,6 +589,7 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
             sorted(status for status, _ in race([str(uuid4()) for _ in range(3)])), [200, 413, 413]
         )
         self.assertEqual(upload(path, b"x", original), (200, {"id": 4095}))
+        self.assertEqual(upload(path, b"x", original, fixed_length="0001"), (200, {"id": 4095}))
         with closing(sqlite3.connect(database)) as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM hosting_storedfile").fetchone(), (4096,)
