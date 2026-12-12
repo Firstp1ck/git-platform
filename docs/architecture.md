@@ -140,3 +140,28 @@ and commit headers before completing the SQL record. A missing response
 can be retried with the same request ID. An ambiguous ref update blocks
 publication until an operator resolves it. The original source remains
 available for verification even after a squash and branch deletion.
+
+## Distributing files and releases
+
+[Distribution](distribution.md) keeps two identities for a published
+tag. The raw Git object ID detects a replaced annotation even if it
+still points to the same commit. The peeled commit identifies the
+source the author reviewed. The release links back to a live tag only
+while its name and raw ID match. Moving or deleting a tag leaves the
+release, recorded source and downloads intact. Forks copy Git tags
+without copying publications or attached files.
+
+SQLite stores metadata separately from the bytes so listing files
+does not load their contents. One transaction creates the file,
+its parent relationship and the retry receipt. For publications it
+also checks the audience and records the audit event. The server
+checks the supplied size and digest before admitting an upload. Both
+clients verify downloads before exposing the file. An operator can
+withdraw a file offline. The metadata and receipt survive withdrawal,
+so replaying an upload cannot put the bytes back.
+
+Release assets and packages follow current repository visibility.
+Discussion attachments need current membership even on public issues
+and pull requests. Package tokens work only on the named repository's
+package routes and cannot outlive the issuer's access. Account recovery
+revokes them together with ordinary access tokens.

@@ -209,6 +209,54 @@ permanently, even for the owner. Older Git URLs continue to enforce the
 repository's current permissions. To use the new name locally, copy the
 current clone URL and run `git remote set-url origin URL` in your checkout.
 
+## Share a build or a discussion file
+
+Open **Tags** to browse a specific Git tag, even if it has no release.
+Open **Releases** to publish notes for a tag and attach build files.
+The recorded source identifies the exact tag object and commit. If
+someone moves or deletes the tag, existing downloads remain available
+and the release shows what changed.
+
+Use **Packages** for a file identified by name and version. Select
+a branch or tag, check the pinned source and confirm who can download
+the file. For scripts, issue a package token in Account with download
+or publish access to that repository. Its issuer must keep the necessary
+access. See the [CLI guide](cli/README.md) for examples and retries.
+
+**Making a repository public also publishes its releases, assets and
+packages.** Issue and pull request attachments stay visible to members
+only. The surrounding text can become public. Attach files to saved
+messages so readers can find their context.
+
+Files must be 1 byte to 16 MiB each. A repository can store 4,096 active
+files totaling up to 1 GiB. Each member can upload up to 128 MiB of
+discussion files per repository. Downloads check the file length and
+SHA-256. The CLI saves to a new path on Linux using a hard link. Choose
+a filesystem that supports hard links. After a lost upload response,
+retry with the original request ID and digest printed by the CLI.
+
+### Withdraw a file
+
+Stop the host and queue. Get the repository ID, **file ID** and SHA-256
+from the file details. A package ID identifies a different record.
+From the backend directory, with the correct installation selected, run
+
+```bash
+uv run --locked python manage.py remove_file REPO_ID FILE_ID --sha256 DIGEST
+```
+
+Keep the command's output in a private record outside the installation
+and its backups. Withdrawal frees quota and blocks further downloads.
+It preserves metadata, the original receipt and reserved asset names
+and package versions. It cannot recall existing downloads or guarantee
+secure erasure. If a file contained a secret, rotate it.
+
+An old backup can restore the bytes. Before restarting, compare the
+restored files with your withdrawal record. Repeat the command for each
+matching file. It is safe to repeat with the same identifiers and digest.
+Investigate a mismatch before reopening access. Migration 0008 blocks
+reversal while distribution data or package credentials exist.
+
 ## Verification and recovery
 
 The browser tests require Chromium for the locked Playwright version. After
@@ -222,8 +270,11 @@ and the CLI, drops a comment response, revokes access and tests a restore.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
-the review, identity and discovery versions of the server. The discovery
-check also runs old and new clients against each other’s servers.
+the review, identity, discovery and merge versions of the server.
+The discovery check also runs old and new clients against each other’s
+servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
+to time four simultaneous 16 MiB uploads and a discussion comment and
+measure peak server memory.
 Run `backend/.venv/bin/python -B tests/receive.py` separately on Linux
 to check a long protected history, a large pack and a forced restart
 during a push. The test terminates its own disposable host and Git writer.
