@@ -1,3 +1,5 @@
+import re
+
 from django.conf import settings
 from django.core.exceptions import DisallowedHost, RequestDataTooBig
 from django.db import DatabaseError
@@ -25,11 +27,14 @@ def valid_origin(request, origin):
     if "HTTP_ORIGIN" not in request.META:
         # Django's HTTPS fallback compares the Referer authority with the
         # normalized Host literally, including any explicit default port.
-        if settings.HTTPS_ORIGIN and ":" not in origin.removeprefix("https://"):
-            referer = request.META.get("HTTP_REFERER", "")
-            explicit = origin + ":443"
-            if referer == explicit or referer.startswith(explicit + "/"):
-                request.META["HTTP_REFERER"] = origin + referer[len(explicit) :]
+        referer = request.META.get("HTTP_REFERER", "")
+        if settings.HTTPS_ORIGIN and (source := re.match(r"https://[^/?#]+", referer)):
+            try:
+                authority = normalize(source.group())
+            except ValueError:
+                return True  # Leave malformed Referers to Django's CSRF check.
+            if authority == origin:
+                request.META["HTTP_REFERER"] = origin + referer[source.end() :]
         return True
     supplied = request.META["HTTP_ORIGIN"]
     if settings.HTTPS_ORIGIN:

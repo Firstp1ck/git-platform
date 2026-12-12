@@ -128,10 +128,19 @@ class OriginTests(BackendCase):
                 self.error(
                     self.post(client, LOGIN, username="lab", password=PASSWORD), 403, "csrf_failed"
                 )
-            client.defaults["HTTP_REFERER"] = "https://git.example:443/login"
-            self.assertEqual(
-                self.post(client, LOGIN, username="lab", password=PASSWORD).status_code, 200
-            )
+            for referer in (
+                "https://git.example:443/login",
+                "https://Git.Example:443/login",
+                "https://git.example:443?view=home",
+            ):
+                with self.subTest(referer=referer):
+                    client = Client(
+                        enforce_csrf_checks=True, HTTP_HOST="git.example:443", HTTP_REFERER=referer
+                    )
+                    client.defaults["HTTP_X_CSRFTOKEN"] = client.get(SESSION).json()["csrf"]
+                    self.assertEqual(
+                        self.post(client, LOGIN, username="lab", password=PASSWORD).status_code, 200
+                    )
 
     def test_nondefault_tls_port_and_csrf(self):
         with self.configure("https://localhost:8443"):
