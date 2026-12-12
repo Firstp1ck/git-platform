@@ -366,3 +366,30 @@ It awaits review after Stage 2 integration. Start new forks private and
 require a public source. A published repository may already have been
 cloned when an owner changes visibility. Hide its provenance if a reader
 loses access, and never publish private history through the fork endpoint.
+
+## Integrated identity backend and CLI
+
+Backend a0a77e8 and CLI 5798f1d reached feat/research-workflows at 45e47fa.
+The worker checks covered 78 Django and 40 CLI cases. Both disposable
+checkouts and branches were removed after verifying their merged trees.
+The parent ran these checks on the combined code without a browser.
+
+- The populated upgrade paged and reduced 1,001 direct grants and 1,001
+  owner tokens. Backend 337c733 reopened the original backup. Revoking
+  tokens and changing the password invalidated the restored credentials.
+  Migration 0005 blocks reversal when scoped tokens would gain privileges.
+- Git and the CLI preserved private defaults, replay and historical review
+  anchors. Guest clone, unpublishing, team rights, scoped token downgrade,
+  operator audit and single-use recovery passed.
+- The client rejected an untrusted certificate on the loopback proxy
+  and the server rejected a wrong Host. A 2 MiB authenticated push with a
+  64 KiB post buffer matched the subsequent guest clone after publication.
+  Secure cookies, CSRF and HTTPS clone URLs passed.
+
+Use access.repositories for lists, authorized for targeted reads and
+reauthorize inside write transactions. Keep separate membership and
+public queries. The four permission booleans distinguish a reader with
+a read-only token from a commenting reader. The CLI checks the exact
+owner/name before submitting a visibility change. A stale confirmation
+fails locally with usage and the API independently rejects it with
+invalid_input. The web integration and independent review are pending.

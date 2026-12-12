@@ -1,13 +1,13 @@
 # Git Platform
 
-Host private Git repositories on one Linux machine. Push a branch with Git,
-browse the source and discuss a pull request in the browser or terminal.
-The server listens on loopback. Anyone who can sign in on this installation
-can create a private repository. The operator controls collaborator access.
+Host Git repositories on one Linux machine. Sign in to create a private
+repository, push a branch and review it in the browser or terminal.
+Owners can grant access to people and teams or publish a repository for
+anyone who can reach the installation. Merge changes with Git.
 
-This first release uses plain HTTP on 127.0.0.1. Keep it on the local machine.
-Do not expose it through a tunnel or public reverse proxy. Review comments
-refer to a particular pair of commits. Merge changes with Git.
+The server listens on 127.0.0.1. Keep plain HTTP local. For remote access,
+follow the [HTTPS proxy checklist](docs/identity.md#operator-checklist)
+and configure the same HTTPS origin in the server and CLI.
 
 ## Install and start
 
@@ -101,10 +101,32 @@ unset password
 uv run --locked python manage.py grant alice/relay bob reader
 ```
 
-Remove the grant with `uv run --locked python manage.py revoke alice/relay bob`.
-This blocks future requests. It cannot erase earlier clones. Use
+Remove the direct grant with `uv run --locked python manage.py revoke alice/relay bob`.
+Check Bob's teams too. He keeps the strongest remaining role. Use
 `uv run --locked python manage.py revoke_token alice` to revoke Alice's
 issued tokens, then unset GIT_PLATFORM_TOKEN in the client shell.
+
+Owners can inspect grants, manage teams, decide requests and read the
+audit history with the [CLI](cli/README.md#request-and-manage-access).
+For automation, issue a repository token from Account. A read token
+can fetch code but cannot comment. A write token loses push access if
+the user becomes a reader. Neither can change access settings.
+
+## Publish a repository
+
+Publishing makes all reachable branches and their history, issues and
+reviews readable without signing in. Review that content first. To publish
+alice/relay, replace 7 with its ID and confirm its full name.
+
+```bash
+backend/.venv/bin/python cli/gp.py repo show 7
+backend/.venv/bin/python cli/gp.py repo visibility 7 public --confirm alice/relay
+backend/.venv/bin/python cli/gp.py --anonymous explore
+```
+
+Signed-in visitors can request reader access. Making the repository
+private again stops future guest reads. Existing clones remain with
+their recipients.
 
 ## Verification and recovery
 
@@ -116,6 +138,8 @@ Run `./scripts/check.sh` at the checkout root to check the clients, server
 and migrations. The integrated test creates its own users, data directory
 and loopback port. It pushes real Git changes, reviews them in Chromium
 and the CLI, drops a comment response, revokes access and tests a restore.
+Run `backend/.venv/bin/python -B tests/https_origin.py` separately with
+Nginx and OpenSSL installed to test HTTPS on loopback.
 
 Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
 backing up or restoring. Allow up to 75 seconds for in-flight Git work.
@@ -124,14 +148,20 @@ repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
 Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Keep the server offline. A backup can bring back revoked tokens, previous
-passwords and grants. Reapply access changes made since the backup.
+passwords and grants. Reconcile visibility, grants, teams and requests before
+reopening the installation. Use the pre-upgrade backup for a rollback.
+Migration 0005 refuses reversal while scoped tokens exist because an
+older server would treat them as unrestricted account credentials.
 For each affected account, run `uv run --locked python manage.py revoke_token USER`
 and `uv run --locked python manage.py changepassword USER` from backend.
-The password change also invalidates restored browser sessions. If you
+The password change also invalidates restored browser sessions. Replace
+any restored recovery codes with `uv run --locked python manage.py issue_recovery USER`
+on versions that support them. If you
 cannot identify affected accounts, rotate credentials for all of them.
 Verify refs, comments and grants before reopening access or retiring
 the previous copy.
 
 See the [HTTP contract and size limits](docs/contract.md),
-[collaboration API](docs/collaboration.md), [research gaps](docs/research-gaps.md),
+[collaboration API](docs/collaboration.md), [access rules](docs/identity.md),
+[research gaps](docs/research-gaps.md),
 [frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).

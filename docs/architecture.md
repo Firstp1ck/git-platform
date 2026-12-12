@@ -1,9 +1,10 @@
-# Private Git hosting and review
+# Git hosting and review
 
 Run one web application on a trusted Linux machine, bound to 127.0.0.1.
 A contributor can push a branch, open a pull request, inspect its changes
 and discuss it from the website or the CLI. Standard Git handles the wire
-protocol. The first release ends at review. Merging stays in Git.
+protocol. Merging stays in Git. Repositories start private. The owner
+decides whether to make their contents readable without signing in.
 
 [Reports 1, 13, 24 and 28](github-research/research-evidence.md) describe
 incomplete diffs, unstable navigation and gaps in CLI review. [Discussions
@@ -16,7 +17,8 @@ neither a workload estimate nor a performance benchmark.
 
 Use Django with a versioned JSON API and a React and TypeScript client.
 Serve the built website and API on the same origin. A Python CLI calls that
-API over HTTP. Follow the [template assessment](github-research/template-fit.md)
+API over loopback HTTP or an [explicit HTTPS origin](identity.md#operator-checklist).
+Follow the [template assessment](github-research/template-fit.md)
 for controls, API conventions and tests. Leave desktop lifecycle and employee
 accounts out. Use SQLite with short transactions for this local release.
 Revisit PostgreSQL before sharing the server across hosts or when concurrent
@@ -24,8 +26,8 @@ writes exceed what the local tests establish.
 
 | Owner | Data and responsibilities |
 | --- | --- |
-| Accounts | A local operator creates users, issues and revokes tokens, and grants or removes access. No open registration or seeded password. |
-| Repositories | SQL owns unique owner/name pairs, immutable IDs, provisioning state and grants. Only ready repositories are visible. |
+| Accounts | An operator creates users and issues account tokens. Users manage scoped tokens and recovery codes after confirming their password. |
+| Repositories | SQL owns unique owner/name pairs, immutable IDs, provisioning state, visibility, grants, teams, requests and audit history. Only ready repositories are visible. |
 | Git adapter | A bare repository outside the web root owns objects and refs. Use only server-assigned IDs for disk paths. |
 | Reviews | SQL owns numbered pull requests, branch names, authors and revision-bound comments. Enforce relationships and uniqueness in the database. |
 | Issues | SQL owns issue numbers, parent links, directed blocking links and references to pull requests. Serialize cycle checks with changes to the graph. |
@@ -39,6 +41,14 @@ after someone reopens the issue returns the original acknowledgement and
 leaves the issue open. The original pull request and general comment
 endpoints retain their existing request IDs and response formats.
 
+The [access rules](identity.md) distinguish the right to read a public
+repository from membership. Take the strongest direct or team role, then
+apply any token restrictions. A scoped token needs current membership even
+when the repository is public. Recheck the credential and permission in
+the transaction that writes or replays a result. Keep the inbox limited
+to current members. Account recovery consumes the code, changes the
+password and revokes the user's tokens in one transaction.
+
 An existing forge would save work on hosting and administration. Build the
 small review application here to control how web and CLI review revisions
 and errors agree. Delegate transport to [Git's HTTP backend](https://git-scm.com/docs/git-http-backend).
@@ -47,7 +57,7 @@ Revisit that choice if production hosting becomes the main goal.
 
 ## One change from push to review
 
-1. Alice creates a repository. Reserve its ID and name before initializing
+1. Alice creates a private repository. Reserve its ID and name before initializing
    the bare repository with default branch main. Expose it only after success.
    A retry may finish pending initialization without replacing existing data.
 2. Alice pushes main and fix/http. Authenticate Git discovery and every
