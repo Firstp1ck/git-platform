@@ -1075,3 +1075,37 @@ Claude Code lists print mode, explicit tool selection and disabled session
 persistence. No provider received a prompt. Authentication, subscription
 eligibility and API use remain unverified. Test adapters with local
 fixtures and leave all external requests disabled by default.
+
+### CLI compatibility and automation handoff
+
+The distribution CLI worker returned 80a3ffa with 95 passing CLI tests.
+The new CLI passed both non-browser acceptance installations against
+the pre-distribution backend, including protected pushes, queue recovery,
+aliases, permissions, issues and accounts. This allowed integrating the
+CLI first at 5671f7e while the server and web work continued. The new
+distribution operations still need their own integrated run.
+
+The Astra architecture and frontend planners completed their read-only
+passes. The [automation proposal](../../docs/automation.md) separates
+workflow execution and merge requirements from external integrations
+and local agent reviews. Preserve old manual check shapes. Latest eligible
+admission wins even if an older job completes later. Use observed branch
+and PR revisions for scheduled scans. A reader must see that intermediate
+pushes can be skipped. Keep agent reviews advisory and user-initiated.
+
+A Linux probe used systemd 262 in a transient user scope with inherited
+slice, an eight-second runtime and a two-second stop timeout. The
+pre-execution check inside the child read cpu.max as 100000 100000,
+memory.max as 268435456, memory.swap.max as 0 and pids.max as 32.
+Inside bubblewrap the test saw its own cgroup namespace and Python
+3.14.10. A second probe used a two-second runtime and a one-second
+stop timeout. The job and its child exited after two seconds, status
+143, the unit was inactive and the cgroup had been removed. Check the
+limits in the actual command's scope before entering the sandbox.
+The parent slice alone had no cpu.max. These probes used disposable
+local processes only.
+
+Context7 still reported an exhausted quota. The planning notes link
+the vendor references for noninteractive runs and API choices. Compare
+them with the installed clients again when integrating. Do not assume
+the local installation means an account has a paid entitlement.
