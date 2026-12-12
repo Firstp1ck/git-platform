@@ -123,7 +123,14 @@ After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
 Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
-Verify refs, comments and grants before retiring the previous copy.
+Keep the server offline. A backup can bring back revoked tokens, previous
+passwords and grants. Reapply access changes made since the backup.
+For each affected account, run `uv run --locked python manage.py revoke_token USER`
+and `uv run --locked python manage.py changepassword USER` from backend.
+The password change also invalidates restored browser sessions. If you
+cannot identify affected accounts, rotate credentials for all of them.
+Verify refs, comments and grants before reopening access or retiring
+the previous copy.
 
 See the [HTTP contract and size limits](docs/contract.md),
 [collaboration API](docs/collaboration.md), [research gaps](docs/research-gaps.md),

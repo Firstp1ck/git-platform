@@ -10,6 +10,7 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -29,13 +30,15 @@ def upgrade(root, previous_backend=None):
         return run(*MANAGE, *args, cwd=BACKEND, env=env, stdin=stdin)
 
     manage("migrate", "auth", "--noinput")
+    manage("migrate", "sessions", "--noinput")
     manage("migrate", "hosting", "0001", "--noinput")
+    old_password = secrets.token_urlsafe()
     for user in ("alice", "bob"):
         manage(
             "create_user",
             user,
             "--password-stdin",
-            stdin=secrets.token_urlsafe() + "\n",
+            stdin=(old_password if user == "bob" else secrets.token_urlsafe()) + "\n",
         )
     token = secrets.token_urlsafe(32)
     owner_token = secrets.token_urlsafe(32)
@@ -156,9 +159,21 @@ def upgrade(root, previous_backend=None):
         assert api("/pulls/1/threads")["items"] == [thread]
         notices = api(inbox, credential=owner_token)["items"]
         assert [item["kind"] for item in notices] == ["thread", "issue"]
+        if previous_backend:
+            manage("revoke_token", "bob")
+            try:
+                api("")
+            except HTTPError as error:
+                with error:
+                    assert error.code == 401
+            else:
+                raise AssertionError("The upgraded installation still accepts a revoked token")
     if previous_backend:
         restored = shutil.copytree(root / "before", root / "restored")
         check = """
+import secrets
+from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.test import Client
 from hosting.models import Comment
 from hosting.browse import refs
@@ -170,6 +185,18 @@ assert refs(Repository.objects.get()) == {'main': review.base_oid, 'topic': revi
 client = Client(HTTP_HOST='127.0.0.1', HTTP_AUTHORIZATION='Bearer ' + input())
 assert client.get('/api/v1/repos/1').json()['role'] == 'reader'
 assert client.get('/api/v1/repos/1/pulls/1').json()['comments'][0]['author'] == 'bob'
+browser = Client(HTTP_HOST='127.0.0.1')
+password = input()
+assert browser.login(username='bob', password=password)
+assert browser.get('/api/v1/session').json()['user'] == 'bob'
+call_command('revoke_token', 'bob')
+user = User.objects.get(username='bob')
+user.set_password(secrets.token_urlsafe())
+user.save()
+assert client.get('/api/v1/repos/1').status_code == 401
+assert browser.get('/api/v1/session').json()['user'] is None
+assert not browser.login(username='bob', password=password)
+assert Comment.objects.get().body == 'Original review'
 """
         run(
             sys.executable,
@@ -177,11 +204,11 @@ assert client.get('/api/v1/repos/1/pulls/1').json()['comments'][0]['author'] == 
             "shell",
             "-c",
             check,
-            stdin=token + "\n",
+            stdin=token + "\n" + old_password + "\n",
             cwd=previous_backend,
             env=dict(env, GIT_PLATFORM_DATA=str(restored)),
         )
-        print("Previous application read the pre-upgrade backup.")
+        print("Previous application read the backup and invalidated restored credentials.")
     print(
         "Upgrade retained repository, role, token, Git refs, review and retry identity."
     )
