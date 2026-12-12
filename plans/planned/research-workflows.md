@@ -34,3 +34,62 @@ an explicit policy for checks, approvals and recovery after ref updates.
    Check the other recipient, a replay following a new action and revocation.
 4. Keep existing general comments, token handling and tests working.
    Use the existing stack and locked dependencies. No public services.
+
+## Full implementation boundary
+
+The user confirmed all feature areas on December 12. The local workflow
+above is the first dependency, and work continues through the inventory.
+Keep new repositories private by default. Implement public visibility,
+deployment support and opt-in integrations without publishing data,
+deploying a server, or invoking live third-party systems. Verify against
+disposable installations and controlled receivers. Keep test runner code
+isolated from host credentials and application data.
+
+### Delivery sequence
+
+Each stage uses Astra architecture and frontend design, a council decision,
+isolated Astra workers and Sol verification. Use the same JSON operations
+for both clients. After each stage record the actual contract, migration
+and evidence here. Keep at most three simultaneous delegates.
+
+1. **Collaboration** covers a branch search, linked issues, line discussions
+   and the inbox as specified above.
+2. **Identity and public hosting** adds explicit publication, anonymous
+   read-only pages and Git clone, restricted writes, team grants, scoped
+   tokens, account recovery, membership and audit history. Support a
+   configured HTTPS origin while keeping local defaults. Verify private
+   repositories remain hidden via every client and indirect lookup.
+3. **Discovery and contribution** adds profiles and contributions, stars,
+   project discovery, fork provenance, preserved links on rename, fork and
+   remote setup, project triage, activity feed, search across visible
+   repositories, regex and symbol navigation. Verify visibility changes
+   propagate to profiles, fork links, search and clones.
+4. **Review to merge** adds review decisions pinned to tips, close/reopen,
+   check status and merge policy, verified merge and squash, queue and
+   recovery. Check actual Git trees, concurrent pushes, conflicts, stale
+   approvals and interrupted publication. Never infer success from SQL alone.
+5. **Artifacts and distribution** covers authenticated issue and review
+   attachments, release notes and downloads, package publishing, private
+   retrieval and provenance. Verify access at download and restored bytes.
+6. **Automation and integrations** adds isolated jobs with explicit
+   triggers, reusable workflows, schedules, status and searchable logs,
+   external API dispatch, scoped webhook subscriptions, signed delivery
+   with retries, and repository controls for automation. Verify permitted
+   events, denied access, timeout, cleanup and replay with local fixtures.
+7. **Developer tooling** covers account selection, credential diagnostics,
+   clone, PR checkout, browse and push shortcuts, general API commands,
+   pagination, field selection, machine-readable documentation, limits and
+   retry behavior. Exercise scripts with more than one identity, private
+   data and renamed remotes. Check browser compatibility and failure states
+   across the integrated product.
+
+The [inventory](../../docs/research-gaps.md) is the coverage checklist.
+Service pricing, vendor support quality, community size and past outages
+are evidence for design choices, not independently reproducible features.
+
+## Collaboration council
+
+Astra reviewed 01bfb1c and scored 8/10. Accepted both search cases. Code
+can return path_not_found without a tip, so refresh the branch list after
+that error. A short match can fit the grep budget even when a complete
+blob exceeds the preview limit. Preserve a route back to the result.

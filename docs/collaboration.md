@@ -116,6 +116,12 @@ Link results to Code with view=blob, ref, path, line and oid. Scroll to and
 highlight the line only when the returned tip matches. Otherwise explain
 that the branch moved and offer to repeat the search. Preserve Back and
 Forward, clear stale results on query changes and ignore late responses.
+Carry the query into the link so the user can rerun it. If the path is
+missing, refresh the branch list before comparing the search OID. Report
+a deleted branch even when the last branch vanished. If the blob exceeds
+the preview limit or is unsupported, show the reason and a return link
+to the matching excerpt, path, line and revision. Never embed source in
+the URL. A repeated search at a new tip must say when results have changed.
 
 ## Inbox
 
