@@ -11,21 +11,32 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
-from gp_response import human, is_oid, safe, validate
+from gp_response import anchor_path, human, is_oid, safe, validate
 
 
 class UsageError(Exception):
     pass
 
 
+class Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(self, "seen", False):
+            raise UsageError(f"Specify {option_string} only once.")
+        self.seen = True
+        setattr(namespace, self.dest, values)
+
+
 class Parser(argparse.ArgumentParser):
+    def option(self, flag, **kwargs):
+        self.add_argument(flag, action=Once, **kwargs)
+
     def error(self, message):
         raise UsageError(f"{self.prog} {message}. See {self.prog} --help.")
 
 
 def positive(value):
-    if not re.fullmatch(r"[1-9][0-9]*", value):
-        raise argparse.ArgumentTypeError("expected a positive integer")
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", value):
+        raise argparse.ArgumentTypeError("expected 1–18 digits without a leading zero")
     return int(value)
 
 
@@ -35,7 +46,88 @@ def oid(value):
     return value.lower()
 
 
+def short_text(value):
+    if not value.strip() or len(value) > 200:
+        raise argparse.ArgumentTypeError("expected nonblank text up to 200 characters")
+    return value
+
+
+def query_text(value):
+    if "\r" in value or "\n" in value:
+        raise argparse.ArgumentTypeError("search for a single line")
+    return short_text(value)
+
+
+def description(value):
+    if len(value) > 4000:
+        raise argparse.ArgumentTypeError("expected at most 4,000 characters")
+    return value
+
+
+def message(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("expected a nonblank message")
+    return description(value)
+
+
+def retryable(parser):
+    parser.option(
+        "--request-id",
+        type=uuid.UUID,
+        help="retry an identical submission with its original UUID",
+    )
+
+
+def command(group, name, action, *, numbered=False):
+    parser = group.add_parser(name, allow_abbrev=False)
+    parser.set_defaults(action=action)
+    parser.add_argument("id", metavar="ID", type=positive, help="repository ID")
+    if numbered:
+        parser.add_argument("number", metavar="NUMBER", type=positive)
+    return parser
+
+
+def issue_commands(commands):
+    issues = commands.add_parser("issue").add_subparsers(required=True)
+    listing = command(issues, "list", "issues")
+    listing.option("--state", choices=("open", "closed", "all"), default="all")
+    listing.add_argument("--top-level", action="store_true", help="only issues without a parent")
+    create = command(issues, "create", "issue")
+    create.option("--title", required=True, type=short_text)
+    create.option("--body", default="", type=description)
+    retryable(create)
+    command(issues, "show", "issue_detail", numbered=True)
+    comment = command(issues, "comment", "issue_comment", numbered=True)
+    comment.option("--body", required=True, type=message)
+    retryable(comment)
+    for name, state in (("close", "closed"), ("reopen", "open")):
+        change = command(issues, name, "issue_state", numbered=True)
+        change.set_defaults(state=state)
+        retryable(change)
+    for name, operation in (("link", "add"), ("unlink", "remove")):
+        link = command(issues, name, "issue_link", numbered=True)
+        link.set_defaults(operation=operation)
+        link.add_argument("kind", choices=("parent", "blocks", "pull"))
+        link.add_argument("target", type=positive, metavar="TARGET")
+        retryable(link)
+
+
+def notification_commands(commands):
+    notices = commands.add_parser("notifications").add_subparsers(required=True)
+    listing = notices.add_parser("list", allow_abbrev=False)
+    listing.set_defaults(action="notifications")
+    listing.option("--state", choices=("inbox", "done"), default="inbox")
+    listing.option("--before", type=positive, help="exclusive ID from the previous page")
+    for name, state in (("done", "done"), ("restore", "inbox")):
+        change = notices.add_parser(name, allow_abbrev=False)
+        change.set_defaults(action="notification_state", state=state)
+        change.add_argument("notice", metavar="ID", type=positive)
+        retryable(change)
+
+
 def arguments(argv):
+    for arg in argv:
+        arg.encode("utf-8")
     root = Parser(prog="gp", description=__doc__, allow_abbrev=False)
     root.add_argument("--json", action="store_true", help="write API JSON to stdout")
     commands = root.add_subparsers(required=True)
@@ -44,14 +136,6 @@ def arguments(argv):
     create = repos.add_parser("create")
     create.set_defaults(action="repo")
     create.add_argument("name", metavar="NAME")
-
-    def command(group, name, action, *, numbered=False):
-        parser = group.add_parser(name, allow_abbrev=False)
-        parser.set_defaults(action=action)
-        parser.add_argument("id", metavar="ID", type=positive, help="repository ID")
-        if numbered:
-            parser.add_argument("number", metavar="NUMBER", type=positive)
-        return parser
 
     command(commands, "branches", "branches")
     for name in ("tree", "blob"):
@@ -64,6 +148,16 @@ def arguments(argv):
             help="repository-relative path (tree defaults to root)",
         )
 
+    search = command(commands, "search", "search")
+    search.option("--ref", required=True, help="branch name")
+    search.option("--query", required=True, type=query_text, help="case-sensitive literal")
+    issue_commands(commands)
+    notification_commands(commands)
+    pull_commands(commands)
+    return root.parse_args(argv)
+
+
+def pull_commands(commands):
     pulls = commands.add_parser("pr").add_subparsers(required=True)
     command(pulls, "list", "pulls")
     command(pulls, "show", "detail", numbered=True)
@@ -72,23 +166,31 @@ def arguments(argv):
     patch.add_argument("--path", required=True)
     comment = command(pulls, "comment", "comment", numbered=True)
     comment.add_argument("--body", required=True)
-    for parser in (patch, comment):
+    command(pulls, "issues", "pull_issues", numbered=True)
+    command(pulls, "threads", "threads", numbered=True)
+    thread = command(pulls, "thread", "thread", numbered=True)
+    thread.option("--path", required=True)
+    thread.option("--side", required=True, choices=("old", "new"))
+    thread.option("--line", required=True, type=positive)
+    thread.option("--body", required=True, type=message)
+    reply = command(pulls, "reply", "reply", numbered=True)
+    reply.option("--body", required=True, type=message)
+    reply.add_argument("thread", metavar="THREAD", type=positive)
+    for name, state in (("resolve", "resolved"), ("reopen-thread", "open")):
+        change = command(pulls, name, "thread_state", numbered=True)
+        change.add_argument("thread", metavar="THREAD", type=positive)
+        change.set_defaults(state=state)
+        retryable(change)
+    for parser in (patch, comment, thread):
         for tip in ("base", "head"):
-            parser.add_argument(
-                f"--{tip}-oid", type=oid, required=True, help=f"{tip}_oid from pr files"
-            )
+            parser.option(f"--{tip}-oid", type=oid, required=True, help=f"{tip}_oid from pr files")
     pull = command(pulls, "create", "pull")
     pull.add_argument("--base", required=True)
     pull.add_argument("--head", required=True)
     pull.add_argument("--title", required=True)
     pull.add_argument("--body", default="")
-    for parser in (pull, comment):
-        parser.add_argument(
-            "--request-id",
-            type=uuid.UUID,
-            help="retry an identical submission with its original UUID",
-        )
-    return root.parse_args(argv)
+    for parser in (pull, comment, thread, reply):
+        retryable(parser)
 
 
 def configuration():
@@ -102,7 +204,15 @@ def configuration():
     return int(match[1]), token
 
 
-def endpoint(args, request_id):
+def endpoint(args):
+    notices = "/api/v1/notifications"
+    if args.action == "notifications":
+        params = {"state": args.state}
+        if args.before is not None:
+            params["before"] = args.before
+        return notices + "?" + urlencode(params), None
+    if args.action == "notification_state":
+        return f"{notices}/{args.notice}/state", {"state": args.state}
     repos = "/api/v1/repos"
     if args.action == "repos":
         return repos, None
@@ -114,22 +224,64 @@ def endpoint(args, request_id):
     if args.action in ("tree", "blob"):
         query = urlencode({"ref": args.ref, "path": args.path})
         return f"{repo}/{args.action}?{query}", None
-    pulls = repo + "/pulls"
+    if args.action == "search":
+        if not args.ref.strip():
+            raise UsageError("Expected a branch name.")
+        return repo + "/search?" + urlencode({"ref": args.ref, "q": args.query}), None
+    if args.action.startswith("issue"):
+        return issue_endpoint(repo + "/issues", args)
+    return pull_endpoint(repo + "/pulls", args)
+
+
+def issue_endpoint(issues, args):
+    if args.action == "issues":
+        return issues, None
+    if args.action == "issue":
+        return issues, dict(title=args.title, body=args.body)
+    issue = f"{issues}/{args.number}"
+    if args.action == "issue_detail":
+        return issue, None
+    if args.action == "issue_comment":
+        return issue + "/comments", {"body": args.body}
+    if args.action == "issue_state":
+        return issue + "/state", {"state": args.state}
+    if args.action == "issue_link":
+        return issue + "/links", dict(
+            kind=args.kind, target=str(args.target), action=args.operation
+        )
+    raise UsageError("Unknown issue command.")
+
+
+def pull_endpoint(pulls, args):
     if args.action == "pulls":
         return pulls, None
     if args.action == "pull":
-        return pulls, dict(
-            base=args.base, head=args.head, title=args.title, body=args.body, request_id=request_id
-        )
+        return pulls, dict(base=args.base, head=args.head, title=args.title, body=args.body)
     pull = f"{pulls}/{args.number}"
     if args.action == "detail":
         return pull, None
     if args.action == "files":
         return pull + "/files", None
+    if args.action == "pull_issues":
+        return pull + "/issues", None
+    if args.action == "threads":
+        return pull + "/threads", None
+    if args.action == "reply":
+        return f"{pull}/threads/{args.thread}/replies", {"body": args.body}
+    if args.action == "thread_state":
+        return f"{pull}/threads/{args.thread}/state", {"state": args.state}
     tips = dict(base_oid=args.base_oid, head_oid=args.head_oid)
     if args.action == "patch":
         return pull + "/patch?" + urlencode({"path": args.path, **tips}), None
-    return pull + "/comments", dict(body=args.body, request_id=request_id, **tips)
+    if args.action == "thread":
+        if not anchor_path(args.path):
+            raise UsageError("Expected a repository-relative path up to 1,024 UTF-8 bytes.")
+        return pull + "/threads", dict(
+            path=args.path, side=args.side, line=str(args.line), body=args.body, **tips
+        )
+    if args.action == "comment":
+        return pull + "/comments", dict(body=args.body, **tips)
+    raise UsageError("Unknown pull request command.")
 
 
 def deadline_expired(signum, frame):
@@ -138,6 +290,13 @@ def deadline_expired(signum, frame):
 
 def reject_number(value):
     raise ValueError("Expected an integer")
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return fields
 
 
 def exchange(port, token, path, body, action):
@@ -169,7 +328,10 @@ def exchange(port, token, path, body, action):
         connection.close()
     try:
         result = json.loads(
-            data.decode("utf-8"), parse_float=reject_number, parse_constant=reject_number
+            data.decode("utf-8"),
+            parse_float=reject_number,
+            parse_constant=reject_number,
+            object_pairs_hook=unique_fields,
         )
     except (ValueError, RecursionError):
         return status, None
@@ -199,10 +361,11 @@ def main(argv):
     try:
         args = arguments(argv)
         port, token = configuration()
+        path, payload = endpoint(args)
         request_id = None
-        if args.action in ("pull", "comment"):
+        if hasattr(args, "request_id"):
             request_id = str(args.request_id or uuid.uuid4())
-        path, payload = endpoint(args, request_id)
+            payload["request_id"] = request_id
         body = json.dumps(payload).encode() if payload is not None else None
         if body and len(body) > 1024 * 1024:
             raise UsageError("JSON request exceeds 1 MiB.")
@@ -241,6 +404,8 @@ def main(argv):
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if args.action == "search" and status == 413:
+            detail += " Narrow the query and search again."
         report(
             args.json,
             code,
@@ -261,6 +426,13 @@ def main(argv):
             uncertain=write,
         )
         return 3
+    if args.action == "issues":
+        data["items"] = [
+            row
+            for row in data["items"]
+            if (args.state == "all" or row["state"] == args.state)
+            and (not args.top_level or row["parent"] is None)
+        ]
     if args.json:
         print(json.dumps(data))
     else:

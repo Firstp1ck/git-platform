@@ -68,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class ClientTests(unittest.TestCase):
+class LoopbackCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), Handler)
@@ -109,6 +109,8 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.server.calls), 0 if exit_code == 2 else 1)
         return result
 
+
+class ClientTests(LoopbackCase):
     def test_all_commands_against_shared_examples(self):
         query = {"ref": ["fix/http"], "path": ["notes.txt"]}
         cases = [
@@ -342,3 +344,440 @@ class ClientTests(unittest.TestCase):
         )
         self.assertNotIn("\x1b", result.stderr)
         self.assertIn("[redacted]", result.stderr)
+
+
+COLLAB = json.loads((FIXTURES / "collaboration.json").read_text())
+ISSUES = REPOS + "/7/issues"
+ISSUE = ISSUES + "/1"
+THREADS = PR + "/threads"
+NOTICES = "/api/v1/notifications"
+SEARCH = ["search", "7", "--ref", "fix/http", "--query", "after"]
+CREATE_ISSUE = ["issue", "create", "7", "--title", "Clarify retry notes"]
+SHOW_ISSUE = ["issue", "show", "7", "1"]
+ANCHOR = ["pr", "thread", "7", "42", *TIPS, "--path", "notes.txt", "--line", "2"]
+NEW = [*ANCHOR, "--side", "new", "--body", "After which step?"]
+OLD = [*ANCHOR, "--side", "old", "--body", "Should we keep this?"]
+DISCUSSION = ["pr", "threads", "7", "42"]
+REPLY = ["pr", "reply", "7", "42", "5", "--body", "After retry."]
+INBOX = ["notifications", "list"]
+DONE = ["notifications", "done", "12"]
+
+
+class CollaborationTests(LoopbackCase):
+    def test_reads_in_both_formats(self):
+        cases = [
+            (
+                SEARCH,
+                "search",
+                REPOS + "/7/search",
+                {"ref": ["fix/http"], "q": ["after"]},
+                [HEAD, "notes.txt:2: after"],
+            ),
+            (
+                SHOW_ISSUE,
+                "issue",
+                ISSUE,
+                {},
+                [
+                    "Explain the fallback.",
+                    "Pull requests: #42",
+                    "Comment 1 by lab",
+                    "See the proposed change.",
+                ],
+            ),
+            (
+                ["pr", "issues", "7", "42"],
+                "pull_issues",
+                PR + "/issues",
+                {},
+                ["#1", "Clarify retry notes"],
+            ),
+            (
+                DISCUSSION,
+                "threads",
+                THREADS,
+                {},
+                ["Thread 5", "After which step?", "Reply 9", "After retry.", HEAD, BASE],
+            ),
+            (
+                INBOX,
+                "inbox_cursor_example",
+                NOTICES,
+                {"state": ["inbox"]},
+                ["12", "lab/relay", "PR #42 thread 5", "Update notes", "alex", "--before 12"],
+            ),
+        ]
+        for args, key, path, query, expected in cases:
+            for machine in (True, False):
+                with self.subTest(key=key, machine=machine):
+                    result = self.invoke(args, COLLAB[key], machine=machine)
+                    method, target, params, headers, body = self.server.calls[0]
+                    self.assertEqual((method, target, params, body), ("GET", path, query, None))
+                    self.assertEqual(headers["Authorization"], "Bearer " + TOKEN)
+                    self.assertEqual(result.stderr, "")
+                    if machine:
+                        self.assertEqual(json.loads(result.stdout), COLLAB[key])
+                    else:
+                        for value in expected:
+                            self.assertIn(value, result.stdout)
+
+    def test_writes_in_both_formats_and_explicit_retries(self):
+        anchor = dict(path="notes.txt", line="2", base_oid=BASE, head_oid=HEAD)
+        cases = [
+            (
+                CREATE_ISSUE,
+                "created_issue",
+                ISSUES,
+                dict(title="Clarify retry notes", body=""),
+                "#1",
+            ),
+            (
+                [*CREATE_ISSUE, "--body", "  説明\n"],
+                "created_issue",
+                ISSUES,
+                dict(title="Clarify retry notes", body="  説明\n"),
+                "Clarify retry notes",
+            ),
+            (
+                ["issue", "comment", "7", "1", "--body", "See the proposed change."],
+                "issue_comment",
+                ISSUE + "/comments",
+                {"body": "See the proposed change."},
+                "Comment 1 by lab",
+            ),
+            (
+                ["issue", "close", "7", "1"],
+                "ack",
+                ISSUE + "/state",
+                {"state": "closed"},
+                "acknowledged",
+            ),
+            (
+                ["issue", "reopen", "7", "1"],
+                "ack",
+                ISSUE + "/state",
+                {"state": "open"},
+                "acknowledged",
+            ),
+            (
+                NEW,
+                "created_thread",
+                THREADS,
+                dict(anchor, side="new", body="After which step?"),
+                "notes.txt:2 (new)\n  | after",
+            ),
+            (
+                OLD,
+                "old_thread",
+                THREADS,
+                dict(anchor, side="old", body="Should we keep this?"),
+                "notes.txt:2 (old)\n  | before",
+            ),
+            (REPLY, "reply", THREADS + "/5/replies", {"body": "After retry."}, "Reply 9 by lab"),
+            (
+                ["pr", "resolve", "7", "42", "5"],
+                "ack",
+                THREADS + "/5/state",
+                {"state": "resolved"},
+                "acknowledged",
+            ),
+            (
+                ["pr", "reopen-thread", "7", "42", "5"],
+                "ack",
+                THREADS + "/5/state",
+                {"state": "open"},
+                "acknowledged",
+            ),
+            (DONE, "ack", NOTICES + "/12/state", {"state": "done"}, "acknowledged"),
+            (
+                ["notifications", "restore", "12"],
+                "ack",
+                NOTICES + "/12/state",
+                {"state": "inbox"},
+                "acknowledged",
+            ),
+        ]
+        for name, action in (("link", "add"), ("unlink", "remove")):
+            for kind, target in (("blocks", "3"), ("parent", "2"), ("pull", "1")):
+                cases.append(
+                    (
+                        ["issue", name, "7", "1", kind, target],
+                        "ack",
+                        ISSUE + "/links",
+                        dict(kind=kind, target=target, action=action),
+                        "acknowledged",
+                    )
+                )
+        ids = set()
+        for args, key, path, payload, expected in cases:
+            with self.subTest(args=args):
+                result = self.invoke(
+                    args, COLLAB[key], machine=True, status=200 if key == "ack" else 201
+                )
+                self.assertEqual(json.loads(result.stdout), COLLAB[key])
+                method, target, query, headers, body = self.server.calls[0]
+                self.assertEqual((method, target, query), ("POST", path, {}))
+                self.assertEqual(headers["Authorization"], "Bearer " + TOKEN)
+                self.assertEqual(headers["Content-Type"], "application/json")
+                request_id = body["request_id"]
+                self.assertEqual(uuid.UUID(request_id).version, 4)
+                self.assertNotIn(request_id, ids)
+                ids.add(request_id)
+                self.assertEqual(json.loads(result.stderr), {"request_id": request_id})
+                self.assertEqual(body, dict(payload, request_id=request_id))
+                retry = self.invoke([*args, "--request-id", request_id], COLLAB[key])
+                self.assertIn(expected, retry.stdout)
+                self.assertIn(request_id, retry.stderr)
+                self.assertEqual(self.server.calls[0][1], path)
+                self.assertEqual(self.server.calls[0][4], body)
+
+    def test_filter_after_validation_before_either_output(self):
+        root = COLLAB["created_issue"]
+        closed = dict(root, number=2, state="closed", title="Resolved")
+        child = dict(root, number=3, parent=1, title="Child")
+        rows = [child, closed, root]
+        for flags, expected in (
+            ([], rows),
+            (["--state", "all"], rows),
+            (["--state", "open"], [child, root]),
+            (["--state", "closed"], [closed]),
+            (["--top-level"], [closed, root]),
+            (["--top-level", "--state", "open"], [root]),
+        ):
+            args = ["issue", "list", "7", *flags]
+            result = self.invoke(args, {"items": rows}, machine=True)
+            self.assertEqual(self.server.calls[0][1:3], (ISSUES, {}))
+            self.assertEqual(json.loads(result.stdout), {"items": expected})
+            result = self.invoke(args, {"items": rows})
+            for row in rows:
+                self.assertEqual(row["title"] in result.stdout, row in expected)
+        self.invoke(args, {"items": [dict(child, title=None), root]}, exit_code=3)
+
+    def test_show_reciprocal_links_and_historical_context(self):
+        detail = dict(
+            COLLAB["issue"], parent=2, children=[3, 4], blocks=[5], blocked_by=[6], pulls=[1]
+        )
+        result = self.invoke(SHOW_ISSUE, detail)
+        for text in (
+            "parent #2",
+            "Children: #3, #4",
+            "Blocks: #5",
+            "Blocked by: #6",
+            "Pull requests: #1",
+        ):
+            self.assertIn(text, result.stdout)
+        old = dict(
+            COLLAB["old_thread"], state="resolved", merge_base_oid="a" * 40, head_oid="b" * 40
+        )
+        new = dict(COLLAB["threads"]["items"][0], excerpt="")
+        result = self.invoke(DISCUSSION, {"items": [old, new]})
+        first, second = result.stdout.split("Thread 5")
+        for text in ("resolved", "(old)", "before", BASE, "b" * 40, "a" * 40):
+            self.assertIn(text, first)
+        for text in ("(new)", HEAD, "Reply 9", "After retry."):
+            self.assertIn(text, second)
+
+    def test_search_encoding_empty_and_over_limit(self):
+        query = "-é&ref=main +#?"
+        ref = "new/é+#"
+        args = ["search", "7", "--ref", ref, "--query=" + query]
+        result = self.invoke(args, {"oid": HEAD, "items": []})
+        self.assertEqual(self.server.calls[0][2], {"ref": [ref], "q": [query]})
+        self.assertIn("No matches.", result.stdout)
+        self.assertIn(HEAD, result.stdout)
+        for error in ({"code": "limit_exceeded", "detail": "Too large."}, b"Request too large"):
+            for machine in (False, True):
+                result = self.invoke(args, error, status=413, exit_code=1, machine=machine)
+                self.assertIn("narrow the query", result.stderr.lower())
+                if machine:
+                    self.assertEqual(json.loads(result.stderr)["status"], 413)
+
+    def test_inbox_paging_and_notice_targets(self):
+        notice = COLLAB["notifications"]["items"][0]
+        rows = [
+            dict(notice, id=11 - i, kind=kind, state="done", thread_id=5 if i < 2 else None)
+            for i, kind in enumerate(
+                ("reply", "thread", "issue", "issue_comment", "pull", "comment")
+            )
+        ]
+        args = [*INBOX, "--state", "done", "--before", "12"]
+        response = {"items": rows, "next": 6}
+        result = self.invoke(args, response, machine=True)
+        self.assertEqual(json.loads(result.stdout), response)
+        self.assertEqual(self.server.calls[0][2], {"state": ["done"], "before": ["12"]})
+        output = self.invoke(args, response).stdout
+        self.assertIn("--state done --before 6", output)
+        self.assertEqual(output.count("PR #42"), 4)
+        self.assertEqual(output.count("Issue #42"), 2)
+        self.assertEqual(output.count("thread 5"), 2)
+        self.assertNotIn("--before", self.invoke(INBOX, COLLAB["notifications"]).stdout)
+        self.assertIn("No notifications", self.invoke(INBOX, {"items": [], "next": None}).stdout)
+
+    def test_failure_and_replay_after_lost_acknowledgement(self):
+        for args, key in ((NEW, "created_thread"), (DONE, "ack")):
+            lost = self.invoke(args, status=None, exit_code=3, machine=True)
+            notice, error = map(json.loads, lost.stderr.splitlines())
+            original = self.server.calls[0]
+            request_id = notice["request_id"]
+            self.assertEqual(error["request_id"], request_id)
+            self.assertIn("--request-id " + request_id, error["detail"])
+            retry = [*args, "--request-id", request_id]
+            self.invoke(retry, COLLAB[key])
+            self.assertEqual(self.server.calls[0][1], original[1])
+            self.assertEqual(self.server.calls[0][4], original[4])
+            denied = {"code": "not_found", "detail": "Gone."}
+            result = self.invoke(retry, denied, status=404, machine=True, exit_code=1)
+            self.assertNotIn("Outcome unknown", result.stderr)
+            self.assertIn("not_found", result.stderr)
+
+    def test_denial_conflict_and_stale_tip(self):
+        for args, status, code in (
+            (["issue", "close", "7", "1"], 403, "forbidden"),
+            (["pr", "resolve", "7", "42", "5"], 403, "forbidden"),
+            (["issue", "link", "7", "1", "parent", "1"], 409, "relationship_conflict"),
+            (["issue", "unlink", "7", "1", "pull", "2"], 404, "not_found"),
+            (NEW, 409, "revision_changed"),
+            (REPLY, 409, "request_id_conflict"),
+            (DONE, 404, "not_found"),
+            (SHOW_ISSUE, 404, "repository_not_found"),
+            (DISCUSSION, 401, "auth_required"),
+            (SEARCH, 404, "ref_not_found"),
+        ):
+            with self.subTest(args=args):
+                response = {"code": code, "detail": "Access denied."}
+                result = self.invoke(args, response, machine=True, status=status, exit_code=1)
+                lines = result.stderr.splitlines()
+                expected = dict(response, status=status)
+                if self.server.calls[0][0] == "POST":
+                    request_id = self.server.calls[0][4]["request_id"]
+                    self.assertEqual(json.loads(lines[0]), {"request_id": request_id})
+                    expected["request_id"] = request_id
+                self.assertEqual(json.loads(lines[-1]), expected)
+
+    def test_invalid_input_never_contacts_server(self):
+        for args in (
+            [*INBOX, "--before", "01"],
+            [*INBOX, "--before", "1" * 19],
+            [*INBOX, "--before", "1", "--before", "2"],
+            [*INBOX, "--state", "all"],
+            ["notifications", "done", "0"],
+            ["issue", "list", "-1"],
+            ["issue", "link", "7", "1", "child", "2"],
+            ["issue", "link", "7", "1", "blocks", "0"],
+            ["issue", "comment", "7", "1", "--body", " "],
+            [*CREATE_ISSUE[:-1], " "],
+            [*CREATE_ISSUE[:-1], "x" * 201],
+            [*CREATE_ISSUE, "--body", "é" * 4001],
+            [*SEARCH[:-1], "a\rb"],
+            [*SEARCH[:-1], "a\nb"],
+            [*SEARCH[:-1], " "],
+            [*SEARCH[:-1], "🦋" * 201],
+            [*SEARCH, "--ref", "other"],
+            [*ANCHOR, "--body", "missing side"],
+            [*ANCHOR, "--side", "left", "--body", "ok"],
+            [*NEW[:6], *NEW[8:]],
+            [*NEW[:9], "../bad", *NEW[10:]],
+            [*NEW[:9], "é" * 513, *NEW[10:]],
+            [*NEW[:11], "0", *NEW[12:]],
+            [*REPLY[:-1], "  "],
+            [*REPLY, "--request-id", "bad"],
+            [*DONE, "--request-id", str(uuid.uuid4()), "--request-id", str(uuid.uuid4())],
+        ):
+            with self.subTest(args=args[:4]):
+                result = self.invoke(args, machine=True, exit_code=2)
+                self.assertEqual(json.loads(result.stderr)["code"], "usage")
+
+    def test_limits_count_code_points_bytes_and_thread_roots(self):
+        title, body = "🦋" * 200, "é" * 4000
+        self.invoke(
+            ["issue", "create", "7", "--title", title, "--body", body],
+            dict(COLLAB["created_issue"], title=title),
+        )
+        self.assertEqual(self.server.calls[0][4]["body"], body)
+        path = "é" * 512
+        thread = dict(COLLAB["created_thread"], path=path, excerpt="é" * 1000)
+        args = NEW.copy()
+        args[args.index("--path") + 1] = path
+        self.invoke(args, thread)
+        replies = [dict(COLLAB["reply"], id=i) for i in range(6, 105)]
+        page = {"items": [dict(thread, replies=replies)]}
+        self.assertEqual(json.loads(self.invoke(DISCUSSION, page, machine=True).stdout), page)
+        page["items"].append(dict(thread, id=105))
+        self.invoke(DISCUSSION, page, exit_code=3)
+
+    def test_malformed_nested_data_and_acknowledgements_fail_closed(self):
+        issue = COLLAB["issue"]
+        thread = COLLAB["created_thread"]
+        reply = COLLAB["reply"]
+        notice = COLLAB["notifications"]["items"][0]
+        hit = COLLAB["search"]["items"][0]
+        for args, response in (
+            (CREATE_ISSUE, dict(COLLAB["created_issue"], title="Other")),
+            (SHOW_ISSUE, dict(issue, number=2)),
+            (SHOW_ISSUE, dict(issue, parent=True)),
+            (SHOW_ISSUE, dict(issue, children=[3, 2])),
+            (SHOW_ISSUE, dict(issue, blocks=[1])),
+            (SHOW_ISSUE, dict(issue, blocked_by=["3"])),
+            (SHOW_ISSUE, dict(issue, comments=[dict(reply, author="Bad")])),
+            (SHOW_ISSUE, dict(issue, comments=[dict(reply, id=i) for i in range(1, 102)])),
+            (SHOW_ISSUE, dict(issue, body="x" * 4001)),
+            (["pr", "issues", "7", "42"], {"items": [None]}),
+            (NEW, dict(thread, side="old")),
+            (NEW, dict(thread, head_oid=BASE)),
+            (NEW, dict(thread, line=True)),
+            (NEW, dict(thread, excerpt=None)),
+            (NEW, dict(thread, merge_base_oid="short")),
+            (NEW, dict(thread, path="other")),
+            (NEW, dict(thread, replies=[reply])),
+            (NEW, dict(thread, body="wrong")),
+            (REPLY, dict(reply, body="wrong")),
+            (REPLY, dict(reply, created_at="yesterday")),
+            (DISCUSSION, {"items": [thread, dict(thread, state="closed")]}),
+            (DISCUSSION, {"items": [dict(thread, replies=[dict(reply, id=False)])]}),
+            (DISCUSSION, {"items": [thread, thread]}),
+            (DISCUSSION, {"items": [dict(thread, excerpt="x" * 1001)]}),
+            (SEARCH, {"oid": HEAD, "items": [dict(hit, line=0)]}),
+            (SEARCH, {"oid": HEAD, "items": [dict(hit, text="AFTER")]}),
+            (SEARCH, {"oid": HEAD, "items": [dict(hit, path="\ud800")]}),
+            (SEARCH, {"oid": HEAD, "items": [dict(hit, text="after" + "x" * 524288)]}),
+            (SEARCH, {"oid": HEAD, "items": [dict(hit, line=i + 1) for i in range(201)]}),
+            (SEARCH, {"oid": "bad", "items": []}),
+            (INBOX, {"items": [notice], "next": True}),
+            (INBOX, {"items": [notice], "next": 11}),
+            (INBOX, {"items": [notice, notice], "next": None}),
+            (INBOX, {"items": [dict(notice, kind="issue")], "next": None}),
+            (INBOX, {"items": [dict(notice, thread_id=None)], "next": None}),
+            (INBOX, {"items": [dict(notice, state="done")], "next": None}),
+            (INBOX, {"items": [dict(notice, id=60 - i) for i in range(51)], "next": None}),
+            ([*INBOX, "--before", "12"], COLLAB["notifications"]),
+            (DONE, {"ok": 1}),
+            (DONE, {"ok": False}),
+            (DONE, b'{"ok":false,"ok":true}'),
+            (DONE, {"ok": True, "private": "body"}),
+        ):
+            with self.subTest(args=args):
+                result = self.invoke(args, response, machine=True, exit_code=3)
+                error = json.loads(result.stderr.splitlines()[-1])
+                self.assertEqual(error["code"], "invalid_response")
+                if self.server.calls[0][0] == "POST":
+                    self.assertIn("--request-id", error["detail"])
+
+    def test_untrusted_content_is_safe_in_terminal_and_exact_in_json(self):
+        value = "after\x1b]52;bad\x07\r\u202e"
+        path = value + "\nfake"
+        for args, data in (
+            (SHOW_ISSUE, dict(COLLAB["issue"], title=path, body=value)),
+            (SEARCH, {"oid": HEAD, "items": [dict(path=path, line=1, text=value)]}),
+            (
+                DISCUSSION,
+                {"items": [dict(COLLAB["old_thread"], path=path, excerpt=value, body=value)]},
+            ),
+            (
+                INBOX,
+                {"items": [dict(COLLAB["notifications"]["items"][0], title=path)], "next": None},
+            ),
+        ):
+            human = self.invoke(args, data).stdout
+            for char in ("\x1b", "\x07", "\r", "\u202e", "\nfake"):
+                self.assertNotIn(char, human)
+            self.assertEqual(json.loads(self.invoke(args, data, machine=True).stdout), data)
