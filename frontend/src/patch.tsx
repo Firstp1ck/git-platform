@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { ChevronLeft, ChevronRight, FileDiff } from "lucide-react";
-import { type Failure, type Revision, preview, useRead } from "./api";
-import { parsePatch } from "./diff";
+import { type Failure, type Thread, type Revision, preview, useRead } from "./api";
+import { threadLink } from "./threads";
+import { annotated, findLine, parsePatch, selection, type Selection, type Side } from "./diff";
 import { CopyValue, Loading, Problem } from "./ui";
 import { Unavailable } from "./code";
 
@@ -33,6 +34,12 @@ function Index({ files, path, link }: FilesProps) {
   );
 }
 
+type LineReview = {
+  threads: Thread[];
+  locked: boolean;
+  select: (anchor: Selection & Revision & { path: string }) => void;
+};
+
 export function Files({
   root,
   revision,
@@ -40,7 +47,9 @@ export function Files({
   path,
   link,
   conflict,
-}: FilesProps & { root: string; revision: Revision; conflict: (error: Failure) => void }) {
+  ...review
+}: FilesProps &
+  LineReview & { root: string; revision: Revision; conflict: (error: Failure) => void }) {
   const index = files.indexOf(path);
   const prev = files[index - 1],
     next = files[index + 1];
@@ -84,7 +93,14 @@ export function Files({
               )}
             </nav>
           </div>
-          <Patch path={path} root={root} revision={revision} conflict={conflict} />
+          <Patch
+            key={path}
+            {...review}
+            path={path}
+            root={root}
+            revision={revision}
+            conflict={conflict}
+          />
         </article>
       )}
     </div>
@@ -96,12 +112,18 @@ function Patch({
   path,
   revision,
   conflict,
-}: {
+  threads,
+  locked,
+  select,
+}: LineReview & {
   root: string;
   path: string;
   revision: Revision;
   conflict: (error: Failure) => void;
 }) {
+  const [side, setSide] = useState<Side>("new");
+  const [line, setLine] = useState("");
+  const [invalid, setInvalid] = useState(false);
   const { base_oid, head_oid, merge_base_oid } = revision;
   const { data, error, retry } = useRead(
     root + "/patch?" + new URLSearchParams({ path, base_oid, head_oid }),
@@ -115,11 +137,67 @@ function Patch({
   if (!data) return <Loading>Loading patch</Loading>;
   if (data.kind !== "text") return <Unavailable kind={data.kind} />;
   if (!parsed) return null;
+  const available = parsed.blocks.some((block) => block.old[0] || block.next[0]);
+  function pick(value?: Selection) {
+    setInvalid(!value);
+    if (!value || locked) return;
+    setSide(value.side);
+    setLine(String(value.line));
+    select({ ...revision, path, ...value });
+  }
+  const rows = annotated(parsed.blocks, threads);
   return (
     <div
       className="diff"
       style={{ "--gutter": `calc(${parsed.digits}ch + 1.4rem)` } as CSSProperties}
     >
+      {available && (
+        <form
+          className="row line-picker"
+          onSubmit={(e) => {
+            e.preventDefault();
+            pick(findLine(parsed.blocks, side, line));
+          }}
+        >
+          <div className="row">
+            <label htmlFor="side">Side</label>
+            <select
+              id="side"
+              disabled={locked}
+              value={side}
+              onChange={(e) => {
+                setSide(e.target.value as Side);
+                setInvalid(false);
+              }}
+            >
+              <option value="old">Old</option>
+              <option value="new">New</option>
+            </select>
+          </div>
+          <label>
+            Line
+            <input
+              inputMode="numeric"
+              required
+              value={line}
+              disabled={locked}
+              onChange={(e) => {
+                setLine(e.target.value);
+                setInvalid(false);
+              }}
+            />
+          </label>
+          <button disabled={locked}>Discuss line</button>
+          <span className="subtle">
+            {locked ? "Finish the pending thread first." : "Or select a line number in the patch."}
+          </span>
+          {invalid && (
+            <span className="old" role="alert">
+              Choose a numbered line on this side of the patch.
+            </span>
+          )}
+        </form>
+      )}
       <div className="tracks">
         <div className="old">
           Old <CopyValue key={merge_base_oid} label="old commit ID" value={merge_base_oid} short />
@@ -136,16 +214,50 @@ function Patch({
         key={path}
       >
         <pre>
-          {parsed.blocks.map((block, i) => (
-            <span key={i} className={"block " + block.tone}>
-              <span aria-hidden="true" className="numbers">
-                {block.old.join("\n")}
+          {rows.map(({ block, notes }, i) => (
+            <Fragment key={i}>
+              <span className={"block " + block.tone}>
+                {(["old", "new"] as const).map((side) => {
+                  const values = side === "old" ? block.old : block.next;
+                  const enabled = !!values[0] && !locked;
+                  return (
+                    <span
+                      key={side}
+                      aria-hidden="true"
+                      className={"numbers" + (enabled ? " selectable" : "")}
+                      onClick={
+                        !enabled
+                          ? undefined
+                          : (event) => {
+                              const { top, height } = event.currentTarget.getBoundingClientRect();
+                              const index = Math.floor(
+                                ((event.clientY - top) * values.length) / height,
+                              );
+                              pick(selection(block, side, index));
+                            }
+                      }
+                    >
+                      {values.join("\n")}
+                    </span>
+                  );
+                })}
+                <code>{block.lines.join("\n")}</code>
               </span>
-              <span aria-hidden="true" className="numbers">
-                {block.next.join("\n")}
-              </span>
-              <code>{block.lines.join("\n")}</code>
-            </span>
+              {notes.map((note) => (
+                <Link
+                  key={note.id}
+                  className="anchor-note"
+                  to={threadLink(root, note.id) + "&" + new URLSearchParams({ path })}
+                >
+                  <strong>
+                    {note.side === "new" ? "New" : "Old"} line {note.line} · {note.state}
+                  </strong>
+                  <span>
+                    {note.author} · {note.body}
+                  </span>
+                </Link>
+              ))}
+            </Fragment>
           ))}
         </pre>
       </div>

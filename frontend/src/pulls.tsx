@@ -65,16 +65,18 @@ export function Pulls({ repo }: { repo: Repo }) {
 }
 
 export function NewPull({ repo }: { repo: Repo }) {
-  if (repo.role === "reader")
+  const canCreate = repo.role !== "reader";
+  const [startedWithAccess] = useState(canCreate);
+  if (!canCreate && !startedWithAccess)
     return (
       <p className="notice">
         Only owners and writers can open pull requests.{" "}
         <Link to={"/repos/" + repo.id + "/pulls"}>Back to pull requests</Link>
       </p>
     );
-  return <PullForm id={repo.id} />;
+  return <PullForm id={repo.id} canCreate={canCreate} />;
 }
-function PullForm({ id }: { id: number }) {
+function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
   const root = "/repos/" + id;
   const { data, error, retry } = useRead(root + "/branches", branches);
   const create = useWrite(root + "/pulls", pull, true);
@@ -128,6 +130,7 @@ function PullForm({ id }: { id: number }) {
         className="stack panel pad"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!canCreate) return;
           if (!create.attempt) {
             if (head === base) return setValidation("Choose two different branches.");
             if (!title.trim() || !validLength(title, 200))
@@ -138,7 +141,9 @@ function PullForm({ id }: { id: number }) {
           setValidation("");
           setTarget(base);
           setSource(head);
-          create.send({ head, base, title, body }, (data) => setCreated(data.number));
+          create.send(create.attempt?.payload ?? { head, base, title, body }, (data) =>
+            setCreated(data.number),
+          );
         }}
       >
         {error ? (
@@ -195,16 +200,20 @@ function PullForm({ id }: { id: number }) {
         <LeaveGuard active={!created && (!!title || !!body || create.locked)} />
         <div className="actions">
           <Link to={list}>Cancel</Link>
-          <button
-            className="primary"
-            disabled={create.pending || (!create.attempt && names.length < 2)}
-          >
-            {create.pending
-              ? "Creating…"
-              : create.attempt
-                ? "Retry creation"
-                : "Create pull request"}
-          </button>
+          {canCreate ? (
+            <button
+              className="primary"
+              disabled={create.pending || (!create.attempt && names.length < 2)}
+            >
+              {create.pending
+                ? "Creating…"
+                : create.attempt
+                  ? "Retry creation"
+                  : "Create pull request"}
+            </button>
+          ) : (
+            <span role="status">Only writers and owners can submit this draft.</span>
+          )}
         </div>
       </form>
     </section>

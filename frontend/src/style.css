@@ -837,3 +837,249 @@ pre code {
     max-height: none;
   }
 }
+
+/* Collaboration */
+header .account {
+  font-weight: 600;
+  gap: 6px;
+}
+header .push:hover {
+  text-decoration: underline;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.choices a {
+  display: block;
+  text-decoration: none;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 8px 13px;
+  color: var(--muted);
+}
+.choices a[aria-current],
+.choices a:hover {
+  color: var(--violet);
+  background: var(--tint);
+}
+.issue-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(315px, 32%);
+  gap: 20px;
+  align-items: start;
+}
+.issue-layout .discussion {
+  margin: 0;
+  width: 100%;
+}
+.relations {
+  padding: 20px;
+  gap: 14px;
+}
+.relations form {
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  gap: 14px;
+}
+.edge {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.edge button {
+  font-size: 14px;
+  color: var(--red);
+  min-height: 32px;
+  box-shadow: none;
+  padding: 5px;
+  border-color: transparent;
+}
+.state {
+  gap: 6px;
+  font-weight: 600;
+  min-width: 82px;
+  color: var(--muted);
+}
+.state.open {
+  color: var(--spruce);
+}
+.search-form {
+  display: grid;
+  grid-template-columns: minmax(150px, 23%) 1fr auto;
+  align-items: end;
+  gap: 10px 16px;
+  padding: 20px;
+}
+.search-form button {
+  min-height: 42px;
+}
+.search-form > span {
+  grid-column: 1 / -1;
+}
+.search-form [role="alert"] {
+  color: var(--red);
+}
+.result {
+  display: grid;
+  gap: 6px;
+}
+.result strong,
+.result svg {
+  color: var(--violet);
+}
+.result code,
+.excerpt {
+  white-space: pre-wrap;
+}
+mark {
+  background: #ffedaf;
+  color: var(--ink);
+  box-shadow: 0 1px #cca448;
+}
+.source mark {
+  scroll-margin-top: 50px;
+}
+.notification {
+  padding-block: 18px;
+}
+.notification a {
+  display: inline-block;
+  margin-block: 4px;
+  text-decoration: none;
+}
+.notification:hover strong {
+  text-decoration: none;
+}
+.notification a:hover {
+  text-decoration: underline;
+}
+.line-picker {
+  padding: 12px 16px;
+  font:
+    15px/22px "IBM Plex Sans",
+    sans-serif;
+  border-bottom: 1px solid var(--edge);
+}
+.line-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.line-picker input,
+.line-picker select {
+  width: 6rem;
+  margin: 0;
+  padding: 7px;
+}
+.line-draft {
+  margin-bottom: 16px;
+  gap: 12px;
+}
+.selectable {
+  cursor: pointer;
+}
+.selectable:hover {
+  color: var(--violet);
+  background-color: var(--tint);
+}
+.patch .scroll {
+  container-type: inline-size;
+}
+.anchor-note {
+  position: sticky;
+  left: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  width: 100cqi;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f6f5ff;
+  border-left: 3px solid var(--violet);
+  font:
+    15px/22px "IBM Plex Sans",
+    sans-serif;
+  text-decoration: none;
+}
+.anchor-note span {
+  color: var(--ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.anchor-note:focus-visible {
+  outline-offset: -3px;
+}
+.anchor-note:hover strong {
+  text-decoration: underline;
+}
+.conversation {
+  display: grid;
+  gap: 12px;
+  scroll-margin-top: 70px;
+}
+.targeted {
+  box-shadow: 0 0 0 2px var(--violet);
+}
+.excerpt {
+  display: block;
+  padding: 10px 14px;
+  border-left: 3px solid currentColor;
+  background: #f5f8fb;
+}
+.message {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+.message p {
+  margin: 6px 0;
+}
+@media (max-width: 759px) {
+  .search-form,
+  .issue-layout {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+  .search-form,
+  .relations,
+  .line-picker {
+    padding: 13px;
+  }
+  .choices.push {
+    margin-left: 0;
+  }
+  .line-picker {
+    gap: 10px 8px;
+  }
+  .line-picker input,
+  .line-picker select {
+    width: 5.5rem;
+  }
+  .anchor-note {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+@media (max-width: 480px) {
+  .tabs[aria-label="Workspace"] {
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 14px;
+  }
+  .tabs[aria-label="Workspace"] svg,
+  header .account svg,
+  header button svg {
+    display: none;
+  }
+  header .frame {
+    gap: 8px;
+  }
+  header .account {
+    max-width: 100%;
+  }
+  header button {
+    padding: 8px;
+  }
+}

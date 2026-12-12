@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useContext, useState } from "react";
 import {
   Link,
   Route,
@@ -8,11 +8,21 @@ import {
   useParams,
   useSearchParams,
 } from "react-router";
-import { ArrowRight, BookMarked, CodeXml, GitPullRequest, Plus } from "lucide-react";
-import { repo, repos, useRead, useWrite } from "./api";
+import {
+  ArrowRight,
+  BookMarked,
+  CircleDot,
+  CodeXml,
+  GitPullRequest,
+  Plus,
+  Search,
+} from "lucide-react";
+import { Access, type Failure, positiveId, repo, repos, useRead, useWrite } from "./api";
 import { Loading, Missing, Privacy, Problem } from "./ui";
 import { Code } from "./code";
 import { NewPull, Pulls } from "./pulls";
+import { Issues, IssuePage, NewIssue } from "./issues";
+import { SearchPage, type LastSearch } from "./search";
 import { Review } from "./review";
 
 export function Repositories() {
@@ -113,22 +123,36 @@ export function NewRepo({ user }: { user: string }) {
 
 export function Repository() {
   const { id } = useParams();
-  if (!id || !/^[1-9]\d*$/.test(id)) return <Missing />;
+  if (!id || !positiveId.test(id)) return <Missing />;
   return <RepoRoutes key={id} root={"/repos/" + id} />;
 }
 function RepoRoutes({ root }: { root: string }) {
-  const { data, error, retry } = useRead(root, repo);
+  const { data: current, error, retry, refreshing } = useRead(root, repo, true);
+  const access = useContext(Access);
+  const [lastSearch, remember] = useState<LastSearch>();
+  const fail = useCallback(
+    (problem: Failure) => {
+      if (problem.code === "forbidden") retry();
+      access.fail(problem);
+    },
+    [access.fail, retry],
+  );
+  const data = current && (error || refreshing) ? { ...current, role: "reader" as const } : current;
   const { pathname } = useLocation();
   const [query] = useSearchParams();
   const branch = query.get("ref");
   const suffix = branch ? "?" + new URLSearchParams({ ref: branch }) : "";
-  const code = pathname === root;
-  return error ? (
+  return error && !data ? (
     <Problem error={error} retry={retry} />
   ) : !data ? (
     <Loading>Loading repository</Loading>
   ) : (
-    <>
+    <Access.Provider value={{ ...access, fail }}>
+      {error && (
+        <Problem error={error} retry={retry}>
+          Could not refresh permissions.
+        </Problem>
+      )}
       <nav aria-label="Repository" className="trail row">
         <Link to="/">Repositories</Link>
         <span>/</span>
@@ -138,22 +162,46 @@ function RepoRoutes({ root }: { root: string }) {
         <Privacy />
       </nav>
       <nav className="tabs" aria-label="Workspace">
-        <Link to={root + suffix} aria-current={code ? "page" : undefined}>
+        <Link to={root + suffix} aria-current={pathname === root ? "page" : undefined}>
           <CodeXml />
           Code
         </Link>
-        <Link to={root + "/pulls" + suffix} aria-current={!code ? "page" : undefined}>
+        <Link
+          to={root + "/issues"}
+          aria-current={pathname.startsWith(root + "/issues") ? "page" : undefined}
+        >
+          <CircleDot />
+          Issues
+        </Link>
+        <Link
+          to={root + "/pulls" + suffix}
+          aria-current={pathname.startsWith(root + "/pulls") ? "page" : undefined}
+        >
           <GitPullRequest />
           Pull requests
+        </Link>
+        <Link
+          to={root + "/search" + suffix}
+          aria-current={pathname === root + "/search" ? "page" : undefined}
+        >
+          <Search />
+          Search
         </Link>
       </nav>
       <Routes>
         <Route index element={<Code repo={data} />} />
+        <Route
+          path="search"
+          element={<SearchPage root={root} last={lastSearch} remember={remember} />}
+        />
+        <Route path="issues" element={<Issues root={root} />} />
+        <Route path="issues/new" element={<NewIssue root={root} />} />
+        <Route path="issues/:number" element={<IssuePage repo={data} />} />
         <Route path="pulls" element={<Pulls repo={data} />} />
         <Route path="pulls/new" element={<NewPull repo={data} />} />
         <Route path="pulls/:number" element={<Review repo={data} />} />
         <Route path="*" element={<Missing />} />
       </Routes>
-    </>
+    </Access.Provider>
   );
 }

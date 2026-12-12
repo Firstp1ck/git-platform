@@ -7,23 +7,27 @@ import {
   type Repo,
   type Revision,
   comment,
+  positiveId,
+  threads,
   comparison,
   detail,
   useRead,
   useWrite,
   validLength,
 } from "./api";
+import { Conversation, LinkedIssues, sameTips, useLineDraft } from "./threads";
 import { Files } from "./patch";
 import { CopyValue, LeaveGuard, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
 
 export function Review({ repo }: { repo: Repo }) {
   const { number } = useParams();
-  if (!number || !/^[1-9]\d*$/.test(number)) return <Missing />;
-  return <PullPage key={number} root={"/repos/" + repo.id + "/pulls/" + number} />;
+  if (!number || !positiveId.test(number)) return <Missing />;
+  return <PullPage repo={repo} key={number} root={"/repos/" + repo.id + "/pulls/" + number} />;
 }
 
-function PullPage({ root }: { root: string }) {
+function PullPage({ root, repo }: { root: string; repo: Repo }) {
   const [query] = useSearchParams();
+  const target = query.get("thread");
   const discussion = query.get("tab") === "discussion";
   const { data, error, retry } = useRead(root, detail);
   const files = useRead(root + "/files", comparison);
@@ -40,16 +44,20 @@ function PullPage({ root }: { root: string }) {
       setChanged(error);
   }, []);
   const blocked = changed ?? files.error;
-  const moved =
-    !!writtenFor &&
-    !!revision &&
-    (writtenFor.base_oid !== revision.base_oid || writtenFor.head_oid !== revision.head_oid);
+  const ready = !!revision && !blocked;
+  const conversations = useRead(root + "/threads", threads, true);
+  const line = useLineDraft(root, ready ? revision : undefined, conversations.retry, conflict);
+  const [dirtyThreads, setDirty] = useState<number[]>([]);
+  const dirty = useCallback((id: number, value: boolean) => {
+    setDirty((ids) => (value ? [...ids, id] : ids.filter((n) => n !== id)));
+  }, []);
+  const moved = !!writtenFor && !!revision && !sameTips(writtenFor, revision);
   const position = useRef({ path: "", y: 0 });
   const visited = useRef(false);
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (discussion) {
-      if (tabs.current && tabs.current.getBoundingClientRect().top <= 0)
+      if (!target && tabs.current && tabs.current.getBoundingClientRect().top <= 0)
         tabs.current.scrollIntoView();
     } else {
       visited.current = true;
@@ -70,10 +78,10 @@ function PullPage({ root }: { root: string }) {
     ...data.comments,
     ...posted.filter((c) => !data.comments.some((item) => item.id === c.id)),
   ];
-  const ready = !!revision && !blocked;
   function refresh() {
     setChanged(undefined);
     files.retry();
+    conversations.retry();
     post.clearError();
   }
   return (
@@ -106,7 +114,8 @@ function PullPage({ root }: { root: string }) {
       </div>
       {blocked ? (
         <Problem error={blocked}>
-          Refresh the comparison before posting. Your draft stays here.
+          Refresh the comparison before starting a thread or posting a general comment. Your draft
+          stays here.
         </Problem>
       ) : (
         !revision && <Loading>Loading comparison</Loading>
@@ -118,10 +127,20 @@ function PullPage({ root }: { root: string }) {
         </Link>
         <Link aria-current={discussion ? "page" : undefined} to={link(path, "discussion")}>
           <MessagesSquare />
-          Discussion ({comments.length})
+          Discussion ({comments.length + (conversations.data?.items.length ?? 0)})
         </Link>
       </nav>
-      <LeaveGuard active={!!draft || post.locked} within={root} />
+      <LeaveGuard
+        active={!!draft || post.locked || line.dirty || !!dirtyThreads.length}
+        within={root}
+      />
+      {conversations.error && (
+        <Problem error={conversations.error} retry={conversations.retry}>
+          Could not load the latest threads.
+        </Problem>
+      )}
+      {conversations.refreshing && <Loading>Updating threads</Loading>}
+      {!discussion && line.composer}
       {ready && (!discussion || visited.current) && (
         <div hidden={discussion}>
           <Files
@@ -131,6 +150,13 @@ function PullPage({ root }: { root: string }) {
             path={path}
             link={link}
             conflict={conflict}
+            select={line.select}
+            locked={line.locked}
+            threads={
+              conversations.data?.items.filter(
+                (item) => item.path === path && sameTips(item, revision),
+              ) ?? []
+            }
           />
         </div>
       )}
@@ -148,6 +174,7 @@ function PullPage({ root }: { root: string }) {
           </div>
           <p>{data.body || "No description provided."}</p>
         </article>
+        {discussion && <LinkedIssues root={root} repo={repo.id} />}
         {comments.map((item) => (
           <article className="panel pad" key={item.id}>
             <div className="row">
@@ -161,12 +188,34 @@ function PullPage({ root }: { root: string }) {
             </div>
           </article>
         ))}
+        {!conversations.data && !conversations.error && <Loading>Loading threads</Loading>}
+        {target !== null &&
+          conversations.data &&
+          !conversations.data.items.some((item) => String(item.id) === target) && (
+            <p className="problem" role="alert">
+              This thread is unavailable. <Link to={link(path, "discussion")}>Show discussion</Link>
+            </p>
+          )}
+        {conversations.data?.items.map((item) => (
+          <Conversation
+            key={item.id}
+            item={item}
+            root={root}
+            revision={ready ? revision : undefined}
+            canManage={repo.role !== "reader"}
+            updating={conversations.refreshing || !!conversations.error}
+            fileLink={ready && files.data!.files.includes(item.path) ? link(item.path) : undefined}
+            refresh={conversations.retry}
+            target={discussion && String(item.id) === target}
+            dirty={dirty}
+          />
+        ))}
         <form
           className="panel stack pad"
           onSubmit={(e) => {
             e.preventDefault();
             const submission =
-              post.attempt ??
+              post.attempt?.payload ??
               (ready && !moved
                 ? { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid }
                 : null);
