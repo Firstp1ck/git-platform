@@ -19,19 +19,27 @@ then letters, digits, underscores or hyphens.
   use the same operator-issued token. The CLI defaults to the local origin
   and refuses remote hosts or redirects that could forward credentials.
 - Owner and writer can push, create PRs, read and comment. A reader can
-  read and comment. Only an operator manages grants. Nonmembers get 404
+  read and comment. The creator is the immutable owner. Only an operator
+  manages writer and reader grants. Nonmembers get 404 repository_not_found
   on private resources. Missing or invalid authentication gives 401,
   insufficient role 403. Git challenges missing credentials with Basic.
 - Errors use {code,detail}. Validation uses 400, conflicts 409, size limits
   413 and temporary failures 503. A stale comparison returns 409 with
   code revision_changed. Use explicit limits for this release. Never present
   a truncated list or patch as complete.
+- After checking access, return 409 comparison_unavailable for a missing
+  comparison branch or lost common ancestor on an existing PR. Keep the
+  discussion readable. Treat 401 and 404 repository_not_found as loss of
+  access. Distinguish missing resources inside a readable repo with a
+  different code, such as path_not_found.
 
 ## Repositories and Git
 
 - GET /repos returns {items: Repo[]}. POST /repos {name} returns Repo.
   GET /repos/{id} returns Repo. Repo is {id,owner,name,role,clone_url}
   with role owner, writer or reader. Remote /git/{owner}/{name}.git.
+  Initialize HEAD to main. If main is missing, show the first available
+  branch in the browser. Explain explicit branch selection for Git clones.
 - Under /repos/{id}, GET /branches returns {items: [{name,oid}]}.
   GET /tree?ref=&path= returns {oid,items: [{name,kind}]} with kind
   tree, blob or unsupported. The root path is empty. GET /blob?ref=&path=
@@ -57,13 +65,22 @@ returns 409. Enforce uniqueness in SQL. Clients retain the key for retry.
   {base_oid,head_oid,merge_base_oid}. Disable rename detection for the
   file list and patch. A moved file appears as deletion and addition.
 - GET /pulls/{number}/patch?path=&base_oid=&head_oid= returns
-  {kind,text} using the blob kinds. Compare merge base to head. Require
-  the requested path to be in the comparison. Mark unsupported files and
-  oversized patches explicitly.
+  {kind,text} using the blob kinds plus unsupported. Only text has a
+  non-null payload. Return an uncolored unified Git patch from merge base
+  to head, including Git file headers and hunk ranges. Require the requested
+  path to be in the comparison. Use [this example](fixtures/change.diff)
+  to check that removing old line 2 and adding new line 2 advances each
+  gutter independently. Show metadata-only changes even without hunks.
 - POST /pulls/{number}/comments with {body,base_oid,head_oid,request_id}
   returns Comment {id,author,body,base_oid,head_oid,created_at}. Reject
   an unseen submission if either displayed tip changed. Show earlier
   comments with their original revision. No inline anchors in this release.
+
+Resolve both branch tips once per comparison operation and use the captured
+object IDs for all subsequent Git reads. For comments check access, then
+replay, then compare the displayed IDs with the resolved tips. That check
+is the acceptance point. A push after it may make the saved comment historical
+even before the SQL commit. Always return the IDs actually reviewed.
 
 ## Operator and CLI
 

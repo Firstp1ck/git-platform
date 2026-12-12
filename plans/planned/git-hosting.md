@@ -54,3 +54,14 @@ production build, interaction tests) and cli/ (Python client and tests).
 Integrate in that order. The parent owns top-level setup, documentation,
 cross-client verification and the review ledger. Use fresh Sol reviews
 for server correctness and client integration.
+
+## Council decisions
+
+Round 1 reviewed 3256db3. Astra scored 7/10. Accepted all three findings.
+
+- A push can race the database write. Define freshness at the Git tip
+  check and store exactly those IDs, even if a push follows immediately.
+- A missing branch must preserve discussion. Return a comparison conflict
+  after checking access, separate from losing repository access.
+- A string alone did not specify the two diff gutters. Use unified Git
+  patches, an unsupported kind and the shared change.diff fixture.

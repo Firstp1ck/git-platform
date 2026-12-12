@@ -42,7 +42,9 @@ when it differs from the target tip. Discussion shows the description,
 chronological comments and a labeled multiline field with Post comment.
 Keep the draft in memory across the tabs. If the revision changes, offer
 an explicit refresh and keep the draft for review. Never silently submit
-it against new code.
+it against new code. If the comparison becomes unavailable, keep Discussion
+readable and disable posting until the comparison can be loaded. If the
+repository itself becomes inaccessible, clear the private view and draft.
 
 ## Visual direction
 

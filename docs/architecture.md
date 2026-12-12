@@ -44,7 +44,8 @@ Revisit that choice if production hosting becomes the main goal.
    subsequent RPC separately. Allow only smart HTTP routes. Map the exact
    requested service to read or write permission before invoking Git. On an
    uncertain push, inspect the remote refs before trying again.
-3. Bob can read and comment. He opens the pull request and sees a diff from
+3. Alice opens a pull request. Bob has read access and can comment.
+   He views the pull request and sees a diff from
    the common ancestor to the source tip. Pin requests to the displayed
    revision. If the source or target moves, ask him to refresh. A comment
    already saved retains the reviewed IDs. No promise of indefinite access
