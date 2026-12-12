@@ -227,7 +227,92 @@ def upgrade_discovery(root, before, backend, env, git, token, head):
     )
 
 
-def upgrade(root, previous_backend=None, identity_backend=None, discovery_backend=None):
+def landing_upgrade(root, data, backend, env, git, token, base, head):
+    before = shutil.copytree(data, root / "before-distribution")
+    isolated = dict(env, GIT_PLATFORM_DATA=str(before), GIT_PLATFORM_TOKEN=token)
+    old = backend.parent / "cli/gp.py"
+    new = ROOT / "cli/gp.py"
+    run(
+        sys.executable,
+        backend / "manage.py",
+        "migrate",
+        "--noinput",
+        env=isolated,
+        cwd=backend,
+    )
+
+    def cli(program, url, *args):
+        return json.loads(
+            run(
+                sys.executable,
+                program,
+                "--json",
+                *args,
+                env=dict(isolated, GIT_PLATFORM_URL=url),
+            )
+        )
+
+    key = str(uuid4())
+    args = (
+        "pr",
+        "merge",
+        "1",
+        "1",
+        "--generation",
+        "1",
+        "--method",
+        "squash",
+        "--base-oid",
+        base,
+        "--head-oid",
+        head,
+        "--request-id",
+        key,
+    )
+    with server(isolated, backend=backend) as url:
+        assert cli(new, url, "pr", "review", "1", "1")["state"] == "open"
+        receipt = cli(old, url, *args)
+        attempt = ("merge", "show", "1", str(receipt["id"]))
+        result = cli(old, url, *attempt)
+        assert result["status"] == "merged" and result["result"]["verified"]
+        assert result["result"]["parents"] == [base]
+    git("-C", before / "repos/1.git", "update-ref", "-d", "refs/heads/topic", head)
+    for target, version in (("upgrade", BACKEND), ("restore", backend)):
+        copy = shutil.copytree(before, root / (target + "-landing"))
+        isolated["GIT_PLATFORM_DATA"] = str(copy)
+        if target == "upgrade":
+            run(*MANAGE, "migrate", "--noinput", env=isolated, cwd=version)
+        schema(copy)
+        bare = copy / "repos/1.git"
+        assert (
+            git("-C", bare, "rev-parse", "refs/heads/main") == result["result"]["oid"]
+        )
+        assert (
+            git(
+                "-C",
+                bare,
+                "rev-parse",
+                f"refs/git-platform/merges/{receipt['id']}/source",
+            )
+            == head
+        )
+        with server(isolated, backend=version) as url:
+            for client in (old, new):
+                assert cli(client, url, *attempt) == result
+                assert cli(client, url, *args) == receipt
+                assert cli(client, url, "pr", "show", "1", "1")["state"] == "merged"
+    print(
+        "Upgrade and offline restore preserved a squash, its removed source, credential and receipt."
+    )
+
+
+def upgrade(
+    root,
+    previous_backend=None,
+    identity_backend=None,
+    discovery_backend=None,
+    landing_backend=None,
+):
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
@@ -325,6 +410,8 @@ def upgrade(root, previous_backend=None, identity_backend=None, discovery_backen
     if discovery_backend:
         manage("migrate", "hosting", "0006", "--noinput")
         before_landing = discovery_backup(root, data, discovery_backend, env, git, head)
+    if landing_backend:
+        landing_upgrade(root, data, landing_backend, env, git, owner_last, base, head)
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
