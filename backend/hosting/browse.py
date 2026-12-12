@@ -14,7 +14,7 @@ def decode(value):
     try:
         return value.decode("utf-8")
     except UnicodeDecodeError:
-        raise invalid("This repository contains unsupported non-UTF-8 names.") from None
+        raise invalid("This repository contains unsupported non-UTF-8 data.") from None
 
 
 def refs(repo, *names):
@@ -76,10 +76,15 @@ def preview(*args, repo, patch=False):
         return {"kind": "unsupported", "text": None}
 
 
-def browse(repo, ref, path, view):
+def branch_tip(repo, ref):
     tip = refs(repo, ref).get(ref)
     if not tip:
         raise Problem(404, "ref_not_found", "Branch not found.")
+    return tip
+
+
+def browse(repo, ref, path, view):
+    tip = branch_tip(repo, ref)
     kind, oid = "tree", tip
     if path:
         validate_path(path)
@@ -96,4 +101,49 @@ def browse(repo, ref, path, view):
     items = []
     for name, kind, _ in entries(repo, oid):
         items.append({"name": name, "kind": kind})
+    return {"oid": tip, "items": items}
+
+
+def search(repo, ref, q):
+    if not q.strip() or len(q) > 200 or "\r" in q or "\n" in q:
+        raise invalid("Use a single nonblank line of at most 200 characters.")
+    tip = branch_tip(repo, ref)
+    output = git(
+        "grep",
+        "--threads=1",
+        "--no-color",
+        "--no-textconv",
+        "-I",
+        "-F",
+        "-n",
+        "-z",
+        "-e",
+        q,
+        tip,
+        "--",
+        repo=repo,
+        limit=PREVIEW_LIMIT,
+        missing_ok=True,
+    )
+    items = []
+    if output:
+        # -z terminates both the path and the line number. Only the text
+        # ends with LF, since a path can itself contain LF and colons.
+        prefix = tip.encode() + b":"
+        offset = 0
+        while offset < len(output):
+            if len(items) >= 200:
+                raise Limit()
+            path_end = output.index(b"\0", offset)
+            line_end = output.index(b"\0", path_end + 1)
+            end = output.index(b"\n", line_end + 1)
+            path = output[offset:path_end].removeprefix(prefix)
+            items.append(
+                {
+                    "path": decode(path),
+                    "line": int(output[path_end + 1 : line_end]),
+                    "text": decode(output[line_end + 1 : end]),
+                }
+            )
+            offset = end + 1
     return {"oid": tip, "items": items}

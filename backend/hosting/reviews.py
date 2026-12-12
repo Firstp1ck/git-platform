@@ -3,6 +3,7 @@ from uuid import UUID
 
 from django.db import transaction
 
+from .access import authorized
 from .browse import decode, preview, refs, validate_path
 from .errors import (
     FILE_LIMIT,
@@ -14,6 +15,7 @@ from .errors import (
     missing_path,
 )
 from .git import git
+from .inbox import notify
 from .models import Comment, Pull
 
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
@@ -60,7 +62,10 @@ def reviewed(repo, pull, fields):
 
 def patch(repo, pull, fields):
     revision = reviewed(repo, pull, fields)
-    path = fields["path"]
+    return revision_patch(repo, revision, fields["path"])
+
+
+def revision_patch(repo, revision, path):
     files = changes(repo, revision)
     if path not in files:
         raise missing_path()
@@ -142,6 +147,7 @@ def submit(repo, author, fields, number=None):
     except Problem:
         # A concurrent submission may have committed before a push made
         # these tips stale. Its saved result takes precedence over the error.
+        repo = authorized(author, pk=repo.pk, write=model is Pull)
         previous = replay(model, author, fields)
         if previous:
             return previous
@@ -150,6 +156,7 @@ def submit(repo, author, fields, number=None):
     # BEGIN IMMEDIATE serializes allocation with the second replay check.
     # Keep the potentially slow Git reads outside SQLite's writer lock.
     with transaction.atomic():
+        repo = authorized(author, pk=repo.pk, write=model is Pull)
         previous = replay(model, author, fields)
         if previous:
             return previous
@@ -160,4 +167,9 @@ def submit(repo, author, fields, number=None):
             count = Comment.objects.filter(pull_id=fields["pull_id"]).count()
         if count >= LIST_LIMIT:
             raise Limit()
-        return model.objects.create(author=author, **fields)
+        saved = model.objects.create(author=author, **fields)
+        if model is Pull:
+            notify(repo, "pull", saved, saved)
+        else:
+            notify(repo, "comment", pull, saved)
+        return saved

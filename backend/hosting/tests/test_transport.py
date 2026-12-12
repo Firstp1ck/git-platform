@@ -10,6 +10,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
+from threading import Barrier
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
@@ -150,6 +151,53 @@ class SmartHTTPTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 404)
         self.assertIn("refs/heads/topic", git(source, "ls-remote", url, env=owner))
 
+    def test_concurrent_issues_and_opposing_links(self):
+        self.api("/repos", "lab", {"name": "relay"})
+        self.manage("grant", "lab/relay", "alex", "writer")
+        issues = "/repos/1/issues"
+        ready = Barrier(2, timeout=5)
+
+        def write(url, data):
+            ready.wait()
+            return self.api(url, "alex", data)
+
+        def draft():
+            return {"title": "Simultaneous", "body": "", "request_id": str(uuid4())}
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            same = draft()
+            first, second = pool.map(write, [issues] * 2, [same] * 2)
+            self.assertEqual(first, second)
+            created = pool.map(write, [issues] * 2, [draft(), draft()])
+            self.assertEqual(sorted(row["number"] for row in created), [2, 3])
+            self.assertEqual(len(self.api("/notifications?state=inbox", "lab")["items"]), 3)
+
+            links = [
+                pool.submit(
+                    write,
+                    f"{issues}/{source}/links",
+                    {
+                        "kind": "blocks",
+                        "target": str(target),
+                        "action": "add",
+                        "request_id": str(uuid4()),
+                    },
+                )
+                for source, target in [(1, 2), (2, 1)]
+            ]
+            successes = 0
+            for result in links:
+                try:
+                    self.assertEqual(result.result(timeout=8), {"ok": True})
+                    successes += 1
+                except HTTPError as error:
+                    with error:
+                        self.assertEqual(error.code, 409)
+                        self.assertEqual(json.load(error)["code"], "relationship_conflict")
+            self.assertEqual(successes, 1)
+        graph = [self.api(f"{issues}/{n}", "lab")["blocks"] for n in (1, 2)]
+        self.assertIn(graph, [[[2], []], [[], [1]]])
+
     def verify_replay(self, branches):
         tips = {b["name"]: b["oid"] for b in branches}
         pull = {
@@ -169,6 +217,7 @@ class SmartHTTPTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             for route, author, data in (
                 (path, "lab", pull),
+                (path + "/1/threads", "alex", dict(comment, path="notes", side="new", line="1")),
                 (path + "/1/comments", "alex", comment),
             ):
                 replies = [pool.submit(self.api, route, author, data) for _ in range(4)]
@@ -176,3 +225,5 @@ class SmartHTTPTests(unittest.TestCase):
                 self.assertEqual(results, [results[0]] * 4)
         self.assertEqual(len(self.api(path, "alex")["items"]), 1)
         self.assertEqual(self.api(path + "/1", "lab")["comments"], results[:1])
+        self.assertEqual(len(self.api(path + "/1/threads", "lab")["items"]), 1)
+        self.assertEqual(len(self.api("/notifications?state=inbox", "lab")["items"]), 2)

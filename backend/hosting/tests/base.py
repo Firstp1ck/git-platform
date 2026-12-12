@@ -74,7 +74,7 @@ class BackendCase(TestCase):
         self.url = f"/api/v1/repos/{self.repo['id']}"
         self.bare = self.root / "repos" / f"{self.repo['id']}.git"
 
-    def post(self, client, path, **fields):
+    def post(self, client, path, /, **fields):
         return client.post(path, data=fields, content_type="application/json")
 
     def error(self, response, status, code):
