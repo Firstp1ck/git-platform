@@ -53,3 +53,21 @@ test("the Stage 2 response schemas require positive capability information and s
       .success,
   ).toBe(false);
 });
+
+test("sign-in accepts case and trailing slash variants of local routes", () => {
+  expect(returnTarget("?next=%2Fnotifications%2F%3Fstate%3Ddone")).toBe(
+    "/notifications?state=done",
+  );
+  expect(returnTarget("?next=%2FREPOS%2F7%2FPulls%2F42%2F%3Fref%3DFix")).toBe(
+    "/repos/7/pulls/42?ref=Fix",
+  );
+  expect(returnTarget("?next=%2F%2F%3Fref%3DFix")).toBe("/");
+});
+
+test("token metadata accepts the canonical UUID variants emitted by the server", () => {
+  const item = { ...identity.tokens.items[0], issuance_id: "12345678-90ab-4def-c123-456789abcdef" };
+  expect(tokens.safeParse({ items: [item], next: null }).success).toBe(true);
+  expect(tokens.safeParse({ items: [{ ...item, issuance_id: "bad" }], next: null }).success).toBe(
+    false,
+  );
+});

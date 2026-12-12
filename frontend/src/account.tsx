@@ -62,7 +62,7 @@ export function Account() {
   const cursor = params.get("before");
   const before = cursor && positiveId.test(cursor) ? cursor : null;
   const list = useRead(path + (before ? "?before=" + before : ""), tokens);
-  const choices = useRead("/repos", repos);
+  const choices = useRead("/repos", repos, false, before);
   const create = useWrite(path, issued);
   const replace = useWrite("/account/recovery", recovery);
   const revoke = useWrite("", ack);
@@ -89,9 +89,13 @@ export function Account() {
     setToken("");
     setIssuer(crypto.randomUUID());
   }
+  function refreshTokens() {
+    list.retry();
+    choices.retry();
+  }
   function uncertain() {
     setLost(true);
-    list.retry();
+    refreshTokens();
   }
   return (
     <>
@@ -153,7 +157,7 @@ export function Account() {
                           )
                             return uncertain();
                           setToken(result.token);
-                          list.retry();
+                          refreshTokens();
                         },
                         (problem) => {
                           if (problem.uncertain || problem.code === "request_id_conflict")
@@ -282,8 +286,7 @@ export function Account() {
                   disabled={pending}
                   onClick={() => {
                     setTarget(undefined);
-                    list.retry();
-                    choices.retry();
+                    refreshTokens();
                     setScope("read");
                   }}
                 >
@@ -299,7 +302,7 @@ export function Account() {
           </div>
           {revoked && <span role="status">Token #{revoked} revoked.</span>}
           {list.error ? (
-            <Problem error={list.error} retry={list.retry} />
+            <Problem error={list.error} retry={refreshTokens} />
           ) : !list.data ? (
             <Loading>Loading tokens</Loading>
           ) : !list.data.items.length ? (
@@ -360,7 +363,7 @@ export function Account() {
                             () => {
                               setRevoked(item.id);
                               setTarget(undefined);
-                              list.retry();
+                              refreshTokens();
                             },
                             undefined,
                             path + "/" + item.id + "/revoke",

@@ -37,7 +37,7 @@ const scoped = z.object({
   id,
   repo_id: id,
   scope: z.enum(["read", "write"]),
-  issuance_id: z.uuid(),
+  issuance_id: z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/),
 });
 export const tokens = z.object({
   items: z.array(
@@ -255,7 +255,12 @@ export const Access = createContext<{
   csrf: "",
   fail: () => {},
 });
-export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = false) {
+export function useRead<T>(
+  path: string | null,
+  schema: z.ZodType<T>,
+  retain = false,
+  page: string | null = null,
+) {
   const { fail, checkPermissions } = useContext(Access);
   const [generation, setGeneration] = useState(0);
   const retry = useCallback(() => {
@@ -264,6 +269,7 @@ export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = f
   }, [checkPermissions]);
   const [result, setResult] = useState<{
     path: string;
+    page: string | null;
     generation: number;
     data?: T;
     error?: Failure;
@@ -278,23 +284,26 @@ export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = f
     request(path, schema, { signal }).then(
       (data) => {
         if (signal.aborted) return;
-        setResult({ path, generation, data });
+        setResult({ path, page, generation, data });
       },
       (error: Failure) => {
         if (signal.aborted) return;
         fail(error);
         setResult((previous) => ({
           path,
+          page,
           generation,
           error,
-          data: retain && previous?.path === path ? previous.data : undefined,
+          data:
+            retain && previous?.path === path && previous.page === page ? previous.data : undefined,
         }));
       },
     );
     return () => controller.abort();
-  }, [path, schema, generation, fail, retain]);
-  const current = result?.path === path && result?.generation === generation ? result : undefined;
-  const data = retain && result?.path === path ? result.data : current?.data;
+  }, [path, page, schema, generation, fail, retain]);
+  const matching = result?.path === path && result.page === page ? result : undefined;
+  const current = matching?.generation === generation ? matching : undefined;
+  const data = retain ? matching?.data : current?.data;
   return { data, error: current?.error, refreshing: !!data && !current, retry };
 }
 

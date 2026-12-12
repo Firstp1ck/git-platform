@@ -198,3 +198,25 @@ test("an unseen token is identifiable across pages and revocable without members
   await expect(page.locator("form code")).not.toHaveText(issuer);
   expect(posts).toBe(1);
 });
+
+test("paging tokens rechecks membership before showing repository names", async ({ page }) => {
+  let member = true;
+  await open(page, "/account", {
+    "/repos": (r) => r.fulfill({ json: member ? fixtures.repos : { items: [] } }),
+    [tokens]: (r, q) =>
+      r.fulfill({
+        json: {
+          items: [{ ...identity.tokens.items[0], id: q.has("before") ? 2 : 90 }],
+          next: q.has("before") ? null : 90,
+        },
+      }),
+  });
+  const row = page.getByRole("article");
+  await expect(row).toContainText("lab/relay");
+  member = false;
+  await page.getByRole("link", { name: "Older" }).click();
+  await expect(page.getByLabel("Revoke token #2")).toBeVisible();
+  await expect(row).toContainText("Repository #7");
+  await expect(page.getByText("lab/relay", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Repository", { exact: true })).toHaveCount(0);
+});
