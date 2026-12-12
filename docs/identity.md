@@ -79,6 +79,32 @@ offers sign-in without confirming its existence. On 403 forbidden refresh
 membership, including when a visible repository became public read-only.
 Keep the existing distinction between csrf_failed and forbidden.
 
+Every Repo includes four booleans from the same access decision used
+for enforcement. Both clients use these fields and show effective access.
+
+- can_collaborate permits reader actions such as filing an issue and
+  commenting. The existing rules for changing one's own threads apply
+  only with this capability.
+- can_push permits writer actions, including PR creation and issue triage.
+- can_administer permits owner settings. Never infer it from a username.
+- can_request_access permits a signed-in unrestricted visitor to request
+  access, including repeating a pending request. It is false when signed
+  out. A pending request does not confer membership.
+
+### Authorization during a request
+
+Carry the authenticated credential identity through each operation.
+Revalidate the active account, current token or session, membership,
+scope and required capability together inside each SQL mutation or
+receipt lookup transaction. This includes early PR and comment replays,
+validation-error rechecks, and the final transaction after Git work.
+Keep Git outside the SQL writer lock. Check Git discovery and RPC
+independently at admission. A later revocation blocks subsequent calls
+and need not terminate an admitted transfer. For inbox changes check
+active credentials first, then recipient and scoped membership before
+checking write permission and replay. An inaccessible row still returns
+404 not_found. A read token on a visible row gets 403 forbidden.
+
 ### Publication
 
 - Add visibility (private or public) to Repo. Add visitor to effective
@@ -105,7 +131,7 @@ Keep the existing distinction between csrf_failed and forbidden.
 
 ### Roles and teams
 
-- Owner-only GET R/access returns {members,teams,requests}. Members are
+- Owner-only GET R/access returns {members,teams,requests,next}. Members are
   {user,role} for direct grants. Teams are {name,role,members:string[]}.
   Requests are {user,created_at}. Sort by user, team name and requester
   respectively. Teams are named groups of local accounts scoped to one
@@ -114,6 +140,11 @@ Keep the existing distinction between csrf_failed and forbidden.
   grants. Readers and writers keep their established permissions.
   Limit direct grants, pending requests, teams and total team memberships
   to 1,000 each per repository. Reject increases beyond a limit with 413.
+  Allow reducing and updating larger sets of pre-upgrade direct grants.
+  Page direct grants only, up to 1,000 per response, with optional after
+  (an exclusive username). Return the last username as next only when
+  more remain, otherwise null. Teams and requests stay complete on every
+  page. Validate after as a slug. Show remaining pages in Settings.
 - POST R/access {user,role,request_id} sets a direct reader/writer grant
   or removes it with role none. POST R/teams {name,role,request_id}
   creates or updates a team, or removes it and its memberships with none.
@@ -143,9 +174,11 @@ Keep the existing distinction between csrf_failed and forbidden.
 ### Accounts and recovery
 
 - GET /account/tokens lists one's own active tokens newest ID first as
-  {id,repo_id,scope}. Legacy tokens have null repo_id and scope account.
+  {id,repo_id,scope,issuance_id}. Use the inbox envelope with optional
+  before and 50 items per page. Legacy tokens have null repo_id and
+  issuance_id and scope account.
   Only an unrestricted principal can list metadata. POST /account/tokens
-  {repo_id,scope,password} requires session and password. Require current
+  {repo_id,scope,password,issuance_id} requires session and password. Require current
   membership and read or write (writer/owner) scope. Return token metadata
   plus token exactly once. POST /account/tokens/{id}/revoke {password}
   needs session and password, revokes one's own token, returns {ok:true}.
@@ -155,8 +188,15 @@ Keep the existing distinction between csrf_failed and forbidden.
   with revoked membership loses access to its target, even if public.
   Use a decimal string for repo_id on input and a number on output.
   Unknown and other users' token IDs return 404 not_found. Cap new active
-  credentials at 1,000 per account. Allow listing and revocation of all
-  legacy tokens even on installations that already exceed that count.
+  credentials at 1,000 per account, including operator issuance. Allow
+  listing and revocation on installations already above the cap.
+  Generate a nonsecret UUID issuance_id on the client for each new
+  issuance. Display this ID before submission and retain it on a lost
+  response so a user can match the exact token across metadata pages.
+  Reserve each ID once per account in SQL, even after revocation or
+  recovery. Reuse gives 409 request_id_conflict without another secret.
+  Keep only the nonsecret identifier for spent issuances. This is separate
+  from request_id receipts. Never store a password or token in a receipt.
 - POST /account/recovery {password} with a session replaces the recovery
   code and returns {code} once. POST /recover {username,code,password}
   with CSRF consumes the code, sets a new password, invalidates prior
@@ -207,10 +247,10 @@ writes. Secret changes stay with the CSRF-protected account page or the
 local operator so a bearer token alone cannot create credentials.
 
 - explore [--before ID], repo show R, repo visibility R private|public --confirm OWNER/NAME
-- access list R, access set R USER reader|writer|none, access request R,
+- access list R [--after USER], access set R USER reader|writer|none, access request R,
   access decide R USER approve|deny, access audit R [--before ID]
 - team set R NAME reader|writer|none, team member R NAME USER add|remove
-- auth tokens
+- auth tokens [--before ID]
 
 ### Verification
 

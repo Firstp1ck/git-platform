@@ -272,3 +272,22 @@ including thread and review retries and Git discovery. Preserve the
 existing CLI commands and private local setup. Test an old token
 through upgrade, publication and unpublishing with existing comments,
 and use disposable credentials for scoped and recovery cases.
+
+## Identity council
+
+Astra scored the initial contract at 9be8658 7/10. Accepted all four
+findings after checking access.py, reviews.submit, threads.authorized_replay,
+the CLI validators and operator commands. A scoped reader and a commenting
+reader need distinct capabilities. The first PR replay precedes the write
+transaction and must revalidate credentials. Use a unique issuance UUID
+because repository and scope alone do not distinguish two pending token
+responses. Page direct grants and active tokens so legacy sets above
+1,000 can be administered and reduced.
+
+For HTTPS verification, the parent started an isolated Nginx 1.30.9
+listener with a one-day OpenSSL certificate for localhost. A TLS client
+trusted that certificate for one request and verified the exact Host
+with a non-default port. The process and temporary directory were removed.
+Context7 reported an exhausted quota. Local help, the Nginx configuration
+test and the request verified the test setup. Backend and CLI behavior
+through that proxy still require integration testing.

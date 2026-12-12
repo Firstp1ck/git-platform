@@ -1,16 +1,34 @@
 {
   "private": {
     "id": 7, "owner": "lab", "name": "relay", "visibility": "private",
+    "can_collaborate": true, "can_push": true, "can_administer": true, "can_request_access": false,
     "role": "owner", "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+  },
+  "read_token": {
+    "id": 7, "owner": "lab", "name": "relay", "visibility": "private",
+    "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false,
+    "role": "reader", "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+  },
+  "downgraded_write_token": {
+    "id": 7, "owner": "lab", "name": "relay", "visibility": "private",
+    "can_collaborate": true, "can_push": false, "can_administer": false, "can_request_access": false,
+    "role": "reader", "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+  },
+  "signed_in_visitor": {
+    "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+    "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": true,
+    "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
   },
   "explore": {
     "items": [{
       "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+      "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false,
       "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
     }],
     "next": null
   },
   "access": {
+    "next": null,
     "members": [{"user": "alex", "role": "reader"}],
     "teams": [{"name": "maintainers", "role": "writer", "members": ["alex", "river"]}],
     "requests": [{"user": "jules", "created_at": "2026-12-12T18:03:00Z"}]
@@ -23,9 +41,10 @@
     "next": null
   },
   "tokens": {
+    "next": null,
     "items": [
-      {"id": 2, "repo_id": 7, "scope": "read"},
-      {"id": 1, "repo_id": null, "scope": "account"}
+      {"id": 2, "repo_id": 7, "scope": "read", "issuance_id": "b7c50bc6-0fe3-4194-9896-3d24123c8a5e"},
+      {"id": 1, "repo_id": null, "scope": "account", "issuance_id": null}
     ]
   },
   "ack": {"ok": true},
