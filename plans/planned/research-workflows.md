@@ -650,3 +650,33 @@ and evidence refs both resolved to the intended commit. A disposable
 receive-pack configured with receive.hideRefs rejected direct changes to
 main and the evidence namespace and allowed mainline. This probe used
 local Git. Verify protection through smart HTTP and aliases separately.
+
+## Discovery server review
+
+Sol found two ordinary search defects and three data integrity defects
+at 76295c6. Accepted all five. Git accepted literal braces and backslashes
+inside bracket expressions that the API rejected. The definition filter
+selected run$suffix while missing generators and abstract classes. Direct
+SQL could move a comment so a guest saw a private title, retarget a
+permanent alias or reset a visibility version by replacing a repository.
+The last three required direct writes outside the API.
+
+All five cases failed in focused tests before d9ea9a5. Updated the
+unreleased 0006 migration before distribution. Tested fresh installs
+and upgrades from 0001 and 0005. A development database already migrated
+with the intermediate 0006 would not receive the new triggers by running
+migrate again. Use a fresh disposable installation for these tests.
+
+The 109 Django tests, migration drift, Ruff and both restore checks passed.
+A fresh Sol recheck ran 17 affected tests and closed all five findings.
+
+## Review to merge architecture
+
+The Astra architecture planner proposed the [publication design](../../docs/landing.md)
+against the integrated Stage 3 server. Use one operation for immediate
+and queued merges with independent per-PR squash evidence. Recheck the
+same session or token at admission. A changed comparison requires explicit
+review of the new pair. Keep the current discussion, activity and inbox
+contracts intact. Coordinate the board lifecycle display with the clients
+because the Stage 3 card validator accepts only open for pull requests.
+Frontend design, the wire contract and council agreement precede dispatch.
