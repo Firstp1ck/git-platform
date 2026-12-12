@@ -220,3 +220,63 @@ test("paging tokens rechecks membership before showing repository names", async 
   await expect(page.getByText("lab/relay", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Repository", { exact: true })).toHaveCount(0);
 });
+
+test("paging after a downgrade submits the displayed read scope", async ({ page }) => {
+  let canPush = true;
+  let posted = "";
+  await open(page, "/account", {
+    "/repos": (r) =>
+      r.fulfill({ json: canPush ? fixtures.repos : { items: [identity.downgraded_write_token] } }),
+    [tokens]: (r) => {
+      if (r.request().method() === "GET")
+        return r.fulfill({ json: { ...identity.tokens, next: 1 } });
+      const data = checkPost(r, ["password", "repo_id", "scope", "issuance_id"]);
+      posted = data.scope;
+      return r.fulfill({
+        json: { ...identity.created_token, scope: "read", issuance_id: data.issuance_id },
+      });
+    },
+  });
+  await page.getByLabel("Repository", { exact: true }).selectOption("7");
+  const scope = page.getByLabel("Scope");
+  await scope.selectOption("write");
+  canPush = false;
+  await page.getByText("Older").click();
+  await expect(scope.locator("option")).toHaveCount(1);
+  await expect(scope).toHaveValue("read");
+  await label(page).fill(secret);
+  await page.getByText("Create token").click();
+  await expect.poll(() => posted).not.toBe("");
+  expect(posted).toBe("read");
+});
+
+test("Back during slow token paging cannot restore an old membership", async ({ page }) => {
+  let stale = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await open(page, "/account", {
+    "/repos": async (r) => {
+      if (stale) await gate;
+      await r.fulfill({ json: stale ? { items: [] } : fixtures.repos });
+    },
+    [tokens]: async (r) => {
+      if (stale) await gate;
+      await r.fulfill({ json: { ...identity.tokens, next: 1 } });
+    },
+  });
+  const name = page.getByRole("article").getByText("lab/relay");
+  await expect(name).toBeVisible();
+  stale = true;
+  try {
+    await page.getByText("Older").click();
+    await expect(page.getByText(/Loading memberships/)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL("/account");
+    await expect(name).toHaveCount(0, { timeout: 1000 });
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Repository #7")).toBeVisible();
+});

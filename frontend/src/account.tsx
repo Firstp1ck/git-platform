@@ -67,7 +67,7 @@ export function Account() {
   const replace = useWrite("/account/recovery", recovery);
   const revoke = useWrite("", ack);
   const [id, setId] = useState("");
-  const [scope, setScope] = useState("read");
+  const [requestedScope, setScope] = useState("read");
   const [issuer, setIssuer] = useState<string>(() => crypto.randomUUID());
   const [lost, setLost] = useState(false);
   const [token, setToken] = useState("");
@@ -77,11 +77,13 @@ export function Account() {
   const [replacing, setReplacing] = useState(false);
   const memberships = choices.data?.items ?? [];
   const selected = memberships.find((r) => String(r.id) === id);
+  const scope = selected?.can_push ? requestedScope : "read";
   const pending = create.pending || revoke.pending || replace.pending;
   const busy = pending || !!token || !!code;
   const confirming = replacing || !!code || !!list.data?.items.some((item) => item.id === target);
   useEffect(() => {
     setTarget(undefined);
+    setScope("read");
   }, [before]);
   function another() {
     create.clearError();

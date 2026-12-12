@@ -279,6 +279,11 @@ export function useRead<T>(
       setResult(undefined);
       return;
     }
+    // Back can return to the previous page before this request settles.
+    // Discard that page's access snapshot as soon as we leave it.
+    setResult((previous) =>
+      previous?.path === path && previous.page === page ? previous : undefined,
+    );
     const controller = new AbortController();
     const { signal } = controller;
     request(path, schema, { signal }).then(
