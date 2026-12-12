@@ -93,3 +93,11 @@ Astra reviewed 01bfb1c and scored 8/10. Accepted both search cases. Code
 can return path_not_found without a tip, so refresh the branch list after
 that error. A short match can fit the grep budget even when a complete
 blob exceeds the preview limit. Preserve a route back to the result.
+
+Opus scored 7/10. Accepted the missing examples, upgrade check and Code
+line target. The populated 0001 test passed before the new migrations.
+Run it again after integration with the restore test. Accepted explicit
+search refinement on 413. Kept the two intentional issue list defaults.
+A person comparing lists can select All. This difference is visible and
+reversible, risks no saved data and requires no production change. The
+state filter addresses it on each visit without changing script output.

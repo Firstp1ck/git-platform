@@ -166,3 +166,14 @@ stderr before sending. Use --body for all new message bodies.
   --body BODY, pr resolve R N T, pr reopen-thread R N T.
 - search R --ref REF --query TEXT, notifications list [--state inbox|done]
   [--before ID] default inbox, notifications done ID, notifications restore ID.
+
+## Cross-client details
+
+Use the [fixtures](fixtures/collaboration.json) with [the sample patch](fixtures/change.diff).
+The cursor example illustrates the boundary with a shortened page. Error
+detail wording is illustrative. Use the code for recovery. On a search
+413, both clients must ask the user to narrow the query. Do not show an
+empty result. For Code, split the rendered text at the selected line to
+create a real highlight and scroll target without a DOM element per line.
+The CLI lists all states by default so scripts can see closed issues. The
+website defaults to open work with an explicit filter to see closed issues.
