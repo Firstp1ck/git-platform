@@ -58,6 +58,8 @@
   "guest_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
   "scoped_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "reader", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
   "guest_social": {"stars": 1, "starred": false, "can_star": false, "can_fork": false, "source": null},
+  "scoped_social": {"stars": 1, "starred": true, "can_star": false, "can_fork": false, "source": null},
+  "rename_audit": {"id": 4, "actor": "alex", "action": "Rename repository", "subject": "relay -> relay-core", "created_at": "2026-12-12T18:04:00Z"},
   "public_fork_hidden_source": {"stars": 0, "starred": false, "can_star": true, "can_fork": true, "source": null},
   "hidden_source": {"stars": 0, "starred": false, "can_star": true, "can_fork": false, "source": null},
   "visitor_stargazers_error": {"code": "forbidden", "detail": "Only members can see stargazers."},

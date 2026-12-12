@@ -533,3 +533,33 @@ visibility fixes. Accepted the remaining decisions before dispatch.
   fork eligibility by the repository being copied. Explain permanent
   name reservations before renaming. Distinguish invalid patterns from
   process failures and non-UTF-8 matches from truncated results.
+
+Neon scored the initial draft 7.5/10. Accepted the query limits and
+rename audit format. The current CLI rejected a 262-character subject
+with the owner repeated and accepted 132 characters with both names.
+Test the longest valid names and a no-op rename. Explore accepts internal
+spaces literally. Symbols use ASCII letters, digits and underscores,
+with a letter or underscore first. Test invalid queries on an empty host.
+
+Accepted the fork recovery finding. Keep the reservation after a failed
+copy, including 403, 404 and 413. The original proposal to release it
+implicitly assumed no account recovery page. The owner can now cancel
+under the publication lock without access to the source or the original
+client state. Return 503 after a private interval ending in public.
+
+For the two client clarifications, checked the following before dispatch.
+
+1. Scoped users inspect existing stars. Account holders edit their bio
+   and cancel pending forks.
+2. Rejecting a valid response blocks inspection. An issuance error on
+   a profile save sends users to the wrong recovery flow.
+3. Both are reversible client errors.
+4. Both are visible, though the credential message would mislead users.
+5. One example and a few lines of contract wording within the reviewed
+   files. No production changes or dependencies in this review.
+6. All scoped reads must support these flags. Profile failures are rarer.
+7. The client currently maps every account error to a credential message.
+   Authentication alone cannot tell whether a token can star.
+8. Credential routes retain their existing protections.
+9. Include a scoped social example and specify normal request errors on
+   the new account routes. Exercise both cases in the client tests.

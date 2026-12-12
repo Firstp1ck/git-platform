@@ -46,7 +46,10 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
 ## People, stars and discovery
 
 - GET /explore keeps its public-only default. Optional q matches a literal
-  ASCII substring of owner/name ignoring case, 1–129 characters.
+  substring of owner/name ignoring ASCII case. If supplied, require
+  1–129 printable ASCII characters (0x20 through 0x7E), including at
+  least one non-space. Preserve spaces and punctuation literally.
+  Reject an invalid query with 400 invalid_input. Omit q to clear it.
   Optional kind is all (default), original or fork. Count a repository as
   a fork only when its source is readable. Use this rule for search
   ordering too. Filter before paging.
@@ -60,6 +63,8 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   Set can_star for that case. Set can_fork only for an unrestricted
   account when R itself is public. The visibility of R's own parent has
   no effect on this decision. A public fork can have a hidden parent.
+  Scoped tokens can see the actor's existing star but can neither star
+  nor fork. Use both server flags even for authenticated responses.
   POST R/star {state} takes starred or unstarred. Enforce one star per
   account and repo. GET R/stargazers returns a page of {id,user} in
   descending star ID to members only. Explain before starring that members
@@ -105,7 +110,9 @@ and apply the same permissions as the current URL.
 
 POST R/rename {name} is owner-only and returns {ok:true}. Within one
 transaction reserve the old slug indefinitely, update the canonical
-name, and audit the change. Renaming to the current exact name is a no-op.
+name, and audit the change. Record action "Rename repository" and subject
+"old -> new" using the two names alone (at most 132 characters).
+Renaming to the current exact name is a no-op without an audit event.
 Use a single namespace per owner across pending creations, forks, current
 names and aliases. Reject collisions with 409 repo_exists, including a
 return to a reserved name. Existing issue, thread, grant, notification
@@ -162,10 +169,13 @@ over 64 MiB returns 413 limit_exceeded. Keep the pending reservation and
 direct the user to cancel it on Account or with the CLI. Never suggest
 an automatic retry for overflow. An interrupted copy, lock timeout or
 incomplete verification returns 503 service_unavailable. Keep a failed
-reservation private for retry. Record
-the last visibility change before transfer and compare again under the
-final write lock. A private interval during the copy invalidates it even
-if the source is public again. Run Git outside the SQL transaction.
+reservation private until retry or cancellation. Capture the source
+visibility version before transfer and compare again under the final
+write lock. Check authentication and current access first. Invalid
+credentials get 401. A hidden source gets 404 repository_not_found,
+and a readable private source gets 403 forbidden. If the source is
+public again but its version changed, discard the copy and return
+503 service_unavailable. Run Git outside the SQL transaction.
 Inside it, recheck access, publish the directory, mark ready and record
 provenance and receipt. After interruption, recopy only when a matching
 pending reservation and server-owned staging identity establish ownership.
@@ -187,6 +197,11 @@ name and request_id. Show the equivalent CLI command with --request-id.
 If a lost response concerned a completed copy, the private target is
 already in Repositories. Never persist the source or retry key in the
 browser. A hidden source leaves cancellation available.
+
+Errors after reservation, including 403, 404 and 413, leave the target
+recoverable here. Do not release a name automatically on a client error.
+Point users to Account or repo pending-forks even if their client dropped
+the original UUID. Do not expose reservation details after access loss.
 
 POST /account/forks/{id}/cancel takes {name,request_id}. Require the exact
 target name and a new cancellation UUID. Use the same target lock as
@@ -301,8 +316,10 @@ syntax error from an operational failure. Check a bounded diagnostic or
 run a known valid control in the same environment. A failure to run
 validation returns 503. Never echo Git diagnostics or pattern text.
 Allow an empty matched line, for example with ^$. Reject malformed ref
-syntax with 400 invalid_input. Symbol accepts an ASCII identifier,
-returns whole-word references and marks likely definitions with an
+syntax with 400 invalid_input. Symbol requires a full match against
+`[A-Za-z_][A-Za-z0-9_]{0,199}`. Reject other values, including names
+containing $, with 400 invalid_input. Symbol returns whole-word
+references and marks likely definitions with an
 additional boolean definition on each symbol hit. Recognize at least
 Python def, async def and class and JS/TS function and class declarations
 with optional export. Describe these as text matches and explain the
@@ -334,6 +351,9 @@ repository and contribution counts and paged lists. Switch these lists
 using ?tab=repos or ?tab=activity with separate before cursors. Load the
 existing biography on Account before editing. Keep Activity free of Inbox
 state controls. Explain who can see the user's name before starring.
+Keep credential-specific error messages limited to login, recovery and
+token routes. Account biography and fork operations use ordinary input
+and request ID errors.
 Preview the private fork target before submission. Fetch the new repo by
 ID after success and display current clone and upstream commands. Explain
 before confirmation that even the owner cannot rename back to a reserved
