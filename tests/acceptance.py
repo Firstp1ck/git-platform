@@ -19,6 +19,7 @@ from pathlib import Path
 
 from discovery import after_restart, exercise_discovery
 from identity import public_access
+from landing import exercise_landing
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -48,15 +49,15 @@ def run(*args, env, cwd=ROOT, stdin=None, denied=False, timeout=30):
 
 
 @contextlib.contextmanager
-def server(env):
+def server(env, *, backend=BACKEND, launcher=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     process = subprocess.Popen(
-        [*MANAGE, "serve", "--port", str(port)],
+        [PYTHON, "-B", launcher or backend / "manage.py", "serve", "--port", str(port)],
         env=env,
-        cwd=BACKEND,
+        cwd=backend,
         start_new_session=True,
     )
     try:
@@ -169,7 +170,7 @@ esac
     return str(ask)
 
 
-def exercise(folder, browser, screenshots, large_fork=False):
+def exercise(folder, browser, screenshots, large_fork=False, *, landing=False):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
     }
@@ -230,6 +231,36 @@ def exercise(folder, browser, screenshots, large_fork=False):
         return json.loads(out)
 
     with server(env) as url:
+        if landing:
+
+            def check_merge(rid, number):
+                run(
+                    "node",
+                    ROOT / "tests/browser_landing.mjs",
+                    env=os.environ,
+                    stdin=json.dumps(
+                        {
+                            "url": url,
+                            "rid": rid,
+                            "number": number,
+                            "passwords": passwords,
+                            "screenshots": str(screenshots) if screenshots else None,
+                        }
+                    ),
+                    timeout=60,
+                )
+
+            exercise_landing(
+                folder,
+                url,
+                passwords,
+                tokens,
+                manage,
+                git,
+                cli,
+                check_merge if browser else None,
+            )
+            return
         repo = cli("repo", "create", "relay")
         rid = str(repo["id"])
         assert repo["clone_url"] == url + "/git/alice/relay.git"
@@ -575,6 +606,9 @@ def exercise(folder, browser, screenshots, large_fork=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument(
+        "--landing", action="store_true", help="run the merge installation separately"
+    )
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument(
         "--large-fork", action="store_true", help="exercise the 64 MiB fork boundary"
@@ -583,4 +617,10 @@ if __name__ == "__main__":
     if not PYTHON.is_file():
         parser.error("Install the backend dependencies first")
     with tempfile.TemporaryDirectory(prefix="git-accept-") as temp:
-        exercise(Path(temp), args.browser, args.screenshots, args.large_fork)
+        exercise(
+            Path(temp),
+            args.browser,
+            args.screenshots,
+            args.large_fork,
+            landing=args.landing,
+        )

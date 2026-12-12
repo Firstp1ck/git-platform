@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
-from acceptance import BACKEND, MANAGE, run, server
+from acceptance import BACKEND, MANAGE, ROOT, run, server
 from identity import legacy_access
 
 
@@ -148,6 +148,82 @@ assert board["items"] == [dict(kind="pull", number=1, title="Old pull", state="o
     )
     print(
         "Discovery backup retained a packed ref, project and review after branch deletion."
+    )
+
+
+def upgrade_discovery(root, before, backend, env, git, token, head):
+    # Keep the real backup unchanged for the subsequent old-release restore.
+    copy = shutil.copytree(before, root / "upgrade-discovery")
+    isolated = dict(env, GIT_PLATFORM_DATA=str(copy))
+    bare = copy / "repos/1.git"
+    ref = "refs/git-platform/merges/1/result"
+    original = schema(copy)
+    failure = run(
+        *MANAGE, "migrate", "--noinput", env=isolated, cwd=BACKEND, denied=True
+    )
+    assert "1" in failure and "git-platform" in failure, failure
+    assert schema(copy) == original
+    assert git("-C", bare, "rev-parse", ref) == head
+
+    def cli(program, url, *args):
+        return json.loads(
+            run(
+                sys.executable,
+                program,
+                "--json",
+                *args,
+                env=dict(isolated, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token),
+            )
+        )
+
+    with server(isolated, backend=backend) as url:
+        new = ROOT / "cli/gp.py"
+        assert cli(new, url, "project", "show", "1", "1")["items"][0]["state"] == "open"
+        assert "state" not in cli(new, url, "pr", "show", "1", "1")
+    git("-C", bare, "update-ref", "-d", ref, head)
+    for version in ("0007", "0006", "0007"):
+        run(
+            *MANAGE,
+            "migrate",
+            "hosting",
+            version,
+            "--noinput",
+            env=isolated,
+            cwd=BACKEND,
+        )
+        if version == "0006":
+            assert schema(copy) == original
+
+    with server(isolated) as url:
+        old = backend.parent / "cli/gp.py"
+        assert (
+            cli(old, url, "pr", "show", "1", "1")["comments"][0]["body"]
+            == "Original review"
+        )
+        summary = cli(new, url, "pr", "review", "1", "1")
+        assert summary["generation"] == 1 and summary["state"] == "open"
+        assert summary["revision"] is None and summary["blockers"] == [
+            "comparison_unavailable"
+        ]
+        cli(new, url, "pr", "close", "1", "1", "--generation", "1")
+        assert (
+            cli(new, url, "project", "show", "1", "1")["items"][0]["state"] == "closed"
+        )
+        assert cli(old, url, "project", "show", "1", "1")["items"][0]["state"] == "open"
+    prior = schema(copy)
+    run(
+        *MANAGE,
+        "migrate",
+        "hosting",
+        "0006",
+        "--noinput",
+        env=isolated,
+        cwd=BACKEND,
+        denied=True,
+    )
+    assert schema(copy) == prior
+    print(
+        "Packed collision refused, clean reversal passed and both CLI generations read the deleted-branch PR."
     )
 
 
@@ -353,6 +429,12 @@ def upgrade(root, previous_backend=None, identity_backend=None, discovery_backen
             credential=owner_token,
         )
         legacy_access(url, owner_password)
+        api(
+            "/pulls/1/state",
+            {"request_id": str(uuid4()), "generation": "1", "state": "closed"},
+            credential=owner_last,
+        )
+        assert api("/pulls/1/review")["state"] == "closed"
         if previous_backend:
             manage("revoke_token", "bob")
             try:
@@ -385,6 +467,9 @@ def upgrade(root, previous_backend=None, identity_backend=None, discovery_backen
         ]
     print("Refused downgrade preserved the schema, alias and contribution history.")
     if discovery_backend:
+        upgrade_discovery(
+            root, before_landing, discovery_backend, env, git, owner_last, head
+        )
         restore_discovery(
             root, before_landing, discovery_backend, env, git, owner_last, head
         )

@@ -20,3 +20,4 @@ export GIT_PLATFORM_DATA="$temp/check"
 backend/.venv/bin/python -m unittest discover -s cli/tests
 backend/.venv/bin/python -B tests/upgrade.py
 backend/.venv/bin/python -B tests/acceptance.py --browser
+backend/.venv/bin/python -B tests/acceptance.py --landing --browser
