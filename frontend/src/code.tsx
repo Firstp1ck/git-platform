@@ -1,9 +1,19 @@
 import { useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { File, Folder, GitBranch, GitPullRequest, RefreshCw } from "lucide-react";
-import { blob, branches, positiveId, tree, useRead, type Repo, type Preview } from "./api";
+import {
+  blob,
+  branches,
+  positiveId,
+  tree,
+  useRead,
+  type Repo,
+  type Preview,
+  type Failure,
+} from "./api";
 import { CopyValue, Loading, Problem } from "./ui";
 import { readQuery, searchLink } from "./code-query";
+import { tagLink } from "./distribution";
 import { newPullLink } from "./pulls";
 
 function codeLink(id: number, ref: string, path = "", view = "tree") {
@@ -142,18 +152,32 @@ export function Code({ repo }: { repo: Repo }) {
     </>
   );
 }
-type Location = { id: number; branch: string; path: string };
-function Directory({ id, branch, path }: Location) {
-  const { data, error, retry } = useRead(
-    "/repos/" + id + "/tree?" + new URLSearchParams({ ref: branch, path }),
-    tree,
+type Location = { id: number; branch: string; path: string; tagOid?: string };
+function sourcePath({ id, branch, path, tagOid }: Location, view: string) {
+  const root = "/repos/" + id;
+  return tagOid
+    ? root + "/tag/" + view + "?" + new URLSearchParams({ name: branch, oid: tagOid, path })
+    : root + "/" + view + "?" + new URLSearchParams({ ref: branch, path });
+}
+function SourceError({
+  location,
+  error,
+  retry,
+}: {
+  location: Location;
+  error: Failure;
+  retry: () => void;
+}) {
+  return (
+    <Problem error={error} retry={retry}>
+      {!location.tagOid && <Link to={"/repos/" + location.id}>Return to root</Link>}
+    </Problem>
   );
-  if (error)
-    return (
-      <Problem error={error} retry={retry}>
-        <Link to={"/repos/" + id}>Return to root</Link>
-      </Problem>
-    );
+}
+export function Directory(location: Location) {
+  const { id, branch, path, tagOid } = location;
+  const { data, error, retry } = useRead(sourcePath(location, "tree"), tree);
+  if (error) return <SourceError location={location} error={error} retry={retry} />;
   if (!data) return <Loading>Loading directory</Loading>;
   return (
     <>
@@ -169,7 +193,17 @@ function Directory({ id, branch, path }: Location) {
           <Link
             key={item.name}
             className="entry row"
-            to={codeLink(id, branch, [path, item.name].filter(Boolean).join("/"), item.kind)}
+            to={
+              tagOid
+                ? tagLink(
+                    "/repos/" + id,
+                    branch,
+                    tagOid,
+                    [path, item.name].filter(Boolean).join("/"),
+                    item.kind,
+                  )
+                : codeLink(id, branch, [path, item.name].filter(Boolean).join("/"), item.kind)
+            }
           >
             {item.kind === "tree" ? <Folder /> : <File />}
             <bdi>{item.name}</bdi>
@@ -207,14 +241,12 @@ function SearchReturn({ id, moved = false }: { id: number; moved?: boolean }) {
   );
 }
 
-function Source({ id, branch, path }: Location) {
+export function Source(location: Location) {
+  const { id, branch, path, tagOid } = location;
   const [query] = useSearchParams();
-  const oid = query.get("oid");
-  const line = query.get("line");
-  const { data, error, retry } = useRead(
-    "/repos/" + id + "/blob?" + new URLSearchParams({ ref: branch, path }),
-    blob,
-  );
+  const oid = tagOid ? null : query.get("oid");
+  const line = tagOid ? null : query.get("line");
+  const { data, error, retry } = useRead(sourcePath(location, "blob"), blob);
   const check = useRead(
     oid && error?.code === "path_not_found" ? "/repos/" + id + "/branches" : null,
     branches,
@@ -227,6 +259,7 @@ function Source({ id, branch, path }: Location) {
     target.current?.scrollIntoView({ block: "center", inline: "nearest" });
   }, [data]);
   if (error) {
+    if (tagOid) return <SourceError location={location} error={error} retry={retry} />;
     if (check.error)
       return (
         <Problem error={check.error} retry={check.retry}>
@@ -254,7 +287,7 @@ function Source({ id, branch, path }: Location) {
   return (
     <>
       <Tip oid={data.oid} retry={retry} />
-      {(line || query.has("q")) && (
+      {!tagOid && (line || query.has("q")) && (
         <div className="row notice">
           <span role="status">
             {moved

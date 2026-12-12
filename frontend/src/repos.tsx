@@ -9,6 +9,9 @@ import {
   useSearchParams,
 } from "react-router";
 import {
+  Tag,
+  Package,
+  Rocket,
   CircleDot,
   CodeXml,
   GitPullRequest,
@@ -27,6 +30,9 @@ import { Code } from "./code";
 import { NewPull, Pulls } from "./pulls";
 import { Issues, IssuePage, NewIssue } from "./issues";
 import { SearchPage, useSearchHistory } from "./search";
+import { Tags } from "./tags";
+import { Publications, Publication } from "./publications";
+import { Publish } from "./publish";
 import { Review } from "./review";
 
 export function NewRepo({ user }: { user: string }) {
@@ -174,6 +180,12 @@ function RequestAccess({ root }: { root: string }) {
   );
 }
 
+const destinations = [
+  ["tags", "Tags", Tag],
+  ["releases", "Releases", Rocket],
+  ["packages", "Packages", Package],
+] as const;
+
 function Workspace({ root, current, social }: { root: string; current: Repo; social: ReactNode }) {
   const { checking, checkPermissions, user } = useContext(Access);
   const history = useSearchHistory(current.role + "/" + current.visibility);
@@ -187,6 +199,7 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
       }
     : current;
   const { pathname } = useLocation();
+  const section = pathname.split("/")[3]?.toLowerCase();
   const [query] = useSearchParams();
   const branch = query.get("ref");
   const suffix = branch ? "?" + new URLSearchParams({ ref: branch }) : "";
@@ -234,13 +247,14 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
         <More
           label="More"
           active={
-            pathname.startsWith(root + "/projects")
+            destinations.find(([slug]) => section === slug)?.[1] ??
+            (pathname.startsWith(root + "/projects")
               ? "Projects"
               : pathname === root + "/search"
                 ? "Search"
                 : pathname === root + "/settings"
                   ? "Settings"
-                  : undefined
+                  : undefined)
           }
         >
           <Link
@@ -256,6 +270,16 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
           >
             Projects
           </Link>
+          {destinations.map(([slug, label, Icon]) => (
+            <Link
+              key={slug}
+              to={root + "/" + slug}
+              aria-current={section === slug ? "page" : undefined}
+            >
+              <Icon />
+              {label}
+            </Link>
+          ))}
           {data.can_administer && (
             <Link
               to={root + "/settings"}
@@ -301,7 +325,15 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
             )
           }
         />
-        <Route path="issues/:number" element={<IssuePage repo={data} />} />
+        <Route path="issues/:number" element={<IssuePage repo={current} />} />
+        <Route path="tags" element={<Tags id={current.id} />} />
+        {(["releases", "packages"] as const).map((kind) => (
+          <Route key={kind} path={kind}>
+            <Route index element={<Publications key={kind} repo={current} kind={kind} />} />
+            <Route path="new" element={<Publish key={kind} repo={current} kind={kind} />} />
+            <Route path=":item" element={<Publication key={kind} repo={current} kind={kind} />} />
+          </Route>
+        ))}
         <Route path="pulls" element={<Pulls repo={data} />} />
         <Route path="pulls/new" element={<NewPull repo={current} />} />
         <Route path="pulls/:number" element={<Review repo={current} />} />

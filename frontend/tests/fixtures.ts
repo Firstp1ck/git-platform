@@ -28,6 +28,8 @@ const replies: Record<string, unknown> = {
   [pull + "/files"]: fixtures.files,
   [pull + "/patch"]: fixtures.patch,
   [pull + "/issues"]: { items: [] },
+  [pull + "/attachments"]: { items: [], next: null },
+  [repo + "/issues/1/attachments"]: { items: [], next: null },
   [pull + "/threads"]: { items: [] },
 };
 type Handler = (route: Route, query: URLSearchParams) => Promise<void>;
@@ -89,6 +91,9 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("distribution-"))
+    return ".distribution:not(.distribution .distribution), .tabs[aria-label=Workspace]";
+  if (name.startsWith("package-credentials")) return ".token-kind, .package-credentials";
   if (name.startsWith("merge-")) return ".review-status, .review-tabs a[aria-current], .merge-tab";
   if (name.startsWith("policy-")) return ".policy";
   if (name.startsWith("lifecycle-")) return ".picker, .project-card .subtle";

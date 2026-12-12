@@ -55,6 +55,12 @@ export const tokens = z.object({
   next: id.nullable(),
 });
 export const issued = scoped.extend({ token: name });
+const packageToken = scoped.extend({ scope: z.enum(["download", "publish"]) });
+export const packageTokens = z.object({ items: z.array(packageToken), next: id.nullable() });
+export const issuedPackage = packageToken.extend({
+  token: z.string().regex(/^pkg_[a-zA-Z0-9_-]{43}$/),
+});
+export type CreatedToken = z.infer<typeof issued> | z.infer<typeof issuedPackage>;
 export const recovery = z.object({ code: name });
 export const branches = z.object({ items: z.array(z.object({ name, oid })) });
 export const tree = z.object({
@@ -210,42 +216,7 @@ export async function request<T>(
       }),
     });
     const data: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const error = z.object({ code: name, detail: name }).safeParse(data);
-      const fallback =
-        response.status === 413
-          ? "This request exceeds the server limit."
-          : `The server returned HTTP ${response.status}.`;
-      const code =
-        response.status === 401
-          ? (path === "/recover" || path === "/login") && error.data?.code === "invalid_credentials"
-            ? "invalid_credentials"
-            : "auth_required"
-          : response.status === 413
-            ? "limit_exceeded"
-            : (error.data?.code ?? "http_error");
-      const wait = response.headers.get("Retry-After");
-      const sensitive =
-        path === "/login" ||
-        path === "/recover" ||
-        path === "/account/recovery" ||
-        /^\/account\/tokens(?:[/?]|$)/.test(path);
-      throw new Failure(
-        code,
-        response.status === 429
-          ? "Too many attempts. " +
-              (wait && /^[1-9]\d*$/.test(wait)
-                ? "Try again in " + wait + " seconds."
-                : "Try again later.")
-          : sensitive
-            ? credentialError(path, code, fallback)
-            : (error.data?.detail ?? fallback),
-        (response.status >= 500 && !(response.status === 503 && code === "recovery_required")) ||
-          response.status === 408 ||
-          (!!post && !error.success && ![401, 413, 429].includes(response.status)),
-        response.status,
-      );
-    }
+    if (!response.ok) throw responseFailure(path, response, data, !!post);
     const result = schema.safeParse(data);
     if (!result.success)
       throw new Failure("bad_response", "The server returned an unexpected response.", true);
@@ -453,4 +424,41 @@ export function useWrite<T>(
 
 export function validLength(value: string, limit: number) {
   return Array.from(value).length <= limit;
+}
+
+export function responseFailure(path: string, response: Response, data: unknown, post: boolean) {
+  const error = z.object({ code: name, detail: name }).safeParse(data);
+  const fallback =
+    response.status === 413
+      ? "This request exceeds the server limit."
+      : `The server returned HTTP ${response.status}.`;
+  const code =
+    response.status === 401
+      ? (path === "/recover" || path === "/login") && error.data?.code === "invalid_credentials"
+        ? "invalid_credentials"
+        : "auth_required"
+      : response.status === 413
+        ? "limit_exceeded"
+        : (error.data?.code ?? "http_error");
+  const wait = response.headers.get("Retry-After");
+  const sensitive =
+    path === "/login" ||
+    path === "/recover" ||
+    path === "/account/recovery" ||
+    /^\/account\/(?:package-)?tokens(?:[/?]|$)/.test(path);
+  return new Failure(
+    code,
+    response.status === 429
+      ? "Too many attempts. " +
+          (wait && /^[1-9]\d*$/.test(wait)
+            ? "Try again in " + wait + " seconds."
+            : "Try again later.")
+      : sensitive
+        ? credentialError(path, code, fallback)
+        : (error.data?.detail ?? fallback),
+    (response.status >= 500 && !(response.status === 503 && code === "recovery_required")) ||
+      response.status === 408 ||
+      (!!post && !error.success && ![401, 413, 429].includes(response.status)),
+    response.status,
+  );
 }

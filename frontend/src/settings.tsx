@@ -30,10 +30,10 @@ function Visibility({ repo, change }: { repo: Repo; change: Change }) {
       </span>
       <span>
         {next === "public"
-          ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments."
+          ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments. Releases, assets and packages will be public."
           : "Only members will be able to read and clone this repository."}{" "}
-        Making a repository private cannot recall existing clones. Independent forks also survive
-        unpublishing.
+        Discussion files stay member-only. Making a repository private cannot recall existing clones
+        or downloaded copies. Independent forks also survive unpublishing.
       </span>
       <form
         className="stack"

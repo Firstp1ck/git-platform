@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CircleCheck, CircleDot, Plus } from "lucide-react";
 import {
+  Access,
   issue,
   issues,
   message,
@@ -14,6 +15,7 @@ import {
   useWrite,
   validLength,
 } from "./api";
+import { DiscussionFiles, messageTarget } from "./files";
 import { bodyHint, useChange, validBody } from "./collaboration";
 import { LeaveGuard, Person, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
 
@@ -189,28 +191,14 @@ export function NewIssue({ root }: { root: string }) {
 export function IssuePage({ repo }: { repo: Repo }) {
   const { number } = useParams();
   if (!number || !positiveId.test(number)) return <Missing />;
-  return (
-    <Detail
-      key={number}
-      root={"/repos/" + repo.id}
-      number={number}
-      canManage={repo.can_push}
-      canComment={repo.can_collaborate}
-    />
-  );
+  return <Detail key={number} root={"/repos/" + repo.id} number={number} repo={repo} />;
 }
 
-function Detail({
-  root,
-  number,
-  canManage,
-  canComment,
-}: {
-  canComment: boolean;
-  root: string;
-  number: string;
-  canManage: boolean;
-}) {
+function Detail({ root, number, repo }: { repo: Repo; root: string; number: string }) {
+  const { checking } = useContext(Access);
+  const canManage = repo.can_push;
+  const canComment = repo.can_collaborate;
+  const [fileDirty, setFileDirty] = useState(false);
   const path = root + "/issues/" + number;
   const { data, error, retry, refreshing } = useRead(path, issue, true);
   const options = useRead(root + "/issues", issues, true);
@@ -241,7 +229,7 @@ function Detail({
       <Loading>Loading issue</Loading>
     );
   const open = data.state === "open";
-  const locked = management.locked || refreshing || !!error;
+  const locked = !!checking || management.locked || refreshing || !!error;
   return (
     <>
       <div className="heading">
@@ -267,7 +255,7 @@ function Detail({
           </button>
         )}
       </div>
-      <LeaveGuard active={!!body || post.locked || management.locked} />
+      <LeaveGuard active={fileDirty || !!body || post.locked || management.locked} within={path} />
       {stateAction && management.feedback}
       {refreshing && <Loading>Updating issue</Loading>}
       {error && (
@@ -316,9 +304,10 @@ function Detail({
                 );
               }}
             >
-              <label>
-                Comment
+              <div>
+                <label htmlFor="issue-comment">Comment</label>
                 <textarea
+                  id="issue-comment"
                   rows={4}
                   value={body}
                   readOnly={post.locked}
@@ -329,17 +318,29 @@ function Detail({
                     post.clearError();
                   }}
                 />
-              </label>
+              </div>
               {validation && <span role="alert">{validation}</span>}
               <WriteProblem {...post} />
               <div className="actions">
                 {posted && <span role="status">Comment posted.</span>}
-                <button className="primary" disabled={post.pending || (!!error && !post.attempt)}>
+                <button
+                  className="primary"
+                  disabled={checking || post.pending || (!!error && !post.attempt)}
+                >
                   {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
                 </button>
               </div>
             </form>
           )}
+          <DiscussionFiles
+            path={path}
+            repo={repo}
+            dirty={setFileDirty}
+            targets={[
+              { target: "issue", target_id: data.number, description: data.title },
+              ...data.comments.map((item) => messageTarget("issue_comment", item)),
+            ]}
+          />
         </div>
         <aside className="panel stack pad relations">
           <h2>Relationships</h2>
@@ -442,7 +443,11 @@ function Relationships({
                       onClick={() =>
                         change(
                           path(inverse ? id : item.number),
-                          { kind, action: "remove", target: String(inverse ? item.number : id) },
+                          {
+                            kind,
+                            action: "remove",
+                            target: String(inverse ? item.number : id),
+                          },
                           "removing " + label + " #" + id,
                         )
                       }

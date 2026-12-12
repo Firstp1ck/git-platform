@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ack, issued, positiveId, recovery, repos, tokens, useRead, useWrite } from "./api";
+import {
+  ack,
+  issued,
+  positiveId,
+  recovery,
+  repos,
+  tokens,
+  useRead,
+  useWrite,
+  packageTokens,
+  issuedPackage,
+  type CreatedToken,
+} from "./api";
 import { CopyValue, LeaveGuard, Loading, Problem } from "./ui";
 
 import { Biography, PendingForks } from "./account-discovery";
 import { pageLink } from "./routes";
-const path = "/account/tokens";
+
 function password(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
   const field = event.currentTarget.elements.namedItem("password") as HTMLInputElement;
@@ -62,16 +74,24 @@ function OneTime({ label, value, done }: { label: string; value: string; done: (
 export function Account({ user }: { user: string }) {
   const [dirty, setDirty] = useState(false);
   const [params] = useSearchParams();
-  const cursor = params.get("before");
+  const [packages, setPackages] = useState(() => params.has("packageBefore"));
+  const path = packages ? "/account/package-tokens" : "/account/tokens";
+  const field = packages ? "packageBefore" : "before";
+  const cursor = params.get(field);
+  const minimum = packages ? "download" : "read";
   const before = cursor && positiveId.test(cursor) ? cursor : null;
-  const list = useRead(path + (before ? "?before=" + before : ""), tokens);
+  const endpoint = path + (before ? "?before=" + before : "");
+  const standard = useRead(packages ? null : endpoint, tokens);
+  const dedicated = useRead(packages ? endpoint : null, packageTokens);
+  const list = packages ? dedicated : standard;
   const choices = useRead("/repos", repos, false, params.toString());
-  const create = useWrite(path, issued);
+  const create = useWrite<CreatedToken>(path, packages ? issuedPackage : issued);
   const replace = useWrite("/account/recovery", recovery);
   const revoke = useWrite("", ack);
   const [id, setId] = useState("");
-  const [requestedScope, setScope] = useState("read");
+  const [requestedScope, setScope] = useState(minimum);
   const [issuer, setIssuer] = useState<string>(() => crypto.randomUUID());
+  const tokenPanels = useRef<HTMLDivElement>(null);
   const [lost, setLost] = useState(false);
   const [token, setToken] = useState("");
   const [code, setCode] = useState("");
@@ -80,14 +100,22 @@ export function Account({ user }: { user: string }) {
   const [replacing, setReplacing] = useState(false);
   const memberships = choices.data?.items ?? [];
   const selected = memberships.find((r) => String(r.id) === id);
-  const scope = selected?.can_push ? requestedScope : "read";
+  const scope = selected?.can_push ? requestedScope : minimum;
   const pending = create.pending || revoke.pending || replace.pending;
   const busy = pending || !!token || !!code;
   const confirming = replacing || !!code || !!list.data?.items.some((item) => item.id === target);
   useEffect(() => {
     setTarget(undefined);
-    setScope("read");
-  }, [before]);
+    setScope(minimum);
+  }, [before, minimum]);
+  useEffect(() => {
+    if (create.error || revoke.error) {
+      const panel = tokenPanels.current;
+      const field = panel?.querySelector<HTMLInputElement>('input[name="password"]:enabled');
+      if (field) field.focus();
+      else panel?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+    }
+  }, [create.error, revoke.error]);
   function another() {
     create.clearError();
     setLost(false);
@@ -122,18 +150,48 @@ export function Account({ user }: { user: string }) {
         <Biography user={user} dirty={setDirty} />
         <PendingForks user={user} refreshMemberships={choices.retry} />
       </div>
-      <div className="security">
+      <div className="row token-kind" role="group" aria-label="Token type">
+        {[false, true].map((dedicated) => (
+          <button
+            key={String(dedicated)}
+            type="button"
+            aria-pressed={packages === dedicated}
+            disabled={busy || lost}
+            onClick={() => {
+              if (packages === dedicated) return;
+              setPackages(dedicated);
+              setScope(dedicated ? "download" : "read");
+              setId("");
+              setTarget(undefined);
+              setRevoked(undefined);
+              setReplacing(false);
+              revoke.clearError();
+              another();
+              choices.retry();
+            }}
+          >
+            {dedicated ? "Package tokens" : "Repository tokens"}
+          </button>
+        ))}
+      </div>
+      <div ref={tokenPanels} className={"security" + (packages ? " package-credentials" : "")}>
         <div className="stack">
           <section className="panel pad stack">
-            <h2>New repository token</h2>
+            <h2>{packages ? "New package token" : "New repository token"}</h2>
+            {packages && (
+              <span>
+                Package tokens work only with packages in the selected repository. They cannot
+                access Git, discussions, releases or account settings.
+              </span>
+            )}
             {token ? (
-              <OneTime label="token" value={token} done={another} />
+              <OneTime label={packages ? "package token" : "token"} value={token} done={another} />
             ) : lost ? (
-              <div className="notice stack" role="alert">
+              <div className="notice stack" role="alert" tabIndex={-1}>
                 <strong>Token creation is unconfirmed.</strong>
                 <span>
-                  Check active tokens, starting with Newest. Revoke the token with this exact
-                  issuance ID before creating another.
+                  Check active {packages ? "package tokens" : "tokens"}, starting with Newest.
+                  Revoke the token with this exact issuance ID before creating another.
                 </span>
                 <CopyValue label="issuance ID" value={issuer} />
                 <button onClick={another} disabled={busy || confirming}>
@@ -142,7 +200,9 @@ export function Account({ user }: { user: string }) {
               </div>
             ) : (
               <>
-                {choices.error ? (
+                {packages && list.error?.status === 404 ? (
+                  <p>Package token creation requires a server that supports package credentials.</p>
+                ) : choices.error ? (
                   <Problem error={choices.error} retry={choices.retry} />
                 ) : !choices.data ? (
                   <Loading>Loading memberships</Loading>
@@ -175,7 +235,7 @@ export function Account({ user }: { user: string }) {
                             uncertain();
                           if (["repository_not_found", "forbidden"].includes(problem.code)) {
                             setId("");
-                            setScope("read");
+                            setScope(minimum);
                             choices.retry();
                           }
                         },
@@ -192,7 +252,7 @@ export function Account({ user }: { user: string }) {
                           value={selected ? id : ""}
                           onChange={(e) => {
                             setId(e.target.value);
-                            setScope("read");
+                            setScope(minimum);
                             create.clearError();
                           }}
                         >
@@ -214,20 +274,34 @@ export function Account({ user }: { user: string }) {
                           disabled={busy}
                           onChange={(e) => setScope(e.target.value)}
                         >
-                          <option value="read">Read</option>
-                          {selected?.can_push && <option value="write">Write</option>}
+                          <option value={minimum}>{packages ? "Download" : "Read"}</option>
+                          {selected?.can_push &&
+                            (packages ? (
+                              <option value="publish">Publish</option>
+                            ) : (
+                              <option value="write">Write</option>
+                            ))}
                         </select>
                       </div>
                     </div>
                     <p className="hint">
-                      {scope === "read"
-                        ? "Read and clone only."
-                        : "Read, collaborate and push within your current permissions."}
+                      {packages
+                        ? scope === "publish"
+                          ? "Download and publish packages while you have write access."
+                          : "List and download packages only."
+                        : scope === "read"
+                          ? "Read and clone only."
+                          : "Read, collaborate and push within your current permissions."}
                     </p>
                     <div>
                       Issuance ID <CopyValue value={issuer} label="issuance ID" />
                     </div>
-                    {!confirming && <Confirmation action="Create token" pending={create.pending} />}
+                    {!confirming && (
+                      <Confirmation
+                        action={packages ? "Create package token" : "Create token"}
+                        pending={create.pending}
+                      />
+                    )}
                   </form>
                 )}
                 {create.error && <Problem error={create.error} />}
@@ -288,32 +362,40 @@ export function Account({ user }: { user: string }) {
         </div>
         <section className="panel stack pad">
           <div className="row">
-            <h2>Active tokens</h2>
-            <nav className="row push" aria-label="Token pages">
+            <h2>{packages ? "Active package tokens" : "Active tokens"}</h2>
+            <nav className="row push" aria-label={packages ? "Package token pages" : "Token pages"}>
               {before ? (
-                <Link to={pageLink("/account", params, null)}>Newest</Link>
+                <Link to={pageLink("/account", params, null, field)}>Newest</Link>
               ) : (
                 <button
                   disabled={pending}
                   onClick={() => {
                     setTarget(undefined);
                     refreshTokens();
-                    setScope("read");
+                    setScope(minimum);
                   }}
                 >
                   Newest
                 </button>
               )}
               {list.data?.next && (
-                <Link className="button" to={pageLink("/account", params, list.data.next)}>
+                <Link className="button" to={pageLink("/account", params, list.data.next, field)}>
                   Older
                 </Link>
               )}
             </nav>
           </div>
-          {revoked && <span role="status">Token #{revoked} revoked.</span>}
+          {revoked && (
+            <span role="status">
+              {packages ? "Package token" : "Token"} #{revoked} revoked.
+            </span>
+          )}
           {list.error ? (
-            <Problem error={list.error} retry={refreshTokens} />
+            <Problem error={list.error} retry={refreshTokens}>
+              {packages &&
+                list.error.status === 404 &&
+                "Package tokens are unavailable on this server. Repository tokens are managed separately."}
+            </Problem>
           ) : !list.data ? (
             <Loading>Loading tokens</Loading>
           ) : !list.data.items.length ? (
@@ -337,7 +419,9 @@ export function Account({ user }: { user: string }) {
                     {target !== item.id && (
                       <button
                         className="push"
-                        aria-label={"Revoke token #" + item.id}
+                        aria-label={
+                          (packages ? "Revoke package token #" : "Revoke token #") + item.id
+                        }
                         disabled={busy}
                         onClick={() => {
                           setTarget(item.id);
