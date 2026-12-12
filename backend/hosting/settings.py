@@ -2,6 +2,8 @@ import os
 import secrets
 from pathlib import Path
 
+from .origin import normalize
+
 BASE_DIR = Path(__file__).resolve().parents[1]
 WEB_ROOT = BASE_DIR.parent / "frontend" / "dist"
 DATA = Path(
@@ -21,7 +23,15 @@ SECRET_KEY = key.read_text()
 if len(SECRET_KEY) < 64:
     raise RuntimeError("Check the server secret_key in GIT_PLATFORM_DATA.")
 
+HTTPS_ORIGIN = None
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+if "GIT_PLATFORM_HTTPS_ORIGIN" in os.environ:
+    try:
+        HTTPS_ORIGIN = normalize(os.environ["GIT_PLATFORM_HTTPS_ORIGIN"])
+    except ValueError as error:
+        raise RuntimeError("Invalid GIT_PLATFORM_HTTPS_ORIGIN.") from error
+    ALLOWED_HOSTS = [HTTPS_ORIGIN.removeprefix("https://").split(":")[0]]
+    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
 ROOT_URLCONF = "hosting.urls"
 INSTALLED_APPS = [
     "django.contrib.auth",

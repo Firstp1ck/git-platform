@@ -1,6 +1,6 @@
 from django.urls import path, re_path
 
-from . import api, collaboration, http, issues, threads, transport
+from . import accounts, api, collaboration, http, issues, membership, threads, transport
 from .access import SLUG
 from .collaboration import ID
 
@@ -14,7 +14,19 @@ ISSUE = rf"{REPO}/issues/(?P<number>{ID})"
 THREAD = rf"{PULL}/threads/(?P<thread_id>{ID})"
 
 urlpatterns = [
-    re_path(r"^api/v1/(?P<action>session|login|logout)\Z", api.session),
+    re_path(r"^api/v1/(?P<action>session|login|logout)\Z", accounts.session),
+    path("api/v1/account/tokens", accounts.tokens),
+    path("api/v1/account/tokens/<str:token_id>/revoke", accounts.revoke),
+    path("api/v1/account/recovery", accounts.recovery),
+    path("api/v1/recover", accounts.recover),
+    path("api/v1/explore", membership.explore),
+    re_path(REPO + r"/access\Z", membership.access),
+    re_path(REPO + r"/visibility\Z", membership.visibility),
+    re_path(REPO + r"/teams\Z", membership.teams),
+    re_path(REPO + r"/teams/members\Z", membership.members),
+    re_path(REPO + r"/requests\Z", membership.requests),
+    re_path(REPO + r"/requests/decision\Z", membership.decision),
+    re_path(REPO + r"/audit\Z", membership.audit),
     path("api/v1/repos", api.repos),
     path("api/v1/notifications", collaboration.notifications),
     re_path(

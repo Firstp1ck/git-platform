@@ -3,8 +3,8 @@ import re
 from uuid import UUID
 
 from . import browse, inbox
-from .access import digest
-from .api import endpoint, fields, submission_data
+from .access import digest, forbidden
+from .api import endpoint, fields, newest, submission_data
 from .errors import Problem, invalid, missing
 from .models import Receipt
 
@@ -16,6 +16,13 @@ def positive(value):
     if not re.fullmatch(ID, value):
         raise invalid("Expected a positive decimal number of up to 18 digits.")
     return int(value)
+
+
+def cursor(request):
+    if "before" in request.GET:
+        return positive(fields(request, "before")["before"])
+    fields(request)
+    return None
 
 
 def validate_body(body, *, required=True):
@@ -80,14 +87,22 @@ def search(request, repo):
 def notifications(request):
     if "before" in request.GET:
         data = fields(request, "state", "before")
-        return inbox.page(request.user, data["state"], positive(data["before"]))
-    return inbox.page(request.user, **fields(request, "state"))
+        before = positive(data["before"])
+    else:
+        data = fields(request, "state")
+        before = None
+    if data["state"] not in ("inbox", "done"):
+        raise invalid()
+    rows = inbox.notices(request.principal).filter(state=data["state"])
+    return newest(rows.select_related("actor", "repo__owner"), before, inbox.notice_data)
 
 
 @endpoint("POST", atomic_post=True)
 def notification_state(request, notice_id):
-    notice = inbox.notices(request.user).filter(pk=notice_id).first()
+    notice = inbox.notices(request.principal).filter(pk=notice_id).first()
     if not notice:
         raise missing()
+    if request.principal.read_only:
+        raise forbidden()
     attempt, data = submission(request, "state")
     return record(attempt, set_state, notice, data["state"], ("inbox", "done"))

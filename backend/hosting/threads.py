@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db.models import Prefetch
 
 from . import reviews
-from .access import authorized, role
+from .access import permissions, reauthorize
 from .api import endpoint, fields
 from .collaboration import (
     DISCUSSION_LIMIT,
@@ -18,7 +18,7 @@ from .collaboration import (
 )
 from .errors import Limit, Problem, invalid, missing
 from .inbox import notify
-from .models import Grant, Reply, ReviewThread
+from .models import Reply, ReviewThread
 
 HUNK = re.compile(r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@")
 
@@ -85,9 +85,9 @@ def create(repo, pull, user, **data):
     return thread_data(thread, [])
 
 
-def authorized_replay(repo, attempt):
+def authorized_replay(actor, repo, attempt):
     with transaction.atomic():
-        authorized(attempt.author, pk=repo.pk)
+        reauthorize(actor, repo, "can_collaborate")
         return replay(attempt)
 
 
@@ -105,7 +105,7 @@ def threads(request, repo, number):
         return {"items": [thread_data(root, root.reply_set.all()) for root in roots]}
 
     attempt, data = submission(request, "path", "side", "line", "base_oid", "head_oid", "body")
-    previous = authorized_replay(repo, attempt)
+    previous = authorized_replay(request.principal, repo, attempt)
     if previous is not None:
         return previous
     pull = reviews.get_pull(repo, number)
@@ -113,12 +113,12 @@ def threads(request, repo, number):
         verified = anchor(repo, pull, data)
     except Problem:
         # A concurrent retry can commit before the tips move.
-        previous = authorized_replay(repo, attempt)
+        previous = authorized_replay(request.principal, repo, attempt)
         if previous is not None:
             return previous
         raise
     with transaction.atomic():
-        repo = authorized(request.user, pk=repo.pk)
+        repo = reauthorize(request.principal, repo, "can_collaborate")
         return record(attempt, create, repo, pull, request.user, **verified)
 
 
@@ -149,7 +149,7 @@ def replies(request, repo, number, thread_id):
 @endpoint("POST", atomic_post=True)
 def state(request, repo, number, thread_id):
     thread = get_thread(repo, number, thread_id)
-    if thread.author_id != request.user.pk and role(request.user, repo) == Grant.Role.READER:
+    if thread.author_id != request.user.pk and not permissions(request.principal, repo).can_push:
         raise Problem(403, "forbidden", "Only the thread author or a writer can change its state.")
     attempt, data = submission(request, "state")
     return record(attempt, set_state, thread, data["state"], ("open", "resolved"))

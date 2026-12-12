@@ -74,6 +74,11 @@ class AccessTests(BackendCase):
                 "name": "relay",
                 "owner": "lab",
                 "role": "owner",
+                "visibility": "private",
+                "can_collaborate": True,
+                "can_push": True,
+                "can_administer": True,
+                "can_request_access": False,
                 "clone_url": "http://127.0.0.1:8000/git/lab/relay.git",
             },
         )
