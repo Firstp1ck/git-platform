@@ -1,5 +1,6 @@
 """Exercise migration of an installation containing the original review schema."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -36,8 +37,8 @@ def upgrade(root, previous_backend=None):
             "--password-stdin",
             stdin=secrets.token_urlsafe() + "\n",
         )
-    token = manage("issue_token", "bob")
-    owner_token = manage("issue_token", "alice")
+    token = secrets.token_urlsafe(32)
+    owner_token = secrets.token_urlsafe(32)
     data = root / "data"
     bare = data / "repos/1.git"
     work = root / "work"
@@ -69,6 +70,11 @@ def upgrade(root, previous_backend=None):
     # mask a migration that loses a relationship or changes an existing ID.
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
+        for user_id, value in enumerate((owner_token, token), start=1):
+            db.execute(
+                "INSERT INTO hosting_token(user_id,digest) VALUES(?,?)",
+                (user_id, hashlib.sha256(value.encode()).hexdigest()),
+            )
         db.execute(
             "INSERT INTO hosting_repository(id,owner_id,name,ready) VALUES(1,1,'relay',1)"
         )
