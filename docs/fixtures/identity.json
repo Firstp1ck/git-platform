@@ -19,6 +19,14 @@
     "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": true,
     "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
   },
+  "member_explore": {
+    "items": [{
+      "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+      "can_collaborate": true, "can_push": true, "can_administer": false, "can_request_access": false,
+      "role": "writer", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
+    }],
+    "next": null
+  },
   "explore": {
     "items": [{
       "id": 8, "owner": "lab", "name": "example", "visibility": "public",
@@ -47,6 +55,12 @@
       {"id": 1, "repo_id": null, "scope": "account", "issuance_id": null}
     ]
   },
+  "created_token": {
+    "id": 2, "repo_id": 7, "scope": "read", "issuance_id": "b7c50bc6-0fe3-4194-9896-3d24123c8a5e",
+    "token": "example_only_000000000000000000000000000000"
+  },
+  "recovery": {"code": "example_only_111111111111111111111111111111"},
+  "invalid_password": {"code": "invalid_password", "detail": "Check your current password."},
   "ack": {"ok": true},
   "limited": {"code": "rate_limited", "detail": "Try again in a minute."}
 }

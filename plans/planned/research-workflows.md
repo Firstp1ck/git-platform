@@ -291,3 +291,25 @@ with a non-default port. The process and temporary directory were removed.
 Context7 reported an exhausted quota. Local help, the Nginx configuration
 test and the request verified the test setup. Backend and CLI behavior
 through that proxy still require integration testing.
+
+Opus scored 9be8658 7/10. Accepted all six points. Token paging was
+already in 67ef398. The restored 337c733 copy accepted a token revoked
+on the upgraded server. The regression in b41990c verifies that reapplying
+revocation and changing the password invalidate that token, the password
+and the session while preserving the review. The original server has no
+recovery command. Replace recovery codes only on versions that have them.
+Use a fixed set of keyed, one-minute throttle buckets because forwarded
+addresses are untrusted. Document the temporary lockout trade-off.
+
+The remaining clarifications affect real use of a fresh HTTPS installation,
+the first account change and sign-in from a public link. Misunderstood
+origins or payloads can block login and hide a successful token issuance.
+Errors are visible, but a lost response may leave an unrecognized active
+token. Each client encounters these paths before any integration check
+can catch a mismatch. The small edits stay in the same two design files,
+add no production lines or dependencies and preserve old client behavior.
+Explicit settings, error codes and test examples settle those questions.
+The audit strings remain display text. A disposable Python 3.13 HTTPS
+client rejected an untrusted local certificate and succeeded after
+setting SSL_CERT_FILE for that process. Context7 was still out of quota.
+The local Django 5.2.20 code and the restore test verified password rotation.

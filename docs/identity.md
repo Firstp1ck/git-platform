@@ -42,6 +42,12 @@ repository settings and installation recovery.
 ## Stage 2 interface
 
 Extend the [local API](contract.md) and [collaboration rules](collaboration.md).
+For Stage 2 this contract supersedes their anonymous-access restrictions,
+operator-only grant management, loopback-only client origin and original
+Repo fields. Keep the old commands, membership list and private defaults.
+Add 403 invalid_password for session password confirmation failures and
+429 rate_limited with Retry-After in whole seconds. Both use {code,detail}.
+
 Write requests use string fields. Use the same UUID receipts for new
 mutations except recovery and credential operations returning or taking
 secrets. Revocation also requires the password and skips receipts. No
@@ -169,6 +175,7 @@ checking write permission and replay. An inaccessible row still returns
   actual visibility, membership, team, request and decision changes in the
   same transaction, including operator changes with actor null. Use short
   plain text for action and subject identifying the target and new value.
+  Clients display these strings literally and never branch on their text.
   No tokens, request bodies or credentials. Do not expose audit to guests.
 
 ### Accounts and recovery
@@ -213,6 +220,29 @@ checking write permission and replay. An inaccessible row still returns
   the unseen token, replace the recovery code, or try the new password
   after recovery. Keep all secret values out of client error messages.
 
+Use 4,096 SQLite buckets selected by HMAC-SHA256 of the username with
+the installation secret. Login, recovery and password confirmation share
+the same limit. Count failed checks for known and unknown names alike.
+Reserve a slot atomically before verification and release that slot on
+success in the same window. Commit failed counts even when the operation
+returns an error. After five failures or outstanding checks in a fixed
+60-second window, reject further checks until that window ends. Return
+the remaining seconds rounded up, at least one. Blocked retries do not
+extend the window. An attacker can temporarily delay a known user's
+login, and names sharing a bucket may delay one another. A proxy address
+cannot distinguish clients. Never derive identity from forwarding headers.
+
+### Restoring access after a rollback
+
+Apply the [offline restore steps](../README.md#verification-and-recovery)
+before allowing new traffic. A snapshot also restores prior visibility,
+teams, pending requests and recovery codes if that version supported them.
+Reconcile those settings against changes since the backup. Replace each
+affected recovery code with `issue_recovery USER` on versions that have
+the command. Earlier releases have no recovery codes. Reapply token
+revocation and change the password on either version. Test the old
+credentials against the restored copy before reopening it.
+
 ### Origin and clients
 
 Use the existing loopback default. Optionally set GIT_PLATFORM_HTTPS_ORIGIN
@@ -224,10 +254,17 @@ Never trust user-supplied forwarding headers. Refuse insecure remote HTTP.
 The operator must restrict upstream access to the trusted local machine.
 The proxy terminates TLS and rejects plaintext remote requests. In this
 mode the application treats the configured host as HTTPS, even on the
-loopback hop. Test with localhost and an explicit non-default TLS port.
-The CLI requires explicit opt-in to the same HTTPS setting, validates TLS,
-does not combine it with GIT_PLATFORM_URL and never follows redirects.
-Exercise with an ephemeral test certificate and local proxy only.
+loopback hop. Normalize DNS names to lowercase and omit the default
+port 443 in links and origin checks. Accept the equivalent Host with
+or without :443 in default-port mode. Require the exact configured port
+otherwise. Set Secure on both session and CSRF cookies in HTTPS mode.
+Test default port normalization and an explicit non-default TLS port.
+
+The CLI opts in with GIT_PLATFORM_HTTPS_ORIGIN using the same grammar.
+Setting it alongside GIT_PLATFORM_URL is a usage error. Use Python's
+ssl.create_default_context() with hostname and certificate verification.
+Refuse redirects. For local tests supply the temporary CA to the CLI via
+SSL_CERT_FILE and to Git via GIT_SSL_CAINFO. Never disable verification.
 
 Keep the default sign-in page and add Explore and recovery links. Support
 direct public pages in a signed-out tab and local login return paths.
