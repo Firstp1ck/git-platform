@@ -118,9 +118,30 @@ test("guest can open Projects from More and read the board without loading the p
   await more.press("Enter");
   await page.getByRole("link", { name: "Projects" }).press("Enter");
   await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(more).toHaveAccessibleName("Projects, More");
   await expect(page.getByText("Create project")).toHaveCount(0);
   await page.getByText(d.project.name).click();
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page.getByRole("combobox")).toHaveCount(0);
   await fits(page);
+});
+
+test("an unsaved destination survives a failed board refresh and recovery", async ({ page }) => {
+  let offline = false;
+  await open(page, board, {
+    [board]: (r) =>
+      offline ? failure(r, 503, "service_unavailable") : r.fulfill({ json: d.project }),
+    [targets]: (r) => r.fulfill({ json: d.project_targets }),
+  });
+  const column = page.getByLabel("Column for Issue #1");
+  await column.selectOption("active");
+  offline = true;
+  await page.getByRole("button", { name: "Refresh board" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(column).toBeDisabled();
+  await expect(column).toHaveValue("active");
+  offline = false;
+  await page.getByRole("button", { name: "Refresh board" }).click();
+  await expect(column).toBeEnabled();
+  await expect(column).toHaveValue("active");
 });

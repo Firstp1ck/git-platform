@@ -180,13 +180,7 @@ function Project({ root, writer, path }: Props & { path: string }) {
                           <strong>{item.title}</strong>
                         </Link>
                         {writer && (
-                          <CardAction
-                            key={board.generation}
-                            item={item}
-                            title={title}
-                            locked={locked}
-                            move={move}
-                          />
+                          <CardAction item={item} title={title} locked={locked} move={move} />
                         )}
                       </article>
                     );

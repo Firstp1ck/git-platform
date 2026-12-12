@@ -68,6 +68,7 @@ test("issue authors, independent profile pages, Activity and Starred at 320px", 
   await expect(menu).toBeFocused();
   await menu.press("Enter");
   await activity.click();
+  await expect(menu).toHaveAccessibleName("Activity, Menu");
   await expect(page.getByText(/Check retry behavior/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Done" })).toHaveCount(0);
   await menu.click();

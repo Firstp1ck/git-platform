@@ -233,7 +233,7 @@ export function More({
         className="toggle"
         ref={trigger}
         aria-expanded={open}
-        aria-label={label}
+        aria-label={active ? active + ", " + label : label}
         onClick={() => setOpen(!open)}
       >
         {active || label}
