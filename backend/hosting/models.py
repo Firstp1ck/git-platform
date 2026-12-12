@@ -547,3 +547,96 @@ class MergeAttempt(PinnedAction):
                 name="merge_credential",
             ),
         ]
+
+
+class PackageToken(models.Model):
+    class Scope(models.TextChoices):
+        DOWNLOAD = "download"
+        PUBLISH = "publish"
+
+    scope = models.CharField(max_length=8, choices=Scope)
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    issuance = models.OneToOneField(Issuance, on_delete=models.PROTECT)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(scope__in=["download", "publish"]), name="package_scope"
+            )
+        ]
+
+
+class PublishedSource(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    ref = models.TextField(max_length=1024)
+    oid = models.CharField(max_length=40)
+    commit = models.CharField(max_length=40)
+
+    class Meta:
+        abstract = True
+
+
+class Release(PublishedSource):
+    title = models.CharField(max_length=200)
+    notes = models.TextField(max_length=16000)
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["repo", "ref"], name="release_tag")]
+
+
+class StoredFile(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    removed_at = models.DateTimeField(null=True)
+    filename = models.CharField(max_length=120)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    media = models.CharField(max_length=5)
+    target = models.CharField(max_length=13)
+    issue = models.ForeignKey(Issue, null=True, on_delete=models.PROTECT)
+    issue_comment = models.ForeignKey(IssueComment, null=True, on_delete=models.PROTECT)
+    pull = models.ForeignKey(Pull, null=True, on_delete=models.PROTECT)
+    comment = models.ForeignKey(Comment, null=True, on_delete=models.PROTECT)
+    thread = models.ForeignKey(ReviewThread, null=True, on_delete=models.PROTECT)
+    reply = models.ForeignKey(Reply, null=True, on_delete=models.PROTECT)
+    release = models.ForeignKey(Release, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["release", "filename"], name="release_filename"),
+            models.CheckConstraint(condition=Q(size__range=(1, 16 * 1024**2)), name="file_size"),
+            models.CheckConstraint(
+                condition=Q(media__in=["png", "jpeg", "webm", "mp4", "other"]), name="file_media"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "removed_at"]),
+            models.Index(fields=["issue", "id"]),
+            models.Index(fields=["pull", "id"]),
+            models.Index(fields=["release", "id"]),
+        ]
+
+
+class FileContent(models.Model):
+    file = models.OneToOneField(StoredFile, primary_key=True, on_delete=models.PROTECT)
+    data = models.BinaryField()
+
+
+class Package(PublishedSource):
+    name = models.CharField(max_length=64)
+    version = models.CharField(max_length=64)
+    kind = models.CharField(max_length=6)
+    file = models.OneToOneField(StoredFile, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name", "version"], name="package_version"),
+            models.CheckConstraint(
+                condition=Q(kind="tag") | Q(kind="branch", oid=F("commit")), name="package_source"
+            ),
+        ]

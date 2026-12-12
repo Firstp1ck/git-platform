@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import os
 import signal
@@ -320,8 +322,6 @@ class SmartHTTPTests(unittest.TestCase):
         self.assertEqual(git(bare, "rev-parse", "release/next"), git(source, "rev-parse", "HEAD"))
 
     def test_protected_push_aliases_hidden_evidence_and_concurrent_merge_replay(self):
-        import base64
-
         repo = self.api("/repos", "lab", {"name": "relay"})
         url = repo["clone_url"]
         env = self.users["lab"]
@@ -490,3 +490,108 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
                 ).fetchone(),
                 (2,),
             )
+
+    def test_chunked_files_and_concurrent_last_quota_slot(self):
+        self.api("/repos", "lab", {"name": "relay"})
+        bare = self.root / "repos/1.git"
+        tree = git(bare, "hash-object", "-w", "-t", "tree", os.devnull)
+        oid = git(bare, "commit-tree", tree, "-m", "snapshot")
+        git(bare, "tag", "v1", oid)
+        self.api(
+            "/repos/1/releases",
+            "lab",
+            dict(
+                tag="v1",
+                oid=oid,
+                title="One",
+                notes="",
+                visibility="private",
+                request_id=str(uuid4()),
+            ),
+        )
+        self.api("/repos/1/issues", "lab", dict(title="Upload", body="", request_id=str(uuid4())))
+        database = self.root / "platform.sqlite3"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("""INSERT INTO hosting_pull(repo_id,number,author_id,request_id,title,body,base,head,created_at)
+                          VALUES(1,1,1,hex(randomblob(16)),'PR','','main','topic',CURRENT_TIMESTAMP)""")
+        paths = {
+            "issues/1/attachments": dict(target="issue", target_id="1"),
+            "pulls/1/attachments": dict(target="pull", target_id="1"),
+            "releases/1/assets": dict(visibility="private"),
+            "packages": dict(
+                visibility="private", name="relay", version="1", kind="tag", ref="v1", oid=oid
+            ),
+        }
+
+        def upload(path, body, request_id):
+            metadata = dict(
+                request_id=request_id,
+                filename="file.bin",
+                size=str(len(body)),
+                sha256=hashlib.sha256(body).hexdigest(),
+                **paths[path],
+            )
+            encoded = base64.urlsafe_b64encode(json.dumps(metadata).encode()).decode().rstrip("=")
+            headers = {
+                "Authorization": "Bearer " + self.users["lab"]["TOKEN"],
+                "Content-Type": "application/octet-stream",
+                "X-Upload-Metadata": encoded,
+            }
+            with closing(HTTPConnection(self.origin.removeprefix("http://"), timeout=15)) as client:
+                chunks = (body[i : i + 65536] for i in range(0, len(body), 65536))
+                client.request(
+                    "POST",
+                    "/api/v1/repos/1/" + path,
+                    headers=headers,
+                    body=chunks,
+                    encode_chunked=True,
+                )
+                with client.getresponse() as response:
+                    return response.status, json.load(response)
+
+        maximum = bytes(16 * 1024**2)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(upload(path, maximum + b"x", str(uuid4()))[0], 413)
+                status, receipt = upload(path, maximum, str(uuid4()))
+                self.assertEqual(status, 200, receipt)
+                self.assertEqual(set(receipt), {"id"})
+        path = "issues/1/attachments"
+        with closing(sqlite3.connect(database)) as db, db:
+            # Leave one slot for a replay race and one for distinct writers.
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executemany(
+                """INSERT INTO hosting_storedfile
+                (author_id,repo_id,issue_id,target,filename,size,sha256,media,created_at)
+                VALUES(1,1,1,'issue','seed',1,?,'other',CURRENT_TIMESTAMP)""",
+                [(hashlib.sha256(b"x").hexdigest(),)] * (4096 - 4 - 2),
+            )
+            db.execute(
+                "INSERT INTO hosting_filecontent SELECT id,x'78' FROM hosting_storedfile WHERE filename='seed'"
+            )
+
+        def race(ids):
+            start = Barrier(3, timeout=5)
+
+            def write(identifier):
+                start.wait()
+                return upload(path, b"x", identifier)
+
+            with ThreadPoolExecutor(max_workers=3) as workers:
+                futures = [workers.submit(write, identifier) for identifier in ids]
+                return [future.result(timeout=20) for future in futures]
+
+        original = str(uuid4())
+        self.assertEqual(race([original] * 3), [(200, {"id": 4095})] * 3)
+        self.assertEqual(
+            sorted(status for status, _ in race([str(uuid4()) for _ in range(3)])), [200, 413, 413]
+        )
+        self.assertEqual(upload(path, b"x", original), (200, {"id": 4095}))
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM hosting_storedfile").fetchone(), (4096,)
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM hosting_filecontent").fetchone(), (4096,)
+            )
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

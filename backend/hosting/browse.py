@@ -52,8 +52,8 @@ def validate_path(path):
         raise invalid("Expected a repository-relative path.")
 
 
-def entries(repo, oid, *paths):
-    data = git("ls-tree", "-z", oid, "--", *paths, repo=repo)
+def entries(repo, oid, *paths, deadline=None):
+    data = git("ls-tree", "-z", oid, "--", *paths, repo=repo, deadline=deadline)
     if data.count(b"\0") > LIST_LIMIT:
         raise Limit()
     for row in data.rstrip(b"\0").split(b"\0"):
@@ -66,9 +66,9 @@ def entries(repo, oid, *paths):
             yield decode(path), kind, object_id.decode("ascii")
 
 
-def preview(*args, repo, patch=False):
+def preview(*args, repo, patch=False, deadline=None):
     try:
-        data = git(*args, repo=repo, limit=PREVIEW_LIMIT)
+        data = git(*args, repo=repo, limit=PREVIEW_LIMIT, deadline=deadline)
     except Limit:
         return {"kind": "too_large", "text": None}
     if b"\0" in data or (patch and b"\nBinary files " in data):
@@ -87,11 +87,14 @@ def branch_tip(repo, ref):
 
 
 def browse(repo, ref, path, view):
-    tip = branch_tip(repo, ref)
+    return browse_commit(repo, branch_tip(repo, ref), path, view)
+
+
+def browse_commit(repo, tip, path, view, *, deadline=None):
     kind, oid = "tree", tip
     if path:
         validate_path(path)
-        entry = next(entries(repo, tip, path), None)
+        entry = next(entries(repo, tip, path, deadline=deadline), None)
         if not entry or entry[0] != path:
             raise missing_path()
         _, kind, oid = entry
@@ -100,9 +103,9 @@ def browse(repo, ref, path, view):
     if kind != view:
         raise missing_path()
     if view == "blob":
-        return {"oid": tip, **preview("cat-file", "blob", oid, repo=repo)}
+        return {"oid": tip, **preview("cat-file", "blob", oid, repo=repo, deadline=deadline)}
     items = []
-    for name, kind, _ in entries(repo, oid):
+    for name, kind, _ in entries(repo, oid, deadline=deadline):
         items.append({"name": name, "kind": kind})
     return {"oid": tip, "items": items}
 

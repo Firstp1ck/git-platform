@@ -45,7 +45,10 @@ def set_state(row, state, allowed):
 def submission(request, *keys):
     if request.META.get("QUERY_STRING"):
         raise invalid()
-    data = fields(request, "request_id", *keys)
+    return make_submission(request, fields(request, "request_id", *keys))
+
+
+def make_submission(request, data):
     try:
         key = UUID(data.pop("request_id"))
     except ValueError:

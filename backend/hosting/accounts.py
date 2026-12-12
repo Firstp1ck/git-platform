@@ -10,7 +10,7 @@ from .access import auth_required, authorized, forbidden, invalid_credentials
 from .api import endpoint, fields, newest
 from .collaboration import cursor, positive
 from .errors import invalid, missing
-from .models import Token
+from .models import PackageToken, Token
 
 
 @endpoint("GET", "POST", anonymous=True)
@@ -63,26 +63,30 @@ def confirmed(request, *keys):
     return data
 
 
-@endpoint("GET", "POST")
-def tokens(request):
+@endpoint("GET", "POST", atomic_read=True)
+def tokens(request, packages=False):
+    rows = request.user.packagetoken_set if packages else request.user.token_set
     if request.method == "GET":
         if request.principal.scoped:
             raise forbidden()
-        return newest(
-            request.user.token_set.select_related("issuance"), cursor(request), token_data
-        )
+        return newest(rows.select_related("issuance"), cursor(request), token_data)
     data = confirmed(request, "repo_id", "scope", "issuance_id")
     with transaction.atomic():
         actor = request.principal
         actor.revalidate()
         scope = data["scope"]
-        if scope not in (Token.Scope.READ, Token.Scope.WRITE):
+        read, write = (
+            (PackageToken.Scope.DOWNLOAD, PackageToken.Scope.PUBLISH)
+            if packages
+            else (Token.Scope.READ, Token.Scope.WRITE)
+        )
+        if scope not in (read, write):
             raise invalid()
         try:
             identifier = UUID(data["issuance_id"])
         except ValueError:
             raise invalid("Expected a UUID issuance ID.") from None
-        capability = "can_push" if scope == Token.Scope.WRITE else "can_collaborate"
+        capability = "can_push" if scope == write else "can_collaborate"
         repo = authorized(actor, pk=positive(data["repo_id"]), capability=capability)
         token, secret = credentials.issue_token(
             actor.user, repo=repo, scope=scope, identifier=identifier
@@ -91,11 +95,12 @@ def tokens(request):
 
 
 @endpoint("POST")
-def revoke(request, token_id):
+def revoke(request, token_id, packages=False):
     confirmed(request)
     with transaction.atomic():
         request.principal.revalidate()
-        if not request.user.token_set.filter(pk=positive(token_id)).delete()[0]:
+        rows = request.user.packagetoken_set if packages else request.user.token_set
+        if not rows.filter(pk=positive(token_id)).delete()[0]:
             raise missing()
     return {"ok": True}
 

@@ -218,7 +218,8 @@ class UpgradeTests(unittest.TestCase):
                 db.execute("SELECT * FROM django_session").fetchall(),
                 [("session", "data", "2040-01-01")],
             )
-            self.migrate()
+            # Each migration commits independently. Test 0007's refusal at its own boundary.
+            self.migrate("hosting", "0007")
             db.execute("UPDATE hosting_pulllifecycle SET state='closed'")
             db.commit()
             before = list(db.iterdump())
@@ -228,3 +229,45 @@ class UpgradeTests(unittest.TestCase):
             )
             self.assertEqual(list(db.iterdump()), before)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_distribution_reverse_before_data_loss_and_reapply(self):
+        self.migrate("hosting", "0007")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user
+                (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                VALUES(1,1,'legacy',1,'private',7);
+            INSERT INTO hosting_token(user_id,digest,scope) VALUES(1,lower(hex(randomblob(32))),'account');
+            INSERT INTO hosting_issuance(id,user_id,identifier) VALUES(1,1,lower(hex(randomblob(16))));
+            """)
+
+            # Django retains content types and generated permissions after a clean reverse.
+            def application():
+                return [line for line in db.iterdump() if "hosting_" in line]
+
+            before = application()
+            self.migrate()
+            self.migrate("hosting", "0007")
+            self.assertEqual(application(), before)
+            self.migrate()
+            db.execute("""INSERT INTO hosting_packagetoken(user_id,repo_id,issuance_id,scope,digest)
+                        VALUES(1,1,1,'publish',lower(hex(randomblob(32))))""")
+            db.commit()
+
+            def refused():
+                state = list(db.iterdump())
+                result = self.migrate("hosting", "0007", check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Removing distribution would discard", result.stderr)
+                self.assertEqual(list(db.iterdump()), state)
+                self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+            refused()
+            db.execute("DELETE FROM hosting_packagetoken")
+            db.execute("""INSERT INTO hosting_release(author_id,repo_id,ref,oid,"commit",title,notes,created_at)
+                        VALUES(1,1,'v1',lower(hex(randomblob(20))),lower(hex(randomblob(20))),'One','',CURRENT_TIMESTAMP)""")
+            db.commit()
+            refused()

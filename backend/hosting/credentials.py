@@ -11,11 +11,12 @@ from django.utils import timezone
 
 from .access import digest, invalid_credentials
 from .errors import LIST_LIMIT, Limit, Problem
-from .models import Issuance, Recovery, Throttle, Token
+from .models import Issuance, PackageToken, Recovery, Throttle, Token
 
 WINDOW_SECONDS = 60
 ATTEMPT_LIMIT = 5
 BUCKETS = 4096
+PACKAGE_TOKEN_LIMIT = 100
 
 
 class RateLimited(Problem):
@@ -80,13 +81,22 @@ def issue_token(user, *, repo=None, scope=Token.Scope.ACCOUNT, identifier=None):
         issuance, created = Issuance.objects.get_or_create(user=user, identifier=identifier)
         if not created:
             raise Problem(409, "request_id_conflict", "The issuance ID was already used.")
-    if user.token_set.count() >= LIST_LIMIT:
+    packages = scope in PackageToken.Scope.values
+    model = PackageToken if packages else Token
+    limit = PACKAGE_TOKEN_LIMIT if packages else LIST_LIMIT
+    if model.objects.filter(user=user).count() >= limit:
         raise Limit()
-    secret = secrets.token_urlsafe(32)
-    token = Token.objects.create(
+    secret = ("pkg_" if packages else "") + secrets.token_urlsafe(32)
+    token = model.objects.create(
         user=user, repo=repo, scope=scope, digest=digest(secret), issuance=issuance
     )
     return token, secret
+
+
+@transaction.atomic
+def revoke_all(user):
+    user.token_set.all().delete()
+    user.packagetoken_set.all().delete()
 
 
 def replace_code(user):
@@ -112,5 +122,5 @@ def recover_account(username, code, password):
         # Django verifies the current password-derived auth hash on every session.
         user.password = encoded
         user.save(update_fields=["password"])
-        user.token_set.all().delete()
+        revoke_all(user)
         release(slot)

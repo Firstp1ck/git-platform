@@ -7,6 +7,7 @@ from django.http import FileResponse
 from django.utils.cache import add_never_cache_headers
 
 from .errors import GIT_LIMIT, JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
+from .files import UPLOAD_LIMIT, binary_post
 from .origin import normalize
 
 
@@ -61,9 +62,10 @@ class PrivateOrigin:
         except (DisallowedHost, ValueError):
             response = invalid().response()
         else:
+            api_limit = UPLOAD_LIMIT if binary_post(request) else JSON_LIMIT
             if not valid_origin(request, origin):
                 response = csrf_failure(request)
-            elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > JSON_LIMIT):
+            elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > api_limit):
                 response = Limit().response()
             else:
                 response = self.get_response(request)
