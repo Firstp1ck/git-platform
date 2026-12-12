@@ -10,7 +10,6 @@ export GIT_PLATFORM_DATA="$temp/check"
     bun install --frozen-lockfile
     bun run typecheck
     bun run test
-    bun run build
 )
 (
     cd backend
@@ -19,4 +18,4 @@ export GIT_PLATFORM_DATA="$temp/check"
     uv run --locked python manage.py test
 )
 backend/.venv/bin/python -m unittest discover -s cli/tests
-backend/.venv/bin/python tests/acceptance.py
+backend/.venv/bin/python tests/acceptance.py --browser

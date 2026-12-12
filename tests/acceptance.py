@@ -79,7 +79,7 @@ def server(env):
                 process.wait(timeout=5)
 
 
-def exercise(folder):
+def exercise(folder, browser, screenshots):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
     }
@@ -241,6 +241,49 @@ esac
         saved = cli(*comment, actor="bob")
         assert saved["author"] == "bob" and saved["head_oid"] == head
 
+        if browser:
+            run(
+                "node",
+                ROOT / "tests/browser.mjs",
+                env=os.environ,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "rid": rid,
+                        "number": number,
+                        "password": passwords["alice"],
+                        "screenshots": str(screenshots) if screenshots else None,
+                    }
+                ),
+                timeout=75,
+            )
+            comments = cli("pr", "show", rid, number, actor="bob")["comments"]
+            assert len(comments) == 2 and comments[1]["author"] == "alice"
+            assert comments[1]["head_oid"] == head
+            assert comments[1]["body"] == "I will add a test for the retry limit."
+            pulls = cli("pr", "list", rid, actor="bob")["items"]
+            web = next(
+                p for p in pulls if p["title"] == "Review the retry policy from the web"
+            )
+            web_number = str(web["number"])
+            assert (
+                cli("pr", "patch", rid, web_number, "--path", path, *tips, actor="bob")
+                == patch
+            )
+            cli(
+                "pr",
+                "comment",
+                rid,
+                web_number,
+                *tips,
+                "--body",
+                "Reviewed in the CLI.",
+                actor="bob",
+            )
+            print(
+                "Web sign-in, history, cross-client review and lost acknowledgement passed."
+            )
+
         file.write_text(updated + "\n# Retry server failures and rate limits.\n")
         git("-C", "source", "commit", "-am", "Clarify retry policy")
         git("-C", "source", "push", "origin", "fix/http")
@@ -250,7 +293,25 @@ esac
         discussion = cli("pr", "show", rid, number)["comments"]
         assert [c for c in discussion if c["author"] == "bob"] == [saved]
         print("Native diff, revision-bound comments and replay after a push passed.")
-        manage("revoke", "alice/relay", "bob")
+        if browser:
+            run(
+                "node",
+                ROOT / "tests/browser.mjs",
+                env=os.environ,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "rid": rid,
+                        "number": web_number,
+                        "password": passwords["bob"],
+                        "revokeIn": env["GIT_PLATFORM_DATA"],
+                    }
+                ),
+                timeout=35,
+            )
+            print("Access loss cleared the open private discussion and unsent draft.")
+        else:
+            manage("revoke", "alice/relay", "bob")
         cli(*comment, actor="bob", error="repository_not_found")
         git("-C", "review", "fetch", actor="bob", denied=True)
         assert cli("repo", "list", actor="bob")["items"] == []
@@ -273,8 +334,10 @@ esac
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
     if not PYTHON.is_file():
         parser.error("Install the backend dependencies first")
     with tempfile.TemporaryDirectory(prefix="git-accept-") as temp:
-        exercise(Path(temp))
+        exercise(Path(temp), args.browser, args.screenshots)

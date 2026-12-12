@@ -84,9 +84,14 @@ issued tokens, then unset GIT_PLATFORM_TOKEN in the client shell.
 
 ## Verification and recovery
 
+The browser tests require Chromium for the locked Playwright version. After
+setup, run `(cd frontend && bun run playwright install chromium)` if the
+browser is missing.
+
 Run `./scripts/check.sh` at the checkout root to check the clients, server
-and migrations and run a disposable Git and review workflow. The integrated
-test creates its own users, data directory and loopback port.
+and migrations. The integrated test creates its own users, data directory
+and loopback port. It pushes real Git changes, reviews them in Chromium
+and the CLI, drops a comment response, revokes access and tests a restore.
 
 Stop the server before backing up or restoring. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
