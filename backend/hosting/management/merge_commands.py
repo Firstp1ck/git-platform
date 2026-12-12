@@ -42,6 +42,8 @@ class MergeCommand(BaseCommand):
                 unresolved = any(row.status == "recovery_required" for row in rows)
                 if unresolved:
                     break
+                if any(row.status == "publishing" for row in rows):
+                    raise CommandError(f"Verification timed out. Run reconcile_merges {repo.pk}.")
                 if limit is None:
                     break
                 attempt = (
@@ -54,6 +56,8 @@ class MergeCommand(BaseCommand):
                     break
                 dispatch(work, attempt)
                 self.report(repo, attempt)
+                if attempt.status == "publishing":
+                    raise CommandError(f"Verification timed out. Run reconcile_merges {repo.pk}.")
                 count += 1
                 unresolved = attempt.status == "recovery_required"
                 if unresolved:

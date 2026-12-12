@@ -65,12 +65,17 @@ the principal, access and current policy after acquiring the lock.
 Advertise protected branches on receive discovery. The sender needs
 their tips to exclude shared history from the pack. On the receive-pack
 POST only, set server-controlled receive.hideRefs for HEAD and every
-protected refs/heads/NAME. Git enforces the rule even if policy changed
+present protected refs/heads/NAME. Git enforces the rule even if policy changed
 since discovery. Keep HEAD available for clone. Apply transfer.hideRefs
 for refs/git-platform including the prefix itself on discovery and RPC
 for both services. Reserve refs/git-platform/merges/{id}/result and
-refs/git-platform/merges/{id}/source. Keep hooks disabled and replacement
-objects off. Verify actual refs following
+refs/git-platform/merges/{id}/source. Disable repository hooks and
+replacement objects. When a protected branch is missing, hideRefs would
+also hide unrelated descendants. For that POST only, use the application’s
+own executable receive_hooks/update to reject the exact missing names.
+Refuse the push if the application check is unavailable. The hook path
+comes from the installed application, never from repository data.
+Verify actual refs following
 a rejected mixed push. Git can accept other refs in a non-atomic push.
 Keep the lock effective while a Git writer can still run if its parent
 is terminated. Do not hold a SQLite transaction while waiting for Git.
@@ -131,7 +136,8 @@ the clients to report a merge.
    For merge use parents [base,head] in order. For squash use [base].
    Require the exact computed tree and parents in the raw commit headers.
    Independently check changed paths and modes where only one branch
-   changed a path. Fail closed on unexplained omissions or additions.
+   changed a path. Track renames across the comparison so an edit
+   to an old path can land at the new name. Fail closed on unexplained omissions or additions.
 5. In a short immediate SQL transaction, revalidate credential, rights,
    lifecycle, policy and review requirements. Record the exact candidate,
    tree, inputs, fully qualified source and target refs and method as a
@@ -172,6 +178,9 @@ finish SQL exactly once even if the original credential has expired.
 Treat an intent as failed only when Git confirms the base is unchanged,
 both evidence refs are absent and no prepared ref transaction remains.
 Require a fresh authorized submission. A read error cannot prove absence.
+If verification runs out of time after admission, keep the intent
+publishing. The next lock holder can verify it with a fresh deadline.
+Refuse new writes with service_unavailable until verification succeeds.
 A split update, unexpected target, corrupt object or mismatched evidence
 requires operator recovery. Block writes that could obscure what landed.
 Never force the ref back or hide uncertainty as an ordinary conflict.
@@ -209,7 +218,7 @@ initial lifecycle rows. Remove the session index and added column on
 reversal. Roll back from an offline backup and verify actual Git refs
 before reopening the host.
 
-## HTTP contract draft
+## HTTP contract
 
 See the [response examples](fixtures/landing.json). Each is a separate
 snapshot. The merge and squash examples show alternative outcomes.

@@ -116,23 +116,49 @@ class Publication:
         return self.tree(revision["head_oid"]) == self.tree(revision["merge_base_oid"])
 
     def changes(self, ancestor, tree):
-        # Compare bytes, including mode and complete blob ID. No rename
-        # heuristics or preview limits should change the proof.
+        # Keep byte paths and full modes and IDs. An apparent deletion and
+        # addition may represent one renamed file edited on the other branch.
         data = self.run(
             "diff-tree",
             "-r",
             "--raw",
             "--no-abbrev",
             "-z",
-            "--no-renames",
+            "--find-renames",
             "--no-ext-diff",
             "--no-textconv",
             ancestor,
             tree,
             "--",
         )
-        parts = data.split(b"\0")[:-1]
-        return dict(zip(parts[1::2], parts[::2], strict=True))
+        parts = iter(data.split(b"\0")[:-1])
+        paths, renames = {}, {}
+        for header in parts:
+            old_mode, mode, old_oid, blob, status = header[1:].split()
+            path = next(parts)
+            if status.startswith(b"R"):
+                destination = next(parts)
+                renames[path] = (destination, (old_mode, old_oid))
+                paths[path] = None
+                path = destination
+            paths[path] = None if status == b"D" else (mode, blob)
+        return paths, renames
+
+    def check_renames(self, renames, side, other, merged):
+        for old, (new, original) in renames.items():
+            if other.get(old) is None or new in other:
+                continue
+            if old not in merged or merged[old] is not None or not merged.get(new):
+                raise Unavailable("Unexpected rename paths")
+            # Check each field separately. A chmod can accompany a pure
+            # rename while a content edit arrives from the opposite side.
+            for prior, moved, edited, result in zip(
+                original, side[new], other[old], merged[new], strict=True
+            ):
+                if moved == prior or edited == prior or moved == edited:
+                    if result != (edited if moved == prior else moved):
+                        raise Unavailable("Unexpected rename content")
+            other[new] = other.pop(old)
 
     def prepare(self, attempt, revision):
         base, head, common = attempt.base_oid, attempt.head_oid, revision["merge_base_oid"]
@@ -146,14 +172,16 @@ class Publication:
             raise
         if tree == self.tree(base):
             raise Unavailable("Empty result")
-        left = self.changes(common, base)
-        right = self.changes(common, head)
-        merged = self.changes(common, tree)
+        left, left_moves = self.changes(common, base)
+        right, right_moves = self.changes(common, head)
+        merged, _ = self.changes(common, tree)
+        self.check_renames(left_moves, left, right, merged)
+        self.check_renames(right_moves, right, left, merged)
         if merged.keys() - left.keys() - right.keys():
             raise Unavailable("Unexpected merge paths")
         for path in left.keys() | right.keys():
             if path not in left or path not in right or left[path] == right[path]:
-                if merged.get(path) != (left.get(path) or right.get(path)):
+                if path not in merged or merged[path] != left.get(path, right.get(path)):
                     raise Unavailable("Unexpected merge content")
         identity = {
             "GIT_" + role + "_" + field: value

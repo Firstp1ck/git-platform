@@ -160,6 +160,7 @@ def guards():
         )
         if table != "mergeattempt":
             yield guard(f"keep_{table}", f"BEFORE UPDATE ON hosting_{table}", "1")
+            yield guard(f"retain_{table}", f"BEFORE DELETE ON hosting_{table}", "1")
         yield guard(
             f"pin_{table}",
             f"BEFORE INSERT ON hosting_{table}",
@@ -172,6 +173,25 @@ def guards():
         "independent_vote",
         "BEFORE INSERT ON hosting_decision",
         "NEW.actor_id=(SELECT author_id FROM hosting_pull WHERE id=NEW.pull_id)",
+    )
+    for event in ("INSERT", "UPDATE"):
+        yield guard(
+            f"policy_checks_{event.lower()}",
+            f"BEFORE {event} ON hosting_mergepolicy",
+            """json_type(NEW.checks) != 'array' OR json_array_length(NEW.checks) > 16
+            OR EXISTS(SELECT 1 FROM json_each(NEW.checks)
+                WHERE type != 'text' OR length(value) NOT BETWEEN 1 AND 32
+                OR value NOT GLOB '[a-z0-9]*' OR value GLOB '*[^a-z0-9_-]*'
+                OR instr(value, char(0)) > 0)
+            OR json_array_length(NEW.checks) !=
+               (SELECT count(DISTINCT value) FROM json_each(NEW.checks))""",
+        )
+    yield trigger(
+        "finish_pull",
+        "AFTER UPDATE OF status ON hosting_mergeattempt WHEN NEW.status='merged'",
+        """UPDATE hosting_pulllifecycle SET state='merged'
+            WHERE pull_id=NEW.pull_id AND generation=NEW.generation AND state='open';
+            SELECT CASE WHEN changes()!=1 THEN RAISE(ABORT, 'finish_pull') END""",
     )
     yield guard("keep_merge_attempt", "BEFORE DELETE ON hosting_mergeattempt", "1")
     yield guard(

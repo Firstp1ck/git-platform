@@ -4,7 +4,8 @@ from django.db import connection, transaction
 from django.db.models import Q
 
 from .access import Principal, auth_required, digest, reauthorize
-from .errors import Problem
+from .errors import Problem, Unavailable
+from .git import GitTimeout
 from .membership import log
 from .models import ACTIVE, MergeAttempt, PullLifecycle, Token
 from .publication import Conflict
@@ -93,14 +94,15 @@ def cancel(attempt):
 def resolve(work, attempt):
     try:
         outcome = work.outcome(attempt)
+    except GitTimeout:
+        # Keep the durable intent. A fresh lock holder can retry verification
+        # without running update-ref a second time.
+        return
     except (Problem, OSError):
         outcome = "recovery_required"
     with transaction.atomic():
         if outcome == "merged":
             transition(attempt, "merged")
-            lifecycle = PullLifecycle.objects.get(pull_id=attempt.pull_id)
-            lifecycle.state = "merged"
-            lifecycle.save(update_fields=["state"])
             log(
                 work.repo,
                 attempt.actor,
@@ -132,8 +134,15 @@ def reconcile(work, *, operator=False):
 
 
 def ensure_resolved(work):
-    if any(row.status == "recovery_required" for row in reconcile(work)):
-        raise Problem(503, "recovery_required", "Ask the operator to reconcile the repository.")
+    for row in reconcile(work):
+        if row.status == "recovery_required":
+            raise Problem(
+                503,
+                "recovery_required",
+                f"Ask the operator to reconcile repository {work.repo.pk}, attempt {row.pk}.",
+            )
+        if row.status == "publishing":
+            raise Unavailable("Verifying publication")
 
 
 def authorize(work, attempt, revision=None):

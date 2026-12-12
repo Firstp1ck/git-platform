@@ -253,6 +253,23 @@ class RecoveryTests(LandingCase):
                 self.error(self.client.get(url), 401, "auth_required")
             visibility("public")
 
+    def test_expired_readback_deadline_allows_fresh_verification_without_republication(self):
+        publish = Publication.publish
+
+        def timeout(work, attempt):
+            publish(work, attempt)
+            work.deadline = 0
+
+        with patch.object(Publication, "publish", timeout):
+            pk = self.submit()
+        self.assertEqual(self.show(pk)["status"], "publishing")
+        candidate = git(self.bare, "rev-parse", "main")
+        with patch.object(Publication, "publish", side_effect=AssertionError):
+            self.write(self.policy_url, **self.rule)
+        self.assertTrue(self.show(pk)["result"]["verified"])
+        self.assertEqual(self.review()["state"], "merged")
+        self.assertEqual(git(self.bare, "rev-parse", "main"), candidate)
+
     def test_unreadable_evidence_never_proves_absence(self):
         with patch.object(Publication, "publish", side_effect=Stop), self.assertRaises(Stop):
             self.submit()

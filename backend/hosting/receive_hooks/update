@@ -1,0 +1,12 @@
+#!/bin/sh
+# A retained rule guards the exact missing ref, leaving descendants available.
+set -eu
+while IFS= read -r protected; do
+    if [ "$1" = "$protected" ]; then
+        echo "Protected branch. Use a pull request." >&2
+        exit 1
+    fi
+done <<RULES
+${GIT_PLATFORM_MISSING_REFS:?}
+RULES
+exit 0

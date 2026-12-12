@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 from django.db import transaction
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -9,6 +12,27 @@ from .merges import ensure_resolved
 from .publication import locked
 
 SERVICES = ("git-upload-pack", "git-receive-pack")
+
+
+def protect_branches(work, protected, args, env):
+    if not protected:
+        return
+    refs = ["refs/heads/" + branch for branch in protected]
+    present = set(work.run("for-each-ref", "--format=%(refname)", *refs).splitlines())
+    missing_refs = []
+    for ref in refs:
+        if ref.encode() in present:
+            args.extend(["-c", "receive.hideRefs=" + ref])
+        else:
+            missing_refs.append(ref)
+    if missing_refs:
+        # hideRefs also rejects every descendant of a missing branch.
+        # Use only the application-owned update check in this case.
+        hooks = Path(__file__).resolve().with_name("receive_hooks")
+        if not (hooks / "update").is_file() or not os.access(hooks / "update", os.X_OK):
+            raise Unavailable("Branch protection")
+        args.extend(["-c", f"core.hooksPath={hooks}"])
+        env["GIT_PLATFORM_MISSING_REFS"] = "\n".join(missing_refs)
 
 
 @csrf_exempt
@@ -80,8 +104,7 @@ def smart_http(request, owner, name, endpoint):
                 )
             # Discovery must advertise protected tips so senders omit shared history.
             args.extend(["-c", "receive.hideRefs=HEAD"])
-            for branch in protected:
-                args.extend(["-c", "receive.hideRefs=refs/heads/" + branch])
+            protect_branches(work, protected, args, env)
             result = git(*args, "http-backend", pass_fds=(work.fd,), **options)
     else:
         result = git(*args, "http-backend", **options)

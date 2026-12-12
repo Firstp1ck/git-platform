@@ -83,7 +83,7 @@ def _output(process, deadline, limit):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):
-                raise Unavailable("Git timeout")
+                raise GitTimeout()
             chunk = os.read(process.stdout.fileno(), 65536)
             if not chunk:
                 break
@@ -92,6 +92,11 @@ def _output(process, deadline, limit):
             chunks.extend(chunk)
     process.wait(timeout=deadline - time.monotonic())
     return bytes(chunks)
+
+
+class GitTimeout(Unavailable):
+    def __init__(self):
+        super().__init__("Git timeout")
 
 
 class GitFailure(Unavailable):
@@ -144,10 +149,12 @@ def git(
             if deadline is None:
                 deadline = time.monotonic() + timeout
             elif time.monotonic() >= deadline:
-                raise Unavailable("Git timeout")
+                raise GitTimeout()
             with _running(command, environment, stream, pass_fds) as process:
                 output = _output(process, deadline, limit)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        raise GitTimeout() from None
+    except OSError:
         raise Unavailable("Git operation") from None
     if missing_ok and process.returncode == 1:
         return None

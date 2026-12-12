@@ -292,6 +292,33 @@ class SmartHTTPTests(unittest.TestCase):
         self.assertEqual(len(self.api(path + "/1/threads", "lab")["items"]), 1)
         self.assertEqual(len(self.api("/notifications?state=inbox", "lab")["items"]), 2)
 
+    def test_retained_rule_protects_only_the_missing_branch(self):
+        url = self.api("/repos", "lab", {"name": "relay"})["clone_url"]
+        source = self.root / "source"
+        bare = self.root / "repos/1.git"
+        env = self.users["lab"]
+        git(self.root, "init", "-b", "release", str(source))
+        git(source, "commit", "--allow-empty", "-m", "base")
+        git(source, "push", url, "release", env=env)
+        self.api(
+            "/repos/1/merge-policy",
+            "lab",
+            dict(
+                branch="release",
+                protected="true",
+                approvals="1",
+                checks="",
+                queue_only="false",
+                version="0",
+                request_id=str(uuid4()),
+            ),
+        )
+        git(bare, "update-ref", "-d", "refs/heads/release")
+        git(source, "push", url, "release", env=env, success=False)
+        self.assertEqual(git(bare, "for-each-ref", "refs/heads"), "")
+        git(source, "push", url, "HEAD:refs/heads/release/next", env=env)
+        self.assertEqual(git(bare, "rev-parse", "release/next"), git(source, "rev-parse", "HEAD"))
+
     def test_protected_push_aliases_hidden_evidence_and_concurrent_merge_replay(self):
         import base64
 

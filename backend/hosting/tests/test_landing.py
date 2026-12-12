@@ -365,6 +365,51 @@ class LandingTests(LandingCase):
         self.assertEqual(git(self.bare, "rev-parse", "main"), new)
         self.assertEqual(git(self.bare, "for-each-ref", "refs/git-platform"), "")
 
+    def test_review_history_and_policy_checks_are_guarded_in_sql(self):
+        self.decide()
+        self.check()
+        self.write(self.policy_url, **self.rule)
+        with connection.cursor() as cursor:
+            for table in ("decision", "checkreport"):
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    cursor.execute(f"DELETE FROM hosting_{table}")
+            for value in [
+                5,
+                None,
+                {},
+                [None],
+                ["Tests"],
+                ["a", "a"],
+                ["bad.name"],
+                ["-bad"],
+                ["x" * 33],
+                [str(i) for i in range(17)],
+            ]:
+                with (
+                    self.subTest(value=value),
+                    self.assertRaises(IntegrityError),
+                    transaction.atomic(),
+                ):
+                    cursor.execute("UPDATE hosting_mergepolicy SET checks=%s", [json.dumps(value)])
+        self.assertEqual(self.review()["blockers"], [])
+
+    def test_sql_finishes_the_matching_pull_with_the_attempt(self):
+        pk = self.submit("queue")
+        row = MergeAttempt.objects.filter(pk=pk)
+        row.update(status="publishing", candidate_oid="a" * 40, tree_oid="b" * 40)
+        row.update(status="merged")
+        self.assertEqual(self.review()["state"], "merged")
+        self.assertFalse(self.show(pk)["result"]["verified"])
+
+    def test_clean_rename_carries_head_edit_to_new_base_path(self):
+        git(self.work, "switch", "main")
+        git(self.work, "mv", "notes.txt", "renamed.txt")
+        self.pin["base_oid"] = self.push()
+        result = self.show(self.submit(method="squash"))
+        self.assertEqual(result["status"], "merged")
+        self.assertEqual(git(self.bare, "show", "main:renamed.txt"), "first\nafter\nlast")
+        self.assertEqual(git(self.bare, "ls-tree", "main", "notes.txt"), "")
+
     def test_database_identity_guards(self):
         for sql in (
             "UPDATE hosting_pull SET head='other'",
