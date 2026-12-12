@@ -110,6 +110,29 @@ class OriginTests(BackendCase):
                     "invalid_input",
                 )
 
+    def test_referer_fallback_checks_the_same_https_authority(self):
+        with self.configure("https://git.example"):
+            client = Client(enforce_csrf_checks=True, HTTP_HOST="git.example:443")
+            csrf = client.get(SESSION).json()["csrf"]
+            client.defaults["HTTP_REFERER"] = "https://git.example:443/login"
+            self.error(
+                self.post(client, LOGIN, username="lab", password=PASSWORD), 403, "csrf_failed"
+            )
+            client.defaults["HTTP_X_CSRFTOKEN"] = csrf
+            for source in (
+                "https://git.example:8443",
+                "http://git.example",
+                "https://git.example:443.other",
+            ):
+                client.defaults["HTTP_REFERER"] = source + "/login"
+                self.error(
+                    self.post(client, LOGIN, username="lab", password=PASSWORD), 403, "csrf_failed"
+                )
+            client.defaults["HTTP_REFERER"] = "https://git.example:443/login"
+            self.assertEqual(
+                self.post(client, LOGIN, username="lab", password=PASSWORD).status_code, 200
+            )
+
     def test_nondefault_tls_port_and_csrf(self):
         with self.configure("https://localhost:8443"):
             host = "localhost:8443"

@@ -23,6 +23,13 @@ def request_origin(request):
 
 def valid_origin(request, origin):
     if "HTTP_ORIGIN" not in request.META:
+        # Django's HTTPS fallback compares the Referer authority with the
+        # normalized Host literally, including any explicit default port.
+        if settings.HTTPS_ORIGIN and ":" not in origin.removeprefix("https://"):
+            referer = request.META.get("HTTP_REFERER", "")
+            explicit = origin + ":443"
+            if referer == explicit or referer.startswith(explicit + "/"):
+                request.META["HTTP_REFERER"] = origin + referer[len(explicit) :]
         return True
     supplied = request.META["HTTP_ORIGIN"]
     if settings.HTTPS_ORIGIN:
