@@ -483,8 +483,35 @@ def exercise(folder, browser, screenshots):
         print("Stopped-server restore preserved comments, refs and access.")
         current = cli("repo", "list")["items"]
         restored = next(row for row in current if row["id"] == repo["id"])
+
+        def check_web():
+            run(
+                "node",
+                ROOT / "tests/browser_identity.mjs",
+                env=os.environ,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "rid": rid,
+                        "number": number,
+                        "password": passwords["alice"],
+                        "screenshots": str(screenshots) if screenshots else None,
+                    }
+                ),
+                timeout=60,
+            )
+
         public_access(
-            url, restored, number, cli, git, guest_git, passwords, comment, done
+            url,
+            restored,
+            number,
+            cli,
+            git,
+            guest_git,
+            passwords,
+            comment,
+            done,
+            check_web if browser else None,
         )
 
 

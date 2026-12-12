@@ -88,7 +88,9 @@ def legacy_access(origin, owner_password):
     print("Legacy grants and tokens paged and reduced above the new limit.")
 
 
-def public_access(url, repo, number, cli, git, guest_git, passwords, comment, done):
+def public_access(
+    url, repo, number, cli, git, guest_git, passwords, comment, done, check_web=None
+):
     rid = str(repo["id"])
     remote = repo["clone_url"]
     show = ["repo", "show", rid]
@@ -137,6 +139,12 @@ def public_access(url, repo, number, cli, git, guest_git, passwords, comment, do
     guest_git(
         "-C", "public-clone", "push", "origin", "HEAD:refs/heads/guest", denied=True
     )
+    if check_web:
+        original_tokens = cli("auth", "tokens")
+        check_web()
+        assert cli(*anonymous)["visibility"] == "public"
+        assert cli("auth", "tokens") == original_tokens
+        print("Guest access loss and revocation after a lost token response passed.")
 
     request = ["access", "request", rid, "--request-id", str(uuid4())]
     cli(*request, actor="bob")
