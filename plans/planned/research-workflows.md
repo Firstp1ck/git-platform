@@ -339,3 +339,12 @@ extended the original-schema fixture to cover 1,001 direct grants and
 reader and writer access and rollback with 337c733 passed on Stage 1.
 After integrating Stage 2, check the access cursor, all token pages,
 revocation of an older token and the rule against increasing an excess set.
+
+Opus approved the same design at 8.5/10 and Neon at 9/10 in round 2.
+All three agreed to proceed. Treat the audit fixture as an independent
+response example. It tests display of nullable actors and does not seed
+or reconstruct access state. Expanding its event history would not change
+a user workflow. Keep the existing optional rollback argument so a source
+archive can run the suite without Git history. The parent runs that check
+explicitly against 337c733 when testing migrations. No public deployment
+or third-party delivery is part of verification.
