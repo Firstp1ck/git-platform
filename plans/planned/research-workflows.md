@@ -1169,3 +1169,19 @@ in 1.581 seconds. The CLI comment took 0.118 seconds. The server's
 peak resident memory during the transfer phase was 219.1 MiB.
 The loopback TLS proxy test passed, including package transfers.
 Keep these results tied to the tested commits until worker integration.
+
+### Distribution integration
+
+Integrated the tested backend 123f652 and web ac2f99e with the earlier
+CLI 80a3ffa at 716065c. Retain the worker checkouts until the completion
+reports arrive and compare any additional commits before cleanup.
+
+The first historical upgrade check assumed Django would roll back a
+whole sequence of reverse migrations together. The empty distribution
+schema reversed successfully before the landing guard refused to discard
+a closed review. Test each guard at its own boundary. Check the refusal
+reason as well as the entire schema, run the current server at the latest
+migration, and verify replay of an actual published release afterwards.
+The revised test passed on the four archived baselines without an
+unapplied migration warning. Include live browser distribution acceptance
+in the normal check script. Keep concurrent load opt-in.

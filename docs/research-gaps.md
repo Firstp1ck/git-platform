@@ -16,12 +16,13 @@ failure cases to test. Counts cannot rank feature demand.
 
 The host now supports [issues, inline reviews and a personal inbox](collaboration.md),
 [public reads, teams, recovery and scoped credentials](identity.md),
-[discovery, forks, project boards and code search](discovery.md), and
-[review decisions, branch protection and verified merges](landing.md). The web
+[discovery, forks, project boards and code search](discovery.md),
+[review decisions, branch protection and verified merges](landing.md), and
+[attachments, tags, releases and packages](distribution.md). The web
 client and CLI use the same repository permissions and revision checks.
 
-Distribution, automation,
-integrations and developer tooling follow in the [delivery plan](../plans/planned/research-workflows.md).
+[Automation and integrations](automation.md), developer tooling and the
+remaining discovery requests follow in the [delivery plan](../plans/planned/research-workflows.md).
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 
@@ -30,13 +31,13 @@ checked against the requests that motivated it.
 [Firsthand feedback F1–F8](github-research/firstpick-feedback.md) expands
 the original inventory. These requests remain open.
 
-| Area | Requested change | Still to decide |
+| Area | Requested change | Decision or open question |
 | --- | --- | --- |
 | Repository lists and profiles (F1, F2) | Improve search and filters on both Repositories and Stars. Allow more than six pins and make starred public projects from other owners easy to pin. | Which filters matter most and how many pins to show at once. |
 | Home and Feed (F3, F4) | Keep chat out of the lead position. Recommend projects based on the user’s own repositories. | How to explain a recommendation without disclosing private work. |
 | Review agents (F5) | Offer API access and subscription access through Antigravity, Codex and Claude Code. | Verify supported sign-in and automation for each provider before offering it. |
 | Repository navigation (F6, F7) | List up to 15 accessible repositories by most recent change. Show the README above the root file tree. | Which changes count beyond a push, such as an issue update or review. |
-| Distribution (F8) | Give Tags and Releases independent navigation. | How to link a tag to a release when one exists. |
+| Distribution (F8) | Give Tags and Releases independent navigation. | Implemented. A tag links to a release only when both the name and raw Git object ID match. |
 
 ## Product gaps at the start
 
