@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { id, name, oid, repo } from "./api";
+import { id, name, oid, repo, lifecycle } from "./api";
 
 const count = z.number().int().nonnegative();
 export const profile = z.object({
@@ -21,18 +21,16 @@ export const stargazers = z.object({
 });
 export const created = z.object({ id });
 export const projects = z.object({ items: z.array(z.object({ id, name })) });
-const target = z.object({
-  kind: z.enum(["issue", "pull"]),
-  number: id,
-  title: name,
-  state: z.enum(["open", "closed"]),
-});
-export const targets = z.object({ items: z.array(target) });
+const item = z.object({ number: id, title: name });
+const issue = item.extend({ kind: z.literal("issue"), state: z.enum(["open", "closed"]) });
+const pull = item.extend({ kind: z.literal("pull"), state: lifecycle });
+export const targets = z.object({ items: z.array(z.discriminatedUnion("kind", [issue, pull])) });
 export const columns = ["triage", "planned", "active", "done"] as const;
+const position = { column: z.enum(columns) };
 export const project = z.object({
   id,
   name,
-  items: z.array(target.extend({ column: z.enum(columns) })),
+  items: z.array(z.discriminatedUnion("kind", [issue.extend(position), pull.extend(position)])),
 });
 export type Card = z.infer<typeof project>["items"][number];
 

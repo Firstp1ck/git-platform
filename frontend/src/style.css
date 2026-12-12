@@ -1422,3 +1422,120 @@ header [aria-current] {
 textarea#bio {
   margin-top: -12px;
 }
+
+/* Review and merge */
+.review-status {
+  font-weight: 600;
+  margin-left: auto;
+}
+.merge-tab,
+.merge-tab .stack {
+  gap: 14px;
+}
+.merge-feedback:empty {
+  display: none;
+}
+.merge-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(295px, 32%);
+  gap: 18px;
+  align-items: start;
+}
+.merge-grid > :only-child {
+  grid-column: 1/-1;
+}
+.merge-tab .pad {
+  padding: clamp(14px, 2vw, 24px);
+}
+.merge-tab .pad > p,
+.merge-tab ul {
+  margin: 0;
+}
+.readiness ul {
+  padding-left: 20px;
+  line-height: 1.65;
+}
+.readiness li::marker {
+  color: var(--red);
+}
+.readiness li a {
+  margin-inline-start: 6px;
+}
+.merge-row,
+.evidence + .evidence {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.review-body {
+  white-space: pre-wrap;
+}
+.merge-inputs > div {
+  position: relative;
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 4px 0 4px 24px;
+}
+.merge-inputs > div::before,
+.merge-inputs > div::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 2px;
+  height: 50%;
+  background: var(--edge);
+}
+.merge-inputs > div:last-child::before {
+  top: 0;
+}
+.merge-inputs > div::after {
+  margin-top: -5px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border: 2px solid var(--spruce);
+  border-radius: 50%;
+  background: white;
+}
+.merge-inputs > div:last-child::after {
+  border-color: var(--red);
+}
+.merge-inputs .copy,
+.evidence .copy {
+  flex-wrap: nowrap;
+}
+.merge-inputs .copy:has(.manual),
+.evidence .copy:has(.manual) {
+  flex-wrap: wrap;
+}
+.confirm-action {
+  border-color: var(--violet);
+}
+@media (max-width: 759px) {
+  .merge-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-status {
+    margin: 0;
+  }
+}
+@media (max-width: 480px) {
+  .review-tabs {
+    position: static;
+    row-gap: 0;
+  }
+  .tracks {
+    top: 0;
+  }
+}
+.policy input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--violet);
+}
+.policy div:empty {
+  display: none;
+}

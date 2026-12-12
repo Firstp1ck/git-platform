@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import landing from "../../docs/fixtures/landing.json" with { type: "json" };
 import discovery from "../../docs/fixtures/discovery.json" with { type: "json" };
 import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
 import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
@@ -22,6 +23,8 @@ const replies: Record<string, unknown> = {
   [repo + "/search"]: collab.search,
   "/notifications": collab.notifications,
   [pull]: fixtures.detail,
+  [pull + "/review"]: landing.review,
+  [repo + "/merge-policy"]: landing.policies,
   [pull + "/files"]: fixtures.files,
   [pull + "/patch"]: fixtures.patch,
   [pull + "/issues"]: { items: [] },
@@ -72,21 +75,7 @@ export async function capture(page: Page, name: string) {
   }
   await paint();
   await page.screenshot({ path: "test-results/" + name + ".png", fullPage });
-  const outline = name.startsWith("account")
-    ? ".discovery-account"
-    : name === "explore"
-      ? ".filters"
-      : name === "fork-phone"
-        ? ".social"
-        : name.startsWith("settings")
-          ? ".security .stack > form.panel"
-          : name === "login"
-            ? ".signin form > .row"
-            : name === "code" || name === "discussion"
-              ? "header .frame, .trail, .social, .tabs[aria-label=Workspace], .clone-command"
-              : name.startsWith("anchored") || name === "original-match"
-                ? '.line-picker, .anchor-note, [aria-label="Original match"]'
-                : null;
+  const outline = captureOutline(name);
   if (!outline) return;
   await page.evaluate((outline) => {
     const frame = document.createElement("style");
@@ -97,4 +86,23 @@ export async function capture(page: Page, name: string) {
   await paint();
   await page.screenshot({ path: "test-results/" + name + "-framed.png", fullPage });
   await page.evaluate(() => document.getElementById("capture-frame")?.remove());
+}
+
+function captureOutline(name: string) {
+  if (name.startsWith("merge-")) return ".review-status, .review-tabs a[aria-current], .merge-tab";
+  if (name.startsWith("policy-")) return ".policy";
+  if (name.startsWith("lifecycle-")) return ".picker, .project-card .subtle";
+  if (name.startsWith("account")) return ".discovery-account";
+  if (name === "explore") return ".filters";
+  if (name === "fork-phone") return ".social";
+  if (name.startsWith("settings")) return ".security .stack > form.panel, .policy";
+  if (name === "login") return ".signin form > .row";
+  if (name === "code" || name === "discussion")
+    return (
+      "header .frame, .trail, .social, .tabs[aria-label=Workspace], .clone-command" +
+      (name === "discussion" ? ", .review-status, .review-tabs a:last-child" : "")
+    );
+  if (name.startsWith("anchored") || name === "original-match")
+    return '.line-picker, .anchor-note, [aria-label="Original match"]';
+  return null;
 }

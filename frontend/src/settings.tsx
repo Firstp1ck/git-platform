@@ -11,6 +11,7 @@ import {
   useRead,
   useWrite,
 } from "./api";
+import { MergePolicy } from "./merge-policy";
 import { CopyValue, LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 
 type Change = (path: string, fields: Record<string, string>, action: string) => void;
@@ -280,6 +281,7 @@ export function Settings({ repo }: { repo: Repo }) {
   );
   const events = useRead(root + "/audit" + (before ? "?before=" + before : ""), audit, true);
   const update = useWrite("", ack, true);
+  const [policyDirty, setPolicyDirty] = useState(false);
   const [action, setAction] = useState("");
   const [saved, setSaved] = useState(false);
   const { checking } = useContext(Access);
@@ -329,8 +331,8 @@ export function Settings({ repo }: { repo: Repo }) {
         </button>
       </div>
       <LeaveGuard
-        active={update.locked}
-        message="Leaving discards the request ID. The change may still finish."
+        active={update.locked || policyDirty}
+        message="Leaving discards unsaved edits and request IDs. Any change in progress may still finish."
       />
       <div ref={feedback} tabIndex={-1}>
         <WriteProblem {...update} />
@@ -349,6 +351,12 @@ export function Settings({ repo }: { repo: Repo }) {
       <fieldset className="security" disabled={update.locked}>
         <div className="stack">
           <Rename key={repo.name} repo={repo} change={change} />
+          <MergePolicy
+            root={root}
+            version={access.generation}
+            refreshAudit={events.retry}
+            dirty={setPolicyDirty}
+          />
           <Visibility key={repo.visibility} repo={repo} change={change} />
           <section className="panel pad stack">
             <h2>Audit log</h2>

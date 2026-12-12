@@ -50,7 +50,8 @@ export function Pulls({ repo }: { repo: Repo }) {
                   </strong>
                 </Link>
                 <div className="row subtle">
-                  <Person user={item.author} /> · <Timestamp date={item.created_at} />
+                  {item.state ?? "state unknown"} · <Person user={item.author} /> ·{" "}
+                  <Timestamp date={item.created_at} />
                 </div>
               </div>
               <span className="row push">
