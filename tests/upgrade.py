@@ -95,6 +95,22 @@ def schema(data):
         )
 
 
+def refused_downgrade(data, env, target, reason):
+    before = schema(data)
+    error = run(
+        *MANAGE,
+        "migrate",
+        "hosting",
+        target,
+        "--noinput",
+        env=env,
+        cwd=BACKEND,
+        denied=True,
+    )
+    assert reason in error, error[-500:]
+    assert schema(data) == before
+
+
 def discovery_backup(root, data, backend, env, git, head):
     before = shutil.copytree(data, root / "before-landing")
     bare = before / "repos/1.git"
@@ -181,7 +197,7 @@ def upgrade_discovery(root, before, backend, env, git, token, head):
         assert cli(new, url, "project", "show", "1", "1")["items"][0]["state"] == "open"
         assert "state" not in cli(new, url, "pr", "show", "1", "1")
     git("-C", bare, "update-ref", "-d", ref, head)
-    for version in ("0007", "0006", "0007"):
+    for version in ("0007", "0006"):
         run(
             *MANAGE,
             "migrate",
@@ -194,6 +210,7 @@ def upgrade_discovery(root, before, backend, env, git, token, head):
         if version == "0006":
             assert schema(copy) == original
 
+    run(*MANAGE, "migrate", "--noinput", env=isolated, cwd=BACKEND)
     with server(isolated) as url:
         old = backend.parent / "cli/gp.py"
         assert (
@@ -210,18 +227,8 @@ def upgrade_discovery(root, before, backend, env, git, token, head):
             cli(new, url, "project", "show", "1", "1")["items"][0]["state"] == "closed"
         )
         assert cli(old, url, "project", "show", "1", "1")["items"][0]["state"] == "open"
-    prior = schema(copy)
-    run(
-        *MANAGE,
-        "migrate",
-        "hosting",
-        "0006",
-        "--noinput",
-        env=isolated,
-        cwd=BACKEND,
-        denied=True,
-    )
-    assert schema(copy) == prior
+    run(*MANAGE, "migrate", "hosting", "0007", "--noinput", env=isolated, cwd=BACKEND)
+    refused_downgrade(copy, isolated, "0006", "Removing landing would discard")
     print(
         "Packed collision refused, clean reversal passed and both CLI generations read the deleted-branch PR."
     )
@@ -533,26 +540,40 @@ def upgrade(
                 raise AssertionError(
                     "The upgraded installation still accepts a revoked token"
                 )
-    before = schema(data)
-    run(
-        *MANAGE,
-        "migrate",
-        "hosting",
-        "0005",
-        "--noinput",
-        env=env,
-        cwd=BACKEND,
-        denied=True,
-    )
-    assert schema(data) == before
+
+    # Django commits each reverse migration independently. Exercise both
+    # guards at their own boundary, with and without distribution data.
+    current = schema(data)
+    manage("migrate", "hosting", "0007", "--noinput")
+    refused_downgrade(data, env, "0005", "Removing landing would discard")
+    manage("migrate", "--noinput")
+    assert schema(data) == current
+    git("-C", bare, "update-ref", "refs/tags/v1", base)
+    publication = {
+        "tag": "v1",
+        "oid": base,
+        "visibility": "private",
+        "title": "Upgrade build",
+        "notes": "Check rollback.",
+        "request_id": str(uuid4()),
+    }
     with server(env) as url:
+        receipt = api("/releases", publication, credential=owner_last)
+    refused_downgrade(data, env, "0007", "Removing distribution would discard")
+    with server(env) as url:
+        assert api("/releases", publication, credential=owner_last) == receipt
+        release = api(f"/releases/{receipt['id']}", credential=owner_last)
+        assert release["source"]["commit"] == base
+        assert api("/pulls/1/review", credential=owner_last)["state"] == "closed"
         assert (
             api("/resolve/alice/relay", credential=owner_last)["name"] == "relay-next"
         )
         assert api("/activity", credential=owner_last)["items"] == [
             dict(row, repo="relay-next") for row in latest
         ]
-    print("Refused downgrade preserved the schema, alias and contribution history.")
+    print(
+        "Downgrade guards preserved the release, review, alias and contribution history."
+    )
     if discovery_backend:
         upgrade_discovery(
             root, before_landing, discovery_backend, env, git, owner_last, head
