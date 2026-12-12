@@ -49,6 +49,39 @@ def seed_large_access_lists(db):
     return owner_last, writer_last
 
 
+def triggers(db):
+    return dict(db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'"))
+
+
+def seed_collaboration(db):
+    # Give all six kinds identical timestamps and no inbox rows. Activity
+    # must be reconstructed from authorship even without any recipients.
+    db.execute(
+        "UPDATE hosting_comment SET created_at=(SELECT created_at FROM hosting_pull)"
+    )
+    db.execute(
+        """INSERT INTO hosting_issue
+        (id,repo_id,number,title,author_id,body,created_at,state)
+        SELECT 1,1,1,'Old issue',2,'',created_at,'open' FROM hosting_pull"""
+    )
+    db.execute(
+        """INSERT INTO hosting_issuecomment (issue_id,author_id,body,created_at)
+        SELECT 1,1,'Issue response',created_at FROM hosting_pull"""
+    )
+    db.execute(
+        """INSERT INTO hosting_reviewthread
+        (id,pull_id,author_id,body,created_at,base_oid,head_oid,merge_base_oid,
+         path,side,line,excerpt,state)
+        SELECT 1,1,2,'Old thread',created_at,base_oid,head_oid,base_oid,
+               'notes','old',1,'main','open' FROM hosting_comment"""
+    )
+    db.execute(
+        """INSERT INTO hosting_reply (thread_id,author_id,body,created_at)
+        SELECT 1,1,'Old reply',created_at FROM hosting_pull"""
+    )
+    assert db.execute("SELECT COUNT(*) FROM hosting_notice").fetchone() == (0,)
+
+
 def upgrade(root, previous_backend=None):
     env = {
         "PATH": os.environ["PATH"],
@@ -132,8 +165,15 @@ def upgrade(root, previous_backend=None):
         )
     if previous_backend:
         shutil.copytree(data, root / "before")
+    manage("migrate", "hosting", "0005", "--noinput")
+    with closing(sqlite3.connect(data / "platform.sqlite3")) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        seed_collaboration(db)
+        guards = triggers(db)
+        assert len(guards) == 12
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
+        assert guards.items() <= triggers(db).items()
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert db.execute(
             "SELECT COUNT(*) FROM hosting_token WHERE user_id=1"
@@ -188,7 +228,9 @@ def upgrade(root, previous_backend=None):
         issue = api(
             "/issues", {"title": "Upgrade", "body": "", "request_id": str(uuid4())}
         )
-        assert api("/issues")["items"] == [issue]
+        new, original = api("/issues")["items"]
+        assert new == issue and original["title"] == "Old issue"
+        assert api("/issues/1")["comments"][0]["body"] == "Issue response"
         thread = api(
             "/pulls/1/threads",
             {
@@ -202,7 +244,9 @@ def upgrade(root, previous_backend=None):
             },
         )
         assert thread["excerpt"] == "topic"
-        assert api("/pulls/1/threads")["items"] == [thread]
+        old, new = api("/pulls/1/threads")["items"]
+        assert new == thread and old["excerpt"] == "main"
+        assert old["replies"][0]["body"] == "Old reply"
         notices = api(inbox, credential=owner_token)["items"]
         assert [item["kind"] for item in notices] == ["thread", "issue"]
         legacy_access(url, owner_password)
