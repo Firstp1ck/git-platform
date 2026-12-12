@@ -33,6 +33,8 @@ writes exceed what the local tests establish.
 | Issues | SQL owns issue numbers, parent links, directed blocking links and references to pull requests. Serialize cycle checks with changes to the graph. |
 | Line discussions | Validate an anchor against Git's patch. Keep the original excerpt, side, line and commit IDs in SQL so replies survive branch deletion. |
 | Inbox | Insert a separate notice per eligible recipient in the same transaction as the new message. Check current grants before paging or changing state. |
+| Discovery | Derive activity from authored issues and reviews. Filter profiles, activity, stars and fork links using the viewer's current access. |
+| Projects | Each board belongs to one repository. Cards point to real issues and pull requests there and retain their column when an issue closes. |
 
 The [collaboration contract](collaboration.md) extends the first release.
 New collaboration writes store an immutable receipt with the actor, request
@@ -92,7 +94,28 @@ credentials. Stop the service before backing up or restoring the database,
 keys and repositories together. Verify refs, membership and comments on an
 isolated restore.
 
-Plain HTTP is for loopback only. Remote deployment needs a separate design
-for TLS, operational hardening and capacity. The [identity proposal](identity.md)
-describes the next access changes. Current search covers one branch and
-reads directly from Git without an index.
+Plain HTTP is for loopback only. Remote access requires the
+[HTTPS proxy configuration](identity.md#operator-checklist). Verify
+operational hardening and capacity separately for each deployment.
+
+## Repository names, copies and search
+
+The [discovery contract](discovery.md) keeps one namespace per owner.
+Renaming reserves an alias pointing directly to the repository ID.
+Git resolves both old and new names in place. The on-disk path stays
+the same. Pending copies reserve names but remain invisible to Git.
+
+Forking reserves a target and request ID before copying. Only captured
+branches and tags enter the new bare repository. A per-target lock
+serializes copying, publication and cancellation. Verify objects and
+refs outside the SQL transaction. Recheck credentials and the source's
+visibility version before publishing the directory and marking it ready.
+After an interruption, retry or cancel only data whose ownership the
+server can establish. The owner can recover a pending request from Account.
+
+Search reads Git directly. Capture the readable repositories, visibility
+versions and branch tips, then run bounded searches against those tips.
+Check permissions and versions again before returning results. A public
+repository may have held private commits during the scan, even if the
+current branch and visibility look unchanged. In that case discard the
+page and ask the caller to retry.

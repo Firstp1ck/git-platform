@@ -594,3 +594,25 @@ For the worker briefs, use the valid regex control because Git stderr is
 discarded. In the hidden_source fixture the requested repository is private
 and readable. In public_fork_hidden_source it is public. Both hide their
 parent. In a pending reservation the source is the repository being copied.
+
+Neon agreed at 9/10. The contract at 283006f received all three approvals.
+Three Astra workers started at cecb32c. The server must check the caller's
+reservation before waiting on its lock and recheck inside. The CLI needs
+to distinguish a cancellation target from an ordinary repository when
+offering permission help. The web client keeps the pending fork cursor
+separate from the token cursor.
+
+The parent added cross-client acceptance at 8cf4b06. Before integration,
+the restore script stopped at the absent 0006 migration. The live test
+passed the earlier flows through credential recovery and stopped at the
+first missing profile command. Ruff, Prettier, shell and JavaScript syntax
+checks passed. Run the following after integration.
+
+- Run scripts/check-restore.sh to open both earlier backups and check
+  activity order, the clean downgrade and the refusal after rename.
+- Run tests/acceptance.py with --large-fork to check the live pack cap,
+  hidden-source cancellation after restart and replay after name reuse.
+- Run the complete suite and HTTPS check. Verify the new browser locators
+  against the integrated controls and inspect desktop and phone captures.
+- Ask independent Sol reviewers to check server and clients before
+  closing discovery. Record accepted findings and focused verification.

@@ -114,8 +114,8 @@ the user becomes a reader. Neither can change access settings.
 
 ## Publish a repository
 
-Publishing makes all reachable branches and their history, issues and
-reviews readable without signing in. Review that content first. To publish
+Publishing makes all reachable branches and their history, issues, reviews
+and project boards readable without signing in. Review that content first. To publish
 alice/relay, replace 7 with its ID and confirm its full name.
 
 ```bash
@@ -125,8 +125,44 @@ backend/.venv/bin/python cli/gp.py --anonymous explore
 ```
 
 Signed-in visitors can request reader access. Making the repository
-private again stops future guest reads. Existing clones remain with
-their recipients.
+private again stops future guest reads. Anyone who already cloned or
+forked it keeps their independent copy.
+
+## Find and follow work
+
+Open Explore to filter public repositories by owner or name. Use code
+search to look across repositories you can read. Each page covers up to
+five repositories. Originals appear before visible forks on that page.
+A symbol search matches whole words. It marks likely definitions using
+the surrounding text, so a reference may be mistaken for a definition.
+Check the branch and commit before editing.
+
+Star a repository to follow its activity. Members can see who starred it.
+Activity includes contributions in your memberships and readable starred
+repositories. Inbox keeps a separate list of notifications you can mark
+done. Select a contributor's name to see their profile and work visible
+to you. A biography is public wherever the profile is visible.
+
+Writers can use Projects to move issues and pull requests through triage,
+planned, active and done. Moving a card to done leaves the underlying
+issue or pull request open. Close the issue separately.
+
+## Fork or rename a repository
+
+Fork copies a public repository's branches and tags into a new private
+repository in your account. It leaves access grants, issues and pull
+requests with the original. Use the clone URL of your copy for origin
+and add the original as upstream if you want to fetch later changes.
+
+If a response goes missing, check Repositories for the completed copy.
+Open Account to retry or cancel any pending fork. A pack over 64 MiB
+cannot be copied. Cancel that reservation to free its name. Cancellation
+also works if the original becomes private and disappears from view.
+
+Owners can rename a repository in Settings. The old name stays reserved
+permanently, even for the owner. Older Git URLs continue to enforce the
+repository's current permissions. To use the new name locally, copy the
+current clone URL and run `git remote set-url origin URL` in your checkout.
 
 ## Verification and recovery
 
@@ -138,6 +174,10 @@ Run `./scripts/check.sh` at the checkout root to check the clients, server
 and migrations. The integrated test creates its own users, data directory
 and loopback port. It pushes real Git changes, reviews them in Chromium
 and the CLI, drops a comment response, revokes access and tests a restore.
+Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
+exercise the fork size limit, restart and cancellation. With a full Git
+history, `./scripts/check-restore.sh` also opens offline backups with
+the original review and identity versions of the server.
 Run `backend/.venv/bin/python -B tests/https_origin.py` separately with
 Nginx and OpenSSL installed to test HTTPS on loopback.
 
@@ -152,6 +192,9 @@ passwords and grants. Reconcile visibility, grants, teams and requests before
 reopening the installation. Use the pre-upgrade backup for a rollback.
 Migration 0005 refuses reversal while scoped tokens exist because an
 older server would treat them as unrestricted account credentials.
+Migration 0006 protects aliases, pending and completed forks and authored
+discovery data. After restoring a backup, verify that old remote names
+still identify the intended repositories before accepting pushes.
 For each affected account, run `uv run --locked python manage.py revoke_token USER`
 and `uv run --locked python manage.py changepassword USER` from backend.
 The password change also invalidates restored browser sessions. Replace
@@ -163,5 +206,6 @@ the previous copy.
 
 See the [HTTP contract and size limits](docs/contract.md),
 [collaboration API](docs/collaboration.md), [access rules](docs/identity.md),
+[discovery and forks](docs/discovery.md),
 [research gaps](docs/research-gaps.md),
 [frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).
