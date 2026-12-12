@@ -5,8 +5,8 @@ in another repository, star it and fork it into their own account.
 A maintainer can rename the original without breaking old remotes and
 organize issues and reviews in a project. Keep Activity separate from Inbox.
 
-This draft describes the [discovery and contribution plan](../plans/planned/research-workflows.md)
-after [identity](identity.md). The examples behind it are [developer
+The host adds discovery and contribution to the [identity model](identity.md).
+The examples behind it are [developer
 accounts 2, 4, 5 and 14](github-research/developer-perspectives.md) and
 [discussions S05, S16, S21 and S22](github-research/github-praise-research.md).
 A Git author string alone cannot prove an account made a contribution.

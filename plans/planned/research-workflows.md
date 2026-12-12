@@ -693,3 +693,50 @@ again. The second 63 MiB transfer took 8.26 seconds end to end. The
 variation from 2.71 seconds means the earlier warm Git timings cannot
 predict whether every repository will fit the deadline. Keep cancellation
 available after a timeout.
+
+## Discovery client review
+
+Integrated the Astra web work at 275f5f4. Sol reproduced a lost project
+destination after a failed refresh, a clone without a checkout on a
+topic-only fork and a disclosure missing its visible name. Accept all
+three. The board regression returned Planned while disabled instead of
+Active. The CLI test confirmed the missing branch read. Keep the JSON
+receipt independent of follow-up reads.
+
+Mobile disclosure assessment
+
+1. A phone user opens Projects and closes the navigation menu.
+2. Voice commands using the visible label can miss the button.
+3. The user can recover by finding the generic menu label.
+4. The mismatch is audible to a screen reader user.
+5. One shared button attribute covers both menus without a new dependency.
+6. Every active destination in the collapsed menus is affected.
+7. Existing keyboard checks verify focus but omit the active name.
+8. Keeping the menu name after the active label preserves its meaning.
+9. Including both labels directly is the smallest change.
+
+The second Sol review at 48c5fc8 found two remaining edge cases. Both
+failed in new tests. The CLI now keeps the plain clone and authorized
+upstream instructions when branch enumeration fails. The board tracks
+unsaved destinations by card, even if another writer moves that card
+while the board is offline. Acknowledging a replay clears the submitted
+choice without changing any other draft. No third review round.
+
+The full check passed 109 Django, 60 CLI, 12 web unit and 77 headless
+Chromium tests, the populated upgrade and the live browser flow. After
+the final fixes the affected 20 CLI and 19 Chromium scenarios passed,
+including a new case in each suite. Reused unaffected checks. Typecheck,
+build, Ruff and formatting passed. The live test passed again with Git
+advancing main while a guest viewed a search hit. Returning showed the
+new revision. Keyboard focus followed the moved card, and the CLI saw
+the saved position. Inspected desktop and 320px captures. Native zoom,
+screen readers and physical touch remain unverified.
+
+## Review to merge council preparation
+
+Checked the draft against the integrated client's review tabs, leave
+warning, project state and picker. Keep the new tab independent of the
+comparison and opt into lifecycle on the two existing project reads.
+Distinguish a direct attempt interrupted before intent from a queued one
+waiting on the operator. The former needs a fresh submission. Review
+the draft and fixtures with all three council members before coding.

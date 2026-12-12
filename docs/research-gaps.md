@@ -12,6 +12,18 @@ Evidence keys refer to the [criticism ledger](github-research/research-evidence.
 One example can inform multiple decisions. Historical reports describe
 failure cases to test. Counts cannot rank feature demand.
 
+## Implementation progress
+
+The host now supports [issues, inline reviews and a personal inbox](collaboration.md),
+[public reads, teams, recovery and scoped credentials](identity.md), and
+[discovery, forks, project boards and code search](discovery.md). The web
+client and CLI use the same repository permissions and revision checks.
+
+[Review and merge](landing.md) is a design proposal. Distribution, automation,
+integrations and developer tooling follow in the [delivery plan](../plans/planned/research-workflows.md).
+The table below keeps the original baseline so completed work can be
+checked against the requests that motivated it.
+
 ## Product gaps at the start
 
 | Workflow | Available at the baseline | Missing behavior | Evidence |

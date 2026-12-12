@@ -121,11 +121,19 @@ the clients to report a merge.
 
 ## Restart and upgrade
 
+An accepted direct attempt starts as waiting with queued false. While
+holding the lock, prepare it inline. If the host stops before recording
+a publication intent, the next holder marks the abandoned direct attempt
+failed. An operator can do this with reconcile_merges. Keep the receipt
+and require a new submission. A queued attempt interrupted before intent
+remains waiting for the next queue run. Only that command may dispatch it.
+
 Reconcile every unresolved intent under the same lock before admitting
 another writer. If target and evidence match the verified candidate,
 finish SQL exactly once even if the original credential has expired.
 If the original base remains and both evidence refs are absent, require
-fresh authorization and validation before any retry. A split update,
+a failed result and a new submission with fresh authorization. Never
+reuse the old intent. A split update,
 unexpected target, corrupt object or mismatched evidence requires operator
 recovery. Block further repository writes that could obscure what landed.
 Never force the ref back or hide uncertainty as an ordinary conflict.
