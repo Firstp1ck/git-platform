@@ -3,7 +3,9 @@
 import json
 import os
 import secrets
+import shutil
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -13,7 +15,7 @@ from uuid import uuid4
 from acceptance import BACKEND, MANAGE, run, server
 
 
-def upgrade(root):
+def upgrade(root, previous_backend=None):
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
@@ -85,6 +87,8 @@ def upgrade(root):
             VALUES (1,1,2,'Original review',?,?,CURRENT_TIMESTAMP,?)""",
             (base, head, key.hex),
         )
+    if previous_backend:
+        shutil.copytree(data, root / "before")
     manage("migrate", "--noinput")
     http = build_opener(ProxyHandler({}))
     with server(env) as url:
@@ -146,6 +150,32 @@ def upgrade(root):
         assert api("/pulls/1/threads")["items"] == [thread]
         notices = api(inbox, credential=owner_token)["items"]
         assert [item["kind"] for item in notices] == ["thread", "issue"]
+    if previous_backend:
+        restored = shutil.copytree(root / "before", root / "restored")
+        check = """
+from django.test import Client
+from hosting.models import Comment
+from hosting.browse import refs
+from hosting.models import Repository
+assert Comment.objects.count() == 1
+review = Comment.objects.get()
+assert review.body == 'Original review'
+assert refs(Repository.objects.get()) == {'main': review.base_oid, 'topic': review.head_oid}
+client = Client(HTTP_HOST='127.0.0.1', HTTP_AUTHORIZATION='Bearer ' + input())
+assert client.get('/api/v1/repos/1').json()['role'] == 'reader'
+assert client.get('/api/v1/repos/1/pulls/1').json()['comments'][0]['author'] == 'bob'
+"""
+        run(
+            sys.executable,
+            previous_backend / "manage.py",
+            "shell",
+            "-c",
+            check,
+            stdin=token + "\n",
+            cwd=previous_backend,
+            env=dict(env, GIT_PLATFORM_DATA=str(restored)),
+        )
+        print("Previous application read the pre-upgrade backup.")
     print(
         "Upgrade retained repository, role, token, Git refs, review and retry identity."
     )
@@ -153,4 +183,4 @@ def upgrade(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gp-upgrade-") as temp:
-        upgrade(Path(temp))
+        upgrade(Path(temp), Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
