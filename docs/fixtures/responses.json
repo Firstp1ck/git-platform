@@ -14,6 +14,11 @@
         "owner": "lab",
         "name": "relay",
         "role": "owner",
+        "visibility": "private",
+        "can_collaborate": true,
+        "can_push": true,
+        "can_administer": true,
+        "can_request_access": false,
         "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
       }
     ]
@@ -23,6 +28,11 @@
     "owner": "lab",
     "name": "relay",
     "role": "owner",
+    "visibility": "private",
+    "can_collaborate": true,
+    "can_push": true,
+    "can_administer": true,
+    "can_request_access": false,
     "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
   },
   "branches": {

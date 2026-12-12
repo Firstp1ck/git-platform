@@ -313,3 +313,22 @@ The audit strings remain display text. A disposable Python 3.13 HTTPS
 client rejected an untrusted local certificate and succeeded after
 setting SSL_CERT_FILE for that process. Context7 was still out of quota.
 The local Django 5.2.20 code and the restore test verified password rotation.
+
+Neon scored 9be8658 6/10. Accepted the six areas of concern. Token paging,
+issuance metadata, credential response examples and CLI trust settings
+already landed. The remaining changes define the order of credential
+checks, orphaned token revocation, signed-out routing, access loss,
+team sorting, audit bounds and anonymous command coverage. Preserve the
+existing 401 for bad explicit credentials. A valid bearer still cannot
+perform a session-only change. Accept explicit HTTPS port 443 and normalize
+it away because the browser also omits it in the default origin. Check
+both spellings and reject other ports. This resolves the disagreement
+over rejecting :443 in the configuration.
+
+Integrate the Stage 2 backend first, then the clients. The updated shared
+repository examples include the four access booleans and visibility.
+Client tests that previously changed only the role must now provide the
+matching booleans. Keep membership queries separate from public reads in
+the inbox. Omit REMOTE_USER for guest Git reads. Test that the CLI can
+report a structured denial without a token. The parent owns the combined
+tests, including the restored credential check and a local TLS proxy.

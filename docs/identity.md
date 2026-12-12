@@ -90,7 +90,8 @@ for enforcement. Both clients use these fields and show effective access.
 
 - can_collaborate permits reader actions such as filing an issue and
   commenting. The existing rules for changing one's own threads apply
-  only with this capability.
+  only with this capability. An authenticated visitor or read token
+  gets 403 forbidden on thread state changes even for their own thread.
 - can_push permits writer actions, including PR creation and issue triage.
 - can_administer permits owner settings. Never infer it from a username.
 - can_request_access permits a signed-in unrestricted visitor to request
@@ -127,7 +128,8 @@ checking write permission and replay. An inaccessible row still returns
   Visitor writes require login and a grant, apart from access requests.
 - Git allows anonymous public upload-pack discovery and fetch. Private or
   missing remotes still challenge unauthenticated requests. Receive-pack
-  still requires an authenticated writer. No static object serving.
+  still requires an authenticated writer. Challenge anonymous pushes
+  with 401 even on public repositories. No static object serving.
 - POST R/visibility {visibility,confirm,request_id} is owner-only. Require
   the exact owner/name as confirm for either transition. Return {ok:true}.
   Show both current and intended visibility before submission. Invalidate
@@ -140,7 +142,8 @@ checking write permission and replay. An inaccessible row still returns
 - Owner-only GET R/access returns {members,teams,requests,next}. Members are
   {user,role} for direct grants. Teams are {name,role,members:string[]}.
   Requests are {user,created_at}. Sort by user, team name and requester
-  respectively. Teams are named groups of local accounts scoped to one
+  respectively, with team members sorted by ascending username. Teams
+  are named groups of local accounts scoped to one
   repository. Use existing slug syntax for accounts and teams. The owner
   cannot be assigned or removed. Team grants are independent of individual
   grants. Readers and writers keep their established permissions.
@@ -156,6 +159,7 @@ checking write permission and replay. An inaccessible row still returns
   creates or updates a team, or removes it and its memberships with none.
   POST R/teams/members {name,user,action,request_id} adds or removes one
   member using add or remove. Return {ok:true} on these owner-only writes.
+  Adding or removing the owner through either path gives 400 invalid_input.
   Keep operator grant and revoke working through the same direct grant rule.
 - POST R/requests {request_id} lets a signed-in visitor request a reader
   grant on a public repository. Allow one pending request per user and
@@ -163,6 +167,9 @@ checking write permission and replay. An inaccessible row still returns
   owner approve or deny, atomically removing the request and granting reader
   on approval without downgrading stronger access. Return {ok:true}.
   Owners can still grant private access by exact account name.
+  A member or scoped credential requesting access on a visible repo
+  gets 403 forbidden even on replay after approval. Preserve 404
+  repository_not_found outside authenticated visibility.
   Repeated requests while pending succeed without another event. Keep
   pending requests for owner review after unpublishing. Decide only on
   an existing request. Approval creates at least a direct reader grant.
@@ -175,15 +182,28 @@ checking write permission and replay. An inaccessible row still returns
   actual visibility, membership, team, request and decision changes in the
   same transaction, including operator changes with actor null. Use short
   plain text for action and subject identifying the target and new value.
+  Actor is a username or null. Action and subject are nonblank strings
+  of 1–200 Unicode code points without NUL or unpaired surrogates.
   Clients display these strings literally and never branch on their text.
   No tokens, request bodies or credentials. Do not expose audit to guests.
 
 ### Accounts and recovery
 
+For the three account POSTs require a session and CSRF. A valid bearer
+credential gives 403 forbidden, even if an account token. Explicit invalid
+credentials still give 401 invalid_credentials. Check the request shape
+and types, reserve a throttle slot and verify the password before any
+target lookup or business validation. For a wrong password always return
+403 invalid_password, regardless of the target. Recheck session validity
+inside the mutation. Return 200 on successful account and recovery calls.
+
 - GET /account/tokens lists one's own active tokens newest ID first as
   {id,repo_id,scope,issuance_id}. Use the inbox envelope with optional
   before and 50 items per page. Legacy tokens have null repo_id and
-  issuance_id and scope account.
+  issuance_id and scope account. Include a person's active tokens even
+  after repository access ends. They can revoke them without membership.
+  Account offers Newest and Older. Show an unavailable repository by
+  number only. Do not disclose its name through credential metadata.
   Only an unrestricted principal can list metadata. POST /account/tokens
   {repo_id,scope,password,issuance_id} requires session and password. Require current
   membership and read or write (writer/owner) scope. Return token metadata
@@ -194,6 +214,12 @@ checking write permission and replay. An inaccessible row still returns
   Scope-filter personal lists even for authenticated public reads. A token
   with revoked membership loses access to its target, even if public.
   Use a decimal string for repo_id on input and a number on output.
+  After password verification reject malformed IDs, issuance UUIDs or
+  scopes with 400 invalid_input. Missing or private nonmember repositories
+  give 404 repository_not_found. A visitor requesting either scope or a
+  reader requesting write gets 403 forbidden. Then check issuance reuse
+  before the active-token cap, which gives 413 limit_exceeded. Display
+  repository errors inline on Account and refresh the repository choices.
   Unknown and other users' token IDs return 404 not_found. Cap new active
   credentials at 1,000 per account, including operator issuance. Allow
   listing and revocation on installations already above the cap.
@@ -208,7 +234,11 @@ checking write permission and replay. An inaccessible row still returns
   code and returns {code} once. POST /recover {username,code,password}
   with CSRF consumes the code, sets a new password, invalidates prior
   sessions and revokes tokens atomically. Require the new password to be
-  12–256 characters. Return {ok:true}. Never create a session on recovery.
+  12–256 code points and nonblank. Validate this before checking or
+  consuming the code. Return 400 invalid_input for a bad new password.
+  Existing login passwords remain valid. Reject Authorization on /recover
+  with 403 forbidden for valid tokens and 401 invalid_credentials otherwise.
+  Return {ok:true}. Never create a session on recovery.
   Use generic invalid_credentials for failed verification. Only store a
   high-entropy code digest. Allow an operator to issue a replacement code
   to stdout via management command issue_recovery USER. Bound repeated
@@ -247,7 +277,12 @@ credentials against the restored copy before reopening it.
 
 Use the existing loopback default. Optionally set GIT_PLATFORM_HTTPS_ORIGIN
 to one exact https://HOST[:PORT] with no userinfo, path, query or fragment.
-Host is a DNS name. Only allow configured host and port in this mode. Use
+Use ASCII DNS names including localhost. Each label is 1–63 alphanumeric
+or hyphen characters with no edge hyphens. Limit the host to 253 characters.
+Reject IP literals, purely numeric dotted hosts, trailing dots, a trailing
+slash, whitespace and empty components. The optional port is a decimal
+integer from 1 to 65535 without leading zeroes. Accept explicit :443.
+Only allow the configured host and port in this mode. Use
 the configured origin for links, cookies, CSRF and origin checks. Serve
 on loopback behind a TLS reverse proxy that forwards the original Host.
 Never trust user-supplied forwarding headers. Refuse insecure remote HTTP.
@@ -261,7 +296,8 @@ otherwise. Set Secure on both session and CSRF cookies in HTTPS mode.
 Test default port normalization and an explicit non-default TLS port.
 
 The CLI opts in with GIT_PLATFORM_HTTPS_ORIGIN using the same grammar.
-Setting it alongside GIT_PLATFORM_URL is a usage error. Use Python's
+Setting both variables or putting HTTPS in GIT_PLATFORM_URL gives a
+usage error (exit 2). Use Python's
 ssl.create_default_context() with hostname and certificate verification.
 Refuse redirects. For local tests supply the temporary CA to the CLI via
 SSL_CERT_FILE and to Git via GIT_SSL_CAINFO. Never disable verification.
@@ -275,9 +311,32 @@ with secrets in the URL and manual copy for a one-time value. Show effective
 role, direct and inherited grants, and explain why access may remain after
 a direct revocation. Preserve narrow layouts and existing protected routes.
 
+Signed-out visitors go from / to /login. They can open /login, /recover
+and /explore. Signed-in users visiting /recover go to /account. For /new,
+/account and /notifications send signed-out visitors to /login?next=
+with the encoded pathname and query. Explicit sign-out goes to /login
+without a return target. Accept next only for recognized local routes
+with a single leading slash. Reject external origins, backslashes, control
+characters, /login and /recover. Fall back to / on invalid input.
+
+For a direct repository link check GET R even when signed out. A 401
+auth_required on a repository read clears its content, drafts, attempts
+and cached search excerpts even for guests. Offer neutral sign-in with
+the same return target. Preserve invalid_credentials on login and recovery.
+Scope the repository-unavailable screen to repository routes. Unmount
+retained views on access loss. Withhold write controls during failed or
+pending permission refreshes, without discarding an authorized draft on
+a transient error. On confirmed loss of membership clear member drafts
+and attempts even if visitor reads still succeed. Recheck Repo on explicit
+refresh so a successful public read cannot conceal a membership change.
+
 CLI global --anonymous ignores GIT_PLATFORM_TOKEN and omits Authorization
-only for explore, repo show, branches, tree, blob, search and public issue
-and PR reads. Reject other combinations locally. Keep old commands
+only for explore, repo show, branches, tree, blob, search, issue list,
+issue show, pr list, pr show, pr files, pr patch, pr issues and pr threads.
+Reject other combinations locally. Preserve API codes without a token.
+Human repository rows show ID, owner/name, visibility, role and clone URL
+in that order. Distinguish a read-only token from a commenting reader.
+Keep old commands
 requiring a token otherwise. Add these commands
 with the same human and JSON conventions. Use --request-id for receipt
 writes. Secret changes stay with the CSRF-protected account page or the
