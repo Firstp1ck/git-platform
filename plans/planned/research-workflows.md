@@ -105,6 +105,15 @@ and evidence here. Keep at most three simultaneous delegates.
    data and renamed remotes. Check browser compatibility and failure states
    across the integrated product.
 
+Track [Firstpick’s additional requests](../../docs/github-research/firstpick-feedback.md)
+alongside the original inventory. Include separate tags and releases in
+distribution (F8) and opt-in review agents through APIs and subscription
+tools in integrations (F5). Cover repository and star filters, profile
+pins, home, personalized discovery, the 15 most recently changed
+repositories and README placement in the next discovery design pass
+(F1–F4, F6–F7). These preferences arrived after the first discovery
+implementation. Keep their checks separate from that completed work.
+
 The [inventory](../../docs/research-gaps.md) is the coverage checklist.
 Service pricing, vendor support quality, community size and past outages
 are evidence for design choices, not independently reproducible features.

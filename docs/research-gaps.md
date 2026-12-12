@@ -24,6 +24,19 @@ integrations and developer tooling follow in the [delivery plan](../plans/planne
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 
+## Firstpick’s additional requests
+
+[Firsthand feedback F1–F8](github-research/firstpick-feedback.md) expands
+the original inventory. These requests remain open.
+
+| Area | Requested change | Still to decide |
+| --- | --- | --- |
+| Repository lists and profiles (F1, F2) | Improve search and filters on both Repositories and Stars. Allow more than six pins and make starred public projects from other owners easy to pin. | Which filters matter most and how many pins to show at once. |
+| Home and Feed (F3, F4) | Keep chat out of the lead position. Recommend projects based on the user’s own repositories. | How to explain a recommendation without disclosing private work. |
+| Review agents (F5) | Offer API access and subscription access through Antigravity, Codex and Claude Code. | Verify supported sign-in and automation for each provider before offering it. |
+| Repository navigation (F6, F7) | List up to 15 accessible repositories by most recent change. Show the README above the root file tree. | Which changes count beyond a push, such as an issue update or review. |
+| Distribution (F8) | Give Tags and Releases independent navigation. | How to link a tag to a release when one exists. |
+
 ## Product gaps at the start
 
 | Workflow | Available at the baseline | Missing behavior | Evidence |
@@ -49,8 +62,8 @@ checked against the requests that motivated it.
   fewer requests and explicit errors. A failed private read must never look
   like an empty repository, missing release or zero matches.
 - C2, C3, C22 and C23 favor user control over feeds and automated reviews.
-  The host has no AI integration. Adding a chatbot would create the problem
-  these reports describe.
+  F3 and F5 distinguish a prominent homepage chatbot from a review agent
+  the user explicitly chooses to run.
 - C19, C25 and C26 also concern pricing, account suspension and support.
   A local installation can offer recovery procedures. It cannot demonstrate
   another service's pricing, uptime or support response. Likewise the network

@@ -28,3 +28,10 @@ Discussion counts describe the collected sample and do not establish population-
 [Ten accounts on GitHub hosting, review, APIs and gh](developer-perspectives.md)
 covers public comments and project changes. Shared incidents and follow-ups
 are grouped separately from the praise and criticism counts.
+
+## Firsthand feedback
+
+[What Firstpick wants from a GitHub alternative](firstpick-feedback.md)
+covers repository search, stars, pins, the homepage, Feed recommendations,
+review agents, repository switching, README placement and release navigation.
+These eight observations are separate from the public research counts.
