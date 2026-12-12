@@ -151,21 +151,32 @@ No new hidden Git refs or guarantee of future source retention.
 
 ## Releases and generic packages
 
+Every release, release asset and package POST requires visibility set
+to private or public. Use the value the user confirmed. Include it in
+the receipt fingerprint. An authorized replay of the original request
+returns its receipt even after an audience change. For a new operation
+check visibility before source or duplicate checks and again in the
+final transaction. If the current value differs, return 409
+visibility_changed without publishing. A private interval that ends
+during the operation still triggers the visibility version rule above.
+A subsequent owner decision to publish the whole repository includes
+its existing release assets and packages. Warn about this at both steps.
+
 - GET R/releases returns a page of {id,title,source,author,created_at}.
   GET R/releases/{id} adds notes and source_state. POST R/releases uses
-  ordinary JSON {tag,oid,title,notes,request_id}. Require a nonblank
+  ordinary JSON {tag,oid,title,notes,visibility,request_id}. Require a nonblank
   title up to 200 code points, plain notes up to 16,000 and one release
   per repository and tag name. Publish notes first, then add files
   independently. Preserve the original release if the tag moves.
 - GET R/releases/{id}/assets returns a page of files. POST to the same
-  path takes binary metadata without extra fields. Enforce unique
+  path takes binary metadata plus visibility. Enforce unique
   filenames within the release. GET R/releases/{id}/assets/{asset}/content
   serves the selected file.
 - GET R/packages returns a page of {id,name,version,source,file,author,
   created_at}. Each generic package version has one immutable file.
   GET R/packages/{id} and GET R/package?name=NAME&version=VERSION
   add source_state. POST R/packages takes binary metadata with extra
-  fields name, version, kind, ref (source name) and oid. Name and version
+  fields name, version, kind, ref (source name), oid and visibility. Name and version
   each match [a-z0-9][a-z0-9._-]{0,63}. Enforce uniqueness on repository,
   name and version. GET R/packages/{id}/content serves its bytes.
 
@@ -257,7 +268,9 @@ source warning and retry for network failure. A moved tag must not
 silently redirect an old release to different code. Retain the recorded
 commit and offer an explicit lookup of today's tag. Never label recorded
 provenance as a verified build. Show the visibility and permanence of
-a publication before the user confirms. Reuse existing Account password
+a publication before the user confirms. Freeze visibility at confirmation.
+On visibility_changed keep the draft, refresh repository access and require
+fresh confirmation with a new key. Reuse existing Account password
 confirmation, lost-issuance recovery and single disclosure for package
 credentials. Clearly distinguish them from ordinary repository tokens.
 
@@ -299,14 +312,14 @@ gp tag tree R NAME --oid OID [--path PATH]
 gp tag blob R NAME --oid OID --path PATH
 gp release list R [--before ID]
 gp release show R RELEASE
-gp release publish R TAG --oid OID --title TITLE [--notes TEXT]
+gp release publish R TAG --visibility private|public --oid OID --title TITLE [--notes TEXT]
 gp release assets R RELEASE [--before ID]
-gp release upload R RELEASE FILE [--filename NAME]
+gp release upload R RELEASE FILE --visibility private|public [--filename NAME]
 gp release download R RELEASE ASSET --output PATH
 gp package list R [--before ID]
 gp package show R ID
 gp package resolve R NAME VERSION
-gp package publish R NAME VERSION FILE --kind branch|tag --ref REF --oid OID [--filename NAME]
+gp package publish R NAME VERSION FILE --visibility private|public --kind branch|tag --ref REF --oid OID [--filename NAME]
 gp package download R ID --output PATH
 gp auth package-tokens [--before ID]
 ```
@@ -319,7 +332,15 @@ to the root. Require both target options together. Default a filename
 to the local basename, notes to the empty string and tree path to root.
 Use --request-id for each write and print the key to stderr before
 transmission. Keep --json write output equal to the server receipt.
-Show how to repeat the same write after an ambiguous response.
+For all three file writes accept --sha256 HEX and require it whenever
+--request-id is supplied. Read the bounded bytes once, compare their
+digest with the supplied lowercase hash and fail locally with exit 2
+on a mismatch. Print the digest alongside the UUID on stderr before
+transmission. After an ambiguous response give both flags with their
+original values and instruct the user to repeat the identical command
+including filename, visibility and source. Send only the verified bytes.
+A caller using a package credential must supply the expected audience
+explicitly like any other publisher. Never infer it by probing the repo.
 
 Require explicit output paths. Never use a server filename as a path.
 Reject stdout, existing destinations and symlinks. Fully verify the

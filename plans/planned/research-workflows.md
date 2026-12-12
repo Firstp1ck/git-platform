@@ -989,3 +989,23 @@ through the actual server with four uploads and a concurrent comment.
    changes, retained copies, digest errors, loss of acknowledgement,
    damaged storage and the time and memory of maximum-size uploads.
    Run independent Sol reviews for storage, access and client workflows.
+
+### Distribution design checks
+
+The first Astra review identified two gaps. A writer could confirm a
+private release, then submit it after an owner changed the audience.
+Bind visibility to each publication and require fresh confirmation on
+a mismatch. A file can change on disk between CLI attempts. Print the
+digest before sending and require it for explicit retries. Test an
+uncommitted first attempt and verify the CLI refuses changed bytes.
+
+The restore script archived 1b96dd9, created a squash with that release
+and removed the original branch on a disposable copy. Both clients
+verified the squash and replayed the receipt against a migrated copy
+and a separate restoration. Repeat with 0008 after integration.
+
+Git 2.56.1 resolved a packed annotated tag pointing to another tag,
+a blob and a tree. The current authenticated HTTP host accepted the
+same fixture with a slash in the tag name and a same-named branch on
+another commit. The live acceptance test compares the advertised tag,
+its peeled commit and the branch independently before using the API.

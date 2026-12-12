@@ -24,6 +24,7 @@
   "ack": {"ok": true},
   "digest_mismatch": {"code": "digest_mismatch", "detail": "Check the file size and checksum."},
   "source_unavailable": {"code": "source_unavailable", "detail": "Choose a tag that points to a commit."},
+  "visibility_changed": {"code": "visibility_changed", "detail": "Review the repository visibility before publishing."},
   "publication_exists": {"code": "publication_exists", "detail": "This name has already been published."},
   "revision_changed": {"code": "revision_changed", "detail": "The selected source changed."},
   "limit_exceeded": {"code": "limit_exceeded", "detail": "The file exceeds the upload limit."}
