@@ -279,3 +279,23 @@ test("denial after a visitor request was approved rechecks membership", async ({
   await expect(page.getByText("New issue")).toBeVisible();
   await expect(page.getByText("Request access")).toHaveCount(0);
 });
+
+test("an unconfirmed permission check hides a pull draft and retry restores it", async ({
+  page,
+}) => {
+  let failed = false;
+  await open(page, repo + "/pulls/new", {
+    [repo]: (r) =>
+      failed ? failure(r, 503, "service_unavailable") : r.fulfill({ json: fixtures.repo }),
+  });
+  const title = page.getByLabel("Title");
+  await title.fill("Preserve this change");
+  failed = true;
+  await page.getByLabel("Refresh access").click();
+  await expect(page.getByText(/Could not refresh permissions/)).toBeVisible();
+  await expect(title).toBeHidden();
+  failed = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(title).toBeVisible();
+  await expect(title).toHaveValue("Preserve this change");
+});

@@ -66,15 +66,23 @@ export function Pulls({ repo }: { repo: Repo }) {
 
 export function NewPull({ repo }: { repo: Repo }) {
   const canCreate = repo.can_push;
-  const [startedWithAccess] = useState(canCreate);
-  if (!canCreate && !startedWithAccess)
+  const { checking } = useContext(Access);
+  const [hadAccess, setHadAccess] = useState(canCreate);
+  useEffect(() => {
+    if (canCreate) setHadAccess(true);
+  }, [canCreate]);
+  if (!canCreate && !hadAccess)
     return (
       <p className="notice">
         Only owners and writers can open pull requests.{" "}
         <Link to={"/repos/" + repo.id + "/pulls"}>Back to pull requests</Link>
       </p>
     );
-  return <PullForm id={repo.id} canCreate={canCreate} />;
+  return (
+    <div hidden={checking}>
+      <PullForm id={repo.id} canCreate={canCreate && !checking} />
+    </div>
+  );
 }
 function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
   const root = "/repos/" + id;
