@@ -52,15 +52,18 @@ class Handler(BaseHTTPRequestHandler):
                 json.loads(body) if body else None,
             )
         )
-        if self.server.status is None:
+        status, reply = self.server.status, self.server.body
+        if self.server.preview is not None and len(self.server.calls) == 1:
+            status, reply = 200, json.dumps(self.server.preview).encode()
+        if status is None:
             return  # Lost acknowledgement after accepting the request.
-        self.send_response(self.server.status)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        if self.server.status in (302, 307):
+        if status in (302, 307):
             self.send_header("Location", "/unexpected")
-        self.send_header("Content-Length", str(len(self.server.body) + self.server.missing))
+        self.send_header("Content-Length", str(len(reply) + self.server.missing))
         self.end_headers()
-        self.wfile.write(self.server.body)
+        self.wfile.write(reply)
 
     do_POST = do_GET
 
@@ -70,43 +73,65 @@ class Handler(BaseHTTPRequestHandler):
 
 class LoopbackCase(unittest.TestCase):
     @classmethod
+    def configure(cls):
+        cls.origin = f"http://127.0.0.1:{cls.server.server_port}"
+        cls.environment = {"GIT_PLATFORM_URL": cls.origin}
+
+    @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), Handler)
-        cls.origin = f"http://127.0.0.1:{cls.server.server_port}"
         cls.addClassCleanup(cls.server.server_close)
+        cls.configure()
         worker = threading.Thread(target=cls.server.serve_forever, args=(0.05,))
         worker.start()
         cls.addClassCleanup(worker.join, 3)
         cls.addClassCleanup(cls.server.shutdown)
 
-    def invoke(self, args, reply=None, *, status=200, exit_code=0, machine=False, missing=0, **env):
+    def invoke(
+        self,
+        args,
+        reply=None,
+        *,
+        status=200,
+        exit_code=0,
+        machine=False,
+        missing=0,
+        preview=None,
+        calls=None,
+        **env,
+    ):
         self.server.calls = []
+        self.server.preview = preview
         self.server.status = status
         self.server.body = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
         self.server.missing = missing
         command = [sys.executable, "-B", str(CLI)]
         if machine:
             command.append("--json")
+        environment = {
+            "GIT_PLATFORM_TOKEN": TOKEN,
+            "http_proxy": "http://127.0.0.1:1",
+            "https_proxy": "http://127.0.0.1:1",
+            "no_proxy": "",
+            "PYTHONUTF8": "1",
+            **self.environment,
+            **env,
+        }
         result = subprocess.run(
             command + args,
             text=True,
             capture_output=True,
             timeout=6,
-            env={
-                "GIT_PLATFORM_TOKEN": TOKEN,
-                "GIT_PLATFORM_URL": self.origin,
-                "http_proxy": "http://127.0.0.1:1",
-                "no_proxy": "",
-                "PYTHONUTF8": "1",
-                **env,
-            },
+            env={key: value for key, value in environment.items() if value is not None},
         )
         self.assertEqual(result.returncode, exit_code, result)
         self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn(TOKEN, result.stderr + result.stdout)
         if exit_code:
             self.assertEqual(result.stdout, "")
-        self.assertEqual(len(self.server.calls), 0 if exit_code == 2 else 1)
+        if calls is None:
+            calls = 0 if exit_code == 2 else 1
+        self.assertEqual(len(self.server.calls), calls)
         return result
 
 

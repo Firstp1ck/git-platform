@@ -1,6 +1,7 @@
 """Validate complete API responses before rendering any repository data."""
 
 import re
+import uuid
 from datetime import datetime, timedelta
 
 
@@ -26,14 +27,64 @@ def items(values, check, limit=1000):
     return isinstance(values, list) and len(values) <= limit and all(map(check, values))
 
 
-def repository(row):
-    return (
-        positive(row["id"])
+CAPABILITIES = ("can_collaborate", "can_push", "can_administer", "can_request_access")
+REPO = {"id", "owner", "name", "role", "visibility", "clone_url", *CAPABILITIES}
+ACKNOWLEDGEMENTS = {
+    "issue_state",
+    "issue_link",
+    "thread_state",
+    "notification_state",
+    "visibility",
+    "grant",
+    "request_access",
+    "decision",
+    "team",
+    "member",
+}
+
+
+def repository(row, args, origin):
+    if not (
+        isinstance(row, dict)
+        and row.keys() == REPO
+        and positive(row["id"])
         and slug(row["owner"])
         and slug(row["name"])
-        and row["role"] in ("owner", "writer", "reader")
+        and row["visibility"] in ("public", "private")
+        and all(type(row[key]) is bool for key in CAPABILITIES)
         and name(row["clone_url"])
-    )
+    ):
+        return False
+    path = f"/git/{row['owner']}/{row['name']}.git"
+    if origin.startswith("https://"):
+        if row["clone_url"] != origin + path:
+            return False
+    else:
+        match = re.fullmatch(
+            r"http://127\.0\.0\.1:([1-9][0-9]{0,4})" + re.escape(path), row["clone_url"]
+        )
+        if not match or int(match[1]) > 65535:
+            return False
+    if args.action == "explore" and row["visibility"] != "public":
+        return False
+    collaborate, push, admin, request = (row[key] for key in CAPABILITIES)
+    if row["role"] == "visitor":
+        return (
+            args.action in ("repo_show", "explore")
+            and row["visibility"] == "public"
+            and not (collaborate or push or admin)
+            and request == (not args.anonymous)
+        )
+    if args.anonymous or request:
+        return False
+    match row["role"]:
+        case "owner":
+            return collaborate and push and admin
+        case "writer":
+            return collaborate and push and not admin
+        case "reader":
+            return not push and not admin
+    return False
 
 
 def utc(value):
@@ -235,27 +286,130 @@ def notice(row):
     )
 
 
-def notifications(data, args):
-    if data.keys() != {"items", "next"} or not items(data["items"], notice, limit=50):
+def page(data, before, check):
+    if data.keys() != {"items", "next"} or not items(data["items"], check, limit=50):
         return False
-    before = args.before
     for row in data["items"]:
-        if row["state"] != args.state or (before is not None and row["id"] >= before):
+        if before is not None and row["id"] >= before:
             return False
         before = row["id"]
     cursor = data["next"]
     return cursor is None or (positive(cursor) and bool(data["items"]) and cursor == before)
 
 
-def validate(args, data):
+def ordered(rows, key, check):
+    if not items(rows, check):
+        return False
+    keys = [row[key] for row in rows]
+    return keys == sorted(set(keys))
+
+
+def grant(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"user", "role"}
+        and slug(row["user"])
+        and row["role"] in ("reader", "writer")
+    )
+
+
+def team(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"name", "role", "members"}
+        and slug(row["name"])
+        and row["role"] in ("reader", "writer")
+        and items(row["members"], slug)
+        and row["members"] == sorted(set(row["members"]))
+    )
+
+
+def access_request(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"user", "created_at"}
+        and slug(row["user"])
+        and utc(row["created_at"])
+    )
+
+
+def access(data, after):
+    if data.keys() != {"members", "teams", "requests", "next"}:
+        return False
+    members = data["members"]
+    return (
+        ordered(members, "user", grant)
+        and (not after or not members or members[0]["user"] > after)
+        and (data["next"] is None or (bool(members) and data["next"] == members[-1]["user"]))
+        and ordered(data["teams"], "name", team)
+        and sum(len(row["members"]) for row in data["teams"]) <= 1000
+        and ordered(data["requests"], "user", access_request)
+    )
+
+
+def event(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"id", "actor", "action", "subject", "created_at"}
+        and positive(row["id"])
+        and (row["actor"] is None or slug(row["actor"]))
+        and text(row["action"], 200)
+        and text(row["subject"], 200)
+        and utc(row["created_at"])
+    )
+
+
+def token_metadata(row):
+    if not (
+        isinstance(row, dict)
+        and row.keys() == {"id", "repo_id", "scope", "issuance_id"}
+        and positive(row["id"])
+    ):
+        return False
+    issuance = row["issuance_id"]
+    if row["scope"] == "account":
+        return row["repo_id"] is None and issuance is None
+    return (
+        row["scope"] in ("read", "write")
+        and positive(row["repo_id"])
+        and name(issuance)
+        and str(uuid.UUID(issuance)) == issuance
+    )
+
+
+def validate(args, data, origin):
     if not isinstance(data, dict):
         return False
     try:
+        if args.action in ACKNOWLEDGEMENTS:
+            return data.keys() == {"ok"} and data["ok"] is True
         match args.action:
             case "repos":
-                return items(data["items"], repository)
+                return (
+                    data.keys() == {"items"}
+                    and items(data["items"], lambda row: repository(row, args, origin))
+                    and len({row["id"] for row in data["items"]}) == len(data["items"])
+                )
             case "repo":
-                return repository(data) and data["name"] == args.name and data["role"] == "owner"
+                return (
+                    repository(data, args, origin)
+                    and data["name"] == args.name
+                    and data["role"] == "owner"
+                    and data["visibility"] == "private"
+                )
+            case "repo_show":
+                return repository(data, args, origin) and data["id"] == args.id
+            case "explore":
+                return page(data, args.before, lambda row: repository(row, args, origin))
+            case "access":
+                return access(data, args.after)
+            case "audit":
+                return page(data, args.before, event)
+            case "tokens":
+                if not page(data, args.before, token_metadata):
+                    return False
+                ids = [row["issuance_id"] for row in data["items"] if row["issuance_id"]]
+                return len(ids) == len(set(ids))
             case "branches":
                 return items(data["items"], lambda row: name(row["name"]) and is_oid(row["oid"]))
             case "tree":
@@ -330,9 +484,9 @@ def validate(args, data):
                     )
                 )
             case "notifications":
-                return notifications(data, args)
-            case "issue_state" | "issue_link" | "thread_state" | "notification_state":
-                return data.keys() == {"ok"} and data["ok"] is True
+                return page(
+                    data, args.before, lambda row: notice(row) and row["state"] == args.state
+                )
     except (KeyError, TypeError, ValueError):
         return False
     return False
@@ -345,7 +499,18 @@ def safe(value, *, multiline=False):
 
 
 def repo_line(row):
-    return f"{row['id']}  {row['owner']}/{row['name']}  {row['role']}  {safe(row['clone_url'])}"
+    role = row["role"]
+    if row["can_administer"]:
+        role += " (admin)"
+    elif row["can_push"]:
+        role += " (can push)"
+    elif row["can_collaborate"]:
+        role += " (can comment)"
+    elif row["can_request_access"]:
+        role += " (can request access)"
+    else:
+        role += " (read-only)"
+    return f"{row['id']}  {row['owner']}/{row['name']}  {row['visibility']}  {role}  {row['clone_url']}"
 
 
 def pull_line(row):
@@ -425,12 +590,59 @@ def notice_line(row):
     )
 
 
-def human(action, data):
+def access_block(data, repo_id):
+    lines = ["Direct grants"]
+    lines.extend(f"  {row['user']}  {row['role']}" for row in data["members"])
+    if data["next"]:
+        lines.append(f"Next page: gp access list {repo_id} --after {data['next']}")
+    lines.append("Teams")
+    for team in data["teams"]:
+        names = ", ".join(team["members"]) or "No members"
+        lines.append(f"  {team['name']}  {team['role']}  {names}")
+    lines.append("Pending requests")
+    lines.extend(f"  {row['user']}  {safe(row['created_at'])}" for row in data["requests"])
+    return "\n".join(lines)
+
+
+def event_line(row):
+    actor = row["actor"] or "(operator)"
+    return (
+        f"{row['id']}  {safe(row['created_at'])}  {actor}  "
+        f"{safe(row['action'])}  {safe(row['subject'])}"
+    )
+
+
+def token_line(row):
+    if row["scope"] == "account":
+        return f"{row['id']}  account"
+    return f"{row['id']}  {row['scope']}  repo {row['repo_id']}  issuance_id {row['issuance_id']}"
+
+
+def page_lines(data, render, command, empty):
+    lines = list(map(render, data["items"]))
+    if data["next"] is not None:
+        lines.append(f"Next page: gp {command} --before {data['next']}")
+    return "\n".join(lines) or empty
+
+
+def human(args, data):
+    action = args.action
+    if action in ACKNOWLEDGEMENTS:
+        return "Request acknowledged."
     match action:
         case "repos":
             return "\n".join(map(repo_line, data["items"])) or "No repositories."
-        case "repo":
+        case "repo" | "repo_show":
             return repo_line(data)
+        case "explore":
+            command = "--anonymous explore" if args.anonymous else "explore"
+            return page_lines(data, repo_line, command, "No public repositories.")
+        case "access":
+            return access_block(data, args.id)
+        case "audit":
+            return page_lines(data, event_line, f"access audit {args.id}", "No audit events.")
+        case "tokens":
+            return page_lines(data, token_line, "auth tokens", "No active tokens.")
         case "branches":
             return (
                 "\n".join(f"{row['oid']}  {safe(row['name'])}" for row in data["items"])
@@ -479,12 +691,6 @@ def human(action, data):
         case "thread":
             return thread_block(data)
         case "notifications":
-            lines = list(map(notice_line, data["items"]))
-            if data["next"] is not None:
-                lines.append(
-                    f"Next page: gp notifications list --state {data['items'][0]['state']} "
-                    f"--before {data['next']}"
-                )
-            return "\n".join(lines) or "No notifications."
-        case "issue_state" | "issue_link" | "thread_state" | "notification_state":
-            return "Request acknowledged."
+            return page_lines(
+                data, notice_line, f"notifications list --state {args.state}", "No notifications."
+            )
