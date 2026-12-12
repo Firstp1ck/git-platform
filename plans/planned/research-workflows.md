@@ -15,6 +15,13 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+In the Stage 4 session probe an expression index using Django’s SHA256
+worked through Django but broke a standalone SQLite integrity check.
+A unique nullable digest column on django_session passed the same
+check. Django 5.2.20 preserved it on save, rotation removed the old
+lookup, and dropping the index and column preserved the new session.
+SQLite 3.50.4 used the index in the query plan.
+
 Context7 reported an exhausted quota during CLI implementation. The
 worker checked the installed Python source. The 23 loopback CLI tests
 passed and the parent reran the original non-browser acceptance workflow
@@ -758,3 +765,19 @@ closed its copy, a separate nonblocking flock failed until the RPC finished,
 then succeeded. Close the descriptor on exit. Explicit unlocking on the
 shared open file description could release it for a surviving child.
 Repeat with the production supervisor and a real push during integration.
+
+
+## Review to merge council
+
+Astra blocked dispatch at 931b7cb with five findings. Accepted all five.
+New clients fall back to the older board reads only for invalid input.
+Protect branch names and PR numbers in SQL. Keep the writer lock through
+the Git child process. Reauthenticate the original session or credential
+at dispatch and before publication. Recheck access and visibility for
+mixed Git and SQL reads.
+
+A disposable update-ref process received SIGKILL after Git acknowledged
+prepare. The base remained unchanged and neither evidence ref existed.
+Git left five locks on HEAD, both branch refs and both evidence refs.
+Treat these locks as an operator recovery case. This was a plumbing
+probe. Full HTTP crash tests remain part of the integration checks.

@@ -67,6 +67,12 @@ a rejected mixed push. Git can accept other refs in a non-atomic push.
 Keep the lock effective while a Git writer can still run if its parent
 is terminated. Do not hold a SQLite transaction while waiting for Git.
 
+Pass the locked file descriptor to the actual Git writer and its children
+using pass_fds. Closing the host’s copy must leave the lock held while
+a child can still commit refs. Close descriptors on exit without an
+explicit unlock. Use a stable private lock file per repository and a
+bounded acquisition deadline. Never unlink and recreate a live lock.
+
 ## Landing one change
 
 Use one publication service for immediate and queued attempts. Serialize
@@ -90,6 +96,17 @@ the clients to report a merge.
    admitting publication. Expiry, logout, recovery, revocation, a changed
    scope or insufficient permissions stop the attempt. A new token for
    the same user cannot take its place.
+   For a browser session, add a nullable, uniquely indexed
+   merge_session_digest column to django_session with a migration
+   dependency on sessions. Set it on the existing session row in the
+   transaction that accepts the attempt. The queue stores only the SHA-256 digest. At dispatch
+   and final authorization, resolve the index, recompute the digest,
+   authenticate afresh with SessionStore and get_user and require the same
+   active user. An unexpired session row alone proves nothing after a
+   password reset. For a token match its ID, digest, actor, scope and
+   repository against a live row without a foreign key that blocks
+   revocation. Recompute reviewer eligibility using the current union of
+   direct and team grants independently of the original voting token.
 3. Under the repository lock, capture fresh tips and compare with the
    queued pair. A stale attempt ends without writing refs. Require a new
    comparison and explicit submission. Never silently rebase. Recheck
@@ -104,9 +121,10 @@ the clients to report a merge.
    changed a path. Fail closed on unexplained omissions or additions.
 5. In a short immediate SQL transaction, revalidate credential, rights,
    lifecycle, policy and review requirements. Record the exact candidate,
-   tree, inputs and method as a durable publication intent. This commit
-   admits the following Git operation, just as an already admitted push
-   can finish after revocation. No later job inherits that authorization.
+   tree, inputs, fully qualified source and target refs and method as a
+   durable publication intent. Committing that intent admits the Git
+   operation. It can finish after revocation, as an admitted push can.
+   No later job inherits that authorization.
 6. In one git update-ref --stdin transaction verify the head, compare and
    advance the target from the expected base, and create permanent internal
    result and source refs for this attempt. The source ref retains the
@@ -129,13 +147,17 @@ and require a new submission. A queued attempt interrupted before intent
 remains waiting for the next queue run. Only that command may dispatch it.
 
 Reconcile every unresolved intent under the same lock before admitting
-another writer. If target and evidence match the verified candidate,
+another writer. First check HEAD.lock, packed-refs.lock and the lock
+files for the source, target and both evidence refs. An abandoned lock
+requires operator recovery, even when all four refs look unchanged.
+Never remove a Git lock based on a dead parent PID.
+If target and evidence match the verified candidate,
 finish SQL exactly once even if the original credential has expired.
-If the original base remains and both evidence refs are absent, require
-a failed result and a new submission with fresh authorization. Never
-reuse the old intent. A split update,
-unexpected target, corrupt object or mismatched evidence requires operator
-recovery. Block further repository writes that could obscure what landed.
+Treat an intent as failed only when Git confirms the base is unchanged,
+both evidence refs are absent and no prepared ref transaction remains.
+Require a fresh authorized submission. A read error cannot prove absence.
+A split update, unexpected target, corrupt object or mismatched evidence
+requires operator recovery. Block writes that could obscure what landed.
 Never force the ref back or hide uncertainty as an ordinary conflict.
 
 Provide bounded management commands to drain queued work and reconcile
@@ -145,7 +167,10 @@ operator action is needed. No background service starts implicitly.
 Stop old writers and back up the complete installation before migration.
 Add separate tables after 0006 for lifecycle, decisions, checks, policy
 and attempts. Preserve the existing relationship and discovery triggers.
-Give old PRs the same initial state as new ones. Enforce enums, foreign
+Give old PRs the same initial state as new ones. Protect Pull.base,
+Pull.head and Pull.number against update or replacement in SQL, even
+when two names refer to the same commit. Bind each attempt to those
+names from acceptance through historical verification. Enforce enums, foreign
 keys, attempt consistency and uniqueness of active and merged attempts
 in the database. Check for pre-existing evidence namespace collisions
 before reserving it. Refuse reversal before dropping any meaningful new
@@ -167,6 +192,21 @@ Existing board clients accept only open for PRs. New clients request
 GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=pull&lifecycle=1
 to receive actual PR state. Preserve the old representation when omitted.
 Keep issue state and column independent.
+
+For an older server retry each of these two GETs once without lifecycle
+only on 400 invalid_input. Preserve other errors. Accept a legacy Pull
+without state. Treat missing lifecycle as unknown, preserve the original
+JSON in CLI output and withhold merge controls until a valid summary
+arrives. Never retry a write against a different contract.
+
+For a summary or individual attempt, authorize before lock acquisition.
+Under the repository lock capture the visibility version, read Git
+outside SQL, then recheck the current credential and repository access
+and assemble the SQL portion in one short transaction. Apply denials
+before returning 503 service_unavailable for a changed visibility version.
+Discard the earlier snapshot even when the repository is public again.
+Serialize against policy edits and publication so the summary cannot
+mix states. Use a single authorized transaction for SQL-only reads.
 
 Use the existing decimal ID, UTC timestamp, JSON error and 50-row paging
 rules. A new POST takes exactly the named fields plus request_id. Send
@@ -318,7 +358,12 @@ different lines. Check conflicts and exact parent order for both methods.
 
 Interrupt before refs, after refs and before SQL completion. Test partial
 evidence, lost HTTP responses, duplicate submissions, revocation before
-admission, cancellation, competing pushes and missing branches. Verify
+admission, cancellation, competing pushes and missing branches.
+Kill the disposable host during a push and the Git writer after prepare.
+Try a competing writer on restart. Verify session expiry, logout, rotation,
+recovery with an old session row, token replacement and removal of one
+of two writer grants. Race a summary and verification against a private
+interval. Test both directions of client compatibility. Verify
 old data and guard SQL on upgrade and offline restore. Cover author,
 reviewer, guest, reader, scoped writer and revoked access in both clients.
 
