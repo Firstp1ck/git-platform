@@ -39,17 +39,45 @@ public discovery. Use an explicit confirmation that identifies the target
 when changing visibility. Separate personal account security from
 repository settings and installation recovery.
 
-## Stage 2 interface for review
+## Stage 2 interface
 
 Extend the [local API](contract.md) and [collaboration rules](collaboration.md).
 Write requests use string fields. Use the same UUID receipts for new
 mutations except recovery and credential operations returning or taking
-secrets. No automatic retry for secrets. Show a safe recovery action for
+secrets. Revocation also requires the password and skips receipts. No
+automatic retry for secrets. Show a safe recovery action for
 a lost response. All lists use the items envelope and existing list limit
 unless paged below. Enforce bounds on writes so management stays available.
 Use existing 400 invalid_input, 401, 403 forbidden, 404 not_found within
 scope and 409 request_id_conflict codes. An unauthorized admin request
 to a hidden repository must not reveal it.
+
+### Effective permissions
+
+| Principal | Role returned by Repo | Allowed changes |
+| --- | --- | --- |
+| Anonymous | visitor on public repos | None |
+| Signed-in nonmember | visitor on public repos | Request access |
+| Session or account token | Current member role | Existing role permissions, owner settings for owners |
+| Read token | reader in its one repo | None, including inbox changes |
+| Write token | writer for owners and writers, reader after a downgrade | Current role's collaboration permissions, push for writers, own inbox state for that repo |
+
+The read token cap overrides the reader role's normal permission to
+comment. Scoped tokens never manage settings or request access. They
+can read only their current membership in /repos and notifications, and
+only that project in /explore if public. On lost membership these lists
+are empty. A direct lookup beyond scope returns 404 repository_not_found.
+Filter before pagination. A member losing access to a public project
+can still read it as a visitor with an unrestricted account. Hide past
+notifications for the project and remove member controls and drafts on
+the next refresh. Check authorization again on writes and retries.
+
+Use 401 auth_required when login is missing, 401 invalid_credentials
+for explicit bad credentials, and 403 forbidden when signed in without
+the required capability on a visible resource. An anonymous private link
+offers sign-in without confirming its existence. On 403 forbidden refresh
+membership, including when a visible repository became public read-only.
+Keep the existing distinction between csrf_failed and forbidden.
 
 ### Publication
 
@@ -84,6 +112,8 @@ to a hidden repository must not reveal it.
   repository. Use existing slug syntax for accounts and teams. The owner
   cannot be assigned or removed. Team grants are independent of individual
   grants. Readers and writers keep their established permissions.
+  Limit direct grants, pending requests, teams and total team memberships
+  to 1,000 each per repository. Reject increases beyond a limit with 413.
 - POST R/access {user,role,request_id} sets a direct reader/writer grant
   or removes it with role none. POST R/teams {name,role,request_id}
   creates or updates a team, or removes it and its memberships with none.
@@ -96,6 +126,13 @@ to a hidden repository must not reveal it.
   owner approve or deny, atomically removing the request and granting reader
   on approval without downgrading stronger access. Return {ok:true}.
   Owners can still grant private access by exact account name.
+  Repeated requests while pending succeed without another event. Keep
+  pending requests for owner review after unpublishing. Decide only on
+  an existing request. Approval creates at least a direct reader grant.
+  Return 404 not_found for unknown accounts, missing requests or unknown
+  teams on member changes. Reject attempts to assign the owner, an
+  incorrect publication confirmation or invalid fields with 400 invalid_input.
+  Removing an absent grant, team or membership succeeds without an event.
 - GET R/audit is owner-only, newest first, optional before, 50 items and
   next as above. Each event is {id,actor,action,subject,created_at}. Record
   actual visibility, membership, team, request and decision changes in the
@@ -116,6 +153,10 @@ to a hidden repository must not reveal it.
   creating a repository, team administration and issuing another token.
   Scope-filter personal lists even for authenticated public reads. A token
   with revoked membership loses access to its target, even if public.
+  Use a decimal string for repo_id on input and a number on output.
+  Unknown and other users' token IDs return 404 not_found. Cap new active
+  credentials at 1,000 per account. Allow listing and revocation of all
+  legacy tokens even on installations that already exceed that count.
 - POST /account/recovery {password} with a session replaces the recovery
   code and returns {code} once. POST /recover {username,code,password}
   with CSRF consumes the code, sets a new password, invalidates prior
@@ -126,6 +167,11 @@ to a hidden repository must not reveal it.
   to stdout via management command issue_recovery USER. Bound repeated
   failed login and recovery attempts, with explicit 429 rate_limited and
   Retry-After. Avoid username enumeration and unbounded per-key storage.
+  A wrong password on a session-confirmed operation gives 403
+  invalid_password and does not sign out the user. Include these failures
+  in throttling. For a lost response, inspect token metadata and revoke
+  the unseen token, replace the recovery code, or try the new password
+  after recovery. Keep all secret values out of client error messages.
 
 ### Origin and clients
 
@@ -135,6 +181,10 @@ Host is a DNS name. Only allow configured host and port in this mode. Use
 the configured origin for links, cookies, CSRF and origin checks. Serve
 on loopback behind a TLS reverse proxy that forwards the original Host.
 Never trust user-supplied forwarding headers. Refuse insecure remote HTTP.
+The operator must restrict upstream access to the trusted local machine.
+The proxy terminates TLS and rejects plaintext remote requests. In this
+mode the application treats the configured host as HTTPS, even on the
+loopback hop. Test with localhost and an explicit non-default TLS port.
 The CLI requires explicit opt-in to the same HTTPS setting, validates TLS,
 does not combine it with GIT_PLATFORM_URL and never follows redirects.
 Exercise with an ephemeral test certificate and local proxy only.
@@ -148,8 +198,10 @@ with secrets in the URL and manual copy for a one-time value. Show effective
 role, direct and inherited grants, and explain why access may remain after
 a direct revocation. Preserve narrow layouts and existing protected routes.
 
-CLI global --anonymous omits Authorization only on read commands for public
-data. Keep old commands requiring a token otherwise. Add these commands
+CLI global --anonymous ignores GIT_PLATFORM_TOKEN and omits Authorization
+only for explore, repo show, branches, tree, blob, search and public issue
+and PR reads. Reject other combinations locally. Keep old commands
+requiring a token otherwise. Add these commands
 with the same human and JSON conventions. Use --request-id for receipt
 writes. Secret changes stay with the CSRF-protected account page or the
 local operator so a bearer token alone cannot create credentials.
