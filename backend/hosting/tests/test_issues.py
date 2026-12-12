@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import Client
 
 from hosting.models import Issue, IssueBlock, IssueComment, IssuePull, Pull, Receipt, Repository
@@ -274,6 +274,27 @@ class IssueTests(BackendCase):
         )
         link = IssuePull.objects.create(issue=first, pull=pull)
         block = IssueBlock.objects.create(source=first, target=second)
+        for row, statement in (
+            (
+                first,
+                """INSERT OR REPLACE INTO hosting_issue
+                (id, repo_id, author_id, number, title, body, created_at, state)
+                SELECT id, %s, author_id, number, title, body, created_at, state
+                FROM hosting_issue WHERE id = %s""",
+            ),
+            (
+                pull,
+                """INSERT OR REPLACE INTO hosting_pull
+                (id, repo_id, author_id, number, title, body, created_at, base, head, request_id)
+                SELECT id, %s, author_id, number, title, body, created_at, base, head, request_id
+                FROM hosting_pull WHERE id = %s""",
+            ),
+        ):
+            with self.subTest(model=row._meta.label), connection.cursor() as cursor:
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    cursor.execute(statement, [other.pk, row.pk])
+                row.refresh_from_db()
+                self.assertNotEqual(row.repo_id, other.pk)
         for write in (
             lambda: Issue.objects.create(
                 repo=other, author=first.author, title="Bad", number=4, parent=first
@@ -285,6 +306,8 @@ class IssueTests(BackendCase):
             lambda: IssuePull.objects.filter(pk=link.pk).update(issue=foreign),
             lambda: Issue.objects.filter(pk=first.pk).update(repo=other),
             lambda: Pull.objects.filter(pk=pull.pk).update(repo=other),
+            lambda: Issue.objects.filter(pk=foreign.pk).update(id=foreign.pk + 1),
+            lambda: Pull.objects.filter(pk=pull.pk).update(id=pull.pk + 1),
         ):
             with self.subTest(write=write), self.assertRaises(IntegrityError), transaction.atomic():
                 write()
