@@ -781,3 +781,29 @@ prepare. The base remained unchanged and neither evidence ref existed.
 Git left five locks on HEAD, both branch refs and both evidence refs.
 Treat these locks as an operator recovery case. This was a plumbing
 probe. Full HTTP crash tests remain part of the integration checks.
+
+Neon also blocked dispatch at 931b7cb. Accepted the five client concerns.
+Policy reads require owner privileges and can list rules for missing
+branches. A policy write returns an acknowledgement. Keep permission
+refresh separate from a confirmed downgrade. Preserve uncertain request
+IDs across refresh and distinguish an explicit recovery refusal from a
+transport failure. Use the reserved Git namespace and time limits in
+the contract. The new PR creation response reports the original open
+state on replay. Both project reads opt into lifecycle and fall back on
+the documented error. Place attempt history and ID lookup in the merge
+tab. Compare trees for an empty change even when file preview overflows.
+
+Integrate the backend first. Preserve the existing client behavior with
+the updated server and test new clients against the previous version.
+The backend worker owns the migration and real Git tests, including
+lock inheritance and prepared transactions. The web worker uses the last
+confirmed repository in Review and tests retry and downgrade separately.
+The CLI worker covers policy listing, project state and recovery errors.
+The parent owns shared fixtures, cross-version checks, live clients,
+alias pushes, interruption, upgrade and offline restore.
+
+Checked all 31 example groups for consistent PR state, role flags, empty
+vote bodies, policy reads, project targets and ordered commit parents.
+With the new shared Pull examples the existing CLI passed 61 tests and
+the frontend passed typecheck, 12 unit tests, build and 78 Chromium
+scenarios. These checks establish fixture compatibility only.

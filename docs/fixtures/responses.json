@@ -70,7 +70,8 @@
         "title": "Update notes",
         "body": "",
         "author": "lab",
-        "created_at": "2026-12-12T18:00:00Z"
+        "created_at": "2026-12-12T18:00:00Z",
+        "state": "open"
       }
     ]
   },
@@ -81,7 +82,8 @@
     "title": "Update notes",
     "body": "",
     "author": "lab",
-    "created_at": "2026-12-12T18:00:00Z"
+    "created_at": "2026-12-12T18:00:00Z",
+    "state": "open"
   },
   "detail": {
     "number": 42,
@@ -100,7 +102,8 @@
         "head_oid": "7777777777777777777777777777777777777777",
         "created_at": "2026-12-12T18:01:00Z"
       }
-    ]
+    ],
+    "state": "open"
   },
   "files": {
     "revision": {

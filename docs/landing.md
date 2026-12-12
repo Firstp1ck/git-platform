@@ -61,7 +61,10 @@ per immutable repository ID, including aliases. Take the lock before any
 write transaction. Resolve the principal and refresh current rights and
 policy after acquiring it. Apply server-controlled receive.hideRefs for
 each protected ref on receive discovery and RPC. Apply transfer.hideRefs
-for the private merge evidence namespace on both Git services. Leave
+for refs/git-platform on both Git services, including the prefix itself.
+Reserve refs/git-platform/merges/{id}/result and /source under the same
+attempt directory. Reject migration on a collision anywhere in the reserved
+namespace. Hide HEAD on receive-pack. Keep HEAD available for clone. Leave
 hooks disabled and replacement objects off. Verify actual refs following
 a rejected mixed push. Git can accept other refs in a non-atomic push.
 Keep the lock effective while a Git writer can still run if its parent
@@ -71,7 +74,11 @@ Pass the locked file descriptor to the actual Git writer and its children
 using pass_fds. Closing the host’s copy must leave the lock held while
 a child can still commit refs. Close descriptors on exit without an
 explicit unlock. Use a stable private lock file per repository and a
-bounded acquisition deadline. Never unlink and recreate a live lock.
+three-second acquisition deadline. Never unlink and recreate a live lock.
+Share one ten-second Git deadline across the work for a single review
+operation, including reconciliation and verification. Keep the existing
+60-second RPC limit for Git transport. Return 503 service_unavailable
+on lock timeout. Never spend a fresh budget on each child process.
 
 ## Landing one change
 
@@ -99,10 +106,10 @@ the clients to report a merge.
    For a browser session, add a nullable, uniquely indexed
    merge_session_digest column to django_session with a migration
    dependency on sessions. Set it on the existing session row in the
-   transaction that accepts the attempt. The queue stores only the SHA-256 digest. At dispatch
-   and final authorization, resolve the index, recompute the digest,
-   authenticate afresh with SessionStore and get_user and require the same
-   active user. An unexpired session row alone proves nothing after a
+   transaction that accepts the attempt. The queue stores only the SHA-256
+   digest. At dispatch and final authorization, resolve the index, recompute
+   the digest and authenticate afresh with SessionStore and get_user.
+   Require the same active user. An unexpired session row alone proves nothing after a
    password reset. For a token match its ID, digest, actor, scope and
    repository against a live row without a foreign key that blocks
    revocation. Recompute reviewer eligibility using the current union of
@@ -125,7 +132,7 @@ the clients to report a merge.
    durable publication intent. Committing that intent admits the Git
    operation. It can finish after revocation, as an admitted push can.
    No later job inherits that authorization.
-6. In one git update-ref --stdin transaction verify the head, compare and
+6. In one git update-ref --stdin -z transaction verify the head, compare and
    advance the target from the expected base, and create permanent internal
    result and source refs for this attempt. The source ref retains the
    original change even after a squash and branch deletion. Read back the
@@ -174,8 +181,9 @@ names from acceptance through historical verification. Enforce enums, foreign
 keys, attempt consistency and uniqueness of active and merged attempts
 in the database. Check for pre-existing evidence namespace collisions
 before reserving it. Refuse reversal before dropping any meaningful new
-state. Roll back from an offline backup and verify actual Git refs before
-reopening the host.
+state. Permit reversal with only initial open generation-one rows.
+Remove the session index and added column on reversal. Roll back from an
+offline backup and verify actual Git refs before reopening the host.
 
 ## HTTP contract draft
 
@@ -185,13 +193,17 @@ The missing_source example is a public reader viewing a historical
 merge after source deletion. Use the original revision and pull request
 from [the review fixtures](fixtures/responses.json) as inputs.
 
-Keep the existing Pull POST, discussion, Files, Activity, Notice and
-receipt shapes. On GET R/pulls and GET P add state (open, closed or
-merged) to each Pull. Use the separate summary for all merge actions.
+Keep existing PR creation inputs, discussion, Files, Activity and Notice
+shapes. Add state (open, closed or merged) to each Pull on GET R/pulls
+and GET P. POST R/pulls returns the creation snapshot with state open
+even on replay after a later close or merge. Refresh before displaying
+current state. Use the separate summary for all merge actions.
 Existing board clients accept only open for PRs. New clients request
-GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=pull&lifecycle=1
-to receive actual PR state. Preserve the old representation when omitted.
-Keep issue state and column independent.
+GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=K&lifecycle=1
+for K equal to issue or pull. Accept only the literal 1 when supplied.
+Return 400 invalid_input for other values, repeated or unknown fields.
+With this flag report the actual PR state. Without it preserve the old
+representation. Issue state stays independent of PR state and column.
 
 For an older server retry each of these two GETs once without lifecycle
 only on 400 invalid_input. Preserve other errors. Accept a legacy Pull
@@ -219,7 +231,16 @@ account to edit rules or post check results.
 
 ### Policy editor
 
-GET R/merge-policy?branch=NAME returns a Policy. POST R/merge-policy takes
+Require can_administer for both reads and writes. GET R/merge-policy
+without parameters returns {items:Policy[]} with all protected rules in
+branch name order, including rules whose branches disappeared. Limit to
+32 entries. GET R/merge-policy?branch=NAME returns one Policy, including
+a default or disabled rule even if the ref is missing. Validate the full
+refs/heads/NAME with git check-ref-format. Reject invalid names, excess
+length, duplicate checks or empty entries with 400 invalid_input.
+
+POST R/merge-policy returns 200 {ok:true} on success. Refresh the rule after
+success because a replay may describe an earlier edit. The request takes
 branch, version, protected, approvals, checks and queue_only. Use "true"
 or "false" for booleans. Version is the current nonnegative integer as a
 decimal string. An untouched branch starts at 0. A real edit increments
@@ -230,7 +251,7 @@ Max branch length for protection is 255 UTF-8 bytes. Reject absent
 branches on enable with 404 ref_not_found. Accept 0–10 approvals and up
 to 16 unique check names as a comma-separated string without spaces,
 empty for none. A check name matches [a-z0-9][a-z0-9_-]{0,31}.
-Return Policy {branch,version,protected,approvals,checks,queue_only},
+A Policy is {branch,version,protected,approvals,checks,queue_only},
 using real booleans, integers and a sorted list of names. This version
 requires manual contexts only. Audit the branch and version within the
 200-character audit bound, using a digest for overlong subjects.
@@ -257,7 +278,8 @@ requires manual contexts only. Audit the branch and version within the
   or voter for the pair. Never truncate a blocker.
 - POST P/decisions takes generation, base_oid, head_oid, decision and body.
   Decision is approve, request_changes or withdraw. Body is at most
-  4,000 code points, nonblank for request_changes. POST P/checks takes
+  4,000 code points, nonblank for request_changes and optionally empty
+  for approve or withdraw. POST P/checks takes
   generation, base_oid, head_oid, name and status (pending, success,
   failure or cancelled). Require an open PR and current pair on both.
 - POST P/state takes generation and state (closed or open). Require the
@@ -271,17 +293,31 @@ requires manual contexts only. Audit the branch and version within the
 Blockers is an ordered subset of recovery_required, merged, closed,
 comparison_unavailable, empty_change, active_attempt, changes_requested,
 approvals_missing, checks_required, queue_only, queue_waiting. The last
-two prevent only immediate submission. For a terminal state return only
+two prevent only immediate submission. For a closed or merged PR return only
 merged or closed, except when repository recovery is required. Mark
 missing comparisons with comparison_unavailable on open requests.
-Queue_waiting means another PR has an older waiting job for the target. A conflict can first become
-known during preparation. An invalid generation or state transition gets
+Compare the merge-base and head tree IDs for empty_change. Do not list
+changed files for this check. The 500-file preview cap must not disable
+the summary or close action. Queue_waiting means another PR has an older
+waiting job for the target. A conflict can first become known during
+preparation. An invalid generation or state transition gets
 409 state_changed. A missing comparison or changed tips on a pinned write
 use 409 comparison_unavailable or revision_changed respectively. Other
 unsatisfied merge prerequisites at submission return 409 merge_blocked.
 Refresh the summary on conflicts. Use 503 recovery_required for unresolved
 publication and 503 service_unavailable for transient lock or Git errors.
 Do not return an empty list on an operational failure.
+
+When recovery remains unresolved, reject new policy, decision, check,
+lifecycle, merge, queue and cancellation writes with 503 recovery_required.
+Block queue dispatch and receive-pack writes too. Leave reads, grants,
+credential revocation and discussions available. An authorized replay
+of an accepted operation still returns its saved receipt before any
+recovery denial. No replay may publish a ref again. A structured
+503 recovery_required is a definite refusal of a new submission. Both
+clients direct the user to the operator and clear the pending retry. Keep an already known attempt ID visible.
+Treat 503 service_unavailable, lost responses and malformed server
+errors as uncertain on writes. Retry only with the same UUID and fields.
 
 ### Attempts
 
@@ -290,6 +326,11 @@ status,reason,created_at,result}. Number is the PR number. Queued is a
 boolean indicating how the request was submitted. Status is waiting,
 publishing, merged, cancelled, stale, blocked, conflict, failed or
 recovery_required. Waiting, publishing and recovery_required are active.
+Before intent, use stale for changed or missing tips and blocked for a
+lost credential, permission, review, required check or policy condition.
+Use conflict for merge-tree exit 1. An empty result, ambiguous merge base
+or operational Git failure before intent is failed. After intent apply
+the reconciliation rules above.
 A reason is a display string of 1–200 code points or null. No private diagnostics.
 Result is null unless merged. For a merged attempt use {oid,tree,parents,
 verified,reachable}. The first three are the historical proof. Verified
@@ -313,7 +354,7 @@ Use the existing global flags. R and N below are the numeric repository
 ID and pull number. PIN means the three required options --generation G,
 --base-oid BASE and --head-oid HEAD. Never substitute freshly fetched
 tips. All writes support --request-id and emit the ID before transmission.
-All reads except policy show allow --anonymous. Keep --json faithful to
+All reads except policy list and policy show allow --anonymous. Keep --json faithful to
 the server. A human-readable merge receipt must name the attempt and the
 command to verify it. Use a separate status query even after a direct
 merge. Never display a receipt as success at landing.
@@ -329,10 +370,14 @@ merge. Never display a receipt as success at landing.
 - merge list R [--before ID]
 - merge show R ID
 - merge cancel R ID
+- policy list R
 - policy show R --branch NAME
 - policy set R --branch NAME --version V --approvals COUNT
   [--checks COMMA_LIST] [--queue-only]
 - policy remove R --branch NAME --version V
+
+Update project show R ID to send lifecycle=1 with the same legacy
+fallback as the website. Accept closed and merged PR cards.
 
 Policy set enables protection. Omitted checks mean none. Omitted
 --queue-only means direct publication is allowed. Policy remove sends
@@ -394,14 +439,21 @@ match the displayed review. Invalidate confirmations when they change.
 Keep drafts, offer Refresh comparison and require a new submission.
 Discard stale reads. Suspend controls during access checks, clear affected
 drafts and retry state after confirmed permission loss and remove all
-private views on repository denial or sign-out.
+private views on repository denial or sign-out. Pass the last confirmed
+repository into Review. While checking permissions, suspend actions
+without changing useWrite permissions or clearing uncertain UUIDs.
+Check each confirmed can_decide, can_report and can_manage separately.
+A writer downgraded to reader may still comment. Clear only the lost
+actions and their drafts, even when can_collaborate remains true.
 
 Explain merge versus squash using the parent list. Confirm source, target,
 both commit IDs, method and immediate or queued operation. Explain that
 a queued attempt requires the original authorization at dispatch and an
 operator to run the queue. Show the attempt ID and status with Refresh.
 After an uncertain response offer explicit retry with the original UUID
-and payload. After reload use the attempt list and ID lookup. Never start
+and payload. Inside ?tab=merge, offer an on-demand repository-wide attempt list
+with older pages and an attempt ID lookup. Include the PR number and
+link in each row so users can recover after reloading. Never start
 another merge while publication is uncertain. For operator recovery show
 the ID and preserve the evidence.
 
@@ -411,7 +463,9 @@ squash. Provide selectable full IDs and CopyValue. Separate verification
 at landing from today's reachability. Show missing or unreadable evidence
 explicitly. No automatic polling.
 
-In Settings select a target branch and load its current rule. Explain
+In Settings show protected rules alongside live branches. Let the owner
+enter a branch name directly if enumeration fails. Keep missing protected
+branches selectable for removal. Load the current rule on selection. Explain
 restrictions on direct pushes and deletion. Confirm removal by name.
 On version conflict, show the latest policy alongside the retained draft
 and require a new save. Refresh audit history after success.
