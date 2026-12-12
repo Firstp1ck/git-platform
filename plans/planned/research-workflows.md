@@ -210,3 +210,14 @@ At 6ecd44e all 47 Django and 23 CLI tests passed. Reversing and reapplying
 populated data and running the live Git and CLI acceptance checks passed.
 Context7 was out of quota for the migration. The installed Django RunSQL
 implementation and actual migration commands verified the behavior.
+
+The fresh Sol recheck confirmed the first two fixes and identified SQLite
+replacement as a remaining transfer path. Accepted after reproducing it on
+both issue and pull IDs. ba8695f adds migration 0004. The regression now
+rejects replacement and ID changes. The parent reran the 47 Django tests,
+reversed both guards to 0002 and reapplied them, verified no migration
+drift, upgraded populated data, opened the pre-upgrade backup with the
+original application and passed live Git and CLI acceptance. The unchanged
+CLI suite result was reused. These guards protect application invariants.
+Anyone with unrestricted access to the database file can still modify
+the schema itself.
