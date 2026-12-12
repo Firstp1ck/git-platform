@@ -110,3 +110,30 @@ and build ignores within each worker's directory.
   builds exist. Use an isolated data directory and port, exercise a 2 MiB
   incompressible push with a 64 KiB post buffer, compare the resulting ref
   and stop the server on all exits. No live accounts or external services.
+
+## Approval and implementation handoff
+
+All three members agreed to proceed on 59afadf. Astra scored 10/10,
+Neon 9/10 and Opus 8/10. For a path outside a valid comparison use
+404 path_not_found. Pin CLI verification to Python 3.13 via uv. These
+clarifications use the existing error table and runtime.
+
+Use these commands for integration. Run the management commands from
+backend with uv run python manage.py. Use stdin for noninteractive test
+passwords and print a newly issued token to the operator only once.
+
+- create_user USER --password-stdin
+- issue_token USER
+- revoke_token USER (revoke all of this user's tokens)
+- grant OWNER/REPO USER reader or writer
+- revoke OWNER/REPO USER
+- serve --port PORT
+
+Use cli/gp.py --json before the command name. Pass repository IDs and
+pull request numbers as positional arguments in that order. Use repo list,
+repo create NAME, branches ID, tree ID --ref REF --path PATH, blob with
+the same arguments, pr list ID, pr create ID --base REF --head REF
+--title TITLE --body BODY, pr show ID NUMBER, pr files ID NUMBER,
+pr patch ID NUMBER --path PATH and pr comment ID NUMBER --body BODY.
+Patch and comment require the two OID flags. Accept --request-id for
+both PR creation and comments.
