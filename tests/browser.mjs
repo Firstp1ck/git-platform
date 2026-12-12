@@ -7,9 +7,8 @@ import { join } from "node:path";
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
 )("@playwright/test");
-const { url, rid, number, password, screenshots, revokeIn } = JSON.parse(
-  readFileSync(0, "utf8"),
-);
+const { url, rid, number, issue, thread, password, screenshots, revokeIn } =
+  JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({
@@ -22,6 +21,19 @@ try {
   const label = (value) => page.getByLabel(value, { exact: true });
   const link = (name) => page.getByRole("link", { name, exact: true });
   const repo = url + "/repos/" + rid;
+  async function capture(name) {
+    await page.evaluate(() => document.fonts.ready);
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    if (screenshots)
+      await page.screenshot({
+        path: join(screenshots, name + ".png"),
+        fullPage: true,
+      });
+  }
   if (revokeIn) {
     await page.goto(repo + "/pulls/" + number + "?tab=discussion");
     await label("Username").fill("bob");
@@ -115,6 +127,45 @@ try {
     await expect(text("Comment posted.")).toBeVisible();
     await page.reload();
     await expect(text(draft)).toHaveCount(1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(
+      repo + "/pulls/" + number + "?tab=discussion&thread=" + thread,
+    );
+    await expect(text("Should 429 retry?")).toBeVisible();
+    await expect(text("Yes, after a delay.")).toBeVisible();
+    await capture("thread");
+    await page.goto(repo + "/search?ref=fix%2Fhttp&q=429");
+    const match = page.getByRole("link", { name: /src\/retry\.py/ });
+    await expect(match).toBeVisible();
+    await capture("search");
+    await match.click();
+    await expect(page).toHaveURL(/[?&]line=2(&|$)/);
+    await expect(page.getByRole("region")).toContainText("429");
+    await page.goBack();
+    await expect(match).toBeVisible();
+    await page.goto(url + "/notifications");
+    const issueNotice = page.getByRole("link", {
+      name: /Check retry behavior/,
+    });
+    await expect(issueNotice).toBeVisible();
+    await capture("inbox");
+    await page
+      .getByRole("listitem")
+      .filter({ has: issueNotice })
+      .getByRole("button", { name: /Done/i })
+      .click();
+    await expect(issueNotice).toHaveCount(0);
+    await page.goto(repo + "/issues/" + issue);
+    await expect(text("Linked the fix.")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Cover status 429/ }).first(),
+    ).toBeVisible();
+    await label("Comment").fill("Verified against the current patch.");
+    await text("Post comment").click();
+    await expect(text("Verified against the current patch.")).toBeVisible();
+    await capture("issue");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await capture("issue-mobile");
     await page.setViewportSize({ width: 1280, height: 800 });
     await link("Pull requests").click();
     await text("New pull request").click();

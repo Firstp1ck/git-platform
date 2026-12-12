@@ -323,12 +323,23 @@ esac
                         "url": url,
                         "rid": rid,
                         "number": number,
+                        "issue": first,
+                        "thread": thread["id"],
                         "password": passwords["alice"],
                         "screenshots": str(screenshots) if screenshots else None,
                     }
                 ),
                 timeout=75,
             )
+            assert any(
+                row["kind"] == "issue" and row["number"] == int(first)
+                for row in cli("notifications", "list", "--state", "done")["items"]
+            )
+            issue_comments = cli("issue", "show", rid, first, actor="bob")["comments"]
+            assert [row["body"] for row in issue_comments] == [
+                "Linked the fix.",
+                "Verified against the current patch.",
+            ]
             comments = cli("pr", "show", rid, number, actor="bob")["comments"]
             assert len(comments) == 2 and comments[1]["author"] == "alice"
             assert comments[1]["head_oid"] == head
