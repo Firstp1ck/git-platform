@@ -155,6 +155,37 @@ provenance and receipt. After interruption, recopy only when a matching
 pending reservation and server-owned staging identity establish ownership.
 Fail closed on ambiguous directories. Keep completed targets untouched.
 
+### Recovering a fork
+
+Keep recovery independent of the browser draft. GET /account/forks lists
+only the caller's pending reservations as a standard page of
+{id,name,request_id,source}. The ID and name belong to the pending target.
+The request ID is the original fork UUID. Source is a current public Repo,
+or null with no source identifier, link or reason. Require an unrestricted
+account for listing and cancelling. Keep pending repositories out of all
+ordinary repository reads, Git routes and discovery results.
+
+On Account, list the pending names and allow explicit retry only when
+source is present. Retry POST /repos/{source.id}/forks with the original
+name and request_id. Show the equivalent CLI command with --request-id.
+If a lost response concerned a completed copy, the private target is
+already in Repositories. Never persist the source or retry key in the
+browser. A hidden source leaves cancellation available.
+
+POST /account/forks/{id}/cancel takes {name,request_id}. Require the exact
+target name and a new cancellation UUID. Use the same target lock as
+publication. Revalidate the actor and check cancellation replay before
+looking up the caller's pending target. Another owner's reservation, a
+completed copy or a missing ID returns 404 not_found. A name mismatch
+returns 400 invalid_input. A busy lock or uncertain directory ownership
+returns 503 service_unavailable without releasing the name. Only remove
+verified staging or unpublished data tied to this reservation. A crash
+after cleanup must leave cancellation retryable. In one transaction release
+the name, permanently retire the original UUID and save the cancellation
+receipt {ok:true}. A late fork retry with a retired UUID gets 409
+request_id_conflict after the usual permission check. Replaying the
+cancellation must never affect a new repository with the same name.
+
 ## Project triage
 
 GET R/projects returns {items:[{id,name}]} ordered by ID. POST R/projects
@@ -202,6 +233,17 @@ Return next 9. Recheck the credential, readable window and provenance
 after the scan. Rebuild current repository metadata. If the visible IDs
 or lookahead changed, return 503 service_unavailable without stale hits
 or cursor. With an explicit target, apply current access denial first.
+
+Capture a monotonically increasing visibility version with each repository
+in the initial authorized query, including for an explicit target. Start
+existing repositories at zero and increment the version in the transaction
+for every actual visibility change. A no-op or receipt replay leaves it
+unchanged. Use the same version for fork publication. After Git finishes,
+check the actor and current access first. Compare all scanned versions in
+the same short transaction as the final authorization check. Any mismatch
+invalidates the whole page with 503 service_unavailable, even when a
+repository is public again and the branch tip matches its original value.
+Return no excerpts, paths, OIDs or cursor on that error.
 
 Each row is {repo,ref,oid,status,items}. Repo is a full Repo object.
 Status ok uses the captured branch and OID and existing {path,line,text}
@@ -303,6 +345,7 @@ retaining empty rows and the cursor. Never execute a regex in the CLI.
 
 - explore [--query TEXT] [--kind all|original|fork] [--before ID]
 - repo resolve OWNER/NAME, repo social R, repo rename R NAME, repo fork R NAME
+- repo pending-forks [--before ID], repo cancel-fork ID --confirm NAME
 - repo star R, repo unstar R, repo stargazers R [--before ID]
 - starred [--before ID], activity [--before ID]
 - profile show USER, profile edit --bio TEXT, profile repos USER [--before ID],
@@ -322,3 +365,9 @@ old remotes, stars, activity, search and nested links for information leaks.
 Verify profile history across both migrated and new activity. Test a stale
 board retry after another move. Search for matching lines in an original
 and fork, follow a definition, then move the branch and return to the query.
+Restart after an interrupted fork with no client state. Recover by name
+from the pending list, then test a separate cancellation with a hidden
+source. Reuse that name and replay both old requests. Delay a search
+between selection and Git, switch the repository to private, push and
+scan a temporary revision, restore the old tip and republish. Both scoped
+and multi-repository searches must discard the temporary result.

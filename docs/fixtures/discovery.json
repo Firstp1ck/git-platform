@@ -92,5 +92,15 @@
       {"repo": {"id": 8, "owner": "lab", "name": "repo-8", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-8.git"}, "ref": null, "oid": null, "status": "too_large", "items": []}
     ]
   },
-  "fork_busy": {"code": "service_unavailable", "detail": "Retry the same fork request."}
+  "fork_busy": {"code": "service_unavailable", "detail": "Retry the same fork request."},
+  "pending_forks": {
+    "items": [
+      {"id": 21, "name": "retry-work", "request_id": "2eeac73e-51db-46e2-a53a-c66e287e0849",
+       "source": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": true, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"}},
+      {"id": 20, "name": "previous-work", "request_id": "98112c59-ba2b-438e-a3a1-c353042b7ece", "source": null}
+    ],
+    "next": null
+  },
+  "cancelled_fork": {"ok": true},
+  "search_changed": {"code": "service_unavailable", "detail": "Repository visibility changed. Repeat the search."}
 }

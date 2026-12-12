@@ -498,3 +498,18 @@ server, CLI and web work in the same three directories as before.
 - Exercise two renames, permissions on old remotes, an independent fork,
   project replay, hidden provenance and access-filtered activity across
   all three interfaces. Run the combined suite before closing the stage.
+
+## Discovery council
+
+Round 1 at 243745b. Accepted both Astra findings (7/10). The current
+useWrite keeps request IDs only in component state. Losing that state
+would leave a failed fork's name permanently reserved. Account now has
+a proposed owner-only pending list. Retry with the saved original ID,
+or confirm the target name to cancel under the same lock. Test restart,
+loss of source access and replay after name reuse.
+
+The same set of public repository IDs can hide a private interval during
+a search. Carry a visibility version from the authorized selection through
+the final access check for each scanned repository, including a single
+explicit target. Discard results on any change. Use the same version
+for a fork copy. No SQL transaction should span Git work.
