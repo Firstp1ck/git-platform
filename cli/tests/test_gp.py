@@ -42,6 +42,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.headers.get("Content-Type") != "application/octet-stream":
+            body = json.loads(body) if body else None
         url = urlsplit(self.path)
         self.server.calls.append(
             (
@@ -49,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
                 url.path,
                 parse_qs(url.query, keep_blank_values=True),
                 self.headers,
-                json.loads(body) if body else None,
+                body,
             )
         )
         status, reply = self.server.status, self.server.body
@@ -57,6 +59,8 @@ class Handler(BaseHTTPRequestHandler):
             status, reply = 200, json.dumps(self.server.preview).encode()
         if 1 < len(self.server.calls) <= 1 + len(self.server.followups):
             status, response = self.server.followups[len(self.server.calls) - 2]
+            if callable(response):
+                return response(self, status)
             reply = json.dumps(response).encode()
         if status is None:
             return  # Lost acknowledgement after accepting the request.

@@ -41,6 +41,11 @@ LANDING_WRITES = {
     "policy_set",
     "policy_remove",
 }
+UPLOADS = {"attachment_add", "release_upload", "package_publish"}
+DOWNLOADS = {"attachment_download", "release_download", "package_download"}
+PUBLICATIONS = {"release_publish", "release_upload", "package_publish"}
+MAX_FILE_SIZE = 16 * 1024 * 1024
+TARGETS = {"issue": ("issue", "issue_comment"), "pull": ("pull", "comment", "thread", "reply")}
 PULL_STATES = ("open", "closed", "merged")
 ACKNOWLEDGEMENTS = {
     *(LANDING_WRITES - {"merge"}),
@@ -432,7 +437,7 @@ def event(row):
     )
 
 
-def token_metadata(row):
+def token_metadata(row, *, package=False):
     if not (
         isinstance(row, dict)
         and row.keys() == {"id", "repo_id", "scope", "issuance_id"}
@@ -440,10 +445,10 @@ def token_metadata(row):
     ):
         return False
     issuance = row["issuance_id"]
-    if row["scope"] == "account":
+    if not package and row["scope"] == "account":
         return row["repo_id"] is None and issuance is None
     return (
-        row["scope"] in ("read", "write")
+        row["scope"] in (("download", "publish") if package else ("read", "write"))
         and positive(row["repo_id"])
         and name(issuance)
         and str(uuid.UUID(issuance)) == issuance
@@ -723,13 +728,148 @@ def review(data, args):
     )
 
 
+def filename(value):
+    return (
+        name(value)
+        and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}", value))
+        and not value.endswith((" ", "."))
+    )
+
+
+def package_part(value):
+    return name(value) and bool(re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", value))
+
+
+def tag(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"name", "oid", "kind", "target_kind", "commit", "release_id"}
+        and branch_name(row["name"], 1024)
+        and sha1(row["oid"])
+        and row["target_kind"] in ("commit", "tree", "blob")
+        and row["kind"] in ("tag", row["target_kind"])
+        and (
+            sha1(row["commit"]) and (row["kind"] == "tag" or row["commit"] == row["oid"])
+            if row["target_kind"] == "commit"
+            else row["commit"] is None and row["release_id"] is None
+        )
+        and (row["release_id"] is None or positive(row["release_id"]))
+    )
+
+
+def attributed(row):
+    return positive(row["id"]) and slug(row["author"]) and utc(row["created_at"])
+
+
+def tree_entry(row, *, strict):
+    if not isinstance(row, dict) or row["kind"] not in ("tree", "blob", "unsupported"):
+        return False
+    if not strict:
+        return name(row["name"])
+    return (
+        row.keys() == {"name", "kind"}
+        and relative_path(row["name"])
+        and "/" not in row["name"]
+        and not re.search(r"[\ud800-\udfff]", row["name"])
+    )
+
+
+def file_metadata(row, discussion=None):
+    fields = {"id", "filename", "size", "sha256", "media", "author", "created_at", "removed_at"}
+    if discussion:
+        fields.update(("target", "target_id"))
+    return (
+        isinstance(row, dict)
+        and row.keys() == fields
+        and attributed(row)
+        and filename(row["filename"])
+        and positive(row["size"])
+        and row["size"] <= MAX_FILE_SIZE
+        and name(row["sha256"])
+        and bool(re.fullmatch(r"[0-9a-f]{64}", row["sha256"]))
+        and row["media"] in ("png", "jpeg", "webm", "mp4", "other")
+        and (row["removed_at"] is None or utc(row["removed_at"]))
+        and (
+            not discussion
+            or (
+                row["target"] in TARGETS[discussion.kind]
+                and positive(row["target_id"])
+                and (row["target"] != discussion.kind or row["target_id"] == discussion.number)
+            )
+        )
+    )
+
+
+def publication(row, *, package=False, detail=False):
+    fields = {"id", "author", "created_at", "source"}
+    fields.update(("name", "version", "file") if package else ("title",))
+    if detail:
+        fields.add("source_state")
+        if not package:
+            fields.add("notes")
+    if not isinstance(row, dict) or row.keys() != fields or not attributed(row):
+        return False
+    source = row["source"]
+    if not (
+        isinstance(source, dict)
+        and source.keys() == {"kind", "name", "oid", "commit"}
+        and source["kind"] in ("branch", "tag")
+        and branch_name(source["name"], 1024)
+        and sha1(source["oid"])
+        and sha1(source["commit"])
+        and (source["kind"] == "tag" or source["oid"] == source["commit"])
+        and (not detail or row["source_state"] in ("current", "missing", "moved"))
+    ):
+        return False
+    if package:
+        return (
+            package_part(row["name"])
+            and package_part(row["version"])
+            and file_metadata(row["file"])
+            and row["author"] == row["file"]["author"]
+        )
+    return (
+        source["kind"] == "tag"
+        and text(row["title"], 200)
+        and (not detail or text(row["notes"], 16_000, blank=True))
+    )
+
+
 def validate(args, data, origin):
     if not isinstance(data, dict):
         return False
     try:
         if args.action in ACKNOWLEDGEMENTS:
             return data.keys() == {"ok"} and data["ok"] is True
+        if args.action in UPLOADS or args.action == "release_publish":
+            return data.keys() == {"id"} and positive(data["id"])
         match args.action:
+            case "tags":
+                return data.keys() == {"items"} and ordered(data["items"], "name", tag)
+            case "tag":
+                return tag(data) and data["name"] == args.name
+            case "attachments":
+                return page(data, args.before, lambda row: file_metadata(row, args))
+            case "attachment_download":
+                return file_metadata(data, args) and data["id"] == args.file_id
+            case "assets":
+                return page(data, args.before, file_metadata)
+            case "release_download":
+                return file_metadata(data) and data["id"] == args.file_id
+            case "releases" | "packages":
+                return page(
+                    data,
+                    args.before,
+                    lambda row: publication(row, package=args.action == "packages"),
+                )
+            case "release":
+                return publication(data, detail=True) and data["id"] == args.release
+            case "package" | "package_download" | "package_resolve":
+                if not publication(data, package=True, detail=True):
+                    return False
+                if args.action == "package_resolve":
+                    return data["name"] == args.name and data["version"] == args.version
+                return data["id"] == args.package
             case "repos":
                 return (
                     data.keys() == {"items"}
@@ -819,21 +959,29 @@ def validate(args, data, origin):
                 return access(data, args.after)
             case "audit":
                 return page(data, args.before, event)
-            case "tokens":
-                if not page(data, args.before, token_metadata):
+            case "tokens" | "package_tokens":
+                if not page(
+                    data,
+                    args.before,
+                    lambda row: token_metadata(row, package=args.action == "package_tokens"),
+                ):
                     return False
                 ids = [row["issuance_id"] for row in data["items"] if row["issuance_id"]]
                 return len(ids) == len(set(ids))
             case "branches":
                 return items(data["items"], lambda row: name(row["name"]) and is_oid(row["oid"]))
-            case "tree":
+            case "tree" | "tag_tree":
+                strict = args.action == "tag_tree"
+                if strict and (data.keys() != {"oid", "items"} or not sha1(data["oid"])):
+                    return False
                 return is_oid(data["oid"]) and items(
-                    data["items"],
-                    lambda row: (
-                        name(row["name"]) and row["kind"] in ("tree", "blob", "unsupported")
-                    ),
+                    data["items"], lambda row: tree_entry(row, strict=strict)
                 )
-            case "blob":
+            case "blob" | "tag_blob":
+                if args.action == "tag_blob" and (
+                    data.keys() != {"oid", "text", "kind"} or not sha1(data["oid"])
+                ):
+                    return False
                 return is_oid(data["oid"]) and preview(data)
             case "pulls":
                 return items(data["items"], pull)
@@ -1197,11 +1345,88 @@ def review_block(args, data):
     return "\n".join(lines)
 
 
+def tag_line(row):
+    fields = [safe(row["name"]), f"{row['kind']} {row['oid']}"]
+    if row["commit"]:
+        fields.append(f"commit {row['commit']}" if row["kind"] == "tag" else "lightweight")
+    else:
+        fields.append(f"{row['target_kind']} target, no commit source")
+    if row["release_id"]:
+        fields.append(f"release {row['release_id']}")
+    return "  ".join(fields)
+
+
+def file_line(row):
+    target = f"{row['target']} {row['target_id']}  " if "target" in row else ""
+    removed = ""
+    if row["removed_at"]:
+        removed = f"  Withdrawn {safe(row['removed_at'])}. Metadata and previous downloads remain."
+    return (
+        f"{target}file {row['id']}  {row['filename']}  {row['size']} bytes  {row['media']}  "
+        f"by {row['author']}  {safe(row['created_at'])}{removed}\n  SHA-256 {row['sha256']}"
+    )
+
+
+def publication_block(row):
+    title = f"{row['name']} {row['version']}" if "file" in row else safe(row["title"])
+    source = row["source"]
+    lines = [
+        f"{row['id']}  {title}  by {row['author']}  {safe(row['created_at'])}",
+        f"  {source['kind']} {safe(source['name'])}  {source['oid']}",
+        f"  Recorded commit {source['commit']} (publisher supplied)",
+    ]
+    if "source_state" in row:
+        state = row["source_state"]
+        lines.append(
+            "  Source current."
+            if state == "current"
+            else f"  Warning: source {state}. Check the recorded commit before use."
+        )
+    if "file" in row:
+        lines.append("  " + file_line(row["file"]))
+    if row.get("notes"):
+        lines.append(body_block(row["notes"]))
+    return "\n".join(lines)
+
+
 def human(args, data):
     action = args.action
     if action in ACKNOWLEDGEMENTS:
         return "Request acknowledged."
+    if action in DOWNLOADS:
+        return f"Verified and saved to {safe(args.output)}\n{file_line(data)}"
     match action:
+        case "tags":
+            return "\n".join(map(tag_line, data["items"])) or "No tags."
+        case "tag":
+            return tag_line(data)
+        case "attachments":
+            return page_lines(
+                data,
+                file_line,
+                f"attachment list {args.id} {args.kind} {args.number}",
+                "No attachments.",
+            )
+        case "assets":
+            prefix = "--anonymous " if args.anonymous else ""
+            return page_lines(
+                data, file_line, f"{prefix}release assets {args.id} {args.release}", "No assets."
+            )
+        case "releases" | "packages":
+            prefix = "--anonymous " if args.anonymous else ""
+            return page_lines(
+                data, publication_block, f"{prefix}{action[:-1]} list {args.id}", f"No {action}."
+            )
+        case "release" | "package" | "package_resolve":
+            return publication_block(data)
+        case "attachment_add" | "release_upload":
+            return f"File ID: {data['id']}"
+        case "release_publish":
+            return f"Release ID: {data['id']}"
+        case "package_publish":
+            return f"Package ID: {data['id']}"
+        case "package_tokens":
+            return page_lines(data, token_line, "auth package-tokens", "No active package tokens.")
         case "repos":
             return "\n".join(map(repo_line, data["items"])) or "No repositories."
         case "repo" | "repo_show" | "resolve":
@@ -1287,11 +1512,11 @@ def human(args, data):
                 "\n".join(f"{row['oid']}  {safe(row['name'])}" for row in data["items"])
                 or "No branches."
             )
-        case "tree":
+        case "tree" | "tag_tree":
             entries = "\n".join(f"{row['kind']}  {safe(row['name'])}" for row in data["items"])
             return f"Commit {data['oid']}\n" + (entries or "Empty tree.")
-        case "blob" | "patch":
-            header = f"Commit {data['oid']}\n" if action == "blob" else ""
+        case "blob" | "tag_blob" | "patch":
+            header = f"Commit {data['oid']}\n" if action != "patch" else ""
             if data["kind"] == "text":
                 return header + safe(data["text"], multiline=True)
             return header + f"No preview ({data['kind']})."

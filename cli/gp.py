@@ -16,20 +16,37 @@ from urllib.parse import urlencode
 
 from gp_response import (
     COLUMNS,
+    DOWNLOADS,
     LANDING_WRITES,
+    PUBLICATIONS,
+    TARGETS,
+    UPLOADS,
     branch_name,
     check_name,
     display_hits,
     human,
     is_oid,
+    package_part,
     relative_path,
     safe,
     sha1,
     slug,
     validate,
 )
+from gp_transfer import UsageError, destination, prepare_upload, publish_file, verified_content
+
+PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 PUBLIC_READS = {
+    *PACKAGE_READS,
+    "tags",
+    "tag",
+    "tag_tree",
+    "tag_blob",
+    "releases",
+    "release",
+    "assets",
+    "release_download",
     "explore",
     "repo_show",
     "resolve",
@@ -58,10 +75,6 @@ PUBLIC_READS = {
     "merges",
     "attempt",
 }
-
-
-class UsageError(Exception):
-    pass
 
 
 class Once(argparse.Action):
@@ -107,7 +120,7 @@ def oid(value):
 
 def pinned_oid(value):
     if not sha1(value):
-        raise argparse.ArgumentTypeError("expected a full lowercase SHA-1 commit ID")
+        raise argparse.ArgumentTypeError("expected a full lowercase SHA-1 object ID")
     return value
 
 
@@ -225,6 +238,87 @@ def issue_commands(commands):
 
 def paged(parser):
     parser.option("--before", type=positive, help="exclusive ID from the previous page")
+
+
+def source_name(value):
+    if not branch_name(value, 1024):
+        raise argparse.ArgumentTypeError("expected a Git ref name of at most 1,024 UTF-8 bytes")
+    return value
+
+
+def package_identifier(value):
+    if not package_part(value):
+        raise argparse.ArgumentTypeError(
+            "expected a lowercase package name or version up to 64 characters"
+        )
+    return value
+
+
+def distribution_commands(commands):
+    attachments = commands.add_parser("attachment").add_subparsers(required=True)
+    listing = command(attachments, "list", "attachments")
+    paged(listing)
+    add = command(attachments, "add", "attachment_add")
+    download = command(attachments, "download", "attachment_download")
+    for parser in (listing, add, download):
+        parser.add_argument("kind", choices=tuple(TARGETS))
+        parser.add_argument("number", type=positive, metavar="NUMBER")
+    add.option("--target", choices=(*TARGETS["issue"], *TARGETS["pull"]))
+    add.option("--target-id", type=positive)
+    download.add_argument("file_id", type=positive, metavar="ID")
+
+    tags = commands.add_parser("tag").add_subparsers(required=True)
+    command(tags, "list", "tags")
+    command(tags, "show", "tag").add_argument("name", type=source_name, metavar="NAME")
+    for name in ("tree", "blob"):
+        browse = command(tags, name, "tag_" + name)
+        browse.add_argument("name", type=source_name, metavar="NAME")
+        browse.option("--oid", type=pinned_oid, required=True, help="raw tag OID from tag show")
+        browse.option("--path", required=name == "blob", default="")
+
+    releases = commands.add_parser("release").add_subparsers(required=True)
+    paged(command(releases, "list", "releases"))
+    release = command(releases, "publish", "release_publish")
+    release.add_argument("tag", type=source_name, metavar="TAG")
+    release.option("--title", required=True, type=short_text)
+    release.option("--notes", default="")
+    assets = command(releases, "assets", "assets")
+    paged(assets)
+    upload = command(releases, "upload", "release_upload")
+    asset = command(releases, "download", "release_download")
+    for parser in (command(releases, "show", "release"), assets, upload, asset):
+        parser.add_argument("release", type=positive, metavar="RELEASE")
+    asset.add_argument("file_id", type=positive, metavar="ASSET")
+
+    packages = commands.add_parser("package").add_subparsers(required=True)
+    paged(command(packages, "list", "packages"))
+    package = command(packages, "download", "package_download")
+    for parser in (command(packages, "show", "package"), package):
+        parser.add_argument("package", type=positive, metavar="ID")
+    publish = command(packages, "publish", "package_publish")
+    for parser in (command(packages, "resolve", "package_resolve"), publish):
+        parser.add_argument("name", type=package_identifier, metavar="NAME")
+        parser.add_argument("version", type=package_identifier, metavar="VERSION")
+    publish.option("--kind", choices=("branch", "tag"), required=True)
+    publish.option("--ref", type=source_name, required=True)
+
+    for parser in (download, asset, package):
+        parser.option("--output", required=True, metavar="PATH", help="new local file")
+    for parser in (add, upload, publish):
+        parser.add_argument("file", metavar="FILE")
+        parser.option("--filename", help="upload name, defaults to the local basename")
+        parser.option("--sha256", metavar="HEX", help="required with --request-id")
+    for parser in (release, publish):
+        parser.option("--oid", required=True, type=pinned_oid, help="raw source OID")
+    for parser in (release, upload, publish):
+        parser.option(
+            "--visibility",
+            required=True,
+            choices=("private", "public"),
+            help="confirm the audience, including anyone for public repositories",
+        )
+    for parser in (add, release, upload, publish):
+        retryable(parser)
 
 
 def notification_commands(commands):
@@ -360,10 +454,14 @@ def arguments(argv):
     commands = root.add_subparsers(required=True)
     repository_commands(commands)
     discovery_commands(commands)
+    distribution_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
     tokens = auth.add_parser("tokens", allow_abbrev=False)
     tokens.set_defaults(action="tokens")
     paged(tokens)
+    package_tokens = auth.add_parser("package-tokens", allow_abbrev=False)
+    package_tokens.set_defaults(action="package_tokens")
+    paged(package_tokens)
 
     command(commands, "branches", "branches")
     for name in ("tree", "blob"):
@@ -557,6 +655,8 @@ def endpoint(args):
         return f"/api/v1/account/forks/{args.target}/cancel", {"name": args.confirm}
     if args.action == "tokens":
         return page("/api/v1/account/tokens", args.before)
+    if args.action == "package_tokens":
+        return page("/api/v1/account/package-tokens", args.before)
     notices = "/api/v1/notifications"
     if args.action == "notifications":
         return page(notices, args.before, state=args.state)
@@ -568,6 +668,11 @@ def endpoint(args):
     if args.action == "repo":
         return repos, {"name": args.name}
     repo = f"{repos}/{args.id}"
+    if (
+        args.action.startswith(("attachment", "tag", "release", "package"))
+        or args.action == "assets"
+    ):
+        return distribution_endpoint(repo, args)
     if args.action == "repo_show":
         return repo, None
     if args.action == "social":
@@ -638,6 +743,66 @@ def endpoint(args):
             queue_only="true" if enable and args.queue_only else "false",
         )
     return pull_endpoint(repo + "/pulls", args)
+
+
+def distribution_endpoint(repo, args):
+    match args.action:
+        case "tags":
+            return repo + "/tags", None
+        case "tag":
+            return repo + "/tag?" + urlencode(dict(name=args.name)), None
+        case "tag_tree" | "tag_blob":
+            if (args.path or args.action == "tag_blob") and not relative_path(args.path):
+                raise UsageError("Expected a repository-relative path.")
+            query = urlencode(dict(name=args.name, oid=args.oid, path=args.path))
+            return repo + "/" + args.action.replace("_", "/") + "?" + query, None
+        case "attachments" | "attachment_add" | "attachment_download":
+            path = f"{repo}/{args.kind}s/{args.number}/attachments"
+            if args.action == "attachments":
+                return page(path, args.before)
+            if args.action == "attachment_download":
+                return f"{path}/{args.file_id}", None
+            if (args.target is None) != (args.target_id is None):
+                raise UsageError("Specify --target and --target-id together.")
+            target, number = args.target or args.kind, args.target_id or args.number
+            if target not in TARGETS[args.kind] or (target == args.kind and number != args.number):
+                raise UsageError("Choose a target in the selected discussion.")
+            return path, dict(target=target, target_id=str(number))
+        case "releases" | "packages":
+            return page(repo + "/" + args.action, args.before)
+        case "release_publish":
+            if len(args.notes) > 16_000:
+                raise UsageError("Expected at most 16,000 characters in --notes.")
+            return repo + "/releases", dict(
+                tag=args.tag,
+                oid=args.oid,
+                title=args.title,
+                notes=args.notes,
+                visibility=args.visibility,
+            )
+        case "release":
+            return f"{repo}/releases/{args.release}", None
+        case "assets" | "release_upload" | "release_download":
+            path = f"{repo}/releases/{args.release}/assets"
+            if args.action == "assets":
+                return page(path, args.before)
+            if args.action == "release_download":
+                return f"{path}/{args.file_id}", None
+            return path, dict(visibility=args.visibility)
+        case "package" | "package_download":
+            return f"{repo}/packages/{args.package}", None
+        case "package_resolve":
+            return repo + "/package?" + urlencode(dict(name=args.name, version=args.version)), None
+        case "package_publish":
+            return repo + "/packages", dict(
+                name=args.name,
+                version=args.version,
+                kind=args.kind,
+                ref=args.ref,
+                oid=args.oid,
+                visibility=args.visibility,
+            )
+    raise UsageError("Unknown distribution command.")
 
 
 def issue_endpoint(issues, args):
@@ -721,29 +886,38 @@ def unique_fields(pairs):
     return fields
 
 
-def exchange(origin, token, path, body, action):
-    headers = {"Accept": "application/json"}
+def exchange(origin, token, path, body, action, *, upload=None, expected=None):
+    transfer = upload is not None or expected is not None
+    headers = {
+        "Accept": "application/octet-stream, application/json" if expected else "application/json"
+    }
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
-    if body is not None:
+    if upload is not None:
+        headers["Content-Type"] = "application/octet-stream"
+        headers["X-Upload-Metadata"] = upload
+    elif body is not None:
         headers["Content-Type"] = "application/json"
     # Connect directly. No proxy discovery, URL resolution or redirect handling.
     scheme, host = origin.split("://")
+    timeout = 60 if transfer else 15
     if scheme == "https":
         connection = http.client.HTTPSConnection(
-            host, timeout=15, context=ssl.create_default_context()
+            host, timeout=timeout, context=ssl.create_default_context()
         )
     else:
-        connection = http.client.HTTPConnection(host, timeout=15)
+        connection = http.client.HTTPConnection(host, timeout=timeout)
     # A socket timeout alone allows a peer to keep the CLI waiting byte by byte.
     signal.signal(signal.SIGALRM, deadline_expired)
-    signal.alarm(30)
+    signal.alarm(60 if transfer else 30)
     try:
         connection.request("GET" if body is None else "POST", path, body, headers)
         with connection.getresponse() as response:
             status = response.status
             if 300 <= status < 400:
                 return status, None
+            if expected is not None and status == 200:
+                return status, verified_content(response, expected)
             # A discussion can include 1,000 comments of 16k escaped code points.
             limit = (224 if action in ("detail", "pulls") else 8) * 1024 * 1024
             if status >= 400:
@@ -769,11 +943,25 @@ def exchange(origin, token, path, body, action):
 
 
 def report(
-    as_json, code, detail, *, token=None, status=None, request_id=None, uncertain=False, action=None
+    as_json,
+    code,
+    detail,
+    *,
+    token=None,
+    status=None,
+    request_id=None,
+    uncertain=False,
+    action=None,
+    digest=None,
 ):
     if token:
         detail = detail.replace(token, "[redacted]")
-    if uncertain and request_id:
+    if uncertain and digest:
+        detail += (
+            f" Outcome unknown. Retry the identical command with --request-id {request_id} "
+            f"--sha256 {digest}. Keep the original bytes, filename, target, visibility and source."
+        )
+    elif uncertain and request_id:
         detail += f" Outcome unknown. Retry the identical command with --request-id {request_id}."
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
@@ -807,6 +995,11 @@ def api_error(data, token):
     )
 
 
+def package_credential(token):
+    # An older 43-character account token can also start with pkg_.
+    return token is not None and re.fullmatch(r"pkg_[A-Za-z0-9_-]{43}", token) is not None
+
+
 def landing_error(args, status, code, detail, uncertain):
     if status == 503 and code == "recovery_required":
         detail += f" Submission refused. Contact the operator for repository {args.id}."
@@ -825,10 +1018,13 @@ def landing_error(args, status, code, detail, uncertain):
     return detail, False
 
 
-def request(args, origin, token, path, body=None, request_id=None):
+def request(args, origin, token, path, body=None, request_id=None, *, upload=None, expected=None):
     write = body is not None
+    digest = getattr(args, "sha256", None)
     try:
-        status, data = exchange(origin, token, path, body, args.action)
+        status, data = exchange(
+            origin, token, path, body, args.action, upload=upload, expected=expected
+        )
         if (
             args.action == "project_show"
             and not write
@@ -846,6 +1042,7 @@ def request(args, origin, token, path, body=None, request_id=None):
             token=token,
             request_id=request_id,
             uncertain=write,
+            digest=digest,
             action=args.action,
         )
         return (130 if isinstance(error, KeyboardInterrupt) else 3), None
@@ -860,9 +1057,24 @@ def request(args, origin, token, path, body=None, request_id=None):
             code, detail = "http_error", "Server returned no valid API error."
         if args.action in ("search", "code_search") and status == 413:
             detail += " Narrow the query and search again."
-        if not args.json and code == "forbidden" and hasattr(args, "id"):
+        if package_credential(token) and status in (401, 403, 404):
+            detail += " Check the package token scope and current repository membership."
+        elif not args.json and code == "forbidden" and hasattr(args, "id"):
             detail += f" Check your current access with gp repo show {args.id}."
+        if args.action == "tags" and status == 413:
+            detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
+        if args.action in PUBLICATIONS:
+            if code == "visibility_changed":
+                detail += (
+                    " Review the current audience and confirm --visibility with a new request ID."
+                )
+            elif code == "publication_exists":
+                detail += " Published names stay reserved even after file withdrawal. Choose a new name or version."
+        if code == "file_removed" and expected:
+            detail += withdrawn_detail(expected)
         uncertain = write and (status >= 500 or status < 400 or status == 408)
+        if request_id and (args.action in PUBLICATIONS or upload) and not structured:
+            uncertain = True
         if args.action in LANDING_WRITES:
             detail, uncertain = landing_error(
                 args, status, code, detail, uncertain or not structured
@@ -875,12 +1087,30 @@ def request(args, origin, token, path, body=None, request_id=None):
             status=status,
             request_id=request_id,
             uncertain=uncertain,
+            digest=digest,
             action=args.action,
         )
         return 1, None
 
+    if expected is not None:
+        if status == 200 and data is not None:
+            return 0, data
+        report(
+            args.json,
+            "invalid_response",
+            "Download failed length, type or SHA-256 verification.",
+            status=status,
+        )
+        return 3, None
     if not (
-        status == 200 or (write and status == 201 and args.action not in LANDING_WRITES)
+        status == 200
+        or (
+            write
+            and status == 201
+            and args.action not in LANDING_WRITES
+            and args.action not in PUBLICATIONS
+            and not upload
+        )
     ) or not validate(args, data, origin):
         report(
             args.json,
@@ -889,10 +1119,44 @@ def request(args, origin, token, path, body=None, request_id=None):
             status=status,
             request_id=request_id,
             uncertain=write,
+            digest=digest,
             action=args.action,
         )
         return 3, None
     return 0, data
+
+
+def withdrawn_detail(file):
+    return f" File {file['id']} (SHA-256 {file['sha256']}). Metadata and previous downloads remain."
+
+
+def download(args, origin, token, path):
+    with destination(args.output) as (directory, name):
+        result, metadata = request(args, origin, token, path)
+        if result:
+            return result, None
+        file = metadata["file"] if args.action == "package_download" else metadata
+        if file["removed_at"]:
+            report(
+                args.json,
+                "file_removed",
+                "An operator withdrew this file." + withdrawn_detail(file),
+            )
+            return 1, None
+        result, data = request(args, origin, token, path + "/content", expected=file)
+        if result:
+            return result, None
+        try:
+            publish_file(directory, name, data)
+        except (OSError, KeyboardInterrupt) as error:
+            detail = (
+                "Destination already exists. Choose a new --output path."
+                if isinstance(error, FileExistsError)
+                else f"Cannot save verified download ({type(error).__name__}). Check --output."
+            )
+            report(args.json, "file_error", detail)
+            return (130 if isinstance(error, KeyboardInterrupt) else 3), None
+        return 0, file
 
 
 def preview_visibility(args, origin, token):
@@ -906,9 +1170,11 @@ def preview_visibility(args, origin, token):
         raise UsageError(f"Confirmation does not match repository {args.id} ({target}).")
     warning = (
         "Anyone can clone all reachable branches and history and read issues and reviews. "
+        "Tags, releases, assets and packages become public. Discussion files remain member-only. "
+        "Downloaded copies cannot be recalled. "
         "Independent forks survive unpublishing."
         if args.visibility == "public"
-        else "Existing clones cannot be recalled. Independent forks remain available."
+        else "Existing clones and downloaded copies of releases, assets and packages cannot be recalled. Independent forks remain available."
     )
     current = repo["visibility"]
     if args.json:
@@ -923,7 +1189,19 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if args.action == "star":
+    if args.action == "attachment_add":
+        warning = "Only repository members can read this file. The surrounding discussion may become public."
+    elif args.action in PUBLICATIONS:
+        audience = (
+            "Anyone can read this publication."
+            if args.visibility == "public"
+            else "Publishing the repository later exposes this publication."
+        )
+        warning = (
+            f"Confirmed audience: {args.visibility}. {audience} "
+            "Releases, assets and packages are immutable. Downloaded copies cannot be recalled."
+        )
+    elif args.action == "star":
         warning = "Repository members can see your username while you star this repository."
     elif args.action == "profile_edit":
         warning = "Your biography is public wherever your profile is visible."
@@ -935,6 +1213,8 @@ def announce_write(args, request_id):
     elif args.action == "fork":
         warning = f"Create private fork {args.name} in your account from repository {args.id}."
     notice = {"request_id": request_id}
+    if args.action in UPLOADS:
+        notice.update(filename=args.filename, sha256=args.sha256)
     if warning:
         notice["warning"] = warning
     if args.json:
@@ -942,6 +1222,8 @@ def announce_write(args, request_id):
     else:
         if warning:
             print(warning, file=sys.stderr)
+        if args.action in UPLOADS:
+            print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
 
@@ -1018,26 +1300,40 @@ def main(argv):
             token = os.environ.get("GIT_PLATFORM_TOKEN", "")
             if not re.fullmatch(r"[!-~]+", token):
                 raise UsageError("Set GIT_PLATFORM_TOKEN to an account or repository token.")
+            if (
+                package_credential(token)
+                and args.action not in PACKAGE_READS
+                and args.action != "package_publish"
+            ):
+                raise UsageError(
+                    "A dedicated package token can only be used with package commands."
+                )
         path, payload = endpoint(args)
         request_id = None
         if hasattr(args, "request_id"):
             request_id = str(args.request_id or uuid.uuid4())
             payload["request_id"] = request_id
-        body = json.dumps(payload).encode() if payload is not None else None
-        if body and len(body) > 1024 * 1024:
-            raise UsageError("JSON request exceeds 1 MiB.")
+        upload = None
+        if args.action in UPLOADS:
+            body, upload = prepare_upload(args, payload)
+        else:
+            body = json.dumps(payload).encode() if payload is not None else None
+            if body and len(body) > 1024 * 1024:
+                raise UsageError("JSON request exceeds 1 MiB.")
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
             if result:
                 return result
+        if args.action in DOWNLOADS:
+            result, data = download(args, origin, token, path)
+        else:
+            if request_id:
+                announce_write(args, request_id)
+            result, data = request(args, origin, token, path, body, request_id, upload=upload)
     except (UsageError, UnicodeError) as error:
         report("--json" in argv, "usage", str(error), token=os.environ.get("GIT_PLATFORM_TOKEN"))
         return 2
 
-    if request_id:
-        announce_write(args, request_id)
-
-    result, data = request(args, origin, token, path, body, request_id)
     if result:
         return result
     if args.action == "issues":
