@@ -15,6 +15,14 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+On the pre-merge host a competing push succeeded after SIGKILL while
+the previous Git writer remained alive. The Linux regression test holds
+the receive input open with a FIFO, checks the actual receive-pack child
+and restarts the host against the same private installation. It must
+reject a second push until the original writer exits. This Git build
+launches git-http-backend through an extra dispatcher, so the harness
+checks descendants in the specific writer process group.
+
 In the Stage 4 session probe an expression index using Django’s SHA256
 worked through Django but broke a standalone SQLite integrity check.
 A unique nullable digest column on django_session passed the same
@@ -860,3 +868,21 @@ Keep a schema test for the indexed session digest when upgrading Django.
 A session table rebuild that drops the column would block queued browser
 work. The operator command must distinguish a busy writer from an
 unresolved Git update.
+
+## Merge implementation and verification
+
+All three council members approved the revised design at 36eff0d. Astra
+went from 7 to 9, Neon from 6.5 to 9 and Opus from 7 to 8. Opus's timing
+condition is part of the large-history test. The three Astra workers
+started at ce4e02a. Integrate backend, CLI and web in that order.
+
+The pre-merge authenticated control sent 457 bytes for a first topic
+over 100,000 commits and 488 bytes with another 65 MiB of random history.
+The entire receive handler took 14–16 ms on this host without protection.
+Repeat with protection and the new lock. The handler duration provides
+an upper bound on time in the lock.
+
+The CLI worker returned 0e0e5c8 with 76 isolated tests passing. The parent
+ran that CLI against the Stage 3 server before integration. The existing
+non-browser acceptance run passed, including fallback for board reads,
+Git, permissions, aliases, search, replay and restore.
