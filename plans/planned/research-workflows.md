@@ -1009,3 +1009,14 @@ a blob and a tree. The current authenticated HTTP host accepted the
 same fixture with a slash in the tag name and a same-named branch on
 another commit. The live acceptance test compares the advertised tag,
 its peeled commit and the branch independently before using the API.
+
+The first Opus review identified permanent quotas and an inability to
+withdraw a file. Add the offline remove_file command in backend/ with
+an exact repository, file and digest check. Test an interrupted operation,
+wrong repository and digest, restored quota, immutable receipts and
+repeat withdrawal. Both clients must handle withdrawn metadata and
+410 during download. The parent checks withdrawal and restored bytes
+on separate disposable copies. Keep the server offline after a restore
+until an operator has reconciled withdrawals and credential revocations.
+Allow enough free space for SQLite writes and journals across repositories.
+The per-repository limit cannot protect a full installation by itself.

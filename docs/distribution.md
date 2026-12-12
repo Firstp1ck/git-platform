@@ -68,7 +68,8 @@ Reject content encodings and malformed metadata with 400 invalid_input.
 Verify actual bytes against both supplied fields. Use 400 digest_mismatch
 for size or hash disagreement. Allow files from 1 byte through 16 MiB.
 Allow at most 1 GiB and 4,096 files per repository and 128 MiB of
-discussion uploads per contributor per repository. Return 413
+discussion uploads per contributor per repository. Count only files
+whose removed_at is null for all three quotas. Return 413
 limit_exceeded for excess size, count or quota. Check quotas under
 the write lock. Use 503 service_unavailable for storage failures.
 
@@ -76,7 +77,11 @@ Limit filenames to a full match of [A-Za-z0-9][A-Za-z0-9._ -]{0,119}
 without trailing space or dot. Show the proposed name before submitting.
 Preserve case. Use binary bodies only on the three file POST routes.
 Keep the 1 MiB JSON limit everywhere else in the API and the existing
-Git limit. Authorize and bound the request before processing bytes.
+Git limit. Waitress buffers requests before application authentication.
+Authorize and bound the upload before reading request.body. Require a
+positive WSGI content length equal to the declared size. Missing or
+malformed lengths give 400 invalid_input. Use digest_mismatch for
+a disagreement and 413 when either exceeds the transfer limit.
 Compute hashes outside the SQL write lock. Reauthorize before receipt
 lookup, then replay before checking mutable state, conflicts and quotas.
 Use the existing author and UUID uniqueness across operations. Bind
@@ -86,7 +91,8 @@ verified bytes with the same key yields 409 request_id_conflict. After
 an uncertain result offer explicit retry of the original bytes, fields
 and UUID. Do not retry automatically or silently replace an upload.
 
-File metadata includes {id,filename,size,sha256,media,author,created_at}.
+File metadata is {id,filename,size,sha256,media,author,created_at,removed_at}.
+The final field is null for an active file or a UTC withdrawal timestamp.
 Use media png, jpeg, webm, mp4 or other based on the file signature,
 independent of extension. Never interpret HTML or SVG. For a content
 GET return only verified bytes, application/octet-stream, an attachment
@@ -99,6 +105,34 @@ length and digest with the expected metadata and response headers,
 reject incomplete bodies, and bound reads even when length is wrong.
 Use 60-second transfer deadlines in both clients, including any CLI
 alarm. Keep the existing timeouts on ordinary JSON operations.
+
+### Withdraw a file
+
+With the application and queue stopped, an operator runs
+`python manage.py remove_file REPO_ID FILE_ID --sha256 HEX`. Use the
+numeric file ID from metadata, including the nested file ID for a
+package. Require the exact digest and repository. Reject a mismatch or
+unknown ID without changing anything. Repeating a matching withdrawal
+succeeds without a second event. This is an offline action only.
+
+In one transaction mark removed_at once, delete the bytes and record
+the operator action Withdraw file with null actor and the decimal file
+ID as subject. Enforce the one-way transition in SQL. Prevent changing
+other fields, replacing content or restoring bytes to a withdrawn ID.
+A failed withdrawal must leave the original file and quotas intact.
+Keep metadata, original receipts and uniqueness reservations. Replaying
+a successful upload can only return the original ID.
+
+After normal authorization, content GET on a withdrawn file returns
+410 file_removed. Metadata, discussion and publication remain readable
+under the existing rules. An active file with missing bytes is a storage
+error. Mark withdrawn files in both clients, suppress preview and download
+controls and handle withdrawal during transfer without saving partial
+data. Show file ID and checksum to identify the file for the operator.
+Explain that metadata and previous downloads remain. A rollback can
+restore the bytes. Reconcile withdrawals before reopening a backup.
+This operation frees logical quota and SQLite pages for reuse. It does
+not guarantee secure erasure or a smaller database file.
 
 ## Discussion files
 
@@ -126,6 +160,8 @@ commit, tree or blob. Peel annotated tags recursively. Target kind is
 commit, tree or blob. Commit is the peeled commit ID or null. Use the
 raw ref OID to identify the tag even after a change of annotation.
 Release ID is null unless the published tag name and raw OID both match.
+A fork copies Git tags only. Releases, assets, discussion files, packages
+and credentials remain in the original repository.
 
 - GET R/tags returns {items}, ordered by raw name bytes, maximum 1,000.
   On overflow return 413 and offer exact lookup, which still works.
@@ -287,7 +323,9 @@ checks. Bind each attempt to its exact endpoint, fields and bytes.
 Warn before leaving with unsaved work. Clear affected state on confirmed
 loss of access. A failed file request must leave ordinary discussion usable.
 
-Fetch bytes on user action only. Verify before offering a download or
+Use the browser's secure context on loopback or configured HTTPS for
+SHA-256. If digest verification is unavailable, disable transfers and
+explain why. Fetch bytes on user action only. Verify before offering a download or
 media preview. Create temporary object URLs only from verified bytes.
 Revoke them on dismissal, replacement, navigation, logout or permission
 loss. Abort superseded requests and discard late results. Never embed
