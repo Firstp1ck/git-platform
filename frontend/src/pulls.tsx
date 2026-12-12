@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, GitPullRequest, Plus } from "lucide-react";
 import { Access, branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
-import { LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
+import { LeaveGuard, Person, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 export function newPullLink(repo: Repo, branch: string | null) {
   return (
     "/repos/" + repo.id + "/pulls/new" + (branch ? "?" + new URLSearchParams({ ref: branch }) : "")
@@ -41,14 +41,16 @@ export function Pulls({ repo }: { repo: Repo }) {
           </div>
         ) : (
           data.items.map((item) => (
-            <Link key={item.number} className="row entry pull" to={root + "/" + item.number}>
+            <div key={item.number} className="row entry pull">
               <GitPullRequest />
               <div>
-                <strong>
-                  #{item.number} {item.title}
-                </strong>
+                <Link to={root + "/" + item.number}>
+                  <strong>
+                    #{item.number} {item.title}
+                  </strong>
+                </Link>
                 <div className="row subtle">
-                  {item.author} · <Timestamp date={item.created_at} />
+                  <Person user={item.author} /> · <Timestamp date={item.created_at} />
                 </div>
               </div>
               <span className="row push">
@@ -56,7 +58,7 @@ export function Pulls({ repo }: { repo: Repo }) {
                 <ArrowRight />
                 <code>{item.base}</code>
               </span>
-            </Link>
+            </div>
           ))
         )}
       </section>

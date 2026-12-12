@@ -31,7 +31,8 @@ function Visibility({ repo, change }: { repo: Repo; change: Change }) {
         {next === "public"
           ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments."
           : "Only members will be able to read and clone this repository."}{" "}
-        Making a repository private cannot recall existing clones.
+        Making a repository private cannot recall existing clones. Independent forks also survive
+        unpublishing.
       </span>
       <form
         className="stack"
@@ -347,6 +348,7 @@ export function Settings({ repo }: { repo: Repo }) {
       </div>
       <fieldset className="security" disabled={update.locked}>
         <div className="stack">
+          <Rename key={repo.name} repo={repo} change={change} />
           <Visibility key={repo.visibility} repo={repo} change={change} />
           <section className="panel pad stack">
             <h2>Audit log</h2>
@@ -442,5 +444,68 @@ export function Settings({ repo }: { repo: Repo }) {
         </div>
       </fieldset>
     </>
+  );
+}
+
+function Rename({ repo, change }: { repo: Repo; change: Change }) {
+  const [name, setName] = useState(repo.name);
+  const [confirm, setConfirm] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (confirm) cancel.current?.focus();
+    else if (opened.current) trigger.current?.focus();
+    opened.current = confirm;
+  }, [confirm]);
+  return (
+    <form
+      className="panel pad stack"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setConfirm(false);
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!confirm) return setConfirm(true);
+        setConfirm(false);
+        change("/rename", { name }, "Rename " + repo.name + " to " + name);
+      }}
+    >
+      <h2>Rename repository</h2>
+      <label>
+        New repository name
+        <input
+          required
+          pattern={slug}
+          autoCapitalize="none"
+          spellCheck={false}
+          value={name}
+          readOnly={confirm}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <span className="hint">
+        Use 1–64 lowercase letters, digits, underscores or hyphens. Start with a letter or digit.
+      </span>
+      {confirm ? (
+        <div className="notice stack">
+          <strong>
+            Rename {repo.owner}/{repo.name} to {repo.owner}/{name}?
+          </strong>
+          Old remotes keep working. The old name is permanently reserved. Even the owner cannot
+          rename back to it.
+          <div className="row">
+            <button type="button" ref={cancel} onClick={() => setConfirm(false)}>
+              Cancel
+            </button>
+            <button className="danger">Confirm rename</button>
+          </div>
+        </div>
+      ) : (
+        <button ref={trigger} disabled={name === repo.name}>
+          Rename
+        </button>
+      )}
+    </form>
   );
 }

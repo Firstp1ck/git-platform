@@ -1,8 +1,8 @@
 import { Link, useSearchParams } from "react-router";
 import { Bell, CircleDot, GitPullRequest, MessageSquare } from "lucide-react";
-import { notifications, type Notice, positiveId, useRead } from "./api";
+import { notifications, type Contribution, positiveId, useRead } from "./api";
 import { useChange } from "./collaboration";
-import { LeaveGuard, Loading, Problem, Timestamp } from "./ui";
+import { LeaveGuard, Loading, Problem, Timestamp, Person } from "./ui";
 
 const event = {
   issue: "opened an issue",
@@ -12,7 +12,7 @@ const event = {
   thread: "started a review thread",
   reply: "replied to a review thread",
 };
-function destination(item: Notice) {
+function destination(item: Contribution) {
   const repo = "/repos/" + item.repo_id;
   if (item.kind === "issue" || item.kind === "issue_comment")
     return repo + "/issues/" + item.number;
@@ -84,26 +84,7 @@ function Page({ path, first, done }: { path: string; first: string; done: boolea
         ) : (
           data.items.map((item) => (
             <div className="entry row notification" key={item.id}>
-              {item.kind === "issue" ? (
-                <CircleDot />
-              ) : item.kind === "pull" ? (
-                <GitPullRequest />
-              ) : (
-                <MessageSquare />
-              )}
-              <div>
-                <div className="subtle">
-                  {item.owner} / {item.repo}
-                </div>
-                <Link to={destination(item)}>
-                  <strong>
-                    #{item.number} {item.title}
-                  </strong>
-                </Link>
-                <div className="row subtle">
-                  {item.actor} {event[item.kind]} · <Timestamp date={item.created_at} />
-                </div>
-              </div>
+              <ContributionLinks item={item} />
               <button
                 className="push"
                 disabled={locked}
@@ -130,5 +111,32 @@ function Page({ path, first, done }: { path: string; first: string; done: boolea
         )}
       </nav>
     </div>
+  );
+}
+
+export function ContributionLinks({ item }: { item: Contribution }) {
+  return (
+    <>
+      {item.kind === "issue" ? (
+        <CircleDot />
+      ) : item.kind === "pull" ? (
+        <GitPullRequest />
+      ) : (
+        <MessageSquare />
+      )}
+      <div>
+        <div className="subtle">
+          {item.owner} / {item.repo}
+        </div>
+        <Link to={destination(item)}>
+          <strong>
+            #{item.number} {item.title}
+          </strong>
+        </Link>
+        <div className="row subtle">
+          <Person user={item.actor} /> {event[item.kind]} · <Timestamp date={item.created_at} />
+        </div>
+      </div>
+    </>
   );
 }

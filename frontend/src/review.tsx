@@ -17,7 +17,16 @@ import {
 } from "./api";
 import { Conversation, LinkedIssues, sameTips, useLineDraft } from "./threads";
 import { Files } from "./patch";
-import { CopyValue, LeaveGuard, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
+import {
+  CopyValue,
+  LeaveGuard,
+  Person,
+  Loading,
+  Missing,
+  Problem,
+  Timestamp,
+  WriteProblem,
+} from "./ui";
 
 export function Review({ repo }: { repo: Repo }) {
   const { number } = useParams();
@@ -169,7 +178,9 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         <article className="panel pad">
           <h2>Description</h2>
           <div className="row">
-            <strong>{data.author}</strong>
+            <strong>
+              <Person user={data.author} />
+            </strong>
             <Timestamp date={data.created_at} />
           </div>
           <p>{data.body || "No description provided."}</p>
@@ -178,7 +189,9 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         {comments.map((item) => (
           <article className="panel pad" key={item.id}>
             <div className="row">
-              <strong>{item.author}</strong>
+              <strong>
+                <Person user={item.author} />
+              </strong>
               <Timestamp date={item.created_at} />
             </div>
             <p>{item.body}</p>

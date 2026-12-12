@@ -11,11 +11,14 @@ import {
 } from "react-router";
 import { Inbox, LogOut, UserRound } from "lucide-react";
 import { Access, ack, type Failure, type Session, session, request, useWrite } from "./api";
-import { Loading, Missing, Problem } from "./ui";
+import { Loading, Missing, More, Problem } from "./ui";
 import { Notifications } from "./notifications";
 import { Account } from "./account";
 import { returnTarget, signIn } from "./routes";
-import { NewRepo, Repositories, Repository } from "./repos";
+import { Repositories } from "./repo-list";
+import { Alias, Activity, Profile } from "./people";
+import { CodeSearch } from "./code-search";
+import { NewRepo, Repository } from "./repos";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
@@ -189,6 +192,7 @@ function Login({
 
 function Header({ user, change }: { user: string | null; change: (value: Session) => void }) {
   const location = useLocation();
+  const current = (path: string) => (location.pathname === path ? "page" : undefined);
   const logout = useWrite("/logout", session);
   return (
     <header>
@@ -196,23 +200,47 @@ function Header({ user, change }: { user: string | null; change: (value: Session
         <Link to="/" aria-label="Git Platform home">
           <Brand />
         </Link>
-        <Link className="push" to="/explore">
+        <Link className="push" to="/explore" aria-current={current("/explore")}>
           Explore
         </Link>
         {user ? (
           <>
-            <Link className="row" to="/notifications">
+            <Link className="row" to="/notifications" aria-current={current("/notifications")}>
               <Inbox />
               Inbox
             </Link>
-            <Link className="row account" to="/account" aria-label={"Account for " + user}>
-              <UserRound />
-              {user}
-            </Link>
-            <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
-              <LogOut />
-              {logout.pending ? "Signing out…" : "Sign out"}
-            </button>
+            <More
+              label="Menu"
+              active={
+                current("/activity")
+                  ? "Activity"
+                  : current("/starred")
+                    ? "Starred"
+                    : current("/account")
+                      ? "Account"
+                      : undefined
+              }
+            >
+              <Link to="/activity" aria-current={current("/activity")}>
+                Activity
+              </Link>
+              <Link to="/starred" aria-current={current("/starred")}>
+                Starred
+              </Link>
+              <Link
+                className="row account"
+                to="/account"
+                aria-current={current("/account")}
+                aria-label={"Account for " + user}
+              >
+                <UserRound />
+                {user}
+              </Link>
+              <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
+                <LogOut />
+                {logout.pending ? "Signing out…" : "Sign out"}
+              </button>
+            </More>
             {logout.error && <Problem error={logout.error} />}
           </>
         ) : (
@@ -231,8 +259,18 @@ function App() {
   const [signedOut, setSignedOut] = useState("");
   const [epoch, setEpoch] = useState(0);
   const [denied, setDenied] = useState("");
+  const [authDenied, setAuthDenied] = useState("");
   const location = useLocation();
 
+  const previousCode = useRef<{ pathname: string; search: string } | undefined>(undefined);
+  useEffect(() => {
+    previousCode.current =
+      account?.user !== undefined &&
+      denied !== location.key &&
+      /^\/repos\/\d+$/.test(location.pathname)
+        ? { pathname: location.pathname, search: location.search }
+        : undefined;
+  }, [account?.user, location, denied]);
   const key = useRef(location.key);
   key.current = location.key;
   const refresh = useCallback(() => {
@@ -277,7 +315,7 @@ function App() {
   const fail = useCallback(
     (problem: Failure) => {
       if (problem.code === "auth_required") {
-        setDenied(key.current);
+        setAuthDenied(key.current);
         setSignedOut("");
         setMessage(account?.user ? "Your session ended. Sign in again." : "Sign in to continue.");
         if (account?.user) refresh();
@@ -296,6 +334,7 @@ function App() {
     setError(undefined);
     setAccount(next);
     setDenied("");
+    setAuthDenied("");
     setSignedOut(next.user ? "" : location.key);
     channel.postMessage("changed");
   }
@@ -309,11 +348,17 @@ function App() {
   const recover = location.pathname === "/recover";
   const login = location.pathname === "/login";
   const redirect = <Navigate to={signIn(location)} replace />;
-  const deniedRepo = denied === location.key && /^\/repos\//i.test(location.pathname);
+  const deniedRepo =
+    (authDenied === location.key || denied === location.key) &&
+    /^\/(repos\/|r\/|search\/code\/?$)/i.test(location.pathname);
   if (!user && signedOut === location.key) return <Navigate to="/login" replace />;
   if (user && (recover || login))
     return <Navigate to={recover ? "/account" : returnTarget(location.search)} replace />;
-  if (!user && (location.pathname === "/" || deniedRepo)) return redirect;
+  if (
+    !user &&
+    (location.pathname === "/" || deniedRepo || (authDenied === location.key && !login && !recover))
+  )
+    return redirect;
   return (
     <Access.Provider value={{ user, csrf: account.csrf, fail }}>
       {login || recover ? (
@@ -340,12 +385,29 @@ function App() {
                 <h1>Repository unavailable</h1>
                 <p role="alert">The repository does not exist or you no longer have access.</p>
                 <Link to="/">Back to repositories</Link>
+                {location.pathname.startsWith("/repos/") && (
+                  <p>
+                    If a fork was interrupted, check{" "}
+                    <Link to="/account">pending forks on Account</Link>.
+                  </p>
+                )}
               </section>
             ) : (
               <Routes>
                 <Route path="/" element={<Repositories />} />
-                <Route path="/explore" element={<Repositories discover />} />
-                <Route path="/account" element={user ? <Account /> : redirect} />
+                <Route path="/explore" element={<Repositories view="Explore" />} />
+                <Route path="/account" element={user ? <Account user={user} /> : redirect} />
+                <Route path="/activity" element={user ? <Activity /> : redirect} />
+                <Route
+                  path="/starred"
+                  element={user ? <Repositories view="Starred" /> : redirect}
+                />
+                <Route path="/people/:user" element={<Profile />} />
+                <Route path="/r/:owner/:name" element={<Alias />} />
+                <Route
+                  path="/search/code"
+                  element={<CodeSearch previous={previousCode.current} />}
+                />
                 <Route path="/notifications" element={user ? <Notifications /> : redirect} />
                 <Route path="/new" element={user ? <NewRepo user={user} /> : redirect} />
                 <Route path="/repos/:id/*" element={<Repository />} />

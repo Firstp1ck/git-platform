@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, FileDiff } from "lucide-react";
 import { type Failure, type Thread, type Revision, preview, useRead } from "./api";
 import { threadLink } from "./threads";
 import { annotated, findLine, parsePatch, selection, type Selection, type Side } from "./diff";
-import { CopyValue, Loading, Problem } from "./ui";
+import { CopyValue, Person, Loading, Problem } from "./ui";
 import { Unavailable } from "./code";
 
 type FilesProps = { files: string[]; path: string; link: (path: string) => string };
@@ -244,18 +244,16 @@ function Patch({
                 <code>{block.lines.join("\n")}</code>
               </span>
               {notes.map((note) => (
-                <Link
-                  key={note.id}
-                  className="anchor-note"
-                  to={threadLink(root, note.id) + "&" + new URLSearchParams({ path })}
-                >
-                  <strong>
-                    {note.side === "new" ? "New" : "Old"} line {note.line} · {note.state}
-                  </strong>
+                <span key={note.id} className="anchor-note">
+                  <Link to={threadLink(root, note.id) + "&" + new URLSearchParams({ path })}>
+                    <strong>
+                      {note.side === "new" ? "New" : "Old"} line {note.line} · {note.state}
+                    </strong>
+                  </Link>
                   <span>
-                    {note.author} · {note.body}
+                    <Person user={note.author} /> · {note.body}
                   </span>
-                </Link>
+                </span>
               ))}
             </Fragment>
           ))}

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { File, Folder, GitBranch, GitPullRequest, RefreshCw } from "lucide-react";
 import { blob, branches, positiveId, tree, useRead, type Repo, type Preview } from "./api";
 import { CopyValue, Loading, Problem } from "./ui";
+import { readQuery, searchLink } from "./code-query";
 import { newPullLink } from "./pulls";
 
 function codeLink(id: number, ref: string, path = "", view = "tree") {
@@ -26,8 +27,24 @@ export function Code({ repo }: { repo: Repo }) {
           Clone <CopyValue label="clone URL" value={repo.clone_url} />
         </span>
       </div>
+      {data && (
+        <div className="row clone-command">
+          <CopyValue
+            label="clone command"
+            value={
+              "git clone " +
+              (!main && names.length
+                ? "--branch '" + names[0]!.replaceAll("'", "'\\''") + "' "
+                : "") +
+              repo.clone_url
+            }
+          />
+        </div>
+      )}
       {error ? (
-        <Problem error={error} retry={retry} />
+        <Problem error={error} retry={retry}>
+          {query.has("q") && <SearchReturn id={repo.id} />}
+        </Problem>
       ) : !data ? (
         <Loading>Loading branches</Loading>
       ) : ref && !names.includes(ref) ? (
@@ -178,7 +195,13 @@ function SearchReturn({ id, moved = false }: { id: number; moved?: boolean }) {
   const params = new URLSearchParams(query);
   params.delete("view");
   return (
-    <Link to={"/repos/" + id + "/search?" + params}>
+    <Link
+      to={
+        query.get("origin") === "code"
+          ? searchLink(readQuery(query, true))
+          : "/repos/" + id + "/search?" + params
+      }
+    >
       {moved ? "Repeat search" : "Back to search results"}
     </Link>
   );
@@ -207,7 +230,7 @@ function Source({ id, branch, path }: Location) {
     if (check.error)
       return (
         <Problem error={check.error} retry={check.retry}>
-          Could not check the branch tip.
+          Could not check the branch tip. {query.has("q") && <SearchReturn id={id} />}
         </Problem>
       );
     if (oid && error.code === "path_not_found" && !check.data)

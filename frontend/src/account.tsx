@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import { ack, issued, positiveId, recovery, repos, tokens, useRead, useWrite } from "./api";
 import { CopyValue, LeaveGuard, Loading, Problem } from "./ui";
 
+import { Biography, PendingForks } from "./account-discovery";
+import { pageLink } from "./routes";
 const path = "/account/tokens";
 function password(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
@@ -57,12 +59,13 @@ function OneTime({ label, value, done }: { label: string; value: string; done: (
   );
 }
 
-export function Account() {
+export function Account({ user }: { user: string }) {
+  const [dirty, setDirty] = useState(false);
   const [params] = useSearchParams();
   const cursor = params.get("before");
   const before = cursor && positiveId.test(cursor) ? cursor : null;
   const list = useRead(path + (before ? "?before=" + before : ""), tokens);
-  const choices = useRead("/repos", repos, false, before);
+  const choices = useRead("/repos", repos, false, params.toString());
   const create = useWrite(path, issued);
   const replace = useWrite("/account/recovery", recovery);
   const revoke = useWrite("", ack);
@@ -105,14 +108,20 @@ export function Account() {
         <h1>Account</h1>
       </div>
       <LeaveGuard
-        active={busy || lost}
+        active={busy || lost || dirty}
         within="/account"
         message={
           lost
             ? "Keep the issuance ID before leaving so you can identify the token."
-            : "Leaving may discard a one-time value. Pending changes may still finish."
+            : dirty && !busy
+              ? "Leaving discards your biography draft. Pending changes may still finish."
+              : "Leaving may discard a one-time value. Pending changes may still finish."
         }
       />
+      <div className="security discovery-account">
+        <Biography user={user} dirty={setDirty} />
+        <PendingForks user={user} refreshMemberships={choices.retry} />
+      </div>
       <div className="security">
         <div className="stack">
           <section className="panel pad stack">
@@ -282,7 +291,7 @@ export function Account() {
             <h2>Active tokens</h2>
             <nav className="row push" aria-label="Token pages">
               {before ? (
-                <Link to="/account">Newest</Link>
+                <Link to={pageLink("/account", params, null)}>Newest</Link>
               ) : (
                 <button
                   disabled={pending}
@@ -296,7 +305,7 @@ export function Account() {
                 </button>
               )}
               {list.data?.next && (
-                <Link className="button" to={"/account?before=" + list.data.next}>
+                <Link className="button" to={pageLink("/account", params, list.data.next)}>
                   Older
                 </Link>
               )}
