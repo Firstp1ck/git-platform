@@ -1,8 +1,10 @@
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.management import call_command
 
+from hosting.browse import refs
 from hosting.errors import LIST_LIMIT, PREVIEW_LIMIT
 from hosting.models import Comment, Pull
 
@@ -117,6 +119,25 @@ class ReviewTests(BackendCase):
         self.error(self.post(self.member, url, **self.comment), 404, "repository_not_found")
         self.error(self.member.get(self.detail), 404, "repository_not_found")
         self.assertEqual(self.owner.get(self.detail).json()["comments"], [saved, other])
+
+    def test_concurrent_retry_during_a_push(self):
+        self.create()
+        url = self.detail + "/comments"
+        saved = []
+
+        def push_between_lookup_and_git_read(*args):
+            # Let the first request finish while the retry is about to read refs.
+            with patch("hosting.reviews.refs", refs):
+                saved.append(self.post(self.member, url, **self.comment).json())
+            self.file.write_text("a newer revision")
+            self.push()
+            return refs(*args)
+
+        with patch("hosting.reviews.refs", push_between_lookup_and_git_read):
+            retry = self.post(self.member, url, **self.comment)
+        self.assertEqual(retry.status_code, 200, retry.content)
+        self.assertEqual(retry.json(), saved[0])
+        self.assertEqual(self.owner.get(self.detail).json()["comments"], saved)
 
     def test_target_and_actor_scoping(self):
         pull = self.create()

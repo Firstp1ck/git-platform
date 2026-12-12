@@ -102,11 +102,29 @@ def replay(model, author, fields):
     return previous
 
 
+def validate_submission(repo, fields, pull):
+    if len(fields["body"]) > 16000:
+        raise invalid("Use at most 16,000 characters.")
+    if pull is None:
+        if not fields["title"].strip() or len(fields["title"]) > 200:
+            raise invalid("Enter a title of 1–200 characters.")
+        if fields["base"] == fields["head"]:
+            raise invalid("Choose different branches.")
+        revision = comparison(repo, fields["base"], fields["head"], creating=True)
+        if not changes(repo, revision):
+            raise invalid("The comparison has no changes.")
+    else:
+        if not fields["body"].strip():
+            raise invalid("Enter a nonblank comment.")
+        reviewed(repo, pull, fields)
+
+
 def submit(repo, author, fields, number=None):
     try:
         fields["request_id"] = UUID(fields["request_id"])
     except ValueError:
         raise invalid("Expected a UUID request ID.") from None
+    pull = None
     if number is None:
         model = Pull
         fields["repo_id"] = repo.pk
@@ -119,20 +137,15 @@ def submit(repo, author, fields, number=None):
         return previous
     if model is Comment and pull is None:
         raise missing()
-    if len(fields["body"]) > 16000:
-        raise invalid("Use at most 16,000 characters.")
-    if model is Pull:
-        if not fields["title"].strip() or len(fields["title"]) > 200:
-            raise invalid("Enter a title of 1–200 characters.")
-        if fields["base"] == fields["head"]:
-            raise invalid("Choose different branches.")
-        revision = comparison(repo, fields["base"], fields["head"], creating=True)
-        if not changes(repo, revision):
-            raise invalid("The comparison has no changes.")
-    else:
-        if not fields["body"].strip():
-            raise invalid("Enter a nonblank comment.")
-        reviewed(repo, pull, fields)
+    try:
+        validate_submission(repo, fields, pull)
+    except Problem:
+        # A concurrent submission may have committed before a push made
+        # these tips stale. Its saved result takes precedence over the error.
+        previous = replay(model, author, fields)
+        if previous:
+            return previous
+        raise
 
     # BEGIN IMMEDIATE serializes allocation with the second replay check.
     # Keep the potentially slow Git reads outside SQLite's writer lock.
