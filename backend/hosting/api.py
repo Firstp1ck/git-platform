@@ -13,7 +13,7 @@ from .access import SLUG, auth_required, authorized, forbidden, permissions, pri
 from .browse import branches, browse
 from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, missing
 from .git import initialize
-from .models import Repository
+from .models import Alias, Repository
 
 PAGE_SIZE = 50
 
@@ -65,6 +65,7 @@ def endpoint(
     *methods,
     post="can_collaborate",
     atomic_post=False,
+    atomic_read=False,
     admin=False,
     anonymous=False,
 ):
@@ -73,13 +74,16 @@ def endpoint(
         def dispatch(request, **params):
             if request.method not in methods:
                 raise missing()
-            if atomic_post and request.method == "POST":
+            if (atomic_post and request.method == "POST") or (
+                atomic_read and request.method == "GET"
+            ):
                 with transaction.atomic():
-                    request.principal.revalidate()
+                    if request.principal.user is not None:
+                        request.principal.revalidate()
                     result = respond(request, params)
             else:
                 result = respond(request, params)
-            return JsonResponse(result)
+            return result if isinstance(result, JsonResponse) else JsonResponse(result)
 
         def respond(request, params):
             if "pk" in params:
@@ -138,6 +142,18 @@ def newest(rows, before, serialize):
     }
 
 
+def available_name(owner, name, *, allow_unfinished=False):
+    taken = Repository.objects.filter(owner=owner, name=name)
+    if allow_unfinished:
+        taken = taken.exclude(ready=False, fork__isnull=True)
+    if taken.exists() or Alias.objects.filter(owner=owner, name=name).exists():
+        raise repo_exists()
+
+
+def repo_exists():
+    return Problem(409, "repo_exists", "You already own a repository with this name.")
+
+
 @endpoint("GET", "POST")
 def repos(request):
     if request.method == "GET":
@@ -149,19 +165,17 @@ def repos(request):
     name = fields(request, "name")["name"]
     if not re.fullmatch(SLUG, name):
         raise invalid("Use a lowercase repository slug of 1–64 characters.")
-    conflict = Problem(409, "repo_exists", "You already own a repository with this name.")
     with transaction.atomic():
         request.principal.revalidate()
+        available_name(request.user, name, allow_unfinished=True)
         repo, _ = Repository.objects.get_or_create(owner=request.user, name=name)
-        if repo.ready:
-            raise conflict
     initialize(repo)
     with transaction.atomic():
         request.principal.revalidate()
         if not Repository.objects.filter(pk=repo.pk, owner=request.user, ready=False).update(
             ready=True
         ):
-            raise conflict
+            raise repo_exists()
         return repo_data(request, repo)
 
 

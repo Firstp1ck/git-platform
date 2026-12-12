@@ -1,6 +1,19 @@
 from django.urls import path, re_path
 
-from . import accounts, api, collaboration, http, issues, membership, threads, transport
+from . import (
+    accounts,
+    api,
+    code_search,
+    collaboration,
+    discovery,
+    forks,
+    http,
+    issues,
+    membership,
+    projects,
+    threads,
+    transport,
+)
 from .access import SLUG
 from .collaboration import ID
 
@@ -19,7 +32,24 @@ urlpatterns = [
     path("api/v1/account/tokens/<str:token_id>/revoke", accounts.revoke),
     path("api/v1/account/recovery", accounts.recovery),
     path("api/v1/recover", accounts.recover),
-    path("api/v1/explore", membership.explore),
+    path("api/v1/explore", discovery.explore),
+    path("api/v1/activity", discovery.activity),
+    path("api/v1/search/code", code_search.search),
+    path("api/v1/account/profile", discovery.profile),
+    path("api/v1/account/forks", forks.pending),
+    re_path(rf"^api/v1/account/forks/(?P<target_id>{ID})/cancel\Z", forks.cancel),
+    re_path(REPO + r"/forks\Z", forks.create),
+    path("api/v1/starred", discovery.starred),
+    re_path(rf"^api/v1/people/(?P<user>{SLUG})(?:/(?P<view>activity|repos))?\Z", discovery.person),
+    re_path(rf"^api/v1/resolve/(?P<owner>{SLUG})/(?P<name>{SLUG})\Z", discovery.resolve),
+    re_path(REPO + r"/rename\Z", discovery.rename),
+    re_path(REPO + r"/social\Z", discovery.social),
+    re_path(REPO + r"/star\Z", discovery.star),
+    re_path(REPO + r"/stargazers\Z", discovery.stargazers),
+    re_path(REPO + r"/projects\Z", projects.projects),
+    re_path(REPO + r"/project-targets\Z", projects.picker),
+    re_path(REPO + rf"/projects/(?P<project_id>{ID})\Z", projects.board),
+    re_path(REPO + rf"/projects/(?P<project_id>{ID})/items\Z", projects.change),
     re_path(REPO + r"/access\Z", membership.access),
     re_path(REPO + r"/visibility\Z", membership.visibility),
     re_path(REPO + r"/teams\Z", membership.teams),

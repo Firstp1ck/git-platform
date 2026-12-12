@@ -2,12 +2,14 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Barrier
@@ -37,6 +39,9 @@ class SmartHTTPTests(unittest.TestCase):
                 "TOKEN": self.manage("issue_token", username),
                 "GIT_ASKPASS": str(helper),
             }
+        self.start()
+
+    def start(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -170,6 +175,45 @@ class SmartHTTPTests(unittest.TestCase):
                 git(public, "fetch")
         git(public, "fetch", success=False)
         git(self.root, "ls-remote", url, success=False)
+
+    def test_restart_and_concurrent_retry_with_only_pending_list(self):
+        self.api("/repos", "lab", {"name": "relay"})
+        self.api(
+            "/repos/1/visibility",
+            "lab",
+            {"visibility": "public", "confirm": "lab/relay", "request_id": str(uuid4())},
+        )
+        database = self.root / "platform.sqlite3"
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""CREATE TRIGGER interrupt BEFORE INSERT ON hosting_receipt
+                WHEN NEW.endpoint='/api/v1/repos/1/forks'
+                BEGIN SELECT RAISE(ABORT,'interrupt publication'); END""")
+        with self.assertRaises(HTTPError) as failure:
+            self.api("/repos/1/forks", "alex", {"name": "copy", "request_id": str(uuid4())})
+        with failure.exception as error:
+            self.assertEqual(error.code, 503)
+        self.stop()
+        self.assertTrue((self.root / "repos/2.git").is_dir())
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("DROP TRIGGER interrupt")
+        self.start()
+        self.assertEqual(self.api("/repos", "alex"), {"items": []})
+        (pending,) = self.api("/account/forks", "alex")["items"]
+        barrier = Barrier(3, timeout=5)
+
+        def retry():
+            barrier.wait()
+            return self.api(
+                f"/repos/{pending['source']['id']}/forks",
+                "alex",
+                {"name": pending["name"], "request_id": pending["request_id"]},
+            )
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = [pool.submit(retry) for _ in range(3)]
+            self.assertEqual([future.result(timeout=8) for future in responses], [{"id": 2}] * 3)
+        self.assertEqual(self.api("/account/forks", "alex")["items"], [])
+        self.assertEqual(self.api("/repos/2", "alex")["visibility"], "private")
 
     def test_concurrent_issues_and_opposing_links(self):
         self.api("/repos", "lab", {"name": "relay"})

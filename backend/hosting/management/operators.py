@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from hosting.access import SLUG
+from hosting.access import SLUG, named
 from hosting.errors import Problem
 from hosting.membership import grant
 from hosting.models import Repository
@@ -33,7 +33,7 @@ class AccessCommand(BaseCommand):
             raise CommandError("Expected OWNER/REPO.")
         owner, name = repository.split("/")
         try:
-            repo = Repository.objects.get(owner__username=owner, name=name, ready=True)
+            repo = Repository.objects.get(named(owner, name), ready=True)
         except Repository.DoesNotExist:
             raise CommandError("Unknown repository.") from None
         try:

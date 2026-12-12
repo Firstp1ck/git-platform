@@ -3,8 +3,8 @@ import re
 from django.contrib.auth.models import User
 from django.db.models import Prefetch
 
-from .access import SLUG, repositories
-from .api import endpoint, fields, newest, repo_data
+from .access import SLUG
+from .api import endpoint, fields, newest
 from .collaboration import cursor, record, submission
 from .errors import LIST_LIMIT, Limit, invalid, missing
 from .models import AccessRequest, Audit, Grant, Repository, Team, TeamMember
@@ -124,12 +124,6 @@ def decide(repo, actor, user, decision):
     pending.delete()
     log(repo, actor, "Approve request" if decision == "approve" else "Deny request", user)
     return {"ok": True}
-
-
-@endpoint("GET", anonymous=True)
-def explore(request):
-    public = repositories(request.principal, include_public=True).filter(visibility="public")
-    return newest(public, cursor(request), lambda repo: repo_data(request, repo))
 
 
 @endpoint("GET", admin=True)

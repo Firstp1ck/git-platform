@@ -1,7 +1,7 @@
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from .access import authorized, principal
+from .access import authorized, named, principal
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .git import HTTP_TIMEOUT, git, repository_path
 
@@ -35,7 +35,7 @@ def smart_http(request, owner, name, endpoint):
             raise missing()
         service = endpoint
     capability = "can_push" if service == "git-receive-pack" else None
-    repo = authorized(actor, capability=capability, owner__username=owner, name=name)
+    repo = authorized(actor, named(owner, name), capability=capability)
     request_type = f"application/x-{service}-request"
     if not discovery and request.headers.get("Content-Type") != request_type:
         raise invalid("Expected a smart HTTP request.")
