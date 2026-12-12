@@ -28,6 +28,16 @@ writes exceed what the local tests establish.
 | Repositories | SQL owns unique owner/name pairs, immutable IDs, provisioning state and grants. Only ready repositories are visible. |
 | Git adapter | A bare repository outside the web root owns objects and refs. Use only server-assigned IDs for disk paths. |
 | Reviews | SQL owns numbered pull requests, branch names, authors and revision-bound comments. Enforce relationships and uniqueness in the database. |
+| Issues | SQL owns issue numbers, parent links, directed blocking links and references to pull requests. Serialize cycle checks with changes to the graph. |
+| Line discussions | Validate an anchor against Git's patch. Keep the original excerpt, side, line and commit IDs in SQL so replies survive branch deletion. |
+| Inbox | Insert a separate notice per eligible recipient in the same transaction as the new message. Check current grants before paging or changing state. |
+
+The [collaboration contract](collaboration.md) extends the first release.
+New collaboration writes store an immutable receipt with the actor, request
+ID, target, payload digest and original result. Replaying a close request
+after someone reopens the issue returns the original acknowledgement and
+leaves the issue open. The original pull request and general comment
+endpoints retain their existing request IDs and response formats.
 
 An existing forge would save work on hosting and administration. Build the
 small review application here to control how web and CLI review revisions
@@ -73,5 +83,6 @@ keys and repositories together. Verify refs, membership and comments on an
 isolated restore.
 
 Plain HTTP is for loopback only. Remote deployment needs a separate design
-for TLS, operational hardening and capacity. SSH, organizations, CI, search,
-webhooks, approvals, inline threads and desktop clients are later decisions.
+for TLS, operational hardening and capacity. The [identity proposal](identity.md)
+describes the next access changes. Current search covers one branch and
+reads directly from Git without an index.

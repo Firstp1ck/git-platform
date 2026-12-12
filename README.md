@@ -47,8 +47,8 @@ export GIT_PLATFORM_TOKEN
 backend/.venv/bin/python cli/gp.py repo list
 ```
 
-The [CLI guide](cli/README.md) covers browsing, reviewing patches, posting
-comments and retrying a submission after a lost response.
+The [CLI guide](cli/README.md) covers browsing, issue tracking, reviewing
+patches, notifications and retrying a submission after a lost response.
 
 From a local repository with a main branch, push directly to the URL shown
 on the Code page. Include a branch with at least one change relative to main.
@@ -62,10 +62,36 @@ fix/http as the source and main as the target. Review the files, then use
 Discussion to leave a comment. If either tip moves, refresh the comparison
 and review the new changes before posting.
 
+## Trace a change from an issue to a line
+
+Search a branch for a literal string. Results include the commit, path,
+line number and matching text. A search that exceeds 200 matches or the
+512 KiB output budget requires a narrower query.
+
+Use the repository ID from `repo list` in place of 7. The last command
+links issue 1 to pull request 42 in the same repository.
+
+```bash
+backend/.venv/bin/python cli/gp.py search 7 --ref fix/http --query 429
+backend/.venv/bin/python cli/gp.py issue create 7 --title 'Check the retry limit'
+backend/.venv/bin/python cli/gp.py issue link 7 1 pull 42
+```
+
+An issue can have one parent and multiple blocking issues. Closing a parent
+leaves its children open. A blocking link records a dependency without
+preventing closure.
+
+Line discussions store the original excerpt and commit IDs. A later push
+can make a thread outdated. Replies and resolution still refer to the
+original line. The repository owner, discussion author and thread starter
+receive relevant activity in their inbox. Your own actions never notify
+you. Reading a notification leaves it in the inbox until you mark it done.
+
 ## Give a reviewer access
 
 Run these commands from backend with the same data directory. A reader
-can fetch, browse and comment. A writer can also push and open pull requests.
+can fetch, browse, search, file issues, comment and start line discussions.
+A writer can also push, open pull requests and manage issue links and state.
 
 ```bash
 read -rsp 'New password for bob: ' password
@@ -100,4 +126,5 @@ Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Verify refs, comments and grants before retiring the previous copy.
 
 See the [HTTP contract and size limits](docs/contract.md),
+[collaboration API](docs/collaboration.md), [research gaps](docs/research-gaps.md),
 [frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).

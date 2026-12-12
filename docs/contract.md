@@ -1,5 +1,9 @@
 # Local hosting contract
 
+This document describes the original hosting and review API. The
+[collaboration contract](collaboration.md) adds private issue tracking,
+inline threads, search and notifications under the same prefix.
+
 The server listens on http://127.0.0.1:8000. Serve the built frontend for
 non-API web routes including reloads. Use JSON under /api/v1 with no trailing
 slash. All paths below except the Git remote are relative to that prefix.

@@ -170,3 +170,23 @@ expanded acceptance test rejected the baseline at the missing search
 command. Three isolated Astra implementations started from ac01732.
 The [identity proposal](../../docs/identity.md) awaits review against the
 integrated collaboration implementation before its workers start.
+
+## Integrated collaboration server and CLI
+
+CLI f43427f and backend 6dcbca5 are integrated at 912361b. The worker
+suites passed 23 CLI and 44 Django tests. Migration 0002 is additive.
+The parent ran the populated upgrade against this server, opened the
+original backup with backend 337c733, and ran the live CLI acceptance
+workflow. The original retry created no inbox event. A new issue and
+thread created one event each. Real Git confirmed distinct line excerpts
+and a historical reply after a push. Revoking a grant hid the inbox and
+denied both direct access and replay. Restoring the upgraded installation
+preserved discussions and links.
+
+The shared contract is implemented through api.endpoint and access.py.
+Use collaboration.submission and record for new replayable SQL operations.
+Use inbox.notices for recipient reads. The visibility change must handle
+every reauthorization inside reviews.submit and threads.threads, plus
+the Grant.Role.READER checks in the existing API, without granting
+visitors any member action. The CLI validates response shapes in
+gp_response.py before applying local filters.
