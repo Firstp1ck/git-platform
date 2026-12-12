@@ -95,6 +95,23 @@ function Project({ root, writer, path }: Props & { path: string }) {
   const data = error && !error.uncertain ? undefined : board.data;
   const save = useWrite(path + "/items", ack, true, writer);
   const [saved, setSaved] = useState(false);
+  // A card can change columns while an unsubmitted destination is still being edited.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!writer || !data) {
+      setDrafts({});
+      return;
+    }
+    setDrafts((previous) => {
+      const retained: Record<string, string> = {};
+      for (const item of data.items) {
+        const id = keyFor(item);
+        const choice = previous[id];
+        if (choice && choice !== item.column) retained[id] = choice;
+      }
+      return retained;
+    });
+  }, [writer, data]);
   const focus = useRef<string[]>([]);
   const feedback = useRef<HTMLDivElement>(null);
   const locked = save.locked || !!error || refreshing || !!checking;
@@ -107,6 +124,14 @@ function Project({ root, writer, path }: Props & { path: string }) {
       focus.current = [];
     }
   }, [data, checking, refreshing, error, save.error]);
+  function setDestination(id: string, choice?: string) {
+    setDrafts((previous) => {
+      const next = { ...previous };
+      if (choice) next[id] = choice;
+      else delete next[id];
+      return next;
+    });
+  }
   function move(fields: Record<string, string>) {
     setSaved(false);
     const item = data?.items.find(
@@ -115,11 +140,9 @@ function Project({ root, writer, path }: Props & { path: string }) {
     const column = data?.items.filter((card) => card.column === item?.column) ?? [];
     const next = item && column[column.indexOf(item) + 1];
     save.send(fields, () => {
-      focus.current = [
-        fields.kind + "-" + fields.number,
-        ...(next ? [keyFor(next)] : []),
-        item?.column ?? "triage",
-      ];
+      const id = fields.kind + "-" + fields.number;
+      setDestination(id);
+      focus.current = [id, ...(next ? [keyFor(next)] : []), item?.column ?? "triage"];
       setSaved(true);
       retry();
     });
@@ -180,7 +203,16 @@ function Project({ root, writer, path }: Props & { path: string }) {
                           <strong>{item.title}</strong>
                         </Link>
                         {writer && (
-                          <CardAction item={item} title={title} locked={locked} move={move} />
+                          <CardAction
+                            item={item}
+                            title={title}
+                            locked={locked}
+                            move={move}
+                            column={drafts[id] ?? item.column}
+                            setColumn={(value) =>
+                              setDestination(id, value === item.column ? undefined : value)
+                            }
+                          />
                         )}
                       </article>
                     );
@@ -316,18 +348,21 @@ function Picker({
 }
 
 function CardAction({
+  column,
+  setColumn,
   item,
   title,
   locked,
   move,
 }: {
+  column: string;
+  setColumn: (column: string) => void;
   item: Card;
   title: string;
   locked: boolean;
   move: Move;
 }) {
   const { checking } = useContext(Access);
-  const [column, setColumn] = useState<string>(item.column);
   return (
     <form
       className="row"

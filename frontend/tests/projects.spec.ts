@@ -128,20 +128,54 @@ test("guest can open Projects from More and read the board without loading the p
 
 test("an unsaved destination survives a failed board refresh and recovery", async ({ page }) => {
   let offline = false;
+  let snapshot = structuredClone(d.project);
   await open(page, board, {
     [board]: (r) =>
-      offline ? failure(r, 503, "service_unavailable") : r.fulfill({ json: d.project }),
+      offline ? failure(r, 503, "service_unavailable") : r.fulfill({ json: snapshot }),
     [targets]: (r) => r.fulfill({ json: d.project_targets }),
   });
   const column = page.getByLabel("Column for Issue #1");
   await column.selectOption("active");
+  const other = page.getByLabel("Column for Pull request #1");
+  await other.selectOption("none");
+  await other.selectOption("active");
   offline = true;
   await page.getByRole("button", { name: "Refresh board" }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(column).toBeDisabled();
   await expect(column).toHaveValue("active");
   offline = false;
+  snapshot = structuredClone(d.project_after_replay);
+  snapshot.items.find((item) => item.kind === "pull")!.column = "planned";
   await page.getByRole("button", { name: "Refresh board" }).click();
+  await expect(page.locator("section[aria-labelledby=done] #issue-1")).toBeVisible();
+  await expect(other).toHaveValue("planned");
   await expect(column).toBeEnabled();
   await expect(column).toHaveValue("active");
+});
+
+test("a replay clears only the submitted choice when a card has already moved back", async ({
+  page,
+}) => {
+  let lost = true;
+  await open(page, board, {
+    [board]: (r) => r.fulfill({ json: d.project }),
+    [targets]: (r) => r.fulfill({ json: d.project_targets }),
+    [board + "/items"]: (r) => {
+      if (!lost) return r.fulfill({ json: d.project_move_replay });
+      lost = false;
+      return r.abort();
+    },
+  });
+  const column = page.getByLabel("Column for Issue #1");
+  const other = page.getByLabel("Column for Pull request #1");
+  await other.selectOption("none");
+  await column.selectOption("active");
+  const apply = page.getByRole("button", { name: "Apply change to Issue #1" });
+  await apply.click();
+  await page.getByText("Retry board change").click();
+  await expect(page.getByText(/Change confirmed/)).toBeVisible();
+  await expect(column).toHaveValue("planned");
+  await expect(apply).toBeDisabled();
+  await expect(other).toHaveValue("none");
 });
