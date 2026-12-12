@@ -768,7 +768,7 @@ def fork_commands(repo_id, source_id, origin, token):
         lookup = argparse.Namespace(action=action, id=repo_id, anonymous=False, json=False)
         path, _ = endpoint(lookup)
         result, data = request(lookup, origin, token, path)
-        if result:
+        if result and action != "branches":
             print(
                 f"Fork acknowledged. Refresh with gp repo show {repo_id}, gp branches {repo_id} and gp repo social {repo_id}.",
                 file=sys.stderr,
@@ -777,12 +777,15 @@ def fork_commands(repo_id, source_id, origin, token):
         if action == "repo_show":
             clone_url = data["clone_url"]
         elif action == "branches":
-            names = [item["name"] for item in data["items"]]
+            names = [] if result else [item["name"] for item in data["items"]]
             command = ["git", "clone"]
-            if names and "main" not in names:
-                if not names[0].isprintable():
-                    print(f"Choose a branch with gp branches {repo_id}.", file=sys.stderr)
-                    return
+            if result or (names and "main" not in names and not names[0].isprintable()):
+                print(
+                    "Could not select a branch. If the checkout is empty, run git branch -r "
+                    "inside the clone and choose a branch with git switch.",
+                    file=sys.stderr,
+                )
+            elif names and "main" not in names:
                 command.extend(["--branch", names[0]])
             print(shlex.join([*command, clone_url]))
         elif data["source"]:

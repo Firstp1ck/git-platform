@@ -276,6 +276,21 @@ class DiscoveryTests(LoopbackCase):
             shlex.split(clone), ["git", "clone", "--branch", branch, PRIVATE["clone_url"]]
         )
 
+    def test_fork_clone_and_upstream_survive_an_oversized_branch_list(self):
+        result = self.invoke(
+            FORK,
+            EXAMPLES["fork_created"],
+            followups=[
+                (200, PRIVATE),
+                (413, EXAMPLES["fork_too_large"]),
+                (200, EXAMPLES["fork_social"]),
+            ],
+            calls=4,
+        )
+        self.assertIn("git clone " + PRIVATE["clone_url"], result.stdout)
+        self.assertIn("git remote add upstream " + GUEST["clone_url"], result.stdout)
+        self.assertIn("git branch -r", result.stderr)
+
     def test_recovery_after_access_change_overflow_and_busy_lock(self):
         for args, status, error in (
             (FORK, 403, dict(code="forbidden", detail="Denied.")),

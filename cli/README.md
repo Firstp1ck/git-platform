@@ -106,8 +106,9 @@ python3.13 cli/gp.py repo social 9
 Use the returned ID in place of 9. Human output fetches the current clone
 URL, branches and, when readable, the upstream URL. If the fork has
 branches but lacks `main`, the clone command selects the first branch.
-Run the printed `git clone`
-command yourself, then run `git remote add upstream` inside the clone.
+When the branch list is unavailable, use `git branch -r` inside the
+clone to find a branch to switch to. Run the printed `git remote add
+upstream` inside the clone when you want to follow the source.
 The CLI never edits your checkout. If a follow-up read fails, the fork is
 still acknowledged. Refresh with the three reads above. With `--json` the
 command returns just the fork receipt and skips those reads.
