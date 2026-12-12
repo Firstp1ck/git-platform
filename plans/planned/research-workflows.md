@@ -513,3 +513,23 @@ a search. Carry a visibility version from the authorized selection through
 the final access check for each scanned repository, including a single
 explicit target. Discard results on any change. Use the same version
 for a fork copy. No SQL transaction should span Git work.
+
+Opus agreed conditionally at 7.5/10 and recognized the pending fork and
+visibility fixes. Accepted the remaining decisions before dispatch.
+
+- A real Git grep result of 522,298 bytes fit the raw cap. Five rows
+  containing repeated U+0001 produced 15,669,219 bytes in Django JSON.
+  With the 1.5 MiB encoded row cap the same window produced 1,614 bytes
+  and retained its cursor. The emoji case still fit at 7,835,619 bytes.
+  Verify a mixed page with good rows and an oversized row.
+- Use the tested pack-objects, index-pack and update-ref sequence.
+  Allow three seconds for the lock. Pack overflow gets 413 with recovery
+  through cancellation. Keep 503 for transient failures.
+- Stage 2 treats unfinished rows as resumable and accepts an existing
+  bare directory. Guard reversal before dropping aliases, fork state or
+  authored discovery data. Test the guard and an offline backup restore.
+- Resolve tied timestamps by the six source kinds in contract order.
+  Use repositories for profile counts and projects for boards. Judge
+  fork eligibility by the repository being copied. Explain permanent
+  name reservations before renaming. Distinguish invalid patterns from
+  process failures and non-UTF-8 matches from truncated results.

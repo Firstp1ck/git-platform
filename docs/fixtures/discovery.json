@@ -1,5 +1,5 @@
 {
-  "profile": {"user": "alex", "bio": "I maintain the retry library.", "projects": 1, "contributions": 2},
+  "profile": {"user": "alex", "bio": "I maintain the retry library.", "repositories": 1, "contributions": 2},
   "activity": {
     "items": [
       {"id": 12, "actor": "alex", "repo_id": 8, "owner": "lab", "repo": "example", "kind": "reply", "number": 1, "title": "Honor Retry-After", "thread_id": 5, "created_at": "2026-12-12T18:01:00Z"},
@@ -58,9 +58,10 @@
   "guest_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
   "scoped_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "reader", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
   "guest_social": {"stars": 1, "starred": false, "can_star": false, "can_fork": false, "source": null},
+  "public_fork_hidden_source": {"stars": 0, "starred": false, "can_star": true, "can_fork": true, "source": null},
   "hidden_source": {"stars": 0, "starred": false, "can_star": true, "can_fork": false, "source": null},
   "visitor_stargazers_error": {"code": "forbidden", "detail": "Only members can see stargazers."},
-  "self_profile": {"user": "sam", "bio": "", "projects": 0, "contributions": 0},
+  "self_profile": {"user": "sam", "bio": "", "repositories": 0, "contributions": 0},
   "profile_repos": {
     "next": null, "items": [
       {"id": 9, "owner": "alex", "name": "example", "visibility": "private", "can_collaborate": true, "can_push": true, "can_administer": true, "can_request_access": false, "role": "owner", "clone_url": "http://127.0.0.1:8000/git/alex/example.git"}
@@ -92,6 +93,7 @@
       {"repo": {"id": 8, "owner": "lab", "name": "repo-8", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-8.git"}, "ref": null, "oid": null, "status": "too_large", "items": []}
     ]
   },
+  "fork_too_large": {"code": "limit_exceeded", "detail": "The fork pack exceeds 64 MiB. Cancel the pending fork to release its name."},
   "fork_busy": {"code": "service_unavailable", "detail": "Retry the same fork request."},
   "pending_forks": {
     "items": [

@@ -1,7 +1,7 @@
-# Finding projects and contributing
+# Finding repositories and contributing
 
 A reader can follow a reviewer's name to their work, look up a symbol
-in another project, save a repository and fork it into their own account.
+in another repository, star it and fork it into their own account.
 A maintainer can rename the original without breaking old remotes and
 organize issues and reviews in a project. Keep Activity separate from Inbox.
 
@@ -47,7 +47,7 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
 
 - GET /explore keeps its public-only default. Optional q matches a literal
   ASCII substring of owner/name ignoring case, 1–129 characters.
-  Optional kind is all (default), original or fork. Count a project as
+  Optional kind is all (default), original or fork. Count a repository as
   a fork only when its source is readable. Use this rule for search
   ordering too. Filter before paging.
 - GET /starred lists one's own currently readable stars, a page of Repo
@@ -57,14 +57,16 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   stars. Starred is false for guests. Source is null or a readable Repo.
   A hidden original looks the same as an absent one. No public list of
   private stars. An unrestricted account can star any readable repository.
-  Set can_star for that case and can_fork only if the source is also public.
+  Set can_star for that case. Set can_fork only for an unrestricted
+  account when R itself is public. The visibility of R's own parent has
+  no effect on this decision. A public fork can have a hidden parent.
   POST R/star {state} takes starred or unstarred. Enforce one star per
   account and repo. GET R/stargazers returns a page of {id,user} in
   descending star ID to members only. Explain before starring that members
   can see the username. Removing a star removes that entry.
-- GET /people/{user} returns {user,bio,projects,contributions}. Projects
-  counts readable repositories owned by the account. Contributions counts
-  visible authored activity as defined below. Show a profile only to
+- GET /people/{user} returns {user,bio,repositories,contributions}. Count
+  readable repositories owned by the account and visible contributions
+  authored by that person as defined below. Show a profile only to
   self or when at least one of these counts is positive. Otherwise return
   404 not_found, including unknown accounts. A scoped credential gets no
   self exception outside its scope. Bio defaults to an empty string.
@@ -75,13 +77,15 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   GET /people/{user}/activity returns a page of that person's visible
   contributions. Apply the profile visibility rule to both.
 - GET /activity requires authentication. Show contributions in current
-  memberships and readable starred projects. Never change inbox state.
+  memberships and readable starred repositories. Never change inbox state.
   Filter both activity surfaces using current access. Use an immutable
   increasing activity ID, actor and foreign keys to actual authored rows.
   Record issue, issue_comment, pull, comment, thread and reply in the
   same transaction as the source, exactly once. Record this even when
   inbox.notify has no eligible recipient. Backfill the six source tables
-  in ascending timestamp, kind and original ID order. Use a unique
+  in ascending timestamp order. For equal timestamps use this kind order
+  exactly, then ascending original ID within a kind. The order is issue,
+  issue_comment, pull, comment, thread, reply. Use a unique
   foreign key for each source and require exactly one per activity.
   Never derive activity from inbox rows. No private audit,
   access requests, personal stars or credential events. Return each item
@@ -114,12 +118,22 @@ same Git admission query even when resolving aliases.
 POST R/forks {name} requires a signed-in unrestricted account and a public
 source. Return {id} for a new private repository in the caller's namespace.
 For a visible private source return 403 forbidden. Do not let a private
-project be published via a server-side fork. A public fork copies only
+repository be published via a server-side fork. A fork copies only
 the Git branches and tags of the public source at clone time. No grants,
 credentials, hooks, config, private refs, issues, SQL history or shared
-object storage. Use a bounded bare Git transfer over the local Git
-protocol without local hardlinks or alternates. Verify the resulting
-refs and objects, including empty sources. Never check out code.
+object storage. Capture the complete refs/heads and refs/tags names and
+OIDs once. Feed only their OIDs to git pack-objects --stdout --revs.
+Bound the producer output to 67,108,864 bytes. In a new bare repository
+run git index-pack --stdin --strict --max-input-size=67108864 on the
+pack. Install the captured refs with git update-ref --stdin. Compare
+the resulting names and OIDs with the capture and run git fsck --strict.
+Support empty sources, with main as the unborn HEAD. Never check out code,
+copy configuration, use hardlinks or write alternates.
+
+Use the existing Git process supervisor and drain tracking for every
+subprocess. Running these commands sequentially with bounded intermediate
+storage avoids a live pipeline. If piped, register both processes and
+terminate and reap both on failure, timeout or forced shutdown.
 
 Reserve the target and request identity before copying. The ordinary
 create endpoint must never resume a fork reservation. Stage the copy in
@@ -141,12 +155,14 @@ different UUID using the reserved name gets 409 repo_exists. A completed
 retry still needs an unrestricted account and a currently public source.
 If the original is hidden, return the ordinary repository denial.
 
-Use a per-target filesystem lock with a bounded wait. Under that lock,
-recheck reservations and completed receipts. Fetch only heads and tags
-into a new bare repository, with main as the default. Set a 64 MiB
-incoming pack limit and a 10-second shared copy and verification budget.
-An interrupted copy, lock timeout or incomplete verification returns 503
-service_unavailable. Keep a failed reservation private for retry. Record
+Wait at most three seconds for a per-target filesystem lock. Under that
+lock, recheck reservations and completed receipts. Use main as the default
+branch. Share a 10-second budget across copy and verification. A pack
+over 64 MiB returns 413 limit_exceeded. Keep the pending reservation and
+direct the user to cancel it on Account or with the CLI. Never suggest
+an automatic retry for overflow. An interrupted copy, lock timeout or
+incomplete verification returns 503 service_unavailable. Keep a failed
+reservation private for retry. Record
 the last visibility change before transfer and compare again under the
 final write lock. A private interval during the copy invalidates it even
 if the source is public again. Run Git outside the SQL transaction.
@@ -185,6 +201,20 @@ the name, permanently retire the original UUID and save the cancellation
 receipt {ok:true}. A late fork retry with a retired UUID gets 409
 request_id_conflict after the usual permission check. Replaying the
 cancellation must never affect a new repository with the same name.
+
+### Upgrade and rollback
+
+Take a stopped-server backup of the complete installation before upgrading.
+Migration 0006 must refuse reversal before dropping any guard, column or
+table when aliases, pending forks or completed fork provenance exist.
+Otherwise the previous release could reassign an old remote or adopt an
+unpublished copy as an ordinary repository. Also protect authored Stage 3
+data such as biographies, stars and project boards from silent deletion.
+Allow a clean reverse with only reconstructible backfilled activity.
+Test that blocked reversal preserves the schema, guards and rows, and
+that a clean reverse and reapplication succeeds. For rollback restore the
+pre-upgrade backup offline, reconcile credentials and grants and verify
+all remotes before serving requests. A backup omits subsequent changes.
 
 ## Project triage
 
@@ -225,7 +255,7 @@ same default and disallow before. Hidden targets follow the ordinary
 repository denial rules. Guests can search public code. Scope-filter
 before paging. Response is {items,next}. Next is the last scanned repo ID
 if more remain. Include scanned repos with zero matches so coverage is
-visible. Order original projects before forks within each page, keeping
+visible. Order original repositories before forks within each page, keeping
 descending IDs within each group. Explain page-local ranking in the UI.
 For example, select IDs 13 through 9 in descending order with a sixth
 visible result. Display originals 13, 11, 9 before forks 12 and 10.
@@ -253,14 +283,23 @@ unsupported or unavailable, an empty items array and null ref and oid.
 Never treat a failed scan as zero matches. Enforce the existing 200-line
 and 512 KiB raw output caps per repository. Give regex validation, branch
 resolution and all scans one 10-second monotonic budget. The CLI socket
-waits 15 seconds and the browser waits 20. Mark unscanned rows unavailable on
-deadline exhaustion. Do not build unbounded response bodies. Check encoded
-JSON against the CLI's 8 MiB limit and report 413 rather than truncate.
+waits 15 seconds and the browser waits 20. Mark unscanned rows unavailable
+on deadline exhaustion. Use unsupported for non-UTF-8 paths or matching
+lines. Use too_large for a count or byte overflow. Measure each complete
+row, including its final Repo and hits, with the response JSON encoder.
+Above 1,572,864 encoded bytes replace that row with too_large, preserving
+its Repo and the page cursor. Keep other rows intact. Five rows plus the
+page envelope fit the CLI's 8 MiB limit. Retain a final 413 limit_exceeded
+guard on the serialized page. Never truncate a match.
 
 Follow the existing q rules. Literal uses fixed text. Regex uses Git's
 extended regular expression mode with no backreferences or counted
 repetitions. Reject unsupported or invalid patterns with 400 invalid_input
-even when no repos are visible. A failure to run validation returns 503.
+even when no repos are visible. Validate against an empty file using
+git grep --no-index -E. An exit code of 128 alone cannot distinguish a
+syntax error from an operational failure. Check a bounded diagnostic or
+run a known valid control in the same environment. A failure to run
+validation returns 503. Never echo Git diagnostics or pattern text.
 Allow an empty matched line, for example with ^$. Reject malformed ref
 syntax with 400 invalid_input. Symbol accepts an ASCII identifier,
 returns whole-word references and marks likely definitions with an
@@ -297,7 +336,8 @@ existing biography on Account before editing. Keep Activity free of Inbox
 state controls. Explain who can see the user's name before starring.
 Preview the private fork target before submission. Fetch the new repo by
 ID after success and display current clone and upstream commands. Explain
-that renaming reserves the old name and copies survive unpublishing.
+before confirmation that even the owner cannot rename back to a reserved
+name. Explain that independent copies survive unpublishing.
 
 Extend login return validation for every new route. Handle alias and
 single-repository search denials outside /repos. After losing access,
@@ -357,7 +397,7 @@ retaining empty rows and the cursor. Never execute a regex in the CLI.
 
 ## Acceptance
 
-Create a public project, fork it as another account and verify independent
+Create a public repository, fork it as another account and verify independent
 refs after further pushes. Rename the original twice. Confirm the first URL
 still fetches and obeys current writer rules, and the reserved name cannot
 be claimed. After unpublishing, check public discovery, contribution counts,
