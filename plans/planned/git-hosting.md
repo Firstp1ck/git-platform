@@ -145,4 +145,36 @@ are independent of the web build, so both landed before the frontend.
 The real CLI and authenticated Git test passed on 088e807, including a
 2 MiB transfer, read-only access, push followed by comment replay, stale
 revision rejection, grant removal, an existing clone's denied fetch and a
-stopped-server restore. Browser checks and independent Sol reviews remain.
+stopped-server restore.
+
+The web client (8064c6f) landed in c5cdbb9. The integrated browser test
+uses real accounts on a temporary server and drops one acknowledgement
+after Django saves the comment. Reload showed one copy in the browser and
+CLI. A reviewer who lost access could no longer read the discussion or
+edit a draft after the next request. Desktop and narrow Chromium layouts
+were inspected. Native browser zoom and screen readers were not tested.
+
+## Sol implementation review
+
+Two independent Sol reviews examined 30dc582. All six findings were
+accepted after reproducing the failing behavior.
+
+| Finding | Resolution | Verification |
+| --- | --- | --- |
+| A concurrent retry could lose a saved result after a push | bd719c1 rechecks replay on comparison failure | Interleave a saved comment and real push during the retry |
+| Copied instructions could push to a pre-existing remote | e0d71ae uses the server URL directly | Browser checks the displayed command |
+| A lost response followed by branch deletion blocked replay | e0d71ae permits a captured retry without a live comparison | Browser checks the UUID and original body and tips |
+| An early draft could silently follow a new revision | e0d71ae waits for the comparison before accepting text | Delayed load and refresh require confirmation |
+| Git could write after server exit | e1225a5 drains active Git process groups on normal shutdown | SIGTERM during a simulated slow operation with a real Git subprocess |
+| Chunk framing reduced the Git request limit | e1225a5 separates wire and decoded limits and sets the negotiation buffer | A chunked 64 MiB request reached authentication, and one extra byte returned 413 |
+
+The integrated check script passed at e1225a5 with 22 server tests, 11 CLI
+tests, 3 unit tests, 14 Chromium scenarios and the live acceptance workflow.
+A fresh installation and a repeat setup both passed. The test services exited.
+
+Both independent Sol rechecks found no remaining blockers by inspection.
+The server reviewer noted that the request boundary test stopped at
+authentication. A separate authenticated Git protocol v2 fetch against a
+disposable repository used repeated server options to bring the request to
+11,103,600 bytes. Git returned HTTP 200 and a packfile. The server exited
+cleanly. This checked the negotiation buffer with a small repository.
