@@ -413,7 +413,8 @@ REPO_ID as Django management commands. Process up to ten entries by
 default and at most 50, one at a time in ascending attempt ID. A
 nonempty queue needs an operator invocation. Reconcile interrupted
 immediate attempts on the same path. Report counts and IDs without
-credentials. Recovery must work without a running web process.
+credentials. Recovery must work without a running web process. Distinguish
+a busy
 
 ## Integration checks
 
@@ -421,6 +422,14 @@ Exercise a protected main through its current name and two aliases.
 With only main on the server and history above the push cap, verify a
 small first topic push succeeds. Reject direct updates and deletion of
 main while keeping a fresh clone and fetch usable.
+
+Measure the first topic push on a separate history of 100,000 small
+commits and 300,000 packed objects with only protected main. Record
+request size, receive duration and time holding the writer lock. Require
+the push to finish within the 60-second RPC budget and the lock to be
+held for less than three seconds on the reference host. Compare with
+unprotected main. Larger histories remain allowed.
+
 Show a required check blocking the author's merge until another writer
 approves and the owner reports success. Change one tip after approval
 and show why publication is blocked. Queue two squashes at the same

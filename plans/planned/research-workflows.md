@@ -840,3 +840,23 @@ The old discovery client retained the discussion, reported a missing
 comparison and showed the card in Active. Once 0007 exists, verify
 migration refusal on a separate copy with that ref and successful
 upgrade after removing it from only the disposable test copy.
+
+Astra approved the revised design. Opus approved subject to a timing
+check on a long history. Added that check to the integration plan.
+
+Git 2.56.1 fast-import built a linear history with 100,000 commits
+changing one file, 300,000 packed objects in total. For each first topic
+push the loopback smart HTTP test created a fresh local bare clone with
+only main. It read the request before taking a file lock and passed the
+descriptor to git http-backend. Each run verified the exact topic and
+unchanged main. Three protected and three unprotected pushes alternated
+for each payload. A one-file change sent 452 bytes. Protected lock times
+were 7.8–10.2 ms against 8.8–10.3 ms unprotected. Adding 256 files sent
+11,252 bytes. Protected lock times were 24.9–31.4 ms against 25.3–26.0 ms
+unprotected. These are local Git measurements with warm storage. Repeat
+on the integrated host to include authorization and reconciliation.
+
+Keep a schema test for the indexed session digest when upgrading Django.
+A session table rebuild that drops the column would block queued browser
+work. The operator command must distinguish a busy writer from an
+unresolved Git update.
