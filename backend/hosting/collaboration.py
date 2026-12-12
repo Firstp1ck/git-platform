@@ -6,7 +6,7 @@ from . import browse, inbox
 from .access import digest, forbidden
 from .api import endpoint, fields, newest, submission_data
 from .errors import Problem, invalid, missing
-from .models import Receipt
+from .models import Fork, Receipt
 
 ID = r"[1-9][0-9]{0,17}"
 DISCUSSION_LIMIT = 100
@@ -59,12 +59,27 @@ def submission(request, *keys):
     ), data
 
 
-def replay(attempt):
+def optional_fields(request, *required, optional):
+    return fields(request, *required, *(key for key in optional if key in request.GET))
+
+
+def conflict():
+    return Problem(409, "request_id_conflict", "The request ID was already used.")
+
+
+def replay(attempt, *, fork=False):
     saved = Receipt.objects.filter(author=attempt.author, request_id=attempt.request_id).first()
     if saved is None:
+        if (
+            not fork
+            and Fork.objects.filter(
+                owner=attempt.author, request_id=attempt.request_id, target__ready=False
+            ).exists()
+        ):
+            raise conflict()
         return None
     if saved.endpoint != attempt.endpoint or saved.payload_digest != attempt.payload_digest:
-        raise Problem(409, "request_id_conflict", "The request ID was already used.")
+        raise conflict()
     return saved.response
 
 

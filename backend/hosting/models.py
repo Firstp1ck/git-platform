@@ -64,6 +64,7 @@ class Repository(models.Model):
     owner = models.ForeignKey(User, on_delete=models.PROTECT)
     name = models.CharField(max_length=64)
     ready = models.BooleanField(default=False)
+    visibility_version = models.PositiveBigIntegerField(default=0)
 
     class Meta:
         constraints = [
@@ -279,3 +280,98 @@ class Notice(models.Model):
                 name="notice_target",
             ),
         ]
+
+
+class Profile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    bio = models.CharField(max_length=500)
+
+
+class Star(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "repo"], name="one_star")]
+
+
+class Alias(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.PROTECT)
+    name = models.CharField(max_length=64)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "name"], name="one_alias")]
+
+
+class Fork(models.Model):
+    target = models.OneToOneField(Repository, on_delete=models.CASCADE)
+    source = models.ForeignKey(Repository, related_name="forks", on_delete=models.PROTECT)
+    owner = models.ForeignKey(User, on_delete=models.PROTECT)
+    request_id = models.UUIDField()
+    staging_id = models.UUIDField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "request_id"], name="fork_reservation"),
+            models.CheckConstraint(condition=~Q(target=F("source")), name="distinct_fork"),
+        ]
+
+
+class Project(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["repo", "name"], name="project_name")]
+
+
+class Card(models.Model):
+    class Column(models.TextChoices):
+        TRIAGE = "triage"
+        PLANNED = "planned"
+        ACTIVE = "active"
+        DONE = "done"
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    issue = models.ForeignKey(Issue, null=True, on_delete=models.PROTECT)
+    pull = models.ForeignKey(Pull, null=True, on_delete=models.PROTECT)
+    column = models.CharField(max_length=7, choices=Column)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["project", "issue"], name="one_issue_card"),
+            models.UniqueConstraint(fields=["project", "pull"], name="one_pull_card"),
+            models.CheckConstraint(
+                condition=Q(issue__isnull=True) ^ Q(pull__isnull=True), name="one_card_target"
+            ),
+            models.CheckConstraint(
+                condition=Q(column__in=["triage", "planned", "active", "done"]), name="card_column"
+            ),
+        ]
+
+
+SOURCES = ("issue", "issue_comment", "pull", "comment", "thread", "reply")
+
+
+class Activity(models.Model):
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    issue = models.OneToOneField(Issue, null=True, on_delete=models.PROTECT)
+    issue_comment = models.OneToOneField(IssueComment, null=True, on_delete=models.PROTECT)
+    pull = models.OneToOneField(Pull, null=True, on_delete=models.PROTECT)
+    comment = models.OneToOneField(Comment, null=True, on_delete=models.PROTECT)
+    thread = models.OneToOneField(ReviewThread, null=True, on_delete=models.PROTECT)
+    reply = models.OneToOneField(Reply, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    *[Q(**{f"{key}__isnull": key != kind for key in SOURCES}) for kind in SOURCES],
+                    _connector=Q.OR,
+                ),
+                name="one_activity_source",
+            )
+        ]
+        indexes = [models.Index(fields=["actor", "id"]), models.Index(fields=["repo", "id"])]

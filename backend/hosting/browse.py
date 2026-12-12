@@ -107,17 +107,26 @@ def browse(repo, ref, path, view):
     return {"oid": tip, "items": items}
 
 
-def search(repo, ref, q):
+def validate_query(q):
     if not q.strip() or len(q) > 200 or "\r" in q or "\n" in q:
         raise invalid("Use a single nonblank line of at most 200 characters.")
+
+
+def search(repo, ref, q):
+    validate_query(q)
     tip = branch_tip(repo, ref)
+    return {"oid": tip, "items": matches(repo, tip, q)}
+
+
+def matches(repo, tip, q, *, mode="literal", deadline=None):
+    flags = {"literal": ["-F"], "symbol": ["-F", "-w"], "regex": ["-E"]}
     output = git(
         "grep",
         "--threads=1",
         "--no-color",
         "--no-textconv",
         "-I",
-        "-F",
+        *flags[mode],
         "-n",
         "-z",
         "-e",
@@ -127,6 +136,7 @@ def search(repo, ref, q):
         repo=repo,
         limit=PREVIEW_LIMIT,
         missing_ok=True,
+        deadline=deadline,
     )
     items = []
     if output:
@@ -149,4 +159,4 @@ def search(repo, ref, q):
                 }
             )
             offset = end + 1
-    return {"oid": tip, "items": items}
+    return items

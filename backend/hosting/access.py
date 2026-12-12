@@ -10,7 +10,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.db.models import Exists, OuterRef, Q, Subquery
 
 from .errors import Problem
-from .models import Grant, Repository, Team, Token
+from .models import Alias, Grant, Repository, Team, Token
 
 SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 
@@ -149,10 +149,22 @@ def permissions(actor, repo):
     )
 
 
-def authorized(actor, *, capability=None, **lookup):
+def named(owner, name):
+    aliases = Alias.objects.filter(owner__username=owner, name=name)
+    return Q(owner__username=owner) & (Q(name=name) | Q(pk__in=aliases.values("repo_id")))
+
+
+def unrestricted(actor):
+    if actor.user is None:
+        raise auth_required()
+    if actor.scoped:
+        raise forbidden()
+
+
+def authorized(actor, *conditions, capability=None, **lookup):
     if capability and actor.user is None:
         raise auth_required()
-    repo = repositories(actor, include_public=True).filter(**lookup).first()
+    repo = repositories(actor, include_public=True).filter(*conditions, **lookup).first()
     if not repo:
         if actor.user is None:
             raise auth_required()

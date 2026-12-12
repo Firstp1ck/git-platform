@@ -93,8 +93,21 @@ def _output(process, deadline, limit):
     return bytes(chunks)
 
 
+class GitFailure(Unavailable):
+    def __init__(self, returncode):
+        self.returncode = returncode
+        super().__init__("Git operation")
+
+
 def git(
-    *args, repo=None, env=None, body=b"", limit=GIT_LIMIT, timeout=READ_TIMEOUT, missing_ok=False
+    *args,
+    repo=None,
+    env=None,
+    body=b"",
+    limit=GIT_LIMIT,
+    timeout=READ_TIMEOUT,
+    missing_ok=False,
+    deadline=None,
 ):
     environment = {
         "PATH": os.defpath,
@@ -126,14 +139,18 @@ def git(
             if body:
                 stream.write(body)
                 stream.seek(0)
+            if deadline is None:
+                deadline = time.monotonic() + timeout
+            elif time.monotonic() >= deadline:
+                raise Unavailable("Git timeout")
             with _running(command, environment, stream) as process:
-                output = _output(process, time.monotonic() + timeout, limit)
+                output = _output(process, deadline, limit)
     except (OSError, subprocess.TimeoutExpired):
         raise Unavailable("Git operation") from None
     if missing_ok and process.returncode == 1:
         return None
     if process.returncode:
-        raise Unavailable("Git operation")
+        raise GitFailure(process.returncode)
     return output
 
 
