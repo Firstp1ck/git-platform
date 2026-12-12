@@ -26,7 +26,8 @@ show the branch picker, copyable commit, path breadcrumbs and directory links.
 Keep slashes in branch names separate from path separators. Show text with
 line numbers. Explain binary files and size limits.
 
-Pull requests lists linked titles, numbers, authors and branches. Carry the
+Pull requests lists linked titles, numbers, authors and branches. Only
+owners and writers see New pull request. Readers can still comment. Carry the
 selected branch into New pull request. Label the choices From and Into.
 Include title and description. Keep input when correcting identical branches,
 a missing branch or an empty comparison. Cancel returns to the list.

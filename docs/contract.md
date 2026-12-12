@@ -49,17 +49,34 @@ Only Git remotes use owner/name as the lookup key. See [example responses](fixtu
   access. Distinguish missing resources inside a readable repo with a
   different code, such as path_not_found.
 
+Use the following JSON codes for API failures, including CSRF rejection.
+Authenticate and check repository permissions before looking up private
+branches, paths, pull requests or previous submissions.
+
+| Status | Code |
+| --- | --- |
+| 400 | invalid_input |
+| 401 | auth_required or invalid_credentials |
+| 403 | csrf_failed or forbidden |
+| 404 | repository_not_found, ref_not_found, path_not_found or not_found |
+| 409 | repo_exists, request_id_conflict, revision_changed or comparison_unavailable |
+| 413 | limit_exceeded |
+| 503 | service_unavailable |
+
 ## Repositories and Git
 
 - GET /repos returns {items: Repo[]}. POST /repos {name} returns Repo.
   GET /repos/{id} returns Repo. Repo is {id,owner,name,role,clone_url}
   with role owner, writer or reader. Remote /git/{owner}/{name}.git.
+  The signed-in user owns new repositories. Only that owner can resume a
+  pending creation by repeating the request. An existing ready name in
+  their namespace returns 409 repo_exists.
   Initialize HEAD to main. If main is missing, show the first available
   branch in the browser. Explain explicit branch selection for Git clones.
 - Under /repos/{id}, GET /branches returns {items: [{name,oid}]}.
   GET /tree?ref=&path= returns {oid,items: [{name,kind}]} with kind
   tree, blob or unsupported. The root path is empty. GET /blob?ref=&path=
-  returns {oid,kind,text} with kind text, binary or too_large and text
+  returns {oid,kind,text} with kind text, binary, unsupported or too_large and text
   nullable. oid is the resolved branch tip. Use URL-encoded branch names
   and repository-relative paths, never filesystem paths.
 
@@ -69,7 +86,10 @@ All routes below are under /repos/{id}. Use a fresh client-generated
 request_id UUID for each intended PR or comment. Persist it with the write.
 A retry by the same author with identical payload and target returns the
 saved resource. A different payload for the same key within that operation
-returns 409. Enforce uniqueness in SQL. Clients retain the key for retry.
+or a different target returns 409 request_id_conflict. Enforce uniqueness
+on (author, request_id) separately for PRs and comments in SQL. On both
+operations, recheck permission first and replay before reading branch tips.
+Clients retain the key for retry.
 
 - GET /pulls returns {items: Pull[]}. POST /pulls with
   {base,head,title,body,request_id} returns Pull. Pull is
@@ -80,8 +100,10 @@ returns 409. Enforce uniqueness in SQL. Clients retain the key for retry.
 - GET /pulls/{number}/files returns {revision,files: string[]}. Revision is
   {base_oid,head_oid,merge_base_oid}. Disable rename detection for the
   file list and patch. A moved file appears as deletion and addition.
+  If the diff becomes empty after creation, return 200 with files: [] and
+  the current revision. Discussion and revision-bound comments still work.
 - GET /pulls/{number}/patch?path=&base_oid=&head_oid= returns
-  {kind,text} using the blob kinds plus unsupported. Only text has a
+  {kind,text} using the blob kinds. Only text has a
   non-null payload. Use git diff --no-color --no-ext-diff --no-textconv
   --no-renames --unified=3 with the two resolved IDs and a literal path.
   Return an uncolored unified Git patch from merge base
@@ -95,7 +117,10 @@ returns 409. Enforce uniqueness in SQL. Clients retain the key for retry.
   comments with their original revision. No inline anchors in this release.
 
 Resolve both branch tips once per comparison operation and use the captured
-object IDs for all subsequent Git reads. For comments check access, then
+object IDs for all subsequent Git reads. On an existing PR, missing branches
+or ancestry give comparison_unavailable on files, patches and new comments.
+If the comparison exists but either supplied tip moved, patches and new
+comments return revision_changed before path lookup. For comments check access, then
 replay, then compare the displayed IDs with the resolved tips. That check
 is the acceptance point. A push after it may make the saved comment historical
 even before the SQL commit. Always return the IDs actually reviewed.
@@ -107,5 +132,8 @@ and grant/revoke. Never pass a password or token as a command argument.
 Document commands and limits. The CLI supports repo list/create, branches,
 tree, blob, PR list/create/show/files/patch/comment, explicit revision inputs,
 JSON output, a visible request ID for uncertain writes and nonzero errors.
+Use GIT_PLATFORM_URL for a loopback HTTP origin override, --json for JSON,
+--request-id to replay a PR or comment, and --base-oid and --head-oid to
+select the displayed revision for a patch or comment.
 Keep web and CLI operations on this one contract. A schema and pagination
 can follow once the first implementation establishes the resource shapes.

@@ -78,6 +78,15 @@ confirmed chunked transfer. Django received 2,098,188 bytes on the main RPC
 and the remote tip matched the source. Repeat through the authenticated
 implementation. This probe did not test permissions or the finished server.
 
+Neon scored 7/10. Accepted all four contract concerns. The contract now
+names the JSON errors, limits and preview states, distinguishes missing
+and changed comparisons, scopes replay keys per actor and operation, and
+names CLI flags. Readers can comment but cannot open new pull requests.
+Use one comparison_unavailable code for either missing branch or missing
+ancestor because both clients take the same recovery action. The client
+fixtures and build layout let each worker start independently. Defer the
+executable end-to-end script until the operator and CLI commands exist.
+
 ## Integration layout
 
 Use Python 3.13 with uv and a locked backend environment. Run Django 5.2
