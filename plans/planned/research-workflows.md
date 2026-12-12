@@ -221,3 +221,54 @@ original application and passed live Git and CLI acceptance. The unchanged
 CLI suite result was reused. These guards protect application invariants.
 Anyone with unrestricted access to the database file can still modify
 the schema itself.
+
+## Integrated collaboration clients
+
+The web implementation 62ae8c9 landed in 88dc6e4. The parent added a
+web reply and issue comment to the live scenario in a6d09c5 and checked
+the exact saved bodies from Bob's CLI. The inbox row uses a notification
+element. The test originally looked for a list item. The populated
+upgrade now seeds the original token columns without invoking a newer
+issuer against an old schema. Both the upgrade and the check opening
+the backup with 337c733 passed.
+
+Sol found three client discrepancies. The parent reproduced all three
+with failing checks and accepted them.
+
+- Back after two searches could lose the first query's revision. A return
+  from an oversized preview could lose the selected line after a push.
+  37a2043 retains the latest 100 query revisions and one selected excerpt
+  in the open repository. Leaving it discards that memory. A fresh tab
+  can repeat a search but has no private excerpt cached.
+- A valid long path lost its server error and request ID in the CLI.
+  21f858c lets the server check revision, path and length in order.
+  Syntactically invalid relative paths still fail locally.
+
+All 47 Django, 23 CLI, five frontend unit and 39 Chromium tests passed
+across the full run and affected reruns. The final excerpt style uses
+the existing code block to preserve spaces. The typecheck, build, ten
+search scenarios and live cross-client acceptance passed again after
+that adjustment. Browser verification covered Chromium down to 320 px.
+Physical touch, native zoom, screen readers and IME input remain untested.
+The merged worker branches and disposable checkouts were removed.
+
+The Sol recheck confirmed the long-path fix and identified two remaining
+history sequences. Accepted both after failing tests on 37a2043. A second
+search for the same text must not replace the first visit's revision.
+Opening a second large result must not erase the first excerpt. Keep up
+to 100 visits by navigation key and 16 excerpts by exact selection in
+repository memory. Each excerpt may reach the 512 KiB search limit.
+Both regressions passed on the updated build, along with all 40 Chromium
+tests, five unit tests, typecheck and the live browser and CLI workflow.
+The server and CLI inputs were unchanged. No third review was run.
+
+## Identity implementation boundary
+
+Review [identity and public access](../../docs/identity.md) and the
+[examples](../../docs/fixtures/identity.json) against the integrated
+collaboration code. The original membership-only API remains the default
+for private repositories. Stage 2 requires updating every role check,
+including thread and review retries and Git discovery. Preserve the
+existing CLI commands and private local setup. Test an old token
+through upgrade, publication and unpublishing with existing comments,
+and use disposable credentials for scoped and recovery cases.
