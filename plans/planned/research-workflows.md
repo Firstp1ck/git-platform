@@ -740,3 +740,12 @@ comparison and opt into lifecycle on the two existing project reads.
 Distinguish a direct attempt interrupted before intent from a queued one
 waiting on the operator. The former needs a fresh submission. Review
 the draft and fixtures with all three council members before coding.
+
+A local Git 2.56.1 smart HTTP probe verified the lock lifetime. The first
+probe timed out while inspecting only the immediate child. The Git client
+starts git-http-backend, which then starts receive-pack. With pass_fds
+all three processes held the repository lock descriptor. After the caller
+closed its copy, a separate nonblocking flock failed until the RPC finished,
+then succeeded. Close the descriptor on exit. Explicit unlocking on the
+shared open file description could release it for a surviving child.
+Repeat with the production supervisor and a real push during integration.
