@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from acceptance import BACKEND, MANAGE, run, server
+from identity import legacy_access
 
 
 def seed_large_access_lists(db):
@@ -33,7 +34,10 @@ def seed_large_access_lists(db):
     )
     db.executemany(
         "INSERT INTO hosting_token(user_id,digest) VALUES(1,?)",
-        ((hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),) for _ in range(999)),
+        (
+            (hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),)
+            for _ in range(999)
+        ),
     )
     owner_last = secrets.token_urlsafe(32)
     writer_last = secrets.token_urlsafe(32)
@@ -61,12 +65,13 @@ def upgrade(root, previous_backend=None):
     manage("migrate", "sessions", "--noinput")
     manage("migrate", "hosting", "0001", "--noinput")
     old_password = secrets.token_urlsafe()
+    owner_password = secrets.token_urlsafe()
     for user in ("alice", "bob"):
         manage(
             "create_user",
             user,
             "--password-stdin",
-            stdin=(old_password if user == "bob" else secrets.token_urlsafe()) + "\n",
+            stdin=(old_password if user == "bob" else owner_password) + "\n",
         )
     token = secrets.token_urlsafe(32)
     owner_token = secrets.token_urlsafe(32)
@@ -200,6 +205,7 @@ def upgrade(root, previous_backend=None):
         assert api("/pulls/1/threads")["items"] == [thread]
         notices = api(inbox, credential=owner_token)["items"]
         assert [item["kind"] for item in notices] == ["thread", "issue"]
+        legacy_access(url, owner_password)
         if previous_backend:
             manage("revoke_token", "bob")
             try:
@@ -208,7 +214,9 @@ def upgrade(root, previous_backend=None):
                 with error:
                     assert error.code == 401
             else:
-                raise AssertionError("The upgraded installation still accepts a revoked token")
+                raise AssertionError(
+                    "The upgraded installation still accepts a revoked token"
+                )
     if previous_backend:
         restored = shutil.copytree(root / "before", root / "restored")
         check = """
@@ -249,7 +257,9 @@ assert Comment.objects.get().body == 'Original review'
             cwd=previous_backend,
             env=dict(env, GIT_PLATFORM_DATA=str(restored)),
         )
-        print("Previous application read the backup and invalidated restored credentials.")
+        print(
+            "Previous application read the backup and invalidated restored credentials."
+        )
     print(
         "Upgrade retained repository, role, token, Git refs, review and retry identity."
     )

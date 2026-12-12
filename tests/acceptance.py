@@ -17,6 +17,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from identity import public_access
+
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 PYTHON = BACKEND / ".venv/bin/python"
@@ -58,12 +60,17 @@ def server(env):
     )
     try:
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        probe = urllib.request.Request(url + "/api/v1/session")
+        if origin := env.get("GIT_PLATFORM_HTTPS_ORIGIN"):
+            probe.add_header("Host", origin.removeprefix("https://"))
         deadline = time.monotonic() + 15
         while process.poll() is None and time.monotonic() < deadline:
             try:
-                with client.open(url + "/api/v1/session", timeout=1) as response:
+                with client.open(probe, timeout=1) as response:
                     assert json.load(response)["user"] is None
                 break
+            except urllib.error.HTTPError:
+                raise
             except urllib.error.URLError:
                 time.sleep(0.1)
         else:
@@ -181,7 +188,10 @@ esac
 """)
     ask.chmod(0o700)
 
-    def git(*args, actor="alice", denied=False):
+    def guest_git(*args, denied=False):
+        return run("git", *args, cwd=folder, denied=denied, env=env)
+
+    def git(*args, actor="alice", denied=False, token=None):
         return run(
             "git",
             *args,
@@ -191,17 +201,19 @@ esac
                 env,
                 GIT_ASKPASS=str(ask),
                 TEST_ACTOR=actor,
-                GIT_PLATFORM_TOKEN=tokens[actor],
+                GIT_PLATFORM_TOKEN=token or tokens[actor],
             ),
         )
 
-    def cli(*args, actor="alice", error=None):
+    def cli(*args, actor="alice", error=None, token=None):
         out = run(
             sys.executable,
             ROOT / "cli/gp.py",
             "--json",
             *args,
-            env=dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=tokens[actor]),
+            env=dict(
+                env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token or tokens[actor]
+            ),
             denied=error is not None,
         )
         if error is not None:
@@ -464,6 +476,11 @@ esac
         assert cli("pr", "threads", rid, number)["items"] == threads
         assert cli("issue", "show", rid, first) == issue_detail
         print("Stopped-server restore preserved comments, refs and access.")
+        current = cli("repo", "list")["items"]
+        restored = next(row for row in current if row["id"] == repo["id"])
+        public_access(
+            url, restored, number, cli, git, guest_git, passwords, comment, done
+        )
 
 
 if __name__ == "__main__":
