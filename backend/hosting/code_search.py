@@ -19,16 +19,47 @@ PAGE_SIZE = 5
 ROW_LIMIT = 1_572_864
 PAGE_LIMIT = 8 * 1024**2
 DECLARATION = re.compile(
-    r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|function|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
+    r"^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?"
+    r"(?:(?:async\s+)?(?:def\s+|function(?:\s*\*\s*|\s+))|(?:abstract\s+)?class\s+)"
+    r"([A-Za-z_][A-Za-z0-9_]*)(?![\w$])"
 )
+
+
+def bracket_end(pattern, start):
+    # A leading ] is literal. The closing ] of a POSIX character class,
+    # equivalence class or collating element does not end the outer set.
+    i = start + 1
+    if pattern.startswith("^", i):
+        i += 1
+    if pattern.startswith("]", i):
+        i += 1
+    while i < len(pattern):
+        if pattern[i] == "]":
+            return i + 1
+        if pattern.startswith(("[:", "[=", "[."), i):
+            end = pattern.find(pattern[i + 1] + "]", i + 2)
+            if end != -1:
+                i = end + 2
+                continue
+        i += 1
+    return i  # Git diagnoses unterminated expressions during the syntax probe.
 
 
 def validate_regex(q, deadline):
     # Only inspect reserved syntax here. The expression itself is compiled
     # solely by Git, in a supervised child with the shared scan deadline.
-    for token in re.finditer(r"\\.|\{[0-9,]", q):
-        if token[0][0] == "{" or token[0][1] in "123456789":
+    i = 0
+    while i < len(q):
+        if q[i] == "[":
+            i = bracket_end(q, i)
+        elif q[i] == "\\":
+            if i + 1 < len(q) and q[i + 1] in "123456789":
+                raise invalid()
+            i += 2
+        elif q[i] == "{" and i + 1 < len(q) and q[i + 1] in "0123456789,":
             raise invalid()
+        else:
+            i += 1
     with tempfile.NamedTemporaryFile(dir=settings.DATA) as empty:
 
         def probe(pattern):

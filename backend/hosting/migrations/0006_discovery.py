@@ -37,6 +37,18 @@ def guards():
         "NEW.visibility_version < OLD.visibility_version",
     )
     yield guard("keep_activity", "BEFORE UPDATE ON hosting_activity", "1")
+    # A replacement skips UPDATE triggers and can reset a visibility
+    # version, retarget a permanent remote or overwrite a feed entry.
+    for table in ("alias", "repository", "activity"):
+        key = "id = NEW.id"
+        if table != "activity":
+            key += " OR (owner_id = NEW.owner_id AND name = NEW.name)"
+        yield guard(
+            f"no_replace_{table}",
+            f"BEFORE INSERT ON hosting_{table}",
+            f"EXISTS (SELECT 1 FROM hosting_{table} WHERE {key})",
+        )
+    yield guard("keep_alias", "BEFORE UPDATE ON hosting_alias", "1")
     for table in ("project", "repository"):
         key = "repo_id" if table == "project" else "owner_id"
         yield guard(
@@ -44,11 +56,11 @@ def guards():
             f"BEFORE UPDATE ON hosting_{table}",
             f"OLD.id != NEW.id OR OLD.{key} != NEW.{key}",
         )
-        yield guard(
-            f"keep_{table}_owner",
-            f"BEFORE INSERT ON hosting_{table}",
-            f"EXISTS (SELECT 1 FROM hosting_{table} WHERE id = NEW.id AND {key} != NEW.{key})",
-        )
+    yield guard(
+        "keep_project_owner",
+        "BEFORE INSERT ON hosting_project",
+        "EXISTS (SELECT 1 FROM hosting_project WHERE id = NEW.id AND repo_id != NEW.repo_id)",
+    )
     for event in ("INSERT", "UPDATE"):
         yield guard(
             f"reserved_alias_{event}",
@@ -94,6 +106,25 @@ def contributions():
     }
     rows = []
     for rank, (kind, (table, repo)) in enumerate(sources.items()):
+        parent = {
+            "issuecomment": "issue_id",
+            "comment": "pull_id",
+            "reviewthread": "pull_id",
+            "reply": "thread_id",
+        }.get(table, "repo_id")
+        yield guard(
+            f"keep_{kind}_authorship",
+            f"BEFORE UPDATE ON hosting_{table}",
+            f"NEW.author_id != OLD.author_id OR NEW.{parent} != OLD.{parent} OR NEW.id != OLD.id",
+        )
+        yield guard(
+            f"check_{kind}_activity",
+            "BEFORE INSERT ON hosting_activity",
+            f"""NEW.{kind}_id IS NOT NULL AND (
+                NOT EXISTS (SELECT 1 FROM hosting_{table} s WHERE s.id=NEW.{kind}_id
+                            AND s.author_id=NEW.actor_id AND {repo}=NEW.repo_id)
+                OR EXISTS (SELECT 1 FROM hosting_activity WHERE {kind}_id=NEW.{kind}_id))""",
+        )
         yield trigger(
             f"activity_{kind}",
             f"AFTER INSERT ON hosting_{table}",

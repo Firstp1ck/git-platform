@@ -17,6 +17,29 @@ class CodeSearchTests(DiscoveryCase):
     def search(self, q="first", mode="literal", client=None, **params):
         return (client or self.owner).get(SEARCH, {"q": q, "mode": mode, **params})
 
+    def test_bracket_literals_are_not_repetitions_or_backreferences(self):
+        self.file.write_text("21\n")
+        self.push()
+        for pattern in (r"[{2}]", r"[\1]", r"[]\1]", r"[[:alpha:]{2}]"):
+            with self.subTest(pattern=pattern):
+                response = self.search(pattern, "regex", repo=1, ref="fix/http")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["items"][0]["items"][0]["text"], "21")
+        for pattern in (r"[ab]{2}", r"([[:alpha:]])\1", r"\[a{2}"):
+            self.error(self.search(pattern, "regex"), 400, "invalid_input")
+
+    def test_symbol_definition_boundaries(self):
+        self.file.write_text(
+            "export function* run() {}\nexport function run$suffix() {}\n"
+            "export abstract class Runner {}\nexport async function *run() {}\n"
+        )
+        self.push()
+        for symbol, lines in (("run", [1, 4]), ("Runner", [3])):
+            with self.subTest(symbol=symbol):
+                page = self.search(symbol, "symbol", repo=1, ref="fix/http").json()
+                hits = page["items"][0]["items"]
+                self.assertEqual([hit["line"] for hit in hits if hit["definition"]], lines)
+
     def test_empty_host_validation_and_process_failure(self):
         for q, mode in (
             ("[", "regex"),

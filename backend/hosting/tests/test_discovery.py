@@ -5,7 +5,17 @@ from django.core.management import call_command
 from django.db import IntegrityError, OperationalError, connection, transaction
 from django.test import Client
 
-from hosting.models import Activity, Alias, Audit, Card, Issue, Notice, Project, Repository
+from hosting.models import (
+    Activity,
+    Alias,
+    Audit,
+    Card,
+    Issue,
+    IssueComment,
+    Notice,
+    Project,
+    Repository,
+)
 
 from .test_accounts import TOKENS, bearer, issuance, sign_in
 from .test_reviews import ReviewCase, key
@@ -32,6 +42,51 @@ class DiscoveryCase(ReviewCase):
 
 
 class DiscoveryTests(DiscoveryCase):
+    def test_activity_cannot_follow_a_comment_into_another_repository(self):
+        self.publish()
+        self.write(self.owner, self.url + "/issues", title="Visible", body="")
+        self.write(self.owner, self.url + "/issues/1/comments", body="Comment")
+        public = Repository.objects.get()
+        private = Repository.objects.create(owner=public.owner, name="private", ready=True)
+        secret = Issue.objects.create(repo=private, author=public.owner, number=1, title="Hidden")
+        other = public.grant_set.get().user
+        for write in (
+            lambda: IssueComment.objects.update(issue=secret),
+            lambda: IssueComment.objects.update(author=other),
+            lambda: Issue.objects.filter(repo=public).update(author=other),
+        ):
+            with self.subTest(write=write), self.assertRaises(IntegrityError), transaction.atomic():
+                write()
+        rows = self.client.get(LAB + "/activity").json()["items"]
+        self.assertEqual([r["title"] for r in rows], ["Visible", "Visible"])
+        # Remove the legitimate row first so uniqueness cannot mask an
+        # inconsistent actor or repository on a fresh activity insert.
+        Activity.objects.filter(issue=secret).delete()
+        for actor, repo in ((other, private), (secret.author, public)):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                Activity.objects.create(actor=actor, repo=repo, issue=secret)
+
+    def test_alias_and_visibility_identity_survive_direct_writes(self):
+        self.publish()
+        self.change("/rename", name="new")
+        original = Repository.objects.get()
+        other = Repository.objects.create(owner=original.owner, name="other", ready=True)
+        with self.subTest("alias"), self.assertRaises(IntegrityError), transaction.atomic():
+            Alias.objects.update(repo=other)
+        with connection.cursor() as cursor:
+            for sql in (
+                """INSERT OR REPLACE INTO hosting_alias(owner_id, name, repo_id)
+                   SELECT owner_id, 'relay', id FROM hosting_repository WHERE name='other'""",
+                """INSERT OR REPLACE INTO hosting_repository
+                   (id,owner_id,name,ready,visibility,visibility_version)
+                   SELECT id,owner_id,name,ready,'private',0 FROM hosting_repository WHERE name='new'""",
+            ):
+                with self.subTest(sql=sql), self.assertRaises(IntegrityError), transaction.atomic():
+                    cursor.execute(sql)
+        self.assertEqual(self.owner.get(API + "/resolve/lab/relay").json()["id"], original.pk)
+        original.refresh_from_db()
+        self.assertEqual((original.visibility, original.visibility_version), ("public", 1))
+
     def test_activity_without_notifications_and_profile_visibility(self):
         self.error(self.client.get(LAB), 404, "not_found")
         bio = API + "/account/profile"
