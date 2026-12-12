@@ -631,12 +631,16 @@ class CollaborationTests(LoopbackCase):
             self.assertIn("not_found", result.stderr)
 
     def test_denial_conflict_and_stale_tip(self):
+        long_path = "/".join(["é" * 110] * 5)
+        long_thread = [*NEW[:9], long_path, *NEW[10:]]
         for args, status, code in (
             (["issue", "close", "7", "1"], 403, "forbidden"),
             (["pr", "resolve", "7", "42", "5"], 403, "forbidden"),
             (["issue", "link", "7", "1", "parent", "1"], 409, "relationship_conflict"),
             (["issue", "unlink", "7", "1", "pull", "2"], 404, "not_found"),
             (NEW, 409, "revision_changed"),
+            (long_thread, 409, "revision_changed"),
+            (long_thread, 413, "limit_exceeded"),
             (REPLY, 409, "request_id_conflict"),
             (DONE, 404, "not_found"),
             (SHOW_ISSUE, 404, "repository_not_found"),
@@ -677,7 +681,6 @@ class CollaborationTests(LoopbackCase):
             [*ANCHOR, "--side", "left", "--body", "ok"],
             [*NEW[:6], *NEW[8:]],
             [*NEW[:9], "../bad", *NEW[10:]],
-            [*NEW[:9], "é" * 513, *NEW[10:]],
             [*NEW[:11], "0", *NEW[12:]],
             [*REPLY[:-1], "  "],
             [*REPLY, "--request-id", "bad"],

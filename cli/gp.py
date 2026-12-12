@@ -11,7 +11,7 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
-from gp_response import anchor_path, human, is_oid, safe, validate
+from gp_response import human, is_oid, relative_path, safe, validate
 
 
 class UsageError(Exception):
@@ -274,8 +274,8 @@ def pull_endpoint(pulls, args):
     if args.action == "patch":
         return pull + "/patch?" + urlencode({"path": args.path, **tips}), None
     if args.action == "thread":
-        if not anchor_path(args.path):
-            raise UsageError("Expected a repository-relative path up to 1,024 UTF-8 bytes.")
+        if not relative_path(args.path):
+            raise UsageError("Expected a repository-relative path.")
         return pull + "/threads", dict(
             path=args.path, side=args.side, line=str(args.line), body=args.body, **tips
         )
