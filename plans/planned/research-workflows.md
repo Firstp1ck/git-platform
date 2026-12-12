@@ -427,3 +427,58 @@ the old web build and the new server. It failed at Explore because that
 build sent anonymous visitors to sign-in. The extended test compares the
 owner's active tokens through the CLI before and after the web client
 loses an issuance response, finds its matching ID and revokes the token.
+
+## Integrated identity clients
+
+Web commit c069318 reached the task branch at 43123c4. The merged
+checkout and branch were removed. Chromium exercised the real server
+from separate visitor and owner sessions. The guest lost the discussion
+on unpublishing. After republication a visitor requested access, gained
+reader rights and saved a draft in memory. Removing the grant cleared
+the draft while keeping public replies readable. A lost issuance response
+left one identifiable token. The owner revoked it and the CLI confirmed
+the original token list.
+
+Both Sol reviews are complete. All five initial client cases failed
+before repair. The CLI accepts the omitted default port only on loopback
+port 80. The browser handles server-issued UUID variants and recognized
+login return paths, protects PR drafts during permission checks and
+refreshes memberships when paging tokens. Sol's recheck found that rapid
+Back navigation could still show stale names and a downgraded scope picker
+could submit Write while displaying Read. Both cases failed in Chromium
+before dc33f15 and passed afterwards.
+
+The combined suite passed at a58158b. Reused its 81 backend and 41 CLI
+tests and populated upgrade. After dc33f15, frontend typecheck, production
+build, 9 unit tests, 59 Chromium cases and live acceptance passed. HTTPS
+and 337c733 restore ran separately. Inspected mobile Explore, desktop
+Account and Settings. Native zoom, physical touch, assistive technology
+and password manager behavior remain unverified. Vite reported dependency
+directives and a 501 kB bundle. The project Ruff configuration passed.
+Ruff 0.17.7 defaults separately reported 61 CLI warnings, the same as
+on the integrated worker version. Avoid unrelated formatting rewrites.
+
+## Discovery implementation boundaries
+
+Astra's architecture and frontend planners checked the discovery draft
+against 43123c4. Use the [revised contract](../../docs/discovery.md) and
+[fixtures](../../docs/fixtures/discovery.json) for council review. The
+parent owns live Git, cross-client, migration and restore tests. Isolate
+server, CLI and web work in the same three directories as before.
+
+- Backend owns the migration after 0005. Preserve the original twelve
+  relationship triggers by name and SQL and verify new guards separately.
+  Use a single namespace for new repositories, permanent aliases and
+  pending fork reservations. Verify a retry after filesystem publication
+  but before SQL commit. Backfill activity from authored rows, including
+  activity with no inbox recipient. Exercise tied timestamps and board
+  ownership on direct database changes.
+- Both clients must preserve guest and scoped Repo variants, request
+  IDs and new error cases. The web uses the existing design and the
+  frontend-design skill. Keep filters, return links and keyboard focus
+  across navigation. Test downgrades and revocation during delayed reads.
+  The CLI validates mixed search pages independently of inbox ordering.
+  A blank regex hit is a valid result. Neither client executes the query.
+- Exercise two renames, permissions on old remotes, an independent fork,
+  project replay, hidden provenance and access-filtered activity across
+  all three interfaces. Run the combined suite before closing the stage.

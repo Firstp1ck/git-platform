@@ -13,13 +13,26 @@ A Git author string alone cannot prove an account made a contribution.
 
 ## Shared behavior
 
-See the [example responses](fixtures/discovery.json).
+See the [example responses](fixtures/discovery.json). Examples are
+independent responses. In regex_page, 12 and 10 have readable sources.
+The guest and scoped examples show different credentials. In the project
+examples, move the issue to active, move it again to done and replay the
+first request. The original acknowledgement leaves it in done.
 Keep the existing API prefix, Repo shape, ID routes, receipt checks, CLI
 output and origin restrictions. R means /repos/{id}. Check access before
 looking up a resource and before sorting, counting or paging. Readable
 means current public or member access intersected with credential scope.
 Exclude pending repositories. Never return a hidden source's name, ID or
 activity in a child, search, profile, counter or autocomplete.
+
+An unrestricted account means a session or an account token. Scoped
+credentials keep the membership and capability checks in access.py.
+Guests may use public GETs on profiles, projects, social metadata, code
+search and name resolution. Require membership to list stargazers,
+including through a scoped token. A guest gets 401 auth_required. A
+signed-in visitor gets 403 forbidden on a public member-only route.
+For hidden repositories keep 404 repository_not_found for signed-in
+callers. Never turn invalid credentials into an anonymous read.
 
 Unless stated otherwise, paged lists use {items,next}, 50 entries and an
 optional exclusive before ID, newest first, as in the inbox. Every new
@@ -34,12 +47,12 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
 
 - GET /explore keeps its public-only default. Optional q matches a literal
   ASCII substring of owner/name ignoring case, 1–129 characters.
-  Optional kind is all,
-  original or fork. Count a project as a fork only when its source is
-  readable. Use this rule for search ordering too. Filter before paging.
-  Add GET /starred for one's own
-  currently readable stars, a page of Repo ordered by descending Repo ID.
-  Require authentication. Scoped tokens see only their allowed repository.
+  Optional kind is all (default), original or fork. Count a project as
+  a fork only when its source is readable. Use this rule for search
+  ordering too. Filter before paging.
+- GET /starred lists one's own currently readable stars, a page of Repo
+  ordered by descending Repo ID. Require authentication. Scoped tokens
+  see only their allowed repository.
 - GET R/social gives {stars,starred,source,can_star,can_fork}. Count unique
   stars. Starred is false for guests. Source is null or a readable Repo.
   A hidden original looks the same as an absent one. No public list of
@@ -66,8 +79,11 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   Filter both activity surfaces using current access. Use an immutable
   increasing activity ID, actor and foreign keys to actual authored rows.
   Record issue, issue_comment, pull, comment, thread and reply in the
-  same transaction as the source, exactly once, including a deterministic
-  backfill ordered by timestamp, kind and original ID. No private audit,
+  same transaction as the source, exactly once. Record this even when
+  inbox.notify has no eligible recipient. Backfill the six source tables
+  in ascending timestamp, kind and original ID order. Use a unique
+  foreign key for each source and require exactly one per activity.
+  Never derive activity from inbox rows. No private audit,
   access requests, personal stars or credential events. Return each item
   as {id,actor,repo_id,owner,repo,kind,number,title,thread_id,created_at}
   using current names and the inbox link conventions. Thread ID is null
@@ -90,6 +106,10 @@ Use a single namespace per owner across pending creations, forks, current
 names and aliases. Reject collisions with 409 repo_exists, including a
 return to a reserved name. Existing issue, thread, grant, notification
 and retry links retain their IDs. Keep old operator references usable.
+Aliases point straight to the immutable ID. Guard collisions in SQLite
+in both directions. Move the canonical name and insert the old alias in
+one immediate transaction. Keep the credential and current role in the
+same Git admission query even when resolving aliases.
 
 POST R/forks {name} requires a signed-in unrestricted account and a public
 source. Return {id} for a new private repository in the caller's namespace.
@@ -114,6 +134,27 @@ A completed fork remains an independent copy when the source becomes
 private, just like an earlier clone. Explain this when publishing. Hide
 source links on access loss. Recheck access before returning a fork receipt.
 
+Use the existing receipt namespace. A pending fork reserves its UUID
+across all receipt-backed writes by that actor. Reject changed payloads
+or operations with 409 request_id_conflict. An ordinary creation or
+different UUID using the reserved name gets 409 repo_exists. A completed
+retry still needs an unrestricted account and a currently public source.
+If the original is hidden, return the ordinary repository denial.
+
+Use a per-target filesystem lock with a bounded wait. Under that lock,
+recheck reservations and completed receipts. Fetch only heads and tags
+into a new bare repository, with main as the default. Set a 64 MiB
+incoming pack limit and a 10-second shared copy and verification budget.
+An interrupted copy, lock timeout or incomplete verification returns 503
+service_unavailable. Keep a failed reservation private for retry. Record
+the last visibility change before transfer and compare again under the
+final write lock. A private interval during the copy invalidates it even
+if the source is public again. Run Git outside the SQL transaction.
+Inside it, recheck access, publish the directory, mark ready and record
+provenance and receipt. After interruption, recopy only when a matching
+pending reservation and server-owned staging identity establish ownership.
+Fail closed on ambiguous directories. Keep completed targets untouched.
+
 ## Project triage
 
 GET R/projects returns {items:[{id,name}]} ordered by ID. POST R/projects
@@ -134,6 +175,14 @@ up to 1,000 cards. Reject unknown projects and targets with 404 not_found.
 Closing an issue leaves its project position alone. The board and issue
 state answer different questions.
 
+Apply the card cap only on insertion. Removing a missing card for a valid
+target is a successful no-op. Protect card ownership on writes to both
+the card and its targets. For the writer's picker, GET R/project-targets
+requires can_push and kind=issue or kind=pull and returns {items} of
+{kind,number,title,state}, newest number first. Use the current 1,000-item
+limit. On overflow allow entry by number. Never load full discussion
+bodies to populate the picker.
+
 ## Search across repositories
 
 Keep literal branch search unchanged. GET /search/code takes q and mode
@@ -147,6 +196,12 @@ before paging. Response is {items,next}. Next is the last scanned repo ID
 if more remain. Include scanned repos with zero matches so coverage is
 visible. Order original projects before forks within each page, keeping
 descending IDs within each group. Explain page-local ranking in the UI.
+For example, select IDs 13 through 9 in descending order with a sixth
+visible result. Display originals 13, 11, 9 before forks 12 and 10.
+Return next 9. Recheck the credential, readable window and provenance
+after the scan. Rebuild current repository metadata. If the visible IDs
+or lookahead changed, return 503 service_unavailable without stale hits
+or cursor. With an explicit target, apply current access denial first.
 
 Each row is {repo,ref,oid,status,items}. Repo is a full Repo object.
 Status ok uses the captured branch and OID and existing {path,line,text}
@@ -154,38 +209,66 @@ matches. Empty repositories use empty and null ref and oid. An explicitly
 missing branch returns 404 ref_not_found. For a failed scan use too_large,
 unsupported or unavailable, an empty items array and null ref and oid.
 Never treat a failed scan as zero matches. Enforce the existing 200-line
-and 512 KiB raw output caps per repository, plus a shared request deadline
-shorter than the clients' timeouts. Mark unscanned rows unavailable on
+and 512 KiB raw output caps per repository. Give regex validation, branch
+resolution and all scans one 10-second monotonic budget. The CLI socket
+waits 15 seconds and the browser waits 20. Mark unscanned rows unavailable on
 deadline exhaustion. Do not build unbounded response bodies. Check encoded
 JSON against the CLI's 8 MiB limit and report 413 rather than truncate.
 
 Follow the existing q rules. Literal uses fixed text. Regex uses Git's
 extended regular expression mode with no backreferences or counted
 repetitions. Reject unsupported or invalid patterns with 400 invalid_input
-even when no repos are visible. Symbol accepts an ASCII identifier,
+even when no repos are visible. A failure to run validation returns 503.
+Allow an empty matched line, for example with ^$. Reject malformed ref
+syntax with 400 invalid_input. Symbol accepts an ASCII identifier,
 returns whole-word references and marks likely definitions with an
 additional boolean definition on each symbol hit. Recognize at least
 Python def, async def and class and JS/TS function and class declarations
 with optional export. Describe these as text matches and explain the
-limits of symbol resolution. No user pattern runs in the application process. Use bounded
-subprocesses and distinguish malformed expressions from Git failures.
+limits of symbol resolution. No user pattern runs in the application
+process or either client. Use bounded subprocesses and distinguish
+malformed expressions from Git failures.
 
 ## Web and CLI
 
-Add Activity and Starred for authenticated users, profiles at /people/{user}
+Use the existing Git Platform typography and colors. Keep Explore and
+Inbox visible. On phones, group Activity, Starred, Account and Sign out
+in an accessible disclosure. Show Code, Issues and Pull requests directly
+and group Search, Projects and Settings under More. Identify the active
+destination and retain keyboard focus when the menu closes. Keep actions
+close to the repository name, wrap long names and confine horizontal
+scrolling to code. Test at 320 and 375 pixels.
+
+Add /activity and /starred for authenticated users, profiles at /people/{user}
 from authors in issue and PR views, and an editable bio on Account. Put
 public name filtering and a link to /search/code on Explore. Show current
 star state, count, fork origin and Fork near the repository identity,
 and Rename with a confirmation of the old and new name in Settings.
-Expose stargazers to members. Offer copyable clone and upstream commands
+Expose /repos/{id}/stargazers to members. Offer copyable clone and upstream commands
 without credentials. A renamed remote should lead to its canonical clone URL.
 Never mutate a local checkout without an explicit command.
+
+Use sibling links for profiles and their issue or PR. Show the biography,
+repository and contribution counts and paged lists. Switch these lists
+using ?tab=repos or ?tab=activity with separate before cursors. Load the
+existing biography on Account before editing. Keep Activity free of Inbox
+state controls. Explain who can see the user's name before starring.
+Preview the private fork target before submission. Fetch the new repo by
+ID after success and display current clone and upstream commands. Explain
+that renaming reserves the old name and copies survive unpublishing.
+
+Extend login return validation for every new route. Handle alias and
+single-repository search denials outside /repos. After losing access,
+drop old rows, counts, names, links and pending submissions. Revalidate
+source links even if the fork remains visible. Preserve authorized drafts
+across transient refresh errors. Keep actions unavailable until the
+server confirms the current capability.
 
 Use /repos/{id}/projects and /repos/{id}/projects/{project} for a list
 and board. Provide a title/number picker and a keyboard-selectable column
 on each card. Stack columns with headings on narrow layouts. Offer direct
-links to source issues and PRs. Keep Code, Issues and Pull requests easy
-to reach. Group lower-frequency destinations when space is tight.
+links to source issues and PRs. After an explicit move, return focus to
+the card. After removal, focus the next card or the column heading.
 
 For search, preserve filters and pagination in the URL. Show coverage,
 failures, branch and revision. Filter symbol references to likely definitions
@@ -194,9 +277,29 @@ preserving a return to the original query and mode even after a push.
 Never reinterpret a regex as a literal on return. Keep previous private
 results out of persistent storage. Follow the existing loss-of-access rules.
 
+Use /search/code with the API query fields and optional definitions=1
+for the symbol-only display filter. Preserve filters when paging. Clear
+the cursor when changing filters. Show each repository as an expandable
+row with name, branch, short OID and match count or failure. Distinguish
+zero hits from zero likely definitions. Preserve empty matching lines.
+
+On the Code link, use ref, path, line and oid for the hit. Carry origin=code,
+q, mode, optional scopeRepo and scopeRef, before and definitions for the
+return link. Keep scopeRef absent for an implicit default branch.
+Rebuild recognized local routes only. Never forward display parameters to
+the API or include excerpts in a URL. Requery on return and compare OIDs
+before highlighting. Keep the existing repository-local literal search
+flow for links without origin=code.
+
 CLI uses the same operations and receipt conventions. Extend --anonymous
 only to repo resolve, repo social, profile show, profile repos, profile
 activity, project list, project show and code-search.
+Allow visitor Repo objects in nested public results. Use the server's
+scan cursor, even when the final displayed row has a different ID.
+Preserve the API response in --json unless filtering explicitly. In human-readable symbol results
+distinguish likely definitions and references. Offer --definitions for
+symbol mode only, filtering each row's hits in both output formats while
+retaining empty rows and the cursor. Never execute a regex in the CLI.
 
 - explore [--query TEXT] [--kind all|original|fork] [--before ID]
 - repo resolve OWNER/NAME, repo social R, repo rename R NAME, repo fork R NAME
@@ -206,7 +309,7 @@ activity, project list, project show and code-search.
   profile activity USER [--before ID]
 - project list R, project create R --name NAME, project show R ID,
   project move R ID issue|pull NUMBER triage|planned|active|done|none
-- code-search --query TEXT --mode literal|regex|symbol [--repo R [--ref REF]]
+- code-search --query TEXT --mode literal|regex|symbol [--definitions] [--repo R [--ref REF]]
   [--before ID]
 
 ## Acceptance

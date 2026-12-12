@@ -54,5 +54,43 @@
     ],
     "next": null
   },
-  "duplicate_project": {"code": "project_exists", "detail": "Choose a different project name."}
+  "duplicate_project": {"code": "project_exists", "detail": "Choose a different project name."},
+  "guest_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
+  "scoped_resolve": {"id": 8, "owner": "lab", "name": "example", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "reader", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"},
+  "guest_social": {"stars": 1, "starred": false, "can_star": false, "can_fork": false, "source": null},
+  "hidden_source": {"stars": 0, "starred": false, "can_star": true, "can_fork": false, "source": null},
+  "visitor_stargazers_error": {"code": "forbidden", "detail": "Only members can see stargazers."},
+  "self_profile": {"user": "sam", "bio": "", "projects": 0, "contributions": 0},
+  "profile_repos": {
+    "next": null, "items": [
+      {"id": 9, "owner": "alex", "name": "example", "visibility": "private", "can_collaborate": true, "can_push": true, "can_administer": true, "can_request_access": false, "role": "owner", "clone_url": "http://127.0.0.1:8000/git/alex/example.git"}
+    ]
+  },
+  "project_targets": {
+    "items": [
+      {"kind": "issue", "number": 1, "title": "Check retry behavior", "state": "open"}
+    ]
+  },
+  "project_move_replay": {"ok": true},
+  "project_after_replay": {
+    "id": 15, "name": "Client reliability", "items": [
+      {"kind": "pull", "number": 1, "title": "Honor Retry-After", "state": "open", "column": "active"},
+      {"kind": "issue", "number": 1, "title": "Check retry behavior", "state": "open", "column": "done"}
+    ]
+  },
+  "regex_page": {
+    "next": 9, "items": [
+      {"repo": {"id": 13, "owner": "lab", "name": "repo-13", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-13.git"}, "ref": "main", "oid": "000000000000000000000000000000000000000d", "status": "ok", "items": [{"path": "src/client.py", "line": 3, "text": ""}]},
+      {"repo": {"id": 11, "owner": "lab", "name": "repo-11", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-11.git"}, "ref": null, "oid": null, "status": "empty", "items": []},
+      {"repo": {"id": 9, "owner": "lab", "name": "repo-9", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-9.git"}, "ref": null, "oid": null, "status": "unsupported", "items": []},
+      {"repo": {"id": 12, "owner": "lab", "name": "repo-12", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-12.git"}, "ref": "main", "oid": "000000000000000000000000000000000000000c", "status": "ok", "items": []},
+      {"repo": {"id": 10, "owner": "lab", "name": "repo-10", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-10.git"}, "ref": null, "oid": null, "status": "unavailable", "items": []}
+    ]
+  },
+  "regex_tail": {
+    "next": null, "items": [
+      {"repo": {"id": 8, "owner": "lab", "name": "repo-8", "visibility": "public", "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": false, "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/repo-8.git"}, "ref": null, "oid": null, "status": "too_large", "items": []}
+    ]
+  },
+  "fork_busy": {"code": "service_unavailable", "detail": "Retry the same fork request."}
 }
