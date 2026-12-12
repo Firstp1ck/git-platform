@@ -4,6 +4,8 @@ import signal
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
+from threading import Condition
 
 from django.conf import settings
 
@@ -11,6 +13,59 @@ from .errors import GIT_LIMIT, Limit, Unavailable
 
 READ_TIMEOUT = 10
 HTTP_TIMEOUT = 60
+
+
+_workers = Condition()
+_active = set()
+_stopping = False
+
+
+def _terminate_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def drain():
+    # Waitress workers are daemon threads. Git has a separate process
+    # group and may still be writing refs when Waitress finishes shutdown.
+    global _stopping
+    with _workers:
+        _stopping = True
+        if not _workers.wait_for(lambda: not _active, timeout=HTTP_TIMEOUT + 1):
+            for child in _active:
+                _terminate_group(child)
+            if not _workers.wait_for(lambda: not _active, timeout=5):
+                raise RuntimeError("Git shutdown did not finish. Do not start a backup.")
+
+
+@contextmanager
+def _running(command, environment, stream):
+    with _workers:
+        if _stopping:
+            raise Unavailable("Server shutdown")
+        process = subprocess.Popen(
+            command,
+            env=environment,
+            cwd=settings.DATA,
+            stdin=stream,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        _active.add(process)
+    try:
+        with process:
+            try:
+                yield process
+            except BaseException:
+                _terminate_group(process)
+                raise
+    finally:
+        with _workers:
+            _active.remove(process)
+            _workers.notify_all()
 
 
 def repository_path(repo):
@@ -71,24 +126,8 @@ def git(
             if body:
                 stream.write(body)
                 stream.seek(0)
-            with subprocess.Popen(
-                command,
-                env=environment,
-                cwd=settings.DATA,
-                stdin=stream,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            ) as process:
-                try:
-                    output = _output(process, time.monotonic() + timeout, limit)
-                except BaseException:
-                    # http-backend can still have upload-pack or receive-pack children.
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    raise
+            with _running(command, environment, stream) as process:
+                output = _output(process, time.monotonic() + timeout, limit)
     except (OSError, subprocess.TimeoutExpired):
         raise Unavailable("Git operation") from None
     if missing_ok and process.returncode == 1:

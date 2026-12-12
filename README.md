@@ -91,7 +91,10 @@ and migrations. The integrated test creates its own users, data directory
 and loopback port. It pushes real Git changes, reviews them in Chromium
 and the CLI, drops a comment response, revokes access and tests a restore.
 
-Stop the server before backing up or restoring. Copy the complete private
+Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
+backing up or restoring. Allow up to 75 seconds for in-flight Git work.
+After a forced stop, check for remaining Git processes and verify the
+repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
 Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Verify refs, comments and grants before retiring the previous copy.

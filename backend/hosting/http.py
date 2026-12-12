@@ -4,7 +4,7 @@ from django.db import DatabaseError
 from django.http import FileResponse
 from django.utils.cache import add_never_cache_headers
 
-from .errors import JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
+from .errors import GIT_LIMIT, JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
 
 
 def csrf_failure(request, reason=""):
@@ -24,7 +24,7 @@ class PrivateOrigin:
         else:
             if request.headers.get("Origin", origin) != origin:
                 response = csrf_failure(request)
-            elif request.path.startswith("/api/") and length > JSON_LIMIT:
+            elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > JSON_LIMIT):
                 response = Limit().response()
             else:
                 response = self.get_response(request)

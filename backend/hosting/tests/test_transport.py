@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -59,10 +60,13 @@ class SmartHTTPTests(unittest.TestCase):
         if self.server.poll() is None:
             os.killpg(self.server.pid, signal.SIGTERM)
             try:
-                self.server.wait(timeout=5)
+                self.server.wait(timeout=75)
             except subprocess.TimeoutExpired:
                 os.killpg(self.server.pid, signal.SIGKILL)
                 self.server.wait(timeout=5)
+                raise
+            if self.server.returncode:
+                raise RuntimeError("The test server did not shut down cleanly")
 
     def manage(self, *args, stdin=None):
         result = subprocess.run(
@@ -88,6 +92,24 @@ class SmartHTTPTests(unittest.TestCase):
         with self.http.open(request, timeout=5) as response:
             self.assertIn("no-store", response.headers["Cache-Control"])
             return json.load(response)
+
+    def test_chunked_wire_overhead_does_not_reduce_decoded_limit(self):
+        chunk = bytes(65536)
+        for extra, status in ((b"", 401), (b"x", 413)):
+            connection = HTTPConnection(self.origin.removeprefix("http://"), timeout=10)
+            try:
+                # At the limit the body reaches authentication. One byte
+                # above it must fail before the Git adapter runs.
+                connection.request(
+                    "POST",
+                    "/git/lab/relay.git/git-receive-pack",
+                    body=[chunk] * 1024 + [extra],
+                    encode_chunked=True,
+                )
+                with connection.getresponse() as response:
+                    self.assertEqual(response.status, status)
+            finally:
+                connection.close()
 
     def test_push_clone_fetch_and_revoke(self):
         repo = self.api("/repos", "lab", {"name": "relay"})

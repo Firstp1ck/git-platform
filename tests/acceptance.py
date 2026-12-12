@@ -73,10 +73,13 @@ def server(env):
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=75)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
+                raise
+            if process.returncode:
+                raise RuntimeError("The test server did not shut down cleanly")
 
 
 def exercise(folder, browser, screenshots):

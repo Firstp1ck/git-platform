@@ -40,6 +40,7 @@ def smart_http(request, owner, name, endpoint):
         raise invalid("Expected a smart HTTP request.")
     root = repository_path(repo)
     env = {
+        "GIT_HTTP_MAX_REQUEST_BUFFER": str(GIT_LIMIT),
         "GIT_PROJECT_ROOT": str(root.parent),
         "GIT_HTTP_EXPORT_ALL": "1",
         "PATH_INFO": f"/{root.name}/{endpoint}",

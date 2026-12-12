@@ -21,7 +21,8 @@ Only Git remotes use owner/name as the lookup key. See [example responses](fixtu
   with no partial list. Prevent writes that would make a discussion unreadable.
 - Limit each blob or patch preview to 512 KiB. Return 200 with kind too_large
   and null text beyond that limit. Use 413 for oversized requests. Allow
-  1 MiB JSON bodies and 64 MiB Git requests and responses. A transport-level
+  1 MiB JSON bodies and 64 MiB Git requests and responses. Allow up to
+  1 MiB extra on the wire for HTTP chunk framing. A transport-level
   rejection may be plain text. The CLI and browser must handle non-JSON errors.
 
 ## Identity and errors
