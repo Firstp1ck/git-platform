@@ -3,7 +3,7 @@
 Run one web application on a trusted Linux machine, bound to 127.0.0.1.
 A contributor can push a branch, open a pull request, inspect its changes
 and discuss it from the website or the CLI. Standard Git handles the wire
-protocol. Merging stays in Git. Repositories start private. The owner
+protocol and creates merge commits. Repositories start private. The owner
 decides whether to make their contents readable without signing in.
 
 [Reports 1, 13, 24 and 28](github-research/research-evidence.md) describe
@@ -29,7 +29,7 @@ writes exceed what the local tests establish.
 | Accounts | An operator creates users and issues account tokens. Users manage scoped tokens and recovery codes after confirming their password. |
 | Repositories | SQL owns unique owner/name pairs, immutable IDs, provisioning state, visibility, grants, teams, requests and audit history. Only ready repositories are visible. |
 | Git adapter | A bare repository outside the web root owns objects and refs. Use only server-assigned IDs for disk paths. |
-| Reviews | SQL owns numbered pull requests, branch names, authors and revision-bound comments. Enforce relationships and uniqueness in the database. |
+| Reviews | SQL owns numbered pull requests, branch names, authors and revision-bound comments, lifecycle, decisions and checks. Enforce relationships and uniqueness in the database. |
 | Issues | SQL owns issue numbers, parent links, directed blocking links and references to pull requests. Serialize cycle checks with changes to the graph. |
 | Line discussions | Validate an anchor against Git's patch. Keep the original excerpt, side, line and commit IDs in SQL so replies survive branch deletion. |
 | Inbox | Insert a separate notice per eligible recipient in the same transaction as the new message. Check current grants before paging or changing state. |
@@ -119,3 +119,24 @@ Check permissions and versions again before returning results. A public
 repository may have held private commits during the scan, even if the
 current branch and visibility look unchanged. In that case discard the
 page and ask the caller to retry.
+
+## Publishing a reviewed change
+
+The [review and merge contract](landing.md) binds an attempt to a pull
+request, its generation, two named refs and their commit IDs. A per-repository
+file lock serializes pushes, decisions, policy edits and publication across
+server processes and operator commands. A surviving Git writer inherits
+the lock. All aliases use the same repository ID.
+
+A queue entry holds a reference to the original credential. At dispatch
+the service rechecks it, the current grants, the votes and the branch
+rules. It computes the candidate in Git outside the SQL transaction.
+The final authorization check and the durable publication intent share
+one transaction. Git then compares the target, verifies the source and
+writes the new target and both evidence refs together.
+
+SQLite and Git can disagree after a crash. Reconciliation reads the refs
+and commit headers before completing the SQL record. A missing response
+can be retried with the same request ID. An ambiguous ref update blocks
+publication until an operator resolves it. The original source remains
+available for verification even after a squash and branch deletion.

@@ -15,6 +15,11 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The first upgrade run used a token revoked by the test itself. The
+compatibility check now uses the last issued owner token. An earlier
+revision of migration 0007 existed on the development branch only.
+Use a fresh test database or a pre-0007 backup with the final migration.
+
 On the pre-merge host a competing push succeeded after SIGKILL while
 the previous Git writer remained alive. The Linux regression test holds
 the receive input open with a FIFO, checks the actual receive-pack child
@@ -898,3 +903,32 @@ Git, permissions, aliases, search, replay and restore.
 7. Server validation rejects the input without storing it.
 8. Escaping the hyphen keeps the accepted language unchanged.
 9. Fix the pattern directly and exercise the browser's native validation.
+
+### Integrated merge results
+
+Integrated 9c301cc, 0e0e5c8 and 15765aa. Two Sol reviewers checked
+publication and clients independently. The fixes cover exact protection
+of absent branches, database guards for lifecycle and checks, recovery
+after a verification timeout, rename handling, policy draft conflicts,
+approval inputs and retry status. The recheck caught two more cases.
+Git's default diff missed 1,001 inexact renames that merge-tree handled.
+Both operations now request a rename limit of 7,000 under the existing
+deadline. An unverifiable result cannot be published. The browser keeps
+a confirmed cancellation when a newer job replaces it in the summary
+and the original lookup fails. Both reproductions now pass.
+
+The combined run passed 138 Django, 76 CLI, 16 frontend unit and 97
+Chromium tests. The subsequent focused runs covered 33 backend and 17
+browser tests, including one new regression per suite. Restore passed
+for 337c733, dc33f15 and 931b7cb. Checks included the packed ref collision,
+an absent PR branch, old and new clients, local TLS with certificate
+verification, a 63 MiB fork and cancellation of an oversized fork.
+
+The integrated first push over 100,000 commits sent 456 bytes both ways.
+On this machine the unprotected handler took 18.4 ms with 14.6 ms in the
+lock. With protection it took 17.5 ms with 14.4 ms in the lock. Adding
+65 MiB of random history sent 488 bytes and took 17.0 ms with 13.8 ms in
+the lock. After SIGKILL a new server refused a competing push until the
+original writer stopped. The cross-client check compared two squashes
+to independent local merges, checked parent order and proved a retry
+after a lost browser response produced one merge.

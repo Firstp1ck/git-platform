@@ -3,7 +3,8 @@
 Host Git repositories on one Linux machine. Sign in to create a private
 repository, push a branch and review it in the browser or terminal.
 Owners can grant access to people and teams or publish a repository for
-anyone who can reach the installation. Merge changes with Git.
+anyone who can reach the installation. Writers can merge or squash a
+reviewed change immediately or put it in a queue.
 
 The server listens on 127.0.0.1. Keep plain HTTP local. For remote access,
 follow the [HTTPS proxy checklist](docs/identity.md#operator-checklist)
@@ -11,7 +12,11 @@ and configure the same HTTPS origin in the server and CLI.
 
 ## Install and start
 
-Use Bash, Git with git-http-backend, uv, Python 3.13, Bun and Node. The
+Use Bash, Git with git-http-backend, uv, Python 3.13, Bun and Node.
+Merge verification was tested with Git 2.56.1. Preserve the executable
+bit on the server’s `backend/hosting/receive_hooks/update` file. It
+protects an exact branch name while the branch is absent. The server
+does not run repository-supplied hooks. The
 [architecture guide](docs/architecture.md) explains the storage model.
 Choose a private data directory outside the checkout. Setup creates it with
 mode 0700 if it does not exist. Use the same setting for every server and
@@ -112,6 +117,46 @@ For automation, issue a repository token from Account. A read token
 can fetch code but cannot comment. A write token loses push access if
 the user becomes a reader. Neither can change access settings.
 
+## Review and merge a pull request
+
+Open **Review and merge** on the pull request. Writers other than the
+author can approve or request changes. Owners can protect a branch in
+Settings, require approvals and manual checks, or require a queue.
+Protection prevents direct pushes and deletion, including by the owner.
+Only an administrator can report a manual check. Check the actual test
+result before recording it.
+
+Review both commit IDs before confirming. A merge commit keeps the base
+and source as parents, in that order. A squash keeps only the base as
+its parent. A new commit on either branch requires fresh approvals and
+checks. Closing cancels waiting work. Reopening starts a new review.
+
+An attempt ID means the server received the request. Use it to check the
+outcome, including after a lost response. For example, from the checkout
+root, inspect attempt 19 for repository 7 with the following command.
+
+```bash
+backend/.venv/bin/python cli/gp.py merge show 7 19
+```
+
+A verified result matches the recorded commit, tree and parents in Git.
+Reachability tells you whether the target still contains that commit in
+its history. A later commit may have reverted the change.
+
+### Run the queue
+
+An operator runs the queue explicitly. From backend with the same data
+directory as the server, process up to ten waiting attempts in repository 7.
+
+```bash
+uv run --locked python manage.py process_merge_queue 7 --limit 10
+```
+
+Keep the submitting credential valid until dispatch. Signing out can
+block a job queued from that session. If two requests target the same
+tip, the first merge changes it. Inspect the new comparison for the
+stale request and submit it again after review.
+
 ## Publish a repository
 
 Publishing makes all reachable branches and their history, issues, reviews
@@ -145,7 +190,7 @@ to you. A biography is public wherever the profile is visible.
 
 Writers can use Projects to move issues and pull requests through triage,
 planned, active and done. Moving a card to done leaves the underlying
-issue or pull request open. Close the issue separately.
+issue or pull request open. Close or merge it separately.
 
 ## Fork or rename a repository
 
@@ -177,12 +222,16 @@ and the CLI, drops a comment response, revokes access and tests a restore.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
-the original review and identity versions of the server.
+the review, identity and discovery versions of the server. The discovery
+check also runs old and new clients against each other’s servers.
+Run `backend/.venv/bin/python -B tests/receive.py` separately on Linux
+to check a long protected history, a large pack and a forced restart
+during a push. The test terminates its own disposable host and Git writer.
 Run `backend/.venv/bin/python -B tests/https_origin.py` separately with
 Nginx and OpenSSL installed to test HTTPS on loopback.
 
 Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
-backing up or restoring. Allow up to 75 seconds for in-flight Git work.
+backing up, upgrading or restoring. Stop queue processing too. Allow up to 75 seconds for in-flight Git work.
 After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
@@ -190,6 +239,10 @@ Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Keep the server offline. A backup can bring back revoked tokens, previous
 passwords and grants. Reconcile visibility, grants, teams and requests before
 reopening the installation. Use the pre-upgrade backup for a rollback.
+Migration 0007 reserves `refs/git-platform` for merge evidence. If the
+preflight reports a collision, preserve the old repository and inspect
+the conflicting refs offline before retrying. Reversal is blocked once
+review, policy or merge history would be lost.
 Migration 0005 refuses reversal while scoped tokens exist because an
 older server would treat them as unrestricted account credentials.
 Migration 0006 protects aliases, pending and completed forks and authored
@@ -204,8 +257,25 @@ cannot identify affected accounts, rotate credentials for all of them.
 Verify refs, comments and grants before reopening access or retiring
 the previous copy.
 
+### Recover an interrupted merge
+
+With the host and queue stopped, ensure that no Git writer is still
+running. Preserve a complete copy of the installation. From backend run
+`uv run --locked python manage.py reconcile_merges 7` for repository 7.
+It checks the target and the saved source and result refs before
+completing the record. A busy repository may still have a writer.
+Wait for it to finish and retry.
+
+For `recovery_required`, record the repository and attempt IDs. Keep the
+repository offline while you compare its refs and any prepared Git locks
+with the saved evidence and backup. A parent process exiting does not
+establish that a lock is abandoned. Leave ambiguous refs intact. After
+resolving a confirmed abandoned lock, run reconciliation again. Restore
+a consistent backup if the evidence cannot be reconciled. Verify the
+result and current branch before accepting pushes.
+
 See the [HTTP contract and size limits](docs/contract.md),
 [collaboration API](docs/collaboration.md), [access rules](docs/identity.md),
-[discovery and forks](docs/discovery.md),
+[discovery and forks](docs/discovery.md), [review and merge](docs/landing.md),
 [research gaps](docs/research-gaps.md),
 [frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).
