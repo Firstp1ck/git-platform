@@ -1,0 +1,58 @@
+{
+  "profile": {"user": "alex", "bio": "I maintain the retry library.", "projects": 1, "contributions": 2},
+  "activity": {
+    "items": [
+      {"id": 12, "actor": "alex", "repo_id": 8, "owner": "lab", "repo": "example", "kind": "reply", "number": 1, "title": "Honor Retry-After", "thread_id": 5, "created_at": "2026-12-12T18:01:00Z"},
+      {"id": 7, "actor": "alex", "repo_id": 8, "owner": "lab", "repo": "example", "kind": "issue", "number": 1, "title": "Check retry behavior", "thread_id": null, "created_at": "2026-12-12T17:01:00Z"}
+    ],
+    "next": null
+  },
+  "social": {
+    "stars": 1, "starred": true, "can_star": true, "can_fork": true, "source": null
+  },
+  "stargazers": {"items": [{"id": 42, "user": "alex"}], "next": null},
+  "fork_created": {"id": 9},
+  "fork_social": {
+    "stars": 0, "starred": false, "can_star": true, "can_fork": false,
+    "source": {
+      "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+      "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": true,
+      "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
+    }
+  },
+  "projects": {"items": [{"id": 15, "name": "Client reliability"}]},
+  "project_created": {"id": 15},
+  "project": {
+    "id": 15, "name": "Client reliability",
+    "items": [
+      {"kind": "issue", "number": 1, "title": "Check retry behavior", "state": "open", "column": "planned"},
+      {"kind": "pull", "number": 1, "title": "Honor Retry-After", "state": "open", "column": "active"}
+    ]
+  },
+  "symbols": {
+    "items": [
+      {
+        "repo": {
+          "id": 8, "owner": "lab", "name": "example", "visibility": "public",
+          "can_collaborate": false, "can_push": false, "can_administer": false, "can_request_access": true,
+          "role": "visitor", "clone_url": "http://127.0.0.1:8000/git/lab/example.git"
+        },
+        "ref": "main", "oid": "7777777777777777777777777777777777777777", "status": "ok",
+        "items": [
+          {"path": "src/client.py", "line": 8, "text": "def retry_delay(response):", "definition": true},
+          {"path": "src/client.py", "line": 27, "text": "    pause = retry_delay(response)", "definition": false}
+        ]
+      },
+      {
+        "repo": {
+          "id": 9, "owner": "alex", "name": "example", "visibility": "private",
+          "can_collaborate": true, "can_push": true, "can_administer": true, "can_request_access": false,
+          "role": "owner", "clone_url": "http://127.0.0.1:8000/git/alex/example.git"
+        },
+        "ref": null, "oid": null, "status": "too_large", "items": []
+      }
+    ],
+    "next": null
+  },
+  "duplicate_project": {"code": "project_exists", "detail": "Choose a different project name."}
+}

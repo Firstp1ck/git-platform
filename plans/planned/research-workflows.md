@@ -348,3 +348,21 @@ a user workflow. Keep the existing optional rollback argument so a source
 archive can run the suite without Git history. The parent runs that check
 explicitly against 337c733 when testing migrations. No public deployment
 or third-party delivery is part of verification.
+
+The three Stage 2 Astra worktrees started at d784b63. The parent's
+additional checks intentionally rejected Stage 1 at the absent access
+endpoint, repository visibility field and explore command. Run the
+populated upgrade after backend integration, then the combined acceptance
+and tests/https_origin.py after integrating the CLI. The latter needs
+Nginx and OpenSSL and does not alter system trust. Context7 was out of
+quota for the session test. The installed Python 3.13 cookie handler
+and a successful test login verified cookie handling.
+
+## Discovery proposal
+
+The [Stage 3 draft](../../docs/discovery.md) expands the approved sequence
+into specific routes and [response examples](../../docs/fixtures/discovery.json).
+It awaits review after Stage 2 integration. Start new forks private and
+require a public source. A published repository may already have been
+cloned when an owner changes visibility. Hide its provenance if a reader
+loses access, and never publish private history through the fork endpoint.
