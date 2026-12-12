@@ -1,0 +1,219 @@
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { File, Folder, GitBranch, GitPullRequest, RefreshCw } from "lucide-react";
+import { blob, branches, tree, useRead, type Repo, type Preview } from "./api";
+import { CopyValue, Loading, Problem } from "./ui";
+import { newPullLink } from "./pulls";
+
+function codeLink(id: number, ref: string, path = "", view = "tree") {
+  return "/repos/" + id + "?" + new URLSearchParams({ ref, path, view });
+}
+export function Code({ repo }: { repo: Repo }) {
+  const [query] = useSearchParams();
+  const { data, error, retry } = useRead("/repos/" + repo.id + "/branches", branches);
+  const navigate = useNavigate();
+  const path = query.get("path") ?? "";
+  const file = query.get("view") === "blob";
+  const names = data?.items.map((branch) => branch.name) ?? [];
+  const main = names.includes("main");
+  const ref = query.get("ref") || (main ? "main" : names[0]);
+  const parts = path ? path.split("/") : [];
+  return (
+    <>
+      <div className="heading">
+        <h1>Code</h1>
+        <span className="row clone">
+          Clone <CopyValue label="clone URL" value={repo.clone_url} />
+        </span>
+      </div>
+      {error ? (
+        <Problem error={error} retry={retry} />
+      ) : !data ? (
+        <Loading>Loading branches</Loading>
+      ) : !names.length || !ref ? (
+        <section className="panel pad stack">
+          <h2>This repository is empty</h2>
+          {repo.role === "reader" ? (
+            <p>Files will appear after the first push.</p>
+          ) : (
+            <>
+              <p>
+                From a local repository with a commit, push your current branch to main. Use your
+                username and an operator-issued token as the Git password.
+              </p>
+              <CopyValue
+                label="push commands"
+                value={`git remote add origin ${repo.clone_url}\ngit push -u origin HEAD:main`}
+              />
+            </>
+          )}
+          <button onClick={retry}>
+            <RefreshCw />
+            Refresh
+          </button>
+        </section>
+      ) : (
+        <>
+          {!main && (
+            <p className="notice">
+              There’s no main branch. When cloning, use{" "}
+              <code>git clone --branch &lt;branch&gt; &lt;URL&gt;</code> with an available branch.
+            </p>
+          )}
+          <section className="panel">
+            <div className="row toolbar">
+              <div className="row branch">
+                <GitBranch />
+                <label htmlFor="branch" className="sr">
+                  Branch
+                </label>
+                <select
+                  id="branch"
+                  title={ref}
+                  value={ref}
+                  onChange={(e) =>
+                    navigate(codeLink(repo.id, e.target.value, path, file ? "blob" : "tree"))
+                  }
+                >
+                  {!names.includes(ref) && (
+                    <option disabled value={ref}>
+                      {ref} (missing)
+                    </option>
+                  )}
+                  {names.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+              {ref.length > 24 && <code>{ref}</code>}
+              <nav aria-label="Path" className="row crumbs">
+                <Link to={codeLink(repo.id, ref)}>{repo.name}</Link>
+                {parts.map((part, i) => (
+                  <span className="row" key={i}>
+                    /
+                    {i === parts.length - 1 ? (
+                      <bdi>{part}</bdi>
+                    ) : (
+                      <Link to={codeLink(repo.id, ref, parts.slice(0, i + 1).join("/"))}>
+                        {part}
+                      </Link>
+                    )}
+                  </span>
+                ))}
+              </nav>
+              {repo.role !== "reader" && (
+                <Link className="button push" to={newPullLink(repo, ref)}>
+                  <GitPullRequest />
+                  New pull request
+                </Link>
+              )}
+            </div>
+            {file ? (
+              <Source id={repo.id} branch={ref} path={path} />
+            ) : (
+              <Directory id={repo.id} branch={ref} path={path} />
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+type Location = { id: number; branch: string; path: string };
+function Directory({ id, branch, path }: Location) {
+  const { data, error, retry } = useRead(
+    "/repos/" + id + "/tree?" + new URLSearchParams({ ref: branch, path }),
+    tree,
+  );
+  if (error)
+    return (
+      <Problem error={error} retry={retry}>
+        <Link to={"/repos/" + id}>Return to root</Link>
+      </Problem>
+    );
+  if (!data) return <Loading>Loading directory</Loading>;
+  return (
+    <>
+      <Tip oid={data.oid} retry={retry} />
+      {!data.items.length && <p className="notice">This directory is empty.</p>}
+      {data.items.map((item) =>
+        item.kind === "unsupported" ? (
+          <div className="entry row" key={item.name}>
+            <File />
+            {item.name} · Unsupported entry
+          </div>
+        ) : (
+          <Link
+            key={item.name}
+            className="entry row"
+            to={codeLink(id, branch, [path, item.name].filter(Boolean).join("/"), item.kind)}
+          >
+            {item.kind === "tree" ? <Folder /> : <File />}
+            <bdi>{item.name}</bdi>
+          </Link>
+        ),
+      )}
+    </>
+  );
+}
+function Tip({ oid, retry }: { oid: string; retry: () => void }) {
+  return (
+    <div className="row tip">
+      Commit <CopyValue label="commit ID" value={oid} />
+      <button className="push" onClick={retry}>
+        <RefreshCw />
+        Refresh
+      </button>
+    </div>
+  );
+}
+function Source({ id, branch, path }: Location) {
+  const { data, error, retry } = useRead(
+    "/repos/" + id + "/blob?" + new URLSearchParams({ ref: branch, path }),
+    blob,
+  );
+  if (error)
+    return (
+      <Problem error={error} retry={retry}>
+        <Link to={codeLink(id, branch)}>Branch root</Link>
+      </Problem>
+    );
+  if (!data) return <Loading>Loading file</Loading>;
+  if (data.kind !== "text")
+    return (
+      <>
+        <Tip oid={data.oid} retry={retry} />
+        <Unavailable kind={data.kind} />
+      </>
+    );
+  const lines = data.text.replace(/\n$/, "").split("\n");
+  return (
+    <>
+      <Tip oid={data.oid} retry={retry} />
+      {data.text === "" ? (
+        <p className="notice">This file is empty.</p>
+      ) : (
+        <div className="scroll" tabIndex={0} role="region" aria-label={"Source for " + path}>
+          <pre className="source">
+            <span aria-hidden="true" className="numbers">
+              {lines.map((_, i) => i + 1).join("\n")}
+            </span>
+            <code>{lines.join("\n")}</code>
+          </pre>
+        </div>
+      )}
+    </>
+  );
+}
+export function Unavailable({ kind }: { kind: Exclude<Preview["kind"], "text"> }) {
+  return (
+    <p className="notice">
+      {
+        {
+          binary: "Binary content has no text preview.",
+          unsupported: "This entry cannot be previewed.",
+          too_large: "This preview exceeds the 512 KiB limit.",
+        }[kind]
+      }
+    </p>
+  );
+}

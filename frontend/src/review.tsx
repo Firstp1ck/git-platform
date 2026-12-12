@@ -1,0 +1,227 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { ArrowRight, Files as FilesIcon, MessagesSquare, RefreshCw } from "lucide-react";
+import {
+  type Comment,
+  type Failure,
+  type Repo,
+  type Revision,
+  comment,
+  comparison,
+  detail,
+  useRead,
+  useWrite,
+  validLength,
+} from "./api";
+import { Files } from "./patch";
+import { CopyValue, LeaveGuard, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
+
+export function Review({ repo }: { repo: Repo }) {
+  const { number } = useParams();
+  if (!number || !/^[1-9]\d*$/.test(number)) return <Missing />;
+  return <PullPage key={number} root={"/repos/" + repo.id + "/pulls/" + number} />;
+}
+
+function PullPage({ root }: { root: string }) {
+  const [query] = useSearchParams();
+  const discussion = query.get("tab") === "discussion";
+  const { data, error, retry } = useRead(root, detail);
+  const files = useRead(root + "/files", comparison);
+  const revision = files.data?.revision;
+  const path = query.get("path") ?? files.data?.files[0] ?? "";
+  const [changed, setChanged] = useState<Failure>();
+  const [draft, setDraft] = useState("");
+  const [writtenFor, setWrittenFor] = useState<Revision>();
+  const [posted, setPosted] = useState<Comment[]>([]);
+  const [validation, setValidation] = useState("");
+  const post = useWrite(root + "/comments", comment, true);
+  const conflict = useCallback((error: Failure) => {
+    if (error.code === "revision_changed" || error.code === "comparison_unavailable")
+      setChanged(error);
+  }, []);
+  const blocked = changed ?? files.error;
+  const moved =
+    !!writtenFor &&
+    !!revision &&
+    (writtenFor.base_oid !== revision.base_oid || writtenFor.head_oid !== revision.head_oid);
+  const position = useRef({ path: "", y: 0 });
+  const visited = useRef(false);
+  const tabs = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (discussion) {
+      if (tabs.current && tabs.current.getBoundingClientRect().top <= 0)
+        tabs.current.scrollIntoView();
+    } else {
+      visited.current = true;
+      if (position.current.path === path) window.scrollTo(0, position.current.y);
+      function remember() {
+        position.current = { path, y: window.scrollY };
+      }
+      window.addEventListener("scroll", remember);
+      return () => window.removeEventListener("scroll", remember);
+    }
+  }, [discussion, path]);
+  function link(path: string, tab = "files") {
+    return root + "?" + new URLSearchParams({ tab, ...(path ? { path } : {}) });
+  }
+  if (error) return <Problem error={error} retry={retry} />;
+  if (!data) return <Loading>Loading pull request</Loading>;
+  const comments = [
+    ...data.comments,
+    ...posted.filter((c) => !data.comments.some((item) => item.id === c.id)),
+  ];
+  const ready = !!revision && !blocked;
+  function refresh() {
+    setChanged(undefined);
+    files.retry();
+    post.clearError();
+  }
+  return (
+    <>
+      <div className="heading">
+        <h1>
+          <span className="subtle">#{data.number}</span> {data.title}
+        </h1>
+        <button onClick={refresh} disabled={post.pending || (!revision && !blocked)}>
+          <RefreshCw />
+          Refresh comparison
+        </button>
+      </div>
+      <div className="revision row">
+        <div className="row">
+          From <code>{data.head}</code>
+          {ready && <CopyValue label="source commit ID" value={revision.head_oid} short />}
+        </div>
+        <ArrowRight className="direction" />
+        <div className="row">
+          Into <code>{data.base}</code>
+          {ready && <CopyValue label="target commit ID" value={revision.base_oid} short />}
+        </div>
+        {ready && revision.merge_base_oid !== revision.base_oid && (
+          <div className="row">
+            Comparison base{" "}
+            <CopyValue label="comparison base ID" value={revision.merge_base_oid} short />
+          </div>
+        )}
+      </div>
+      {blocked ? (
+        <Problem error={blocked}>
+          Refresh the comparison before posting. Your draft stays here.
+        </Problem>
+      ) : (
+        !revision && <Loading>Loading comparison</Loading>
+      )}
+      <nav ref={tabs} className="tabs review-tabs" aria-label="Review">
+        <Link aria-current={!discussion ? "page" : undefined} to={link(path)}>
+          <FilesIcon />
+          Changed files{ready ? " (" + files.data!.files.length + ")" : ""}
+        </Link>
+        <Link aria-current={discussion ? "page" : undefined} to={link(path, "discussion")}>
+          <MessagesSquare />
+          Discussion ({comments.length})
+        </Link>
+      </nav>
+      <LeaveGuard active={!!draft || post.locked} within={root} />
+      {ready && (!discussion || visited.current) && (
+        <div hidden={discussion}>
+          <Files
+            root={root}
+            revision={revision}
+            files={files.data!.files}
+            path={path}
+            link={link}
+            conflict={conflict}
+          />
+        </div>
+      )}
+      {!discussion && blocked && (
+        <Link className="button" to={link(path, "discussion")}>
+          Read discussion
+        </Link>
+      )}
+      <section hidden={!discussion} className="discussion">
+        <article className="panel pad">
+          <h2>Description</h2>
+          <div className="row">
+            <strong>{data.author}</strong>
+            <Timestamp date={data.created_at} />
+          </div>
+          <p>{data.body || "No description provided."}</p>
+        </article>
+        {comments.map((item) => (
+          <article className="panel pad" key={item.id}>
+            <div className="row">
+              <strong>{item.author}</strong>
+              <Timestamp date={item.created_at} />
+            </div>
+            <p>{item.body}</p>
+            <div className="row subtle">
+              From <CopyValue value={item.head_oid} label="reviewed source ID" short /> into{" "}
+              <CopyValue value={item.base_oid} label="reviewed target ID" short />
+            </div>
+          </article>
+        ))}
+        <form
+          className="panel stack pad"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!ready || (!post.attempt && moved)) return;
+            if (!draft.trim() || !validLength(draft, 16000))
+              return setValidation("Enter a comment of up to 16,000 characters.");
+            post.send(
+              { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid },
+              (saved) => {
+                setPosted((current) => [...current, saved]);
+                setDraft("");
+                setWrittenFor(undefined);
+              },
+              conflict,
+            );
+          }}
+        >
+          <div>
+            <label htmlFor="comment">Comment</label>
+            <textarea
+              id="comment"
+              rows={5}
+              readOnly={post.locked}
+              value={draft}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (!value || !writtenFor) setWrittenFor(value ? revision : undefined);
+                setDraft(value);
+                setValidation("");
+                post.clearError();
+              }}
+            />
+          </div>
+          {moved && !post.attempt && ready && (
+            <div className="notice">
+              The branches changed since you started writing. Review the refreshed files before
+              posting.{" "}
+              <button type="button" onClick={() => setWrittenFor(revision)}>
+                Use refreshed revision
+              </button>
+            </div>
+          )}
+          {validation && (
+            <div className="problem" role="alert">
+              {validation}
+            </div>
+          )}
+          <WriteProblem error={changed ? undefined : post.error} attempt={post.attempt} />
+          {!ready && <div role="status">Posting requires an available comparison.</div>}
+          <div className="actions">
+            <span role="status">{!draft && posted.length > 0 ? "Comment posted." : ""}</span>
+            <button
+              className="primary"
+              disabled={!ready || post.pending || (!post.attempt && moved)}
+            >
+              {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </>
+  );
+}

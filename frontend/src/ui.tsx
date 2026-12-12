@@ -1,0 +1,154 @@
+import { Check, Copy, LockKeyhole, RefreshCw, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useBlocker } from "react-router";
+import type { Failure } from "./api";
+
+export function Loading({ children }: { children: ReactNode }) {
+  return (
+    <p className="notice" role="status">
+      {children}…
+    </p>
+  );
+}
+export function Problem({
+  error,
+  retry,
+  children,
+}: {
+  error: Failure;
+  retry?: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="problem row" role="alert">
+      <TriangleAlert />
+      <span>{error.message}</span>
+      {children}
+      {retry && (
+        <button type="button" onClick={retry}>
+          <RefreshCw />
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+export function Missing() {
+  return (
+    <div className="panel pad">
+      <h1>Page not found</h1>
+      <Link to="/">Back to repositories</Link>
+    </div>
+  );
+}
+export function Privacy() {
+  return (
+    <span className="subtle row">
+      <LockKeyhole />
+      Private
+    </span>
+  );
+}
+export function CopyValue({
+  value,
+  label,
+  short = false,
+}: {
+  value: string;
+  label: string;
+  short?: boolean;
+}) {
+  const [status, setStatus] = useState<"copied" | "manual" | "">("");
+  useEffect(() => {
+    setStatus("");
+  }, [value]);
+  useEffect(() => {
+    if (status !== "copied") return;
+    const timer = setTimeout(() => setStatus(""), 2000);
+    return () => clearTimeout(timer);
+  }, [status]);
+  const manual = status === "manual";
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus("copied");
+    } catch {
+      setStatus("manual");
+    }
+  }
+  return (
+    <span className="copy">
+      <code title={value}>{short && !manual ? value.slice(0, 8) : value}</code>
+      <button
+        type="button"
+        className="icon"
+        title={"Copy " + label}
+        aria-label={"Copy " + label}
+        onClick={copy}
+      >
+        {status === "copied" ? <Check /> : <Copy />}
+      </button>
+      <span role="status" className={manual ? "manual" : "sr"}>
+        {manual ? "Select the text and copy it manually." : status ? "Copied" : ""}
+      </span>
+    </span>
+  );
+}
+export function WriteProblem({
+  error,
+  attempt,
+}: {
+  error?: Failure;
+  attempt?: { request_id: string };
+}) {
+  return (
+    <>
+      {error && <Problem error={error} />}
+      {attempt && (
+        <div className="notice" role="status">
+          The result is uncertain. Retry the same submission to check it without creating a
+          duplicate. <CopyValue value={attempt.request_id} label="request ID" />
+        </div>
+      )}
+    </>
+  );
+}
+
+export function LeaveGuard({ active, within }: { active: boolean; within?: string }) {
+  const blocker = useBlocker(({ nextLocation }) => active && nextLocation.pathname !== within);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [active]);
+  useEffect(() => {
+    if (blocker.state === "blocked") {
+      if (active) notice.current?.focus();
+      else blocker.reset();
+    }
+  }, [blocker, active]);
+  return blocker.state === "blocked" ? (
+    <div className="problem row" ref={notice} tabIndex={-1} role="alert">
+      Leaving clears this draft. Any submission may still finish.
+      <button type="button" onClick={() => blocker.reset()}>
+        Stay
+      </button>
+      <button type="button" onClick={() => blocker.proceed()}>
+        Leave page
+      </button>
+    </div>
+  ) : null;
+}
+
+export function Timestamp({ date }: { date: string }) {
+  return (
+    <time dateTime={date} title={date}>
+      {new Date(date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+    </time>
+  );
+}

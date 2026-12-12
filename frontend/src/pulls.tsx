@@ -1,0 +1,212 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { ArrowRight, GitPullRequest, Plus } from "lucide-react";
+import { branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
+import { LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
+export function newPullLink(repo: Repo, branch: string | null) {
+  return (
+    "/repos/" + repo.id + "/pulls/new" + (branch ? "?" + new URLSearchParams({ ref: branch }) : "")
+  );
+}
+
+export function Pulls({ repo }: { repo: Repo }) {
+  const root = "/repos/" + repo.id + "/pulls";
+  const [query] = useSearchParams();
+  const { data, error, retry } = useRead(root, pulls);
+  return (
+    <>
+      <div className="heading">
+        <h1>Pull requests</h1>
+        {repo.role !== "reader" && (
+          <Link className="button primary" to={newPullLink(repo, query.get("ref"))}>
+            <Plus />
+            New pull request
+          </Link>
+        )}
+      </div>
+      <section className="panel">
+        {error ? (
+          <Problem error={error} retry={retry} />
+        ) : !data ? (
+          <Loading>Loading pull requests</Loading>
+        ) : !data.items.length ? (
+          <div className="empty">
+            <GitPullRequest />
+            <h2>No pull requests yet</h2>
+            <p>
+              {repo.role === "reader"
+                ? "Reviews will appear here."
+                : "Push a topic branch to compare it with your target branch."}
+            </p>
+          </div>
+        ) : (
+          data.items.map((item) => (
+            <Link key={item.number} className="row entry pull" to={root + "/" + item.number}>
+              <GitPullRequest />
+              <div>
+                <strong>
+                  #{item.number} {item.title}
+                </strong>
+                <div className="row subtle">
+                  {item.author} · <Timestamp date={item.created_at} />
+                </div>
+              </div>
+              <span className="row push">
+                <code>{item.head}</code>
+                <ArrowRight />
+                <code>{item.base}</code>
+              </span>
+            </Link>
+          ))
+        )}
+      </section>
+    </>
+  );
+}
+
+export function NewPull({ repo }: { repo: Repo }) {
+  if (repo.role === "reader")
+    return (
+      <p className="notice">
+        Only owners and writers can open pull requests.{" "}
+        <Link to={"/repos/" + repo.id + "/pulls"}>Back to pull requests</Link>
+      </p>
+    );
+  return <PullForm id={repo.id} />;
+}
+function PullForm({ id }: { id: number }) {
+  const root = "/repos/" + id;
+  const { data, error, retry } = useRead(root + "/branches", branches);
+  const create = useWrite(root + "/pulls", pull, true);
+  const navigate = useNavigate();
+  const [query] = useSearchParams();
+  const [source, setSource] = useState(query.get("ref"));
+  const [target, setTarget] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [created, setCreated] = useState<number>();
+  const names = data?.items.map((branch) => branch.name) ?? [];
+  const defaultBase = names.includes("main") ? "main" : (names[0] ?? "");
+  const base = target ?? defaultBase;
+  const head = source ?? names.find((name) => name !== defaultBase) ?? defaultBase;
+  const [validation, setValidation] = useState("");
+  const list = root + "/pulls";
+  useEffect(() => {
+    if (created) navigate(list + "/" + created, { replace: true });
+  }, [created, navigate, list]);
+  function picker(label: string, value: string, set: (name: string) => void) {
+    return (
+      <div>
+        <label htmlFor={label}>{label}</label>
+        <select
+          id={label}
+          value={value}
+          disabled={!data || create.locked}
+          required
+          onChange={(event) => {
+            set(event.target.value);
+            setValidation("");
+            create.clearError();
+          }}
+        >
+          {!names.includes(value) && (
+            <option value={value} disabled>
+              {value ? value + " (missing)" : "Select branch"}
+            </option>
+          )}
+          {names.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+  return (
+    <section className="form-page">
+      <h1>New pull request</h1>
+      <form
+        className="stack panel pad"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!create.attempt) {
+            if (head === base) return setValidation("Choose two different branches.");
+            if (!title.trim() || !validLength(title, 200))
+              return setValidation("Enter a title of up to 200 characters.");
+            if (!validLength(body, 16000))
+              return setValidation("Shorten the description to 16,000 characters or fewer.");
+          }
+          setValidation("");
+          setTarget(base);
+          setSource(head);
+          create.send({ head, base, title, body }, (data) => setCreated(data.number));
+        }}
+      >
+        {error ? (
+          <Problem error={error} retry={retry} />
+        ) : !data ? (
+          <Loading>Loading branches</Loading>
+        ) : (
+          names.length < 2 && (
+            <p className="notice">Push at least two branches before opening a pull request.</p>
+          )
+        )}
+        <div className="pair">
+          {picker("From", head, setSource)}
+          {picker("Into", base, setTarget)}
+        </div>
+        <button
+          type="button"
+          disabled={create.locked}
+          onClick={() => {
+            if (data && names.length) {
+              setSource(head);
+              setTarget(base);
+            }
+            retry();
+          }}
+        >
+          Refresh branches
+        </button>
+        <label>
+          Title
+          <input
+            required
+            value={title}
+            readOnly={create.locked}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <div>
+          <label htmlFor="description">Description</label>
+          <textarea
+            id="description"
+            rows={6}
+            value={body}
+            readOnly={create.locked}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        </div>
+        {validation && (
+          <p role="alert" className="problem">
+            {validation}
+          </p>
+        )}
+        <WriteProblem {...create} />
+        <LeaveGuard active={!created && (!!title || !!body || create.locked)} />
+        <div className="actions">
+          <Link to={list}>Cancel</Link>
+          <button
+            className="primary"
+            disabled={create.pending || (!create.attempt && names.length < 2)}
+          >
+            {create.pending
+              ? "Creating…"
+              : create.attempt
+                ? "Retry creation"
+                : "Create pull request"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
