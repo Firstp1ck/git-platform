@@ -495,6 +495,7 @@ def exercise(folder, browser, screenshots):
                         "rid": rid,
                         "number": number,
                         "password": passwords["alice"],
+                        "visitorPassword": passwords["bob"],
                         "screenshots": str(screenshots) if screenshots else None,
                     }
                 ),

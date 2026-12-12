@@ -6,7 +6,7 @@ import { join } from "node:path";
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
 )("@playwright/test");
-const { url, rid, number, password, screenshots } = JSON.parse(
+const { url, rid, number, password, visitorPassword, screenshots } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const browser = await chromium.launch({ headless: true });
@@ -81,6 +81,29 @@ try {
   await button("Make public").click();
   await expect(button("Make private")).toBeVisible();
   await guest.goto(discussion);
+  await expect(reply).toBeVisible();
+
+  await guest.getByRole("link", { name: "Sign in" }).click();
+  await guest.getByLabel("Username").fill("bob");
+  await guest.getByLabel("Password").fill(visitorPassword);
+  await guest.getByRole("button", { name: "Sign in" }).click();
+  await expect(guest).toHaveURL(discussion);
+  const request = guest.getByRole("button", { name: "Request access" });
+  await request.click();
+  await expect(guest.getByText(/Reader access requested/)).toBeVisible();
+  await button("Refresh settings").click();
+  await button("Approve bob").click();
+  await expect(button("Remove direct access for bob")).toBeVisible();
+  const refresh = guest.getByRole("button", { name: "Refresh access" });
+  await refresh.click();
+  const comment = guest.getByLabel("Comment", { exact: true });
+  await comment.fill("Draft while I was a member");
+  await button("Remove direct access for bob").click();
+  await button("Confirm removal").click();
+  await expect(owner.getByText("No direct grants on this page.")).toBeVisible();
+  await refresh.click();
+  await expect(request).toBeVisible();
+  await expect(comment).toHaveCount(0);
   await expect(reply).toBeVisible();
 
   await owner.goto(url + "/account");
