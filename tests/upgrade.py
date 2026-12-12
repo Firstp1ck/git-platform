@@ -313,12 +313,92 @@ def landing_upgrade(root, data, backend, env, git, token, base, head):
     )
 
 
+def distribution_upgrade(root, data, backend, env, token, base):
+    before = shutil.copytree(data, root / "before-automation")
+    isolated = dict(env, GIT_PLATFORM_DATA=str(before), GIT_PLATFORM_TOKEN=token)
+    old = backend.parent / "cli/gp.py"
+    new = ROOT / "cli/gp.py"
+    run(
+        sys.executable,
+        backend / "manage.py",
+        "migrate",
+        "--noinput",
+        env=isolated,
+        cwd=backend,
+    )
+
+    def cli(program, url, *args):
+        return json.loads(
+            run(
+                sys.executable,
+                program,
+                "--json",
+                *args,
+                env=dict(isolated, GIT_PLATFORM_URL=url),
+            )
+        )
+
+    payload = b"package at the distribution boundary\x00\xff"
+    artifact = root / "upgrade.bin"
+    artifact.write_bytes(payload)
+    publish = (
+        "package",
+        "publish",
+        "1",
+        "relay",
+        "1.0",
+        str(artifact),
+        "--kind",
+        "branch",
+        "--ref",
+        "main",
+        "--oid",
+        base,
+        "--visibility",
+        "private",
+        "--request-id",
+        str(uuid4()),
+        "--sha256",
+        hashlib.sha256(payload).hexdigest(),
+    )
+    resolve = ("package", "resolve", "1", "relay", "1.0")
+    with server(isolated, backend=backend) as url:
+        receipt = cli(old, url, *publish)
+        package = cli(old, url, *resolve)
+        assert package["id"] == receipt["id"] and package["source"]["commit"] == base
+    for target, version in (("upgrade", BACKEND), ("restore", backend)):
+        copy = shutil.copytree(before, root / (target + "-distribution"))
+        isolated["GIT_PLATFORM_DATA"] = str(copy)
+        if target == "upgrade":
+            run(*MANAGE, "migrate", "--noinput", env=isolated, cwd=version)
+        schema(copy)
+        with server(isolated, backend=version) as url:
+            for index, client in enumerate((old, new)):
+                assert cli(client, url, *publish) == receipt
+                assert cli(client, url, *resolve) == package
+                output = root / f"{target}-{index}.bin"
+                download = (
+                    "package",
+                    "download",
+                    "1",
+                    str(receipt["id"]),
+                    "--output",
+                    str(output),
+                )
+                assert cli(client, url, *download) == package["file"]
+                assert output.read_bytes() == payload
+    print(
+        "Upgrade and offline restore retained the package, source, bytes and receipt."
+    )
+
+
 def upgrade(
     root,
     previous_backend=None,
     identity_backend=None,
     discovery_backend=None,
     landing_backend=None,
+    distribution_backend=None,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -419,6 +499,8 @@ def upgrade(
         before_landing = discovery_backup(root, data, discovery_backend, env, git, head)
     if landing_backend:
         landing_upgrade(root, data, landing_backend, env, git, owner_last, base, head)
+    if distribution_backend:
+        distribution_upgrade(root, data, distribution_backend, env, owner_last, base)
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
@@ -559,7 +641,10 @@ def upgrade(
     }
     with server(env) as url:
         receipt = api("/releases", publication, credential=owner_last)
+    manage("migrate", "hosting", "0008", "--noinput")
     refused_downgrade(data, env, "0007", "Removing distribution would discard")
+    manage("migrate", "--noinput")
+    assert schema(data) == current
     with server(env) as url:
         assert api("/releases", publication, credential=owner_last) == receipt
         release = api(f"/releases/{receipt['id']}", credential=owner_last)

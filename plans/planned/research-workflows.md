@@ -1270,3 +1270,13 @@ was 218.8 MiB during acceptance. Verified checksum rejection, withdrawal
 after restore, anonymous access changes, token isolation and revocation.
 HTTPS through the loopback proxy and offline restores across the four
 earlier releases passed. No external files or credentials were used.
+
+### Automation upgrade baseline
+
+The offline restore script now archives distribution at e0387cb. It
+publishes a binary package with the old CLI, then uses both client
+paths to replay its UUID, resolve the pinned source and download the
+same bytes after migration and after restore. Isolate the populated
+0008 downgrade guard before testing subsequent migrations. The full
+five-baseline restore passed with 0008 current. Repeat with 0009 and
+the new clients to verify an actual version transition.
