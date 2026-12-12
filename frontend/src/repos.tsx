@@ -1,4 +1,4 @@
-import { useCallback, useContext, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import {
   Link,
   Route,
@@ -9,97 +9,25 @@ import {
   useSearchParams,
 } from "react-router";
 import {
-  ArrowRight,
-  BookMarked,
   CircleDot,
   CodeXml,
   GitPullRequest,
-  Plus,
   Search,
   RefreshCw,
   Settings as Gear,
 } from "lucide-react";
-import {
-  Access,
-  ack,
-  explore,
-  type Repo,
-  type Failure,
-  positiveId,
-  repo,
-  repos,
-  useRead,
-  useWrite,
-} from "./api";
-import { Loading, Missing, Privacy, Problem, Pages, WriteProblem } from "./ui";
+import { Access, ack, type Repo, type Failure, positiveId, repo, useRead, useWrite } from "./api";
+import { Loading, Missing, Privacy, Problem, More, Person, WriteProblem } from "./ui";
+import { role } from "./repo-list";
+import { Stargazers } from "./people";
+import { Social } from "./social";
+import { Projects, Board } from "./projects";
 import { Settings } from "./settings";
 import { Code } from "./code";
 import { NewPull, Pulls } from "./pulls";
 import { Issues, IssuePage, NewIssue } from "./issues";
 import { SearchPage, useSearchHistory } from "./search";
 import { Review } from "./review";
-
-function role(repo: Repo) {
-  return repo.role === "reader" && !repo.can_collaborate ? "reader · read only" : repo.role;
-}
-export function Repositories({ discover = false }: { discover?: boolean }) {
-  const [query] = useSearchParams();
-  const cursor = query.get("before");
-  const before = cursor && positiveId.test(cursor) ? cursor : null;
-  const list = useRead(discover ? null : "/repos", repos);
-  const publicList = useRead(
-    discover ? "/explore" + (before ? "?before=" + before : "") : null,
-    explore,
-  );
-  const { data, error, retry } = discover ? publicList : list;
-  return (
-    <>
-      <div className="heading">
-        <h1>{discover ? "Explore" : "Repositories"}</h1>
-        {!discover && (
-          <Link className="button primary" to="/new">
-            <Plus />
-            New repository
-          </Link>
-        )}
-      </div>
-      <section className="panel">
-        {error ? (
-          <Problem error={error} retry={retry} />
-        ) : !data ? (
-          <Loading>Loading repositories</Loading>
-        ) : !data.items.length ? (
-          <div className="empty">
-            <BookMarked />
-            <h2>
-              {discover
-                ? before
-                  ? "No older public repositories"
-                  : "No public repositories yet"
-                : "No repositories yet"}
-            </h2>
-            {!discover && <p>Create a private repository or ask an owner for access.</p>}
-          </div>
-        ) : (
-          data.items.map((item) => (
-            <Link key={item.id} className="entry row" to={"/repos/" + item.id}>
-              <BookMarked />
-              <span>
-                {item.owner} / <strong>{item.name}</strong>
-              </span>
-              <span className="push subtle">{role(item)}</span>
-              <Privacy visibility={item.visibility} />
-              <ArrowRight />
-            </Link>
-          ))
-        )}
-      </section>
-      {discover && (
-        <Pages path="/explore" before={before} next={publicList.data?.next} label="Explore pages" />
-      )}
-    </>
-  );
-}
 
 export function NewRepo({ user }: { user: string }) {
   const create = useWrite("/repos", repo);
@@ -163,8 +91,18 @@ export function Repository() {
   return <RepoRoutes key={id} root={"/repos/" + id} />;
 }
 function RepoRoutes({ root }: { root: string }) {
-  const { data: current, error, retry, refreshing } = useRead(root, repo, true);
+  const { data: current, error, retry, refreshing, generation } = useRead(root, repo, true);
   const access = useContext(Access);
+  // Keep only the recovery hint when a role change clears the workspace and fork draft.
+  const [forkDenied, setForkDenied] = useState(false);
+  const { pathname } = useLocation();
+  const [checkedPath, setCheckedPath] = useState(pathname);
+  useEffect(() => {
+    if (checkedPath !== pathname) {
+      setCheckedPath(pathname);
+      retry();
+    }
+  }, [checkedPath, pathname, retry]);
 
   const fail = useCallback(
     (problem: Failure) => {
@@ -175,13 +113,14 @@ function RepoRoutes({ root }: { root: string }) {
   );
   if (!current)
     return error ? <Problem error={error} retry={retry} /> : <Loading>Loading repository</Loading>;
-  const checking = refreshing || !!error;
+  const checking = checkedPath !== pathname || refreshing || !!error;
   return (
     <Access.Provider
       value={{
         ...access,
         fail,
         checkPermissions: retry,
+        generation,
         checking,
       }}
     >
@@ -193,7 +132,14 @@ function RepoRoutes({ root }: { root: string }) {
       {refreshing && <Loading>Checking permissions</Loading>}
       {/* Keep authorized drafts through a temporary refresh failure. A confirmed
           loss remounts the whole workspace, including hidden review tabs and excerpts. */}
-      <Workspace key={String(current.can_collaborate)} root={root} current={current} />
+      <Workspace
+        key={String(current.can_collaborate)}
+        root={root}
+        current={current}
+        social={
+          <Social current={current} root={root} denied={forkDenied} setDenied={setForkDenied} />
+        }
+      />
     </Access.Provider>
   );
 }
@@ -228,7 +174,7 @@ function RequestAccess({ root }: { root: string }) {
   );
 }
 
-function Workspace({ root, current }: { root: string; current: Repo }) {
+function Workspace({ root, current, social }: { root: string; current: Repo; social: ReactNode }) {
   const { checking, checkPermissions, user } = useContext(Access);
   const history = useSearchHistory(current.role + "/" + current.visibility);
   const data = checking
@@ -249,7 +195,7 @@ function Workspace({ root, current }: { root: string; current: Repo }) {
       <nav aria-label="Repository" className="trail row">
         <Link to={user ? "/" : "/explore"}>{user ? "Repositories" : "Explore"}</Link>
         <span>/</span>
-        {data.owner}
+        <Person user={data.owner} />
         <span>/</span>
         <Link to={root}>{data.name}</Link>
         <Privacy visibility={data.visibility} />
@@ -265,6 +211,7 @@ function Workspace({ root, current }: { root: string; current: Repo }) {
         </button>
         {user && current.can_request_access && <RequestAccess root={root} />}
       </nav>
+      {social}
       <nav className="tabs" aria-label="Workspace">
         <Link to={root + suffix} aria-current={pathname === root ? "page" : undefined}>
           <CodeXml />
@@ -284,24 +231,55 @@ function Workspace({ root, current }: { root: string; current: Repo }) {
           <GitPullRequest />
           Pull requests
         </Link>
-        <Link
-          to={root + "/search" + suffix}
-          aria-current={pathname === root + "/search" ? "page" : undefined}
+        <More
+          label="More"
+          active={
+            pathname.startsWith(root + "/projects")
+              ? "Projects"
+              : pathname === root + "/search"
+                ? "Search"
+                : pathname === root + "/settings"
+                  ? "Settings"
+                  : undefined
+          }
         >
-          <Search />
-          Search
-        </Link>
-        {data.can_administer && (
           <Link
-            to={root + "/settings"}
-            aria-current={pathname === root + "/settings" ? "page" : undefined}
+            to={root + "/search" + suffix}
+            aria-current={pathname === root + "/search" ? "page" : undefined}
           >
-            <Gear />
-            Settings
+            <Search />
+            Search
           </Link>
-        )}
+          <Link
+            to={root + "/projects"}
+            aria-current={pathname.startsWith(root + "/projects") ? "page" : undefined}
+          >
+            Projects
+          </Link>
+          {data.can_administer && (
+            <Link
+              to={root + "/settings"}
+              aria-current={pathname === root + "/settings" ? "page" : undefined}
+            >
+              <Gear />
+              Settings
+            </Link>
+          )}
+        </More>
       </nav>
       <Routes>
+        <Route
+          path="stargazers"
+          element={
+            user && current.role !== "visitor" ? (
+              <Stargazers root={root} />
+            ) : (
+              <p role="alert">Only members can see stargazers.</p>
+            )
+          }
+        />
+        <Route path="projects" element={<Projects root={root} writer={current.can_push} />} />
+        <Route path="projects/:project" element={<Board root={root} writer={current.can_push} />} />
         <Route index element={<Code repo={data} />} />
         <Route
           path="search"

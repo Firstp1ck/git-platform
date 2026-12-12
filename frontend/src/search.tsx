@@ -51,6 +51,7 @@ export function SearchPage({ root, history, canPush }: SearchProps) {
     <>
       <div className="heading">
         <h1>Search code</h1>
+        <Link to={"/search/code?repo=" + root.split("/").at(-1)}>Regex and symbol search</Link>
         <button onClick={list.retry} disabled={list.refreshing}>
           Refresh branches
         </button>

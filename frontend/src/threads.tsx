@@ -13,7 +13,7 @@ import {
 } from "./api";
 import { bodyHint, useChange, validBody } from "./collaboration";
 import { type Selection } from "./diff";
-import { CopyValue, Loading, Problem, Timestamp, WriteProblem } from "./ui";
+import { CopyValue, Person, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 
 export function sameTips(a: Revision, b: Revision) {
   return a.base_oid === b.base_oid && a.head_oid === b.head_oid;
@@ -261,7 +261,9 @@ export function Conversation({
       {[item, ...item.replies].map((message) => (
         <div key={message === item ? "root" : message.id} className="message">
           <div className="row">
-            <strong>{message.author}</strong>
+            <strong>
+              <Person user={message.author} />
+            </strong>
             <Timestamp date={message.created_at} />
           </div>
           <p>{message.body}</p>

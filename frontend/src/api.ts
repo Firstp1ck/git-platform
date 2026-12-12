@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
-const id = z.number().int().positive();
-const oid = z.string().regex(/^[a-f0-9]{40,64}$/);
-const name = z.string().min(1);
+export const id = z.number().int().positive();
+export const oid = z.string().regex(/^[a-f0-9]{40,64}$/);
+export const name = z.string().min(1);
 export const session = z.object({ user: name.nullable(), csrf: name });
 export const repo = z.object({
   id,
@@ -33,11 +33,17 @@ export const audit = z.object({
   ),
   next: id.nullable(),
 });
+const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+export const pendingForks = z.object({
+  items: z.array(z.object({ id, name, request_id: uuid, source: repo.nullable() })),
+  next: id.nullable(),
+});
+export type Reservation = z.infer<typeof pendingForks>["items"][number];
 const scoped = z.object({
   id,
   repo_id: id,
   scope: z.enum(["read", "write"]),
-  issuance_id: z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/),
+  issuance_id: uuid,
 });
 export const tokens = z.object({
   items: z.array(
@@ -112,24 +118,24 @@ export const results = z.object({
   oid,
   items: z.array(z.object({ path: name, line: id, text: z.string() })),
 });
+const contribution = z.object({
+  id,
+  repo_id: id,
+  owner: name,
+  repo: name,
+  number: id,
+  title: name,
+  kind: z.enum(["issue", "issue_comment", "pull", "comment", "thread", "reply"]),
+  thread_id: id.nullable(),
+  actor: name,
+  created_at: name,
+});
+export const activity = z.object({ items: z.array(contribution), next: id.nullable() });
 export const notifications = z.object({
-  items: z.array(
-    z.object({
-      id,
-      repo_id: id,
-      owner: name,
-      repo: name,
-      number: id,
-      title: name,
-      kind: z.enum(["issue", "issue_comment", "pull", "comment", "thread", "reply"]),
-      thread_id: id.nullable(),
-      actor: name,
-      created_at: name,
-      state: z.enum(["inbox", "done"]),
-    }),
-  ),
+  items: z.array(contribution.extend({ state: z.enum(["inbox", "done"]) })),
   next: id.nullable(),
 });
+export type Contribution = z.infer<typeof contribution>;
 export type Issue = z.infer<typeof issue>;
 export type Thread = z.infer<typeof thread>;
 export type Notice = z.infer<typeof notifications>["items"][number];
@@ -216,7 +222,11 @@ export async function request<T>(
             ? "limit_exceeded"
             : (error.data?.code ?? "http_error");
       const wait = response.headers.get("Retry-After");
-      const sensitive = path === "/login" || path === "/recover" || path.startsWith("/account/");
+      const sensitive =
+        path === "/login" ||
+        path === "/recover" ||
+        path === "/account/recovery" ||
+        /^\/account\/tokens(?:[/?]|$)/.test(path);
       throw new Failure(
         code,
         response.status === 429
@@ -250,6 +260,7 @@ export const Access = createContext<{
   fail: (error: Failure) => void;
   checkPermissions?: () => void;
   checking?: boolean;
+  generation?: number;
 }>({
   user: null,
   csrf: "",
@@ -309,7 +320,7 @@ export function useRead<T>(
   const matching = result?.path === path && result.page === page ? result : undefined;
   const current = matching?.generation === generation ? matching : undefined;
   const data = retain ? matching?.data : current?.data;
-  return { data, error: current?.error, refreshing: !!data && !current, retry };
+  return { data, generation, error: current?.error, refreshing: !!data && !current, retry };
 }
 
 // An ambiguous response keeps the original fields and UUID together. A retry
@@ -325,16 +336,17 @@ export function useWrite<T>(
   const [pending, setPending] = useState(false);
   type Attempt = { path: string; payload: Record<string, string>; request_id: string };
   const [attempt, setAttempt] = useState<Attempt>();
-  const active = useRef(false);
+  const active = useRef<symbol | undefined>(undefined);
   const sending = useRef(false);
   useEffect(() => {
-    active.current = permitted;
+    active.current = permitted ? Symbol() : undefined;
     if (!permitted) {
+      sending.current = false;
       setAttempt(undefined);
       setPending(false);
     }
     return () => {
-      active.current = false;
+      active.current = undefined;
     };
   }, [permitted]);
   async function send(
@@ -353,6 +365,7 @@ export function useWrite<T>(
       (attempt && body !== attempt.payload)
     )
       return;
+    const permission = active.current;
     sending.current = true;
     setPending(true);
     setError(undefined);
@@ -368,11 +381,11 @@ export function useWrite<T>(
     const post = submission ? { ...submission.payload, request_id: submission.request_id } : body;
     try {
       const data = await request(submission?.path ?? target, schema, { post, csrf });
-      if (!active.current) return;
+      if (active.current !== permission) return;
       setAttempt(undefined);
       success(data);
     } catch (problem) {
-      if (!active.current) return;
+      if (active.current !== permission) return;
       if (!(problem instanceof Failure)) throw problem;
       fail(problem);
       setError(problem);
@@ -382,8 +395,10 @@ export function useWrite<T>(
       );
       rejected?.(problem);
     } finally {
-      sending.current = false;
-      if (active.current) setPending(false);
+      if (active.current === permission) {
+        sending.current = false;
+        setPending(false);
+      }
     }
   }
   return {

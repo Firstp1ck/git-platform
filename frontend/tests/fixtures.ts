@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import discovery from "../../docs/fixtures/discovery.json" with { type: "json" };
 import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
 import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
 
@@ -7,6 +8,9 @@ export const pull = repo + "/pulls/42";
 export const discussion = pull + "?tab=discussion";
 const replies: Record<string, unknown> = {
   "/session": fixtures.session,
+  "/people/lab": { ...discovery.self_profile, user: "lab" },
+  "/account/forks": { items: [], next: null },
+  [repo + "/social"]: discovery.guest_social,
   "/repos": fixtures.repos,
   [repo]: fixtures.repo,
   [repo + "/branches"]: fixtures.branches,
@@ -68,14 +72,21 @@ export async function capture(page: Page, name: string) {
   }
   await paint();
   await page.screenshot({ path: "test-results/" + name + ".png", fullPage });
-  const outline =
-    name === "login"
-      ? ".signin form > .row"
-      : name === "code" || name === "discussion"
-        ? "header .frame, .trail, .tabs[aria-label=Workspace]"
-        : name.startsWith("anchored") || name === "original-match"
-          ? '.line-picker, .anchor-note, [aria-label="Original match"]'
-          : null;
+  const outline = name.startsWith("account")
+    ? ".discovery-account"
+    : name === "explore"
+      ? ".filters"
+      : name === "fork-phone"
+        ? ".social"
+        : name.startsWith("settings")
+          ? ".security .stack > form.panel"
+          : name === "login"
+            ? ".signin form > .row"
+            : name === "code" || name === "discussion"
+              ? "header .frame, .trail, .social, .tabs[aria-label=Workspace], .clone-command"
+              : name.startsWith("anchored") || name === "original-match"
+                ? '.line-picker, .anchor-note, [aria-label="Original match"]'
+                : null;
   if (!outline) return;
   await page.evaluate((outline) => {
     const frame = document.createElement("style");

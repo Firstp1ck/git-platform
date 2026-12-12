@@ -1,6 +1,7 @@
 import { Check, Copy, Globe, LockKeyhole, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker } from "react-router";
+
 import type { Failure } from "./api";
 
 export function Loading({ children }: { children: ReactNode }) {
@@ -71,7 +72,10 @@ export function Pages({
     <nav className="row pages" aria-label={label}>
       {before && <Link to={path}>Newest</Link>}
       {next && (
-        <Link className="button push" to={path + "?before=" + next}>
+        <Link
+          className="button push"
+          to={path + (path.includes("?") ? "&" : "?") + "before=" + next}
+        >
           Older
         </Link>
       )}
@@ -88,22 +92,26 @@ export function CopyValue({
   label: string;
   short?: boolean;
 }) {
+  return <Clipboard key={value} value={value} label={label} short={short} />;
+}
+function Clipboard({ value, label, short }: { value: string; label: string; short: boolean }) {
   const [status, setStatus] = useState<"copied" | "manual" | "">("");
-  useEffect(() => {
-    setStatus("");
-  }, [value]);
   useEffect(() => {
     if (status !== "copied") return;
     const timer = setTimeout(() => setStatus(""), 2000);
     return () => clearTimeout(timer);
   }, [status]);
   const manual = status === "manual";
+  const [pending, setPending] = useState(false);
   async function copy() {
+    setPending(true);
     try {
       await navigator.clipboard.writeText(value);
       setStatus("copied");
     } catch {
       setStatus("manual");
+    } finally {
+      setPending(false);
     }
   }
   return (
@@ -114,6 +122,7 @@ export function CopyValue({
         className="icon"
         title={"Copy " + label}
         aria-label={"Copy " + label}
+        disabled={pending}
         onClick={copy}
       >
         {status === "copied" ? <Check /> : <Copy />}
@@ -188,5 +197,66 @@ export function Timestamp({ date }: { date: string }) {
     <time dateTime={date} title={date}>
       {new Date(date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
     </time>
+  );
+}
+
+export function Person({ user }: { user: string }) {
+  return <Link to={"/people/" + encodeURIComponent(user)}>{user}</Link>;
+}
+
+export function More({
+  label,
+  active,
+  children,
+}: {
+  label: string;
+  active?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div
+      className="more"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          trigger.current?.focus();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="toggle"
+        ref={trigger}
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => setOpen(!open)}
+      >
+        {active || label}
+        <span aria-hidden="true">⌄</span>
+      </button>
+      <div
+        className={"options row" + (open ? " expanded" : "")}
+        onClick={(e) => {
+          if (
+            open &&
+            e.target instanceof Element &&
+            e.target.closest("a") &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.shiftKey
+          ) {
+            trigger.current?.focus();
+            setOpen(false);
+          }
+        }}
+      >
+        {children}
+      </div>
+    </div>
   );
 }

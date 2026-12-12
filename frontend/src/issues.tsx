@@ -15,7 +15,7 @@ import {
   validLength,
 } from "./api";
 import { bodyHint, useChange, validBody } from "./collaboration";
-import { LeaveGuard, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
+import { LeaveGuard, Person, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
 
 function IssueState({ state }: { state: Issue["state"] }) {
   return (
@@ -97,18 +97,20 @@ export function Issues({ root, canCreate }: { root: string; canCreate: boolean }
           </div>
         ) : (
           items.map((item) => (
-            <Link className="entry row" key={item.number} to={list + "/" + item.number}>
+            <div className="entry row" key={item.number}>
               <IssueState state={item.state} />
               <div>
-                <strong>
-                  #{item.number} {item.title}
-                </strong>
+                <Link to={list + "/" + item.number}>
+                  <strong>
+                    #{item.number} {item.title}
+                  </strong>
+                </Link>
                 <div className="row subtle">
-                  {item.author} · <Timestamp date={item.created_at} />
+                  <Person user={item.author} /> · <Timestamp date={item.created_at} />
                   {item.parent && " · Child of #" + item.parent}
                 </div>
               </div>
-            </Link>
+            </div>
           ))
         )}
       </section>
@@ -277,7 +279,9 @@ function Detail({
         <div className="discussion">
           <article className="panel pad">
             <div className="row">
-              <strong>{data.author}</strong>
+              <strong>
+                <Person user={data.author} />
+              </strong>
               <Timestamp date={data.created_at} />
             </div>
             <p>{data.body || "No description provided."}</p>
@@ -285,7 +289,9 @@ function Detail({
           {data.comments.map((item) => (
             <article key={item.id} className="panel pad">
               <div className="row">
-                <strong>{item.author}</strong>
+                <strong>
+                  <Person user={item.author} />
+                </strong>
                 <Timestamp date={item.created_at} />
               </div>
               <p>{item.body}</p>
