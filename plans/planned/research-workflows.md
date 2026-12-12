@@ -15,6 +15,24 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+Distribution acceptance on disposable archives of the backend (123f652),
+web (ac2f99e) and integrated CLI hit intermittent stalls on the shared
+Btrfs volume. A visibility change, offline withdrawal, fresh migration
+and sign-in each timed out on separate runs. The kernel reported waits
+for filesystem transactions and log commits, including on unrelated
+writes. The initial restore copied the large upload fixture twice.
+Move bulk transfers after restore, reuse the installed frontend
+dependencies when the lockfile matches, and measure bulk requests and
+peak server RSS separately. Keep the original service timeouts.
+
+On one run the four 16 MiB uploads finished with a concurrent comment
+in 1.491 seconds. The comment took 0.071 seconds and peak server RSS
+was 232.9 MiB across that installation. The later restored withdrawal
+timed out. Treat the timings as a sample only. Require a complete run
+on the integrated branch. The live browser test must wait for the exact
+tag detail and saved release before continuing. Drop an acknowledgement
+after the real upload commits, then compare the two receipts and bytes.
+
 Before the distribution implementation, Waitress accepted a chunked
 upload of 1 MiB through the size filter and the old host returned 404.
 At 16 MiB it returned 413. The live distribution check first stopped at
@@ -1131,3 +1149,23 @@ with the actual runner to check resource ceilings, lack of network and
 host state, deadline enforcement, cleanup and cancellation. Keep
 operator execution off for the rest of the suite. Record separately
 whether the installed host can enforce the required controls.
+
+### Distribution checks on disposable source archives
+
+Before merging the two remaining worktrees, tested committed sources
+123f652 and ac2f99e alongside CLI 80a3ffa on a disposable installation.
+The web build used the installed dependencies after checking that both
+the manifest and lock matched. The live integration test passed with
+--browser --load. It followed the nested tag despite a branch of the
+same name, published from the browser, verified a lost upload receipt
+on retry, decoded a PNG at 320px and compared downloaded bytes. The CLI
+found the single stored attachment. The guest browser never requested
+private attachments. The release remained readable after tag movement.
+
+Offline backup, idempotent withdrawal, byte restoration and reapplying
+withdrawal passed. The four chunked boundary checks each took under
+0.4 seconds. Four simultaneous 16 MiB uploads and a comment finished
+in 1.581 seconds. The CLI comment took 0.118 seconds. The server's
+peak resident memory during the transfer phase was 219.1 MiB.
+The loopback TLS proxy test passed, including package transfers.
+Keep these results tied to the tested commits until worker integration.

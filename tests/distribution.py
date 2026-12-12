@@ -119,11 +119,13 @@ def transfer_limits(url, rid, release, token, tip):
     }
     body = os.urandom(16 * 1024**2)
     for suffix, fields in paths.items():
+        started = time.monotonic()
         path = root + suffix
         chunked_upload(url, path, token, b"", fields, 400, "invalid_input")
         chunked_upload(url, path, token, body + b"x", fields, 413, "limit_exceeded")
         accepted = chunked_upload(url, path, token, body, fields, 200)
         assert accepted["id"] > 0
+        print(f"{suffix} boundary checks took {time.monotonic() - started:.3f}s.")
     chunked_upload(
         url, root + "/releases", token, body[: 1024**2 + 1], {}, 413, "limit_exceeded"
     )
@@ -262,7 +264,7 @@ def publish_package(folder, cli, rid, tip, credentials):
 
 
 def public_downloads(
-    folder, url, cli, rid, release, create, raw, newer, author, package, data
+    folder, url, cli, rid, release, create, raw, newer, author, package, data, visit
 ):
     source = folder / "source"
 
@@ -337,6 +339,7 @@ def public_downloads(
     fetch = ("release", "download", rid, release, str(asset["id"]), "--output")
     cli("--anonymous", *fetch, str(asset_target))
     assert asset_target.read_bytes() == note.read_bytes()
+    visit(None)
     visibility("private")
     unavailable = folder / "unavailable"
     cli("--anonymous", *fetch, str(unavailable), error="auth_required")
@@ -375,7 +378,7 @@ def concurrent_uploads(url, rid, token, cli):
     )
 
 
-def exercise(folder, load):
+def exercise(folder, load, browser, screenshots):
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(folder),
@@ -445,21 +448,94 @@ def exercise(folder, load):
             "main",
         )
         release, create = publish_release(cli, rid, original, raw)
+
+        def visit(password):
+            if browser:
+                run(
+                    "node",
+                    ROOT / "tests/browser_distribution.mjs",
+                    env=os.environ,
+                    stdin=json.dumps(
+                        {
+                            "url": url,
+                            "rid": rid,
+                            "password": password,
+                            "screenshots": str(screenshots) if screenshots else None,
+                        }
+                    ),
+                    timeout=75,
+                )
+
+        visit(passwords["alice"])
+        if browser:
+            releases = cli("release", "list", rid, actor="bob")["items"]
+            assert any(row["title"] == "Browser build" for row in releases)
+            files = cli("attachment", "list", rid, "issue", "1", actor="bob")["items"]
+            assert [f["filename"] for f in files] == ["capture.png"]
+            print(
+                "Browser release and verified PNG survived a lost attachment response."
+            )
         _, publisher = package_credentials(
             url, "alice", passwords["alice"], rid, "publish"
         )
-        bob, reader = package_credentials(url, "bob", passwords["bob"], rid, "download")
+        _, reader = package_credentials(url, "bob", passwords["bob"], rid, "download")
         package, fetch, data = publish_package(
             folder, cli, rid, original, (publisher["token"], reader["token"])
         )
-        transfer_limits(url, rid, release, tokens["alice"], original)
+
         public_downloads(
-            folder, url, cli, rid, release, create, raw, newer, author, package, data
+            folder,
+            url,
+            cli,
+            rid,
+            release,
+            create,
+            raw,
+            newer,
+            author,
+            package,
+            data,
+            visit,
         )
+    failed = folder / "denied.bin"
+    snapshot = shutil.copytree(folder / "data", folder / "backup")
+    file = package["file"]
+    withdraw = ("remove_file", rid, str(file["id"]), "--sha256", file["sha256"])
+    manage(*withdraw)
+    manage(*withdraw)
+    with server(env) as url:
+        detail = cli("package", "show", rid, str(package["id"]))
+        assert detail["file"]["removed_at"]
+        cli(*fetch, str(failed), error="file_removed")
+        assert not failed.exists()
+        withdrawals = [
+            row
+            for row in cli("access", "audit", rid)["items"]
+            if row["action"] == "Withdraw file"
+        ]
+        assert len(withdrawals) == 1 and withdrawals[0]["subject"] == str(file["id"])
+    restored = snapshot.rename(folder / "restored")
+    offline = dict(env, GIT_PLATFORM_DATA=str(restored))
+    with server(offline) as url:
+        restored_file = folder / "restored.bin"
+        assert cli(*fetch, str(restored_file)) == file
+        assert restored_file.read_bytes() == data
+    run(*MANAGE, *withdraw, cwd=BACKEND, env=offline)
+    with server(offline) as url:
+        cli(*fetch, str(failed), error="file_removed")
+        assert not failed.exists()
+    print(
+        "Withdrawal was idempotent. An offline backup restored the original bytes and accepted withdrawal again."
+    )
+
+    # Keep the bulk uploads out of the offline backup and restore.
+    with server(env, measure_memory=load) as url:
+        bob = Session(url)
+        bob.login("bob", passwords["bob"])
+        transfer_limits(url, rid, release, tokens["alice"], original)
         if load:
             concurrent_uploads(url, rid, tokens["alice"], cli)
         manage("revoke", "alice/relay", "bob")
-        failed = folder / "denied.bin"
         cli(
             *fetch,
             str(failed),
@@ -482,36 +558,6 @@ def exercise(folder, load):
             "Loss of membership blocked download and still allowed credential revocation."
         )
 
-    snapshot = shutil.copytree(folder / "data", folder / "backup")
-    file = package["file"]
-    withdraw = ("remove_file", rid, str(file["id"]), "--sha256", file["sha256"])
-    manage(*withdraw)
-    manage(*withdraw)
-    with server(env) as url:
-        detail = cli("package", "show", rid, str(package["id"]))
-        assert detail["file"]["removed_at"]
-        cli(*fetch, str(failed), error="file_removed")
-        assert not failed.exists()
-        withdrawals = [
-            row
-            for row in cli("access", "audit", rid)["items"]
-            if row["action"] == "Withdraw file"
-        ]
-        assert len(withdrawals) == 1 and withdrawals[0]["subject"] == str(file["id"])
-    restored = shutil.copytree(snapshot, folder / "restored")
-    offline = dict(env, GIT_PLATFORM_DATA=str(restored))
-    with server(offline) as url:
-        restored_file = folder / "restored.bin"
-        assert cli(*fetch, str(restored_file)) == file
-        assert restored_file.read_bytes() == data
-    run(*MANAGE, *withdraw, cwd=BACKEND, env=offline)
-    with server(offline) as url:
-        cli(*fetch, str(failed), error="file_removed")
-        assert not failed.exists()
-    print(
-        "Withdrawal was idempotent. An offline backup restored the original bytes and accepted withdrawal again."
-    )
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -520,6 +566,8 @@ if __name__ == "__main__":
         action="store_true",
         help="also time four simultaneous 16 MiB uploads alongside a comment",
     )
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gp-distribution-") as temp:
-        exercise(Path(temp), args.load)
+        exercise(Path(temp), args.load, args.browser, args.screenshots)

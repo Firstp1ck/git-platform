@@ -49,7 +49,7 @@ def run(*args, env, cwd=ROOT, stdin=None, denied=False, timeout=30):
 
 
 @contextlib.contextmanager
-def server(env, *, backend=BACKEND, launcher=None):
+def server(env, *, backend=BACKEND, launcher=None, measure_memory=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -78,6 +78,14 @@ def server(env, *, backend=BACKEND, launcher=None):
         else:
             raise RuntimeError("Local test server did not become ready")
         yield url
+        if measure_memory:
+            status = Path(f"/proc/{process.pid}/status").read_text()
+            peak = next(
+                line for line in status.splitlines() if line.startswith("VmHWM:")
+            )
+            print(
+                f"Peak server RSS during acceptance was {int(peak.split()[1]) / 1024:.1f} MiB."
+            )
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)
