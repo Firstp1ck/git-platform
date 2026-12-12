@@ -1,20 +1,21 @@
 import json
 import re
+from dataclasses import asdict
 from functools import wraps
 from urllib.parse import parse_qsl
 
-from django.contrib.auth import authenticate, login, logout
 from django.db import transaction
 from django.http import JsonResponse
-from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 
 from . import reviews
-from .access import SLUG, authorized, role, token_user, visible
+from .access import SLUG, auth_required, authorized, forbidden, permissions, principal, repositories
 from .browse import branches, browse
 from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, missing
 from .git import initialize
 from .models import Repository
+
+PAGE_SIZE = 50
 
 
 def unique_fields(pairs):
@@ -60,65 +61,55 @@ def fields(request, *keys):
     return values
 
 
-def endpoint(*methods, write_on_post=False, atomic_post=False):
+def endpoint(
+    *methods,
+    post="can_collaborate",
+    atomic_post=False,
+    admin=False,
+    anonymous=False,
+):
     def decorate(view):
         @wraps(view)
         def dispatch(request, **params):
-            if atomic_post and request.method == "POST":
-                with transaction.atomic():
-                    return respond(request, params)
-            return respond(request, params)
-
-        def respond(request, params):
             if request.method not in methods:
                 raise missing()
+            if atomic_post and request.method == "POST":
+                with transaction.atomic():
+                    request.principal.revalidate()
+                    result = respond(request, params)
+            else:
+                result = respond(request, params)
+            return JsonResponse(result)
+
+        def respond(request, params):
             if "pk" in params:
-                write = request.method == "POST" and write_on_post
-                params["repo"] = authorized(request.user, write=write, pk=int(params.pop("pk")))
+                capability = post if request.method == "POST" else None
+                if admin:
+                    capability = "can_administer"
+                params["repo"] = authorized(
+                    request.principal, capability=capability, pk=int(params.pop("pk"))
+                )
             if "number" in params:
                 params["number"] = int(params["number"])
-            return JsonResponse(view(request, **params))
+            return view(request, **params)
 
         protected = csrf_protect(dispatch)
 
         @csrf_exempt
         @wraps(view)
         def authenticate_request(request, **params):
-            if "Authorization" in request.headers:
-                request.user = token_user(request, "Bearer")
+            actor = request.principal = principal(request)
+            if actor.token:
+                request.user = actor.user
                 return dispatch(request, **params)
-            if not request.user.is_authenticated:
-                raise Problem(401, "auth_required", "Sign in to continue.")
+            public_read = "pk" in params and request.method == "GET" and not admin
+            if actor.user is None and not (anonymous or public_read):
+                raise auth_required()
             return protected(request, **params)
 
         return authenticate_request
 
     return decorate
-
-
-def session(request, action):
-    if action == "session" and request.method == "GET":
-        if "Authorization" in request.headers:
-            request.user = token_user(request, "Bearer")
-    elif action == "login" and request.method == "POST":
-        data = fields(request, "username", "password")
-        user = authenticate(request, **data)
-        if not user:
-            raise Problem(401, "invalid_credentials", "Invalid credentials.")
-        login(request, user)
-    elif action == "logout" and request.method == "POST":
-        if not request.user.is_authenticated:
-            raise Problem(401, "auth_required", "Sign in to continue.")
-        fields(request)
-        logout(request)
-    else:
-        raise missing()
-    return JsonResponse(
-        {
-            "user": request.user.username if request.user.is_authenticated else None,
-            "csrf": get_token(request),
-        }
-    )
 
 
 def repo_data(request, repo):
@@ -127,7 +118,8 @@ def repo_data(request, repo):
         "id": repo.pk,
         "owner": owner,
         "name": repo.name,
-        "role": role(request.user, repo),
+        "visibility": repo.visibility,
+        **asdict(permissions(request.principal, repo)),
         "clone_url": request.build_absolute_uri(f"/git/{owner}/{repo.name}.git"),
     }
 
@@ -136,20 +128,41 @@ def items(query, serializer):
     return {"items": [serializer(row) for row in bounded(list(query[: LIST_LIMIT + 1]))]}
 
 
+def newest(rows, before, serialize):
+    if before is not None:
+        rows = rows.filter(pk__lt=before)
+    result = list(rows.order_by("-pk")[: PAGE_SIZE + 1])
+    return {
+        "next": result[PAGE_SIZE - 1].pk if len(result) > PAGE_SIZE else None,
+        "items": [serialize(row) for row in result[:PAGE_SIZE]],
+    }
+
+
 @endpoint("GET", "POST")
 def repos(request):
     if request.method == "GET":
-        return items(visible(request.user).order_by("pk"), lambda repo: repo_data(request, repo))
+        return items(
+            repositories(request.principal).order_by("pk"), lambda repo: repo_data(request, repo)
+        )
+    if request.principal.scoped:
+        raise forbidden()
     name = fields(request, "name")["name"]
     if not re.fullmatch(SLUG, name):
         raise invalid("Use a lowercase repository slug of 1–64 characters.")
-    repo, _ = Repository.objects.get_or_create(owner=request.user, name=name)
-    if repo.ready:
-        raise Problem(409, "repo_exists", "You already own a repository with this name.")
+    conflict = Problem(409, "repo_exists", "You already own a repository with this name.")
+    with transaction.atomic():
+        request.principal.revalidate()
+        repo, _ = Repository.objects.get_or_create(owner=request.user, name=name)
+        if repo.ready:
+            raise conflict
     initialize(repo)
-    if not Repository.objects.filter(pk=repo.pk, ready=False).update(ready=True):
-        raise Problem(409, "repo_exists", "You already own a repository with this name.")
-    return repo_data(request, repo)
+    with transaction.atomic():
+        request.principal.revalidate()
+        if not Repository.objects.filter(pk=repo.pk, owner=request.user, ready=False).update(
+            ready=True
+        ):
+            raise conflict
+        return repo_data(request, repo)
 
 
 @endpoint("GET")
@@ -184,11 +197,11 @@ def comment_data(comment):
     }
 
 
-@endpoint("GET", "POST", write_on_post=True)
+@endpoint("GET", "POST", post="can_push")
 def pulls(request, repo):
     if request.method == "POST":
         data = fields(request, "title", "body", "base", "head", "request_id")
-        return pull_data(reviews.submit(repo, request.user, data))
+        return pull_data(reviews.submit(repo, request.principal, data))
     return items(repo.pull_set.select_related("author").order_by("-number"), pull_data)
 
 
@@ -207,4 +220,4 @@ def detail(request, repo, number, view=None):
 @endpoint("POST")
 def comments(request, repo, number):
     data = fields(request, "body", "base_oid", "head_oid", "request_id")
-    return comment_data(reviews.submit(repo, request.user, data, number))
+    return comment_data(reviews.submit(repo, request.principal, data, number))

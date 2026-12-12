@@ -4,12 +4,63 @@ from django.db import models
 from django.db.models import F, Q
 
 
+class Issuance(models.Model):
+    # Retained after revocation so a lost response cannot mint a second secret.
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    identifier = models.UUIDField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "identifier"], name="one_issuance"),
+        ]
+
+
 class Token(models.Model):
+    class Scope(models.TextChoices):
+        ACCOUNT = "account"
+        READ = "read"
+        WRITE = "write"
+
+    scope = models.CharField(max_length=7, choices=Scope, default=Scope.ACCOUNT)
+    repo = models.ForeignKey("Repository", null=True, on_delete=models.CASCADE)
+    issuance = models.OneToOneField(Issuance, null=True, on_delete=models.PROTECT)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     digest = models.CharField(max_length=64, unique=True)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(scope="account", repo__isnull=True, issuance__isnull=True)
+                | Q(scope__in=["read", "write"], repo__isnull=False, issuance__isnull=False),
+                name="valid_token_scope",
+            )
+        ]
+
+
+class Recovery(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, unique=True)
+
+
+class Throttle(models.Model):
+    bucket = models.PositiveSmallIntegerField(primary_key=True)
+    started = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(bucket__lt=4096, attempts__lte=5), name="throttle_bounds"
+            ),
+        ]
+
 
 class Repository(models.Model):
+    class Visibility(models.TextChoices):
+        PRIVATE = "private"
+        PUBLIC = "public"
+
+    visibility = models.CharField(max_length=7, choices=Visibility, default=Visibility.PRIVATE)
     owner = models.ForeignKey(User, on_delete=models.PROTECT)
     name = models.CharField(max_length=64)
     ready = models.BooleanField(default=False)
@@ -17,6 +68,9 @@ class Repository(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["owner", "name"], name="repo_name"),
+            models.CheckConstraint(
+                condition=Q(visibility__in=["private", "public"]), name="valid_visibility"
+            ),
         ]
 
 
@@ -34,6 +88,50 @@ class Grant(models.Model):
             models.UniqueConstraint(fields=["repo", "user"], name="one_role"),
             models.CheckConstraint(condition=Q(role__in=["reader", "writer"]), name="valid_role"),
         ]
+
+
+class Team(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    name = models.CharField(max_length=64)
+    role = models.CharField(max_length=6, choices=Grant.Role)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name"], name="team_name"),
+            models.CheckConstraint(condition=Q(role__in=["reader", "writer"]), name="team_role"),
+        ]
+
+
+class TeamMember(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["team", "user"], name="team_member"),
+        ]
+
+
+class AccessRequest(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "user"], name="pending_request"),
+        ]
+
+
+class Audit(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=200)
+    subject = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["repo", "id"])]
 
 
 class Submission(models.Model):

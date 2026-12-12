@@ -150,6 +150,26 @@ class SmartHTTPTests(unittest.TestCase):
             self.api("/repos/1/branches", "alex")
         self.assertEqual(error.exception.code, 404)
         self.assertIn("refs/heads/topic", git(source, "ls-remote", url, env=owner))
+        public = self.root / "public"
+        for visibility in ("public", "private"):
+            self.api(
+                "/repos/1/visibility",
+                "lab",
+                {
+                    "visibility": visibility,
+                    "confirm": "lab/relay",
+                    "request_id": str(uuid4()),
+                },
+            )
+            if visibility == "public":
+                git(self.root, "clone", url, str(public))
+                self.assertEqual(
+                    (public / "payload").read_bytes(), (source / "payload").read_bytes()
+                )
+                git(public, "push", "origin", "HEAD:refs/heads/guest", success=False)
+                git(public, "fetch")
+        git(public, "fetch", success=False)
+        git(self.root, "ls-remote", url, success=False)
 
     def test_concurrent_issues_and_opposing_links(self):
         self.api("/repos", "lab", {"name": "relay"})

@@ -1,14 +1,18 @@
-import secrets
+from django.core.management.base import CommandError
+from django.db import transaction
 
-from hosting.access import digest
+from hosting.credentials import issue_token
+from hosting.errors import Limit
 from hosting.management.operators import UserCommand, account
-from hosting.models import Token
 
 
 class Command(UserCommand):
     help = "Issue a token for Git and the API. Store the printed value securely."
 
     def handle(self, username, **options):
-        value = secrets.token_urlsafe(32)
-        Token.objects.create(user=account(username), digest=digest(value))
+        try:
+            with transaction.atomic():
+                _, value = issue_token(account(username))
+        except Limit as error:
+            raise CommandError("Revoke a token before issuing another.") from error
         self.stdout.write(value)

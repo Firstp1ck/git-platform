@@ -1,11 +1,16 @@
 import base64
 import hashlib
 import re
+from dataclasses import dataclass
+from types import SimpleNamespace
 
-from django.db.models import OuterRef, Q, Subquery
+from django.contrib.auth import get_user
+from django.contrib.auth.models import User
+from django.contrib.sessions.backends.db import SessionStore
+from django.db.models import Exists, OuterRef, Q, Subquery
 
 from .errors import Problem
-from .models import Grant, Repository, Token
+from .models import Grant, Repository, Team, Token
 
 SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 
@@ -14,49 +19,142 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def token_user(request, scheme):
-    header = request.headers.get("Authorization", "")
+def auth_required():
+    return Problem(401, "auth_required", "Sign in to continue.")
+
+
+def invalid_credentials():
+    return Problem(401, "invalid_credentials", "Invalid credentials.")
+
+
+def forbidden():
+    return Problem(403, "forbidden", "You do not have permission for this operation.")
+
+
+@dataclass(frozen=True)
+class Principal:
+    user: User | None = None
+    token: Token | None = None
+    session_key: str | None = None
+
+    @property
+    def scoped(self):
+        return self.token is not None and self.token.repo_id is not None
+
+    @property
+    def read_only(self):
+        return self.token is not None and self.token.scope == Token.Scope.READ
+
+    def revalidate(self):
+        """Run inside each write transaction. Never rely on cached session data."""
+        if self.token:
+            if not Token.objects.filter(
+                pk=self.token.pk,
+                digest=self.token.digest,
+                scope=self.token.scope,
+                repo_id=self.token.repo_id,
+                user=self.user,
+                user__is_active=True,
+            ).exists():
+                raise invalid_credentials()
+        elif self.session_key:
+            current = get_user(SimpleNamespace(session=SessionStore(self.session_key)))
+            if current != self.user or current.password != self.user.password:
+                raise auth_required()
+        else:
+            raise auth_required()
+
+
+def principal(request, scheme="Bearer"):
+    header = request.headers.get("Authorization")
+    if header is None:
+        if scheme == "Bearer" and request.user.is_authenticated:
+            return Principal(request.user, session_key=request.session.session_key)
+        return Principal()
     kind, _, value = header.partition(" ")
-    if not header:
-        raise Problem(401, "auth_required", "Sign in to continue.")
-    invalid = Problem(401, "invalid_credentials", "Invalid credentials.")
     if kind.lower() != scheme.lower():
-        raise invalid
+        raise invalid_credentials()
     if scheme == "Basic":
         try:
             username, value = base64.b64decode(value, validate=True).decode("ascii").split(":", 1)
         except ValueError:
-            raise invalid from None
+            raise invalid_credentials() from None
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
-        raise invalid
+        raise invalid_credentials()
     token = (
         Token.objects.select_related("user")
         .filter(digest=digest(value), user__is_active=True)
         .first()
     )
     if not token or (scheme == "Basic" and username != token.user.username):
-        raise invalid
-    return token.user
+        raise invalid_credentials()
+    return Principal(token.user, token=token)
 
 
-def visible(user):
-    grant = Grant.objects.filter(repo_id=OuterRef("pk"), user=user)
-    return (
-        Repository.objects.filter(ready=True)
-        .select_related("owner")
-        .annotate(granted=Subquery(grant.values("role")))
-        .filter(Q(owner=user) | Q(granted__isnull=False))
+def repositories(actor, *, include_public=False):
+    repos = Repository.objects.filter(ready=True).select_related("owner")
+    public = Q(visibility=Repository.Visibility.PUBLIC)
+    if actor.user is None:
+        return repos.filter(public) if include_public else repos.none()
+    direct = Grant.objects.filter(repo_id=OuterRef("pk"), user=actor.user)
+    teams = Team.objects.filter(repo_id=OuterRef("pk"), teammember__user=actor.user)
+    repos = repos.annotate(
+        direct=Subquery(direct.values("role")),
+        team_member=Exists(teams),
+        team_writer=Exists(teams.filter(role=Grant.Role.WRITER)),
+    )
+    allowed = Q(owner=actor.user) | Q(direct__isnull=False) | Q(team_member=True)
+    if actor.scoped:
+        repos = repos.filter(pk=actor.token.repo_id)
+    elif include_public:
+        allowed |= public
+    return repos.filter(allowed)
+
+
+@dataclass(frozen=True)
+class Access:
+    role: str
+    can_collaborate: bool
+    can_push: bool
+    can_administer: bool
+    can_request_access: bool
+
+
+def permissions(actor, repo):
+    role = "visitor"
+    if actor.user is not None:
+        if repo.owner_id == actor.user.pk:
+            role = "owner"
+        elif repo.direct == Grant.Role.WRITER or repo.team_writer:
+            role = "writer"
+        elif repo.direct or repo.team_member:
+            role = "reader"
+        if actor.read_only:
+            role = "reader"
+        elif actor.scoped and role == "owner":
+            role = "writer"
+    return Access(
+        role=role,
+        can_collaborate=role != "visitor" and not actor.read_only,
+        can_push=role in ("writer", "owner"),
+        can_administer=role == "owner",
+        can_request_access=role == "visitor" and actor.user is not None and not actor.scoped,
     )
 
 
-def role(user, repo):
-    return "owner" if repo.owner_id == user.pk else repo.granted
-
-
-def authorized(user, *, write=False, **lookup):
-    repo = visible(user).filter(**lookup).first()
+def authorized(actor, *, capability=None, **lookup):
+    if capability and actor.user is None:
+        raise auth_required()
+    repo = repositories(actor, include_public=True).filter(**lookup).first()
     if not repo:
+        if actor.user is None:
+            raise auth_required()
         raise Problem(404, "repository_not_found", "Repository not found.")
-    if write and role(user, repo) == Grant.Role.READER:
-        raise Problem(403, "forbidden", "Write access required.")
+    if capability and not getattr(permissions(actor, repo), capability):
+        raise forbidden()
     return repo
+
+
+def reauthorize(actor, repo, capability):
+    actor.revalidate()
+    return authorized(actor, pk=repo.pk, capability=capability)

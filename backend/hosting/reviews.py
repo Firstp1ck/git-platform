@@ -3,7 +3,7 @@ from uuid import UUID
 
 from django.db import transaction
 
-from .access import authorized
+from .access import reauthorize
 from .browse import decode, preview, refs, validate_path
 from .errors import (
     FILE_LIMIT,
@@ -124,39 +124,43 @@ def validate_submission(repo, fields, pull):
         reviewed(repo, pull, fields)
 
 
-def submit(repo, author, fields, number=None):
+def submit(repo, actor, fields, number=None):
     try:
         fields["request_id"] = UUID(fields["request_id"])
     except ValueError:
         raise invalid("Expected a UUID request ID.") from None
-    pull = None
-    if number is None:
-        model = Pull
-        fields["repo_id"] = repo.pk
-    else:
-        model = Comment
-        pull = Pull.objects.filter(repo=repo, number=number).first()
-        fields["pull_id"] = pull.pk if pull else None
-    previous = replay(model, author, fields)
-    if previous:
-        return previous
-    if model is Comment and pull is None:
-        raise missing()
+    author = actor.user
+    model = Pull if number is None else Comment
+    capability = "can_push" if model is Pull else "can_collaborate"
+    with transaction.atomic():
+        repo = reauthorize(actor, repo, capability)
+        pull = None
+        if model is Pull:
+            fields["repo_id"] = repo.pk
+        else:
+            pull = Pull.objects.filter(repo=repo, number=number).first()
+            fields["pull_id"] = pull.pk if pull else None
+        previous = replay(model, author, fields)
+        if previous:
+            return previous
+        if model is Comment and pull is None:
+            raise missing()
     try:
         validate_submission(repo, fields, pull)
     except Problem:
         # A concurrent submission may have committed before a push made
         # these tips stale. Its saved result takes precedence over the error.
-        repo = authorized(author, pk=repo.pk, write=model is Pull)
-        previous = replay(model, author, fields)
-        if previous:
-            return previous
+        with transaction.atomic():
+            reauthorize(actor, repo, capability)
+            previous = replay(model, author, fields)
+            if previous:
+                return previous
         raise
 
     # BEGIN IMMEDIATE serializes allocation with the second replay check.
     # Keep the potentially slow Git reads outside SQLite's writer lock.
     with transaction.atomic():
-        repo = authorized(author, pk=repo.pk, write=model is Pull)
+        repo = reauthorize(actor, repo, capability)
         previous = replay(model, author, fields)
         if previous:
             return previous

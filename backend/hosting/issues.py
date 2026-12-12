@@ -106,7 +106,7 @@ def change_state(repo, number, state):
     return set_state(get_issue(repo, number), state, ("open", "closed"))
 
 
-@endpoint("POST", write_on_post=True, atomic_post=True)
+@endpoint("POST", post="can_push", atomic_post=True)
 def state(request, repo, number):
     attempt, data = submission(request, "state")
     return record(attempt, change_state, repo, number, **data)
@@ -183,7 +183,7 @@ def link(repo, number, kind, target, action):
     return {"ok": True}
 
 
-@endpoint("POST", write_on_post=True, atomic_post=True)
+@endpoint("POST", post="can_push", atomic_post=True)
 def links(request, repo, number):
     attempt, data = submission(request, "kind", "target", "action")
     return record(attempt, link, repo, number, **data)

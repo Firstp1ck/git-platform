@@ -1,7 +1,7 @@
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from .access import authorized, token_user
+from .access import authorized, principal
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .git import HTTP_TIMEOUT, git, repository_path
 
@@ -20,7 +20,7 @@ def remote(request, owner, name, endpoint):
 
 
 def smart_http(request, owner, name, endpoint):
-    user = token_user(request, "Basic")
+    actor = principal(request, "Basic")
     query = request.META["QUERY_STRING"]
     uri = request.path + ("?" + query if query else "")
     if request.META.get("REQUEST_URI", uri) != uri:
@@ -34,7 +34,8 @@ def smart_http(request, owner, name, endpoint):
         if request.method != "POST" or query or endpoint not in SERVICES:
             raise missing()
         service = endpoint
-    repo = authorized(user, write=service == "git-receive-pack", owner__username=owner, name=name)
+    capability = "can_push" if service == "git-receive-pack" else None
+    repo = authorized(actor, capability=capability, owner__username=owner, name=name)
     request_type = f"application/x-{service}-request"
     if not discovery and request.headers.get("Content-Type") != request_type:
         raise invalid("Expected a smart HTTP request.")
@@ -46,9 +47,10 @@ def smart_http(request, owner, name, endpoint):
         "PATH_INFO": f"/{root.name}/{endpoint}",
         "QUERY_STRING": query,
         "REQUEST_METHOD": request.method,
-        "REMOTE_USER": user.username,
         "REMOTE_ADDR": "127.0.0.1",
     }
+    if actor.user:
+        env["REMOTE_USER"] = actor.user.username
     protocol = request.headers.get("Git-Protocol")
     if protocol in ("version=1", "version=2"):
         env["HTTP_GIT_PROTOCOL"] = protocol

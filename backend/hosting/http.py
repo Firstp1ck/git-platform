@@ -5,6 +5,33 @@ from django.http import FileResponse
 from django.utils.cache import add_never_cache_headers
 
 from .errors import GIT_LIMIT, JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
+from .origin import normalize
+
+
+def request_origin(request):
+    if not settings.HTTPS_ORIGIN:
+        return "http://" + request.get_host()
+    # The proxy terminates TLS and preserves Host. Never consult forwarded
+    # headers, even for the scheme of this loopback hop.
+    origin = normalize("https://" + request.META.get("HTTP_HOST", ""))
+    if origin != settings.HTTPS_ORIGIN:
+        raise DisallowedHost()
+    request.META["HTTP_HOST"] = origin.removeprefix("https://")
+    request.META["wsgi.url_scheme"] = "https"
+    return origin
+
+
+def valid_origin(request, origin):
+    if "HTTP_ORIGIN" not in request.META:
+        return True
+    supplied = request.META["HTTP_ORIGIN"]
+    if settings.HTTPS_ORIGIN:
+        try:
+            supplied = normalize(supplied)
+        except ValueError:
+            return False
+        request.META["HTTP_ORIGIN"] = supplied
+    return supplied == origin
 
 
 def csrf_failure(request, reason=""):
@@ -17,12 +44,12 @@ class PrivateOrigin:
 
     def __call__(self, request):
         try:
-            origin = "http://" + request.get_host()
+            origin = request_origin(request)
             length = int(request.META.get("CONTENT_LENGTH") or 0)
         except (DisallowedHost, ValueError):
             response = invalid().response()
         else:
-            if request.headers.get("Origin", origin) != origin:
+            if not valid_origin(request, origin):
                 response = csrf_failure(request)
             elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > JSON_LIMIT):
                 response = Limit().response()
