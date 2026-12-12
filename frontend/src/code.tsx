@@ -1,6 +1,7 @@
+import { useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { File, Folder, GitBranch, GitPullRequest, RefreshCw } from "lucide-react";
-import { blob, branches, tree, useRead, type Repo, type Preview } from "./api";
+import { blob, branches, positiveId, tree, useRead, type Repo, type Preview } from "./api";
 import { CopyValue, Loading, Problem } from "./ui";
 import { newPullLink } from "./pulls";
 
@@ -29,6 +30,15 @@ export function Code({ repo }: { repo: Repo }) {
         <Problem error={error} retry={retry} />
       ) : !data ? (
         <Loading>Loading branches</Loading>
+      ) : ref && !names.includes(ref) ? (
+        <div className="panel pad stack">
+          <p role="alert">
+            Branch <code>{ref}</code> no longer exists.
+          </p>
+          {query.has("q") && <SearchReturn id={repo.id} />}
+          <Link to={"/repos/" + repo.id}>Return to Code</Link>
+          <button onClick={retry}>Refresh branches</button>
+        </div>
       ) : !names.length || !ref ? (
         <section className="panel pad stack">
           <h2>This repository is empty</h2>
@@ -105,7 +115,7 @@ export function Code({ repo }: { repo: Repo }) {
               )}
             </div>
             {file ? (
-              <Source id={repo.id} branch={ref} path={path} />
+              <Source key={query.toString()} id={repo.id} branch={ref} path={path} />
             ) : (
               <Directory id={repo.id} branch={ref} path={path} />
             )}
@@ -163,30 +173,79 @@ function Tip({ oid, retry }: { oid: string; retry: () => void }) {
     </div>
   );
 }
+function SearchReturn({ id, moved = false }: { id: number; moved?: boolean }) {
+  const [query] = useSearchParams();
+  const params = new URLSearchParams(query);
+  params.delete("view");
+  return (
+    <Link to={"/repos/" + id + "/search?" + params}>
+      {moved ? "Repeat search" : "Back to search results"}
+    </Link>
+  );
+}
+
 function Source({ id, branch, path }: Location) {
+  const [query] = useSearchParams();
+  const oid = query.get("oid");
+  const line = query.get("line");
   const { data, error, retry } = useRead(
     "/repos/" + id + "/blob?" + new URLSearchParams({ ref: branch, path }),
     blob,
   );
-  if (error)
+  const check = useRead(
+    oid && error?.code === "path_not_found" ? "/repos/" + id + "/branches" : null,
+    branches,
+  );
+  const tip = check.data?.items.find((item) => item.name === branch)?.oid ?? data?.oid;
+  const moved = !!oid && !!tip && oid !== tip;
+  const missing = error?.code === "ref_not_found" || (check.data && !tip);
+  const target = useRef<HTMLElement>(null);
+  useEffect(() => {
+    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [data]);
+  if (error) {
+    if (check.error)
+      return (
+        <Problem error={check.error} retry={check.retry}>
+          Could not check the branch tip.
+        </Problem>
+      );
+    if (oid && error.code === "path_not_found" && !check.data)
+      return <Loading>Checking branch</Loading>;
     return (
       <Problem error={error} retry={retry}>
-        <Link to={codeLink(id, branch)}>Branch root</Link>
+        {missing
+          ? "The branch no longer exists."
+          : moved && "The branch moved and this path is missing."}
+        {query.has("q") && <SearchReturn id={id} moved={moved} />}
+        <Link to={missing ? "/repos/" + id : codeLink(id, branch)}>
+          {missing ? "Return to Code" : "Branch root"}
+        </Link>
       </Problem>
     );
+  }
   if (!data) return <Loading>Loading file</Loading>;
-  if (data.kind !== "text")
-    return (
-      <>
-        <Tip oid={data.oid} retry={retry} />
-        <Unavailable kind={data.kind} />
-      </>
-    );
-  const lines = data.text.replace(/\n$/, "").split("\n");
+  const lines = data.text ? data.text.replace(/\n$/, "").split("\n") : [];
+  const index = oid && !moved && line && positiveId.test(line) ? Number(line) - 1 : -1;
+  const highlight = index >= 0 && index < lines.length;
   return (
     <>
       <Tip oid={data.oid} retry={retry} />
-      {data.text === "" ? (
+      {(line || query.has("q")) && (
+        <div className="row notice">
+          <span role="status">
+            {moved
+              ? "The branch moved. The original line may have changed."
+              : highlight
+                ? "Line " + line
+                : data.kind === "text" && "This line is unavailable."}
+          </span>
+          {query.has("q") && <SearchReturn id={id} moved={moved} />}
+        </div>
+      )}
+      {data.kind !== "text" ? (
+        <Unavailable kind={data.kind} />
+      ) : !lines.length ? (
         <p className="notice">This file is empty.</p>
       ) : (
         <div className="scroll" tabIndex={0} role="region" aria-label={"Source for " + path}>
@@ -194,7 +253,21 @@ function Source({ id, branch, path }: Location) {
             <span aria-hidden="true" className="numbers">
               {lines.map((_, i) => i + 1).join("\n")}
             </span>
-            <code>{lines.join("\n")}</code>
+            <code>
+              {highlight ? (
+                <>
+                  {lines.slice(0, index).join("\n")}
+                  {index > 0 && "\n"}
+                  <mark ref={target} id={"L" + line}>
+                    {lines[index]}
+                  </mark>
+                  {index < lines.length - 1 && "\n"}
+                  {lines.slice(index + 1).join("\n")}
+                </>
+              ) : (
+                lines.join("\n")
+              )}
+            </code>
           </pre>
         </div>
       )}

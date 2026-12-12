@@ -10,9 +10,10 @@ import {
   useLocation,
   useNavigate,
 } from "react-router";
-import { LogOut, UserRound } from "lucide-react";
+import { Inbox, LogOut, UserRound } from "lucide-react";
 import { Access, type Failure, type Session, session, request, useWrite } from "./api";
 import { Loading, Missing, Problem } from "./ui";
+import { Notifications } from "./notifications";
 import { NewRepo, Repositories, Repository } from "./repos";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
@@ -59,7 +60,13 @@ function Login({ change, message }: { change: (value: Session) => void; message:
           onSubmit={(e) => {
             e.preventDefault();
             const fields = new FormData(e.currentTarget);
-            login.send(Object.fromEntries(fields), change);
+            login.send(
+              {
+                username: String(fields.get("username")),
+                password: String(fields.get("password")),
+              },
+              change,
+            );
           }}
         >
           <h1>Sign in</h1>
@@ -96,7 +103,11 @@ function Account({ user, change }: { user: string; change: (value: Session) => v
         <Link to="/" aria-label="Git Platform home">
           <Brand />
         </Link>
-        <span className="row push">
+        <Link className="row push" to="/notifications">
+          <Inbox />
+          Inbox
+        </Link>
+        <span className="row account">
           <UserRound />
           {user}
         </span>
@@ -146,6 +157,19 @@ function App() {
       window.removeEventListener("pageshow", restored);
     };
   }, [epoch, refresh]);
+  const renew = useCallback(() => {
+    request("/session", session).then(
+      (next) => {
+        if (next.user !== account?.user) return refresh();
+        setAccount((current) => (current?.user === next.user ? next : current));
+        setError(undefined);
+      },
+      (problem: Failure) => {
+        if (problem.code === "auth_required") refresh();
+        else setError(problem);
+      },
+    );
+  }, [account?.user, refresh]);
   const fail = useCallback(
     (problem: Failure) => {
       if (problem.code === "auth_required" && account?.user) {
@@ -153,14 +177,9 @@ function App() {
         refresh();
       }
       if (problem.code === "repository_not_found") setDenied(key.current);
-      if (problem.code === "csrf_failed") {
-        request("/session", session).then((next) => {
-          setAccount((current) => (current?.user === next.user ? next : undefined));
-          if (next.user !== account?.user) refresh();
-        }, refresh);
-      }
+      if (problem.code === "csrf_failed") renew();
     },
-    [account?.user, refresh],
+    [account?.user, refresh, renew],
   );
   useEffect(() => {
     document.querySelector<HTMLElement>("#main")?.focus({ preventScroll: true });
@@ -168,6 +187,7 @@ function App() {
   }, [location.pathname]);
   function change(next: Session) {
     setMessage("");
+    setError(undefined);
     setAccount(next);
     setDenied("");
     setSignedOut(!next.user);
@@ -189,7 +209,7 @@ function App() {
     );
   const { user } = account;
   return (
-    <Access.Provider value={{ csrf: account.csrf, fail }}>
+    <Access.Provider value={{ user, csrf: account.csrf, fail }}>
       {!user ? (
         <Login change={change} message={signedOut ? "Signed out." : message} />
       ) : (
@@ -199,6 +219,11 @@ function App() {
           </a>
           <Account user={user} change={change} />
           <main className="frame" tabIndex={-1} id="main">
+            {error && (
+              <Problem error={error} retry={renew}>
+                Could not refresh the session. Retry before posting.
+              </Problem>
+            )}
             {denied === location.key ? (
               <section className="panel pad">
                 <h1>Repository unavailable</h1>
@@ -209,6 +234,7 @@ function App() {
               <Routes>
                 <Route path="/login" element={<Navigate to="/" replace />} />
                 <Route path="/" element={<Repositories />} />
+                <Route path="/notifications" element={<Notifications />} />
                 <Route path="/new" element={<NewRepo user={user} />} />
                 <Route path="/repos/:id/*" element={<Repository />} />
                 <Route path="*" element={<Missing />} />

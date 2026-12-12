@@ -41,6 +41,63 @@ export const comparison = z.object({
   files: z.array(name),
 });
 
+export const ack = z.object({ ok: z.literal(true) });
+const authored = z.object({ author: name, created_at: name });
+export const message = authored.extend({ id, body: name });
+export const summary = authored.extend({
+  number: id,
+  title: name,
+  state: z.enum(["open", "closed"]),
+  parent: id.nullable(),
+});
+export const issues = z.object({ items: z.array(summary) });
+export const issue = summary.extend({
+  body: z.string(),
+  comments: z.array(message),
+  children: z.array(id),
+  blocks: z.array(id),
+  blocked_by: z.array(id),
+  pulls: z.array(id),
+});
+export const thread = message.extend({
+  base_oid: oid,
+  head_oid: oid,
+  merge_base_oid: oid,
+  path: name,
+  side: z.enum(["old", "new"]),
+  line: id,
+  excerpt: z.string(),
+  state: z.enum(["open", "resolved"]),
+  replies: z.array(message),
+});
+export const threads = z.object({ items: z.array(thread) });
+export const results = z.object({
+  oid,
+  items: z.array(z.object({ path: name, line: id, text: z.string() })),
+});
+export const notifications = z.object({
+  items: z.array(
+    z.object({
+      id,
+      repo_id: id,
+      owner: name,
+      repo: name,
+      number: id,
+      title: name,
+      kind: z.enum(["issue", "issue_comment", "pull", "comment", "thread", "reply"]),
+      thread_id: id.nullable(),
+      actor: name,
+      created_at: name,
+      state: z.enum(["inbox", "done"]),
+    }),
+  ),
+  next: id.nullable(),
+});
+export type Issue = z.infer<typeof issue>;
+export type Thread = z.infer<typeof thread>;
+export type Notice = z.infer<typeof notifications>["items"][number];
+export const positiveId = /^[1-9]\d{0,17}$/;
+
 export type Repo = z.infer<typeof repo>;
 export type Session = z.infer<typeof session>;
 export type Preview = z.infer<typeof preview>;
@@ -84,7 +141,11 @@ export async function request<T>(
           ? "This request exceeds the server limit."
           : `The server returned HTTP ${response.status}.`;
       throw new Failure(
-        response.status === 401 ? "auth_required" : (error.data?.code ?? "http_error"),
+        response.status === 401
+          ? "auth_required"
+          : response.status === 413
+            ? "limit_exceeded"
+            : (error.data?.code ?? "http_error"),
         error.data?.detail ?? fallback,
         response.status >= 500 || response.status === 408,
       );
@@ -103,11 +164,16 @@ export async function request<T>(
   }
 }
 
-export const Access = createContext<{ csrf: string; fail: (error: Failure) => void }>({
+export const Access = createContext<{
+  user: string | null;
+  csrf: string;
+  fail: (error: Failure) => void;
+}>({
+  user: null,
   csrf: "",
   fail: () => {},
 });
-export function useRead<T>(path: string | null, schema: z.ZodType<T>) {
+export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = false) {
   const { fail } = useContext(Access);
   const [generation, setGeneration] = useState(0);
   const retry = useCallback(() => setGeneration((n) => n + 1), []);
@@ -118,23 +184,33 @@ export function useRead<T>(path: string | null, schema: z.ZodType<T>) {
     error?: Failure;
   }>();
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      setResult(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     request(path, schema, { signal }).then(
       (data) => {
-        if (!signal.aborted) setResult({ path, generation, data });
+        if (signal.aborted) return;
+        setResult({ path, generation, data });
       },
       (error: Failure) => {
         if (signal.aborted) return;
         fail(error);
-        setResult({ path, generation, error });
+        setResult((previous) => ({
+          path,
+          generation,
+          error,
+          data: retain && previous?.path === path ? previous.data : undefined,
+        }));
       },
     );
     return () => controller.abort();
-  }, [path, schema, generation, fail]);
+  }, [path, schema, generation, fail, retain]);
   const current = result?.path === path && result?.generation === generation ? result : undefined;
-  return { data: current?.data, error: current?.error, retry };
+  const data = retain && result?.path === path ? result.data : current?.data;
+  return { data, error: current?.error, refreshing: !!data && !current, retry };
 }
 
 // An ambiguous response keeps the original fields and UUID together. A retry
@@ -143,7 +219,8 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = fal
   const { csrf, fail } = useContext(Access);
   const [error, setError] = useState<Failure>();
   const [pending, setPending] = useState(false);
-  const [attempt, setAttempt] = useState<{ request_id: string } | undefined>();
+  type Attempt = { path: string; payload: Record<string, string>; request_id: string };
+  const [attempt, setAttempt] = useState<Attempt>();
   const active = useRef(false);
   const sending = useRef(false);
   useEffect(() => {
@@ -153,19 +230,29 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = fal
     };
   }, []);
   async function send(
-    body: object,
+    body: Record<string, string>,
     success: (data: T) => void,
     rejected?: (error: Failure) => void,
+    target = path,
   ) {
-    if (sending.current || !active.current) return;
+    // Only an explicit retry passes back the stored payload. A new action
+    // may have identical fields but must never consume the previous receipt.
+    if (sending.current || !active.current || (attempt && body !== attempt.payload)) return;
     sending.current = true;
     setPending(true);
     setError(undefined);
-    const payload = replayable
-      ? (attempt ?? { ...body, request_id: crypto.randomUUID() })
-      : undefined;
+    const submission =
+      attempt ??
+      (replayable
+        ? {
+            path: target,
+            payload: body,
+            request_id: crypto.randomUUID(),
+          }
+        : undefined);
+    const post = submission ? { ...submission.payload, request_id: submission.request_id } : body;
     try {
-      const data = await request(path, schema, { post: payload ?? body, csrf });
+      const data = await request(submission?.path ?? target, schema, { post, csrf });
       if (!active.current) return;
       setAttempt(undefined);
       success(data);
@@ -176,9 +263,7 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = fal
       setError(problem);
       // A rejected CSRF check happens before the server can look up a replay.
       setAttempt(
-        problem.uncertain || (attempt && ["csrf_failed", "forbidden"].includes(problem.code))
-          ? payload
-          : undefined,
+        problem.uncertain || (attempt && problem.code === "csrf_failed") ? submission : undefined,
       );
       rejected?.(problem);
     } finally {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import fixtures from "../../../docs/fixtures/responses.json";
-import { parsePatch } from "../../src/diff";
+import { annotated, findLine, parsePatch } from "../../src/diff";
 import { validLength } from "../../src/api";
 
 test("Git headers are metadata and each side advances independently", () => {
@@ -30,4 +30,31 @@ test("metadata, no newline markers, missing counts and zero ranges", () => {
 test("limits count Unicode code points", () => {
   expect(validLength("😀".repeat(200), 200)).toBe(true);
   expect(validLength("😀".repeat(201), 200)).toBe(false);
+});
+
+test("anchors distinguish both sides, context, blank lines and no-newline markers", () => {
+  const { blocks } = parsePatch(
+    fixtures.patch.text + "@@ -10 +11 @@\n-\n+ dog\n\\ No newline at end of file\n",
+  );
+  expect(findLine(blocks, "old", "2")?.excerpt).toBe("before");
+  expect(findLine(blocks, "new", "2")?.excerpt).toBe("after");
+  expect(findLine(blocks, "new", "1")?.excerpt).toBe("first");
+  expect(findLine(blocks, "old", "1")?.excerpt).toBe("first");
+  expect(findLine(blocks, "old", "10")?.excerpt).toBe("");
+  expect(findLine(blocks, "new", "11")?.excerpt).toBe(" dog");
+  expect(findLine(blocks, "old", "11")).toBeUndefined();
+  expect(findLine(blocks, "new", "12")).toBeUndefined();
+  expect(findLine(blocks, "new", "")).toBeUndefined();
+});
+test("large patches split only after lines with notes", () => {
+  const { blocks } = parsePatch("@@ -1,5000 +2,5000 @@\n" + " context\n".repeat(5000));
+  const rows = annotated(blocks, [
+    { side: "old", line: 2400 },
+    { side: "new", line: 2401 },
+  ]);
+  expect(rows.map(({ block, notes }) => [block.lines.length, notes.length])).toEqual([
+    [1, 0],
+    [2400, 2],
+    [2600, 0],
+  ]);
 });
