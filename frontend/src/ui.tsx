@@ -1,4 +1,4 @@
-import { Check, Copy, LockKeyhole, RefreshCw, TriangleAlert } from "lucide-react";
+import { Check, Copy, Globe, LockKeyhole, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker } from "react-router";
 import type { Failure } from "./api";
@@ -41,7 +41,14 @@ export function Missing() {
     </div>
   );
 }
-export function Privacy() {
+export function Privacy({ visibility = "private" }: { visibility?: "public" | "private" }) {
+  if (visibility === "public")
+    return (
+      <span className="subtle row">
+        <Globe />
+        Public
+      </span>
+    );
   return (
     <span className="subtle row">
       <LockKeyhole />
@@ -49,6 +56,29 @@ export function Privacy() {
     </span>
   );
 }
+export function Pages({
+  path,
+  before,
+  next,
+  label,
+}: {
+  path: string;
+  before: string | null;
+  next?: number | null;
+  label: string;
+}) {
+  return (
+    <nav className="row pages" aria-label={label}>
+      {before && <Link to={path}>Newest</Link>}
+      {next && (
+        <Link className="button push" to={path + "?before=" + next}>
+          Older
+        </Link>
+      )}
+    </nav>
+  );
+}
+
 export function CopyValue({
   value,
   label,
@@ -78,7 +108,7 @@ export function CopyValue({
   }
   return (
     <span className="copy">
-      <code title={value}>{short && !manual ? value.slice(0, 8) : value}</code>
+      <code title={short ? value : undefined}>{short && !manual ? value.slice(0, 8) : value}</code>
       <button
         type="button"
         className="icon"
@@ -114,7 +144,15 @@ export function WriteProblem({
   );
 }
 
-export function LeaveGuard({ active, within }: { active: boolean; within?: string }) {
+export function LeaveGuard({
+  active,
+  within,
+  message = "Leaving clears this draft. Any submission may still finish.",
+}: {
+  active: boolean;
+  within?: string;
+  message?: string;
+}) {
   const blocker = useBlocker(({ nextLocation }) => active && nextLocation.pathname !== within);
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -134,7 +172,7 @@ export function LeaveGuard({ active, within }: { active: boolean; within?: strin
   }, [blocker, active]);
   return blocker.state === "blocked" ? (
     <div className="problem row" ref={notice} tabIndex={-1} role="alert">
-      Leaving clears this draft. Any submission may still finish.
+      {message}
       <button type="button" onClick={() => blocker.reset()}>
         Stay
       </button>

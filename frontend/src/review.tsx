@@ -114,8 +114,8 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
       </div>
       {blocked ? (
         <Problem error={blocked}>
-          Refresh the comparison before starting a thread or posting a general comment. Your draft
-          stays here.
+          {repo.can_collaborate &&
+            "Refresh the comparison before starting a thread or posting a general comment. Your draft stays here."}
         </Problem>
       ) : (
         !revision && <Loading>Loading comparison</Loading>
@@ -140,7 +140,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         </Problem>
       )}
       {conversations.refreshing && <Loading>Updating threads</Loading>}
-      {!discussion && line.composer}
+      {!discussion && repo.can_collaborate && line.composer}
       {ready && (!discussion || visited.current) && (
         <div hidden={discussion}>
           <Files
@@ -150,7 +150,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             path={path}
             link={link}
             conflict={conflict}
-            select={line.select}
+            select={repo.can_collaborate ? line.select : undefined}
             locked={line.locked}
             threads={
               conversations.data?.items.filter(
@@ -202,7 +202,8 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             item={item}
             root={root}
             revision={ready ? revision : undefined}
-            canManage={repo.role !== "reader"}
+            canManage={repo.can_push}
+            canComment={repo.can_collaborate}
             updating={conversations.refreshing || !!conversations.error}
             fileLink={ready && files.data!.files.includes(item.path) ? link(item.path) : undefined}
             refresh={conversations.retry}
@@ -210,71 +211,73 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             dirty={dirty}
           />
         ))}
-        <form
-          className="panel stack pad"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const submission =
-              post.attempt?.payload ??
-              (ready && !moved
-                ? { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid }
-                : null);
-            if (!submission) return;
-            if (!draft.trim() || !validLength(draft, 16000))
-              return setValidation("Enter a comment of up to 16,000 characters.");
-            post.send(
-              submission,
-              (saved) => {
-                setPosted((current) => [...current, saved]);
-                setDraft("");
-                setWrittenFor(undefined);
-              },
-              conflict,
-            );
-          }}
-        >
-          <div>
-            <label htmlFor="comment">Comment</label>
-            <textarea
-              id="comment"
-              rows={5}
-              readOnly={post.locked || !ready}
-              value={draft}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (!value || !writtenFor) setWrittenFor(value ? revision : undefined);
-                setDraft(value);
-                setValidation("");
-                post.clearError();
-              }}
-            />
-          </div>
-          {moved && !post.attempt && ready && (
-            <div className="notice">
-              The branches changed since you started writing. Review the refreshed files before
-              posting.{" "}
-              <button type="button" onClick={() => setWrittenFor(revision)}>
-                Use refreshed revision
+        {repo.can_collaborate && (
+          <form
+            className="panel stack pad"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const submission =
+                post.attempt?.payload ??
+                (ready && !moved
+                  ? { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid }
+                  : null);
+              if (!submission) return;
+              if (!draft.trim() || !validLength(draft, 16000))
+                return setValidation("Enter a comment of up to 16,000 characters.");
+              post.send(
+                submission,
+                (saved) => {
+                  setPosted((current) => [...current, saved]);
+                  setDraft("");
+                  setWrittenFor(undefined);
+                },
+                conflict,
+              );
+            }}
+          >
+            <div>
+              <label htmlFor="comment">Comment</label>
+              <textarea
+                id="comment"
+                rows={5}
+                readOnly={post.locked || !ready}
+                value={draft}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!value || !writtenFor) setWrittenFor(value ? revision : undefined);
+                  setDraft(value);
+                  setValidation("");
+                  post.clearError();
+                }}
+              />
+            </div>
+            {moved && !post.attempt && ready && (
+              <div className="notice">
+                The branches changed since you started writing. Review the refreshed files before
+                posting.{" "}
+                <button type="button" onClick={() => setWrittenFor(revision)}>
+                  Use refreshed revision
+                </button>
+              </div>
+            )}
+            {validation && (
+              <div className="problem" role="alert">
+                {validation}
+              </div>
+            )}
+            <WriteProblem error={changed ? undefined : post.error} attempt={post.attempt} />
+            {!ready && <div role="status">New comments require an available comparison.</div>}
+            <div className="actions">
+              <span role="status">{!draft && posted.length > 0 ? "Comment posted." : ""}</span>
+              <button
+                className="primary"
+                disabled={post.pending || (!post.attempt && (!ready || moved))}
+              >
+                {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
               </button>
             </div>
-          )}
-          {validation && (
-            <div className="problem" role="alert">
-              {validation}
-            </div>
-          )}
-          <WriteProblem error={changed ? undefined : post.error} attempt={post.attempt} />
-          {!ready && <div role="status">New comments require an available comparison.</div>}
-          <div className="actions">
-            <span role="status">{!draft && posted.length > 0 ? "Comment posted." : ""}</span>
-            <button
-              className="primary"
-              disabled={post.pending || (!post.attempt && (!ready || moved))}
-            >
-              {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
-            </button>
-          </div>
-        </form>
+          </form>
+        )}
       </section>
     </>
   );

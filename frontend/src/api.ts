@@ -9,10 +9,47 @@ export const repo = z.object({
   id,
   owner: name,
   name,
-  role: z.enum(["owner", "writer", "reader"]),
+  role: z.enum(["owner", "writer", "reader", "visitor"]),
+  visibility: z.enum(["private", "public"]),
+  can_collaborate: z.boolean(),
+  can_push: z.boolean(),
+  can_administer: z.boolean(),
+  can_request_access: z.boolean(),
   clone_url: name,
 });
 export const repos = z.object({ items: z.array(repo) });
+export const explore = repos.extend({ next: id.nullable() });
+const grant = z.enum(["reader", "writer"]);
+export const grants = z.object({
+  members: z.array(z.object({ user: name, role: grant })),
+  teams: z.array(z.object({ name, role: grant, members: z.array(name) })),
+  requests: z.array(z.object({ user: name, created_at: name })),
+  next: name.nullable(),
+});
+export type Grants = z.infer<typeof grants>;
+export const audit = z.object({
+  items: z.array(
+    z.object({ id, actor: name.nullable(), action: name, subject: name, created_at: name }),
+  ),
+  next: id.nullable(),
+});
+const scoped = z.object({
+  id,
+  repo_id: id,
+  scope: z.enum(["read", "write"]),
+  issuance_id: z.uuid(),
+});
+export const tokens = z.object({
+  items: z.array(
+    z.discriminatedUnion("scope", [
+      scoped,
+      z.object({ id, repo_id: z.null(), scope: z.literal("account"), issuance_id: z.null() }),
+    ]),
+  ),
+  next: id.nullable(),
+});
+export const issued = scoped.extend({ token: name });
+export const recovery = z.object({ code: name });
 export const branches = z.object({ items: z.array(z.object({ name, oid })) });
 export const tree = z.object({
   oid,
@@ -114,6 +151,36 @@ export class Failure extends Error {
   }
 }
 
+// Credential errors must never reflect the submitted values, even on malformed responses.
+function credentialError(path: string, code: string, fallback: string) {
+  switch (code) {
+    case "invalid_credentials":
+      return path === "/recover"
+        ? "Check your username and recovery code."
+        : "Check your username and password.";
+    case "invalid_password":
+      return "Check your current password.";
+    case "invalid_input":
+      return path === "/recover"
+        ? "Use a nonblank password of 12–256 characters."
+        : "Check the submitted fields.";
+    case "request_id_conflict":
+      return "This issuance ID was already used.";
+    case "repository_not_found":
+      return "This repository is unavailable. Check your membership.";
+    case "forbidden":
+      return "You no longer have permission for this action.";
+    case "not_found":
+      return "This token is unavailable. Check the active list.";
+    case "limit_exceeded":
+      return "The server limit was reached. Check your active tokens.";
+    case "csrf_failed":
+      return "The session check failed. Check your session before trying again.";
+    default:
+      return fallback;
+  }
+}
+
 export async function request<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -140,13 +207,26 @@ export async function request<T>(
         response.status === 413
           ? "This request exceeds the server limit."
           : `The server returned HTTP ${response.status}.`;
-      throw new Failure(
+      const code =
         response.status === 401
-          ? "auth_required"
+          ? (path === "/recover" || path === "/login") && error.data?.code === "invalid_credentials"
+            ? "invalid_credentials"
+            : "auth_required"
           : response.status === 413
             ? "limit_exceeded"
-            : (error.data?.code ?? "http_error"),
-        error.data?.detail ?? fallback,
+            : (error.data?.code ?? "http_error");
+      const wait = response.headers.get("Retry-After");
+      const sensitive = path === "/login" || path === "/recover" || path.startsWith("/account/");
+      throw new Failure(
+        code,
+        response.status === 429
+          ? "Too many attempts. " +
+              (wait && /^[1-9]\d*$/.test(wait)
+                ? "Try again in " + wait + " seconds."
+                : "Try again later.")
+          : sensitive
+            ? credentialError(path, code, fallback)
+            : (error.data?.detail ?? fallback),
         response.status >= 500 || response.status === 408,
       );
     }
@@ -168,15 +248,20 @@ export const Access = createContext<{
   user: string | null;
   csrf: string;
   fail: (error: Failure) => void;
+  checkPermissions?: () => void;
+  checking?: boolean;
 }>({
   user: null,
   csrf: "",
   fail: () => {},
 });
 export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = false) {
-  const { fail } = useContext(Access);
+  const { fail, checkPermissions } = useContext(Access);
   const [generation, setGeneration] = useState(0);
-  const retry = useCallback(() => setGeneration((n) => n + 1), []);
+  const retry = useCallback(() => {
+    checkPermissions?.();
+    setGeneration((n) => n + 1);
+  }, [checkPermissions]);
   const [result, setResult] = useState<{
     path: string;
     generation: number;
@@ -215,8 +300,13 @@ export function useRead<T>(path: string | null, schema: z.ZodType<T>, retain = f
 
 // An ambiguous response keeps the original fields and UUID together. A retry
 // must still address that operation even if branches have moved in the meantime.
-export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = false) {
-  const { csrf, fail } = useContext(Access);
+export function useWrite<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  replayable = false,
+  permitted = true,
+) {
+  const { csrf, fail, checking } = useContext(Access);
   const [error, setError] = useState<Failure>();
   const [pending, setPending] = useState(false);
   type Attempt = { path: string; payload: Record<string, string>; request_id: string };
@@ -224,11 +314,15 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = fal
   const active = useRef(false);
   const sending = useRef(false);
   useEffect(() => {
-    active.current = true;
+    active.current = permitted;
+    if (!permitted) {
+      setAttempt(undefined);
+      setPending(false);
+    }
     return () => {
       active.current = false;
     };
-  }, []);
+  }, [permitted]);
   async function send(
     body: Record<string, string>,
     success: (data: T) => void,
@@ -237,7 +331,14 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, replayable = fal
   ) {
     // Only an explicit retry passes back the stored payload. A new action
     // may have identical fields but must never consume the previous receipt.
-    if (sending.current || !active.current || (attempt && body !== attempt.payload)) return;
+    if (
+      checking ||
+      !permitted ||
+      sending.current ||
+      !active.current ||
+      (attempt && body !== attempt.payload)
+    )
+      return;
     sending.current = true;
     setPending(true);
     setError(undefined);

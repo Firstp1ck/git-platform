@@ -8,12 +8,13 @@ import {
   RouterProvider,
   Routes,
   useLocation,
-  useNavigate,
 } from "react-router";
 import { Inbox, LogOut, UserRound } from "lucide-react";
-import { Access, type Failure, type Session, session, request, useWrite } from "./api";
+import { Access, ack, type Failure, type Session, session, request, useWrite } from "./api";
 import { Loading, Missing, Problem } from "./ui";
 import { Notifications } from "./notifications";
+import { Account } from "./account";
+import { returnTarget, signIn } from "./routes";
 import { NewRepo, Repositories, Repository } from "./repos";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
@@ -41,7 +42,19 @@ function Brand() {
   );
 }
 
-function Login({ change, message }: { change: (value: Session) => void; message: string }) {
+function Login({
+  change,
+  message,
+  recover,
+}: {
+  change: (value: Session) => void;
+  message: string;
+  recover: boolean;
+}) {
+  const { search } = useLocation();
+  const reset = useWrite("/recover", ack);
+  const [done, setDone] = useState(false);
+  const [invalid, setInvalid] = useState(false);
   const login = useWrite("/login", session);
   return (
     <main className="signin">
@@ -55,47 +68,127 @@ function Login({ change, message }: { change: (value: Session) => void; message:
             <circle cx="150" cy="15" r="6" />
           </svg>
         </div>
-        <form
-          className="stack pad"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const fields = new FormData(e.currentTarget);
-            login.send(
-              {
-                username: String(fields.get("username")),
-                password: String(fields.get("password")),
-              },
-              change,
-            );
-          }}
-        >
-          <h1>Sign in</h1>
-          {message && <p role="status">{message}</p>}
-          <label>
-            Username
-            <input
-              name="username"
-              autoComplete="username"
-              required
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          </label>
-          <label>
-            Password
-            <input name="password" type="password" autoComplete="current-password" required />
-          </label>
-          {login.error && <Problem error={login.error} />}
-          <button className="primary" disabled={login.pending}>
-            {login.pending ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
+        {done ? (
+          <section className="stack pad">
+            <h1>Password changed</h1>
+            <p role="status">
+              Previous sessions and tokens were revoked. Sign in with your new password.
+            </p>
+            <Link className="button primary" to={"/login" + search}>
+              Sign in
+            </Link>
+          </section>
+        ) : (
+          <form
+            method="post"
+            className="stack pad"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fields = new FormData(e.currentTarget);
+              if (recover) {
+                const password = String(fields.get("password"));
+                if (
+                  !password.trim() ||
+                  Array.from(password).length < 12 ||
+                  Array.from(password).length > 256
+                ) {
+                  setInvalid(true);
+                  e.currentTarget.querySelector<HTMLInputElement>('[name="password"]')?.focus();
+                  return;
+                }
+                reset.send(
+                  {
+                    username: String(fields.get("username")),
+                    code: String(fields.get("code")),
+                    password,
+                  },
+                  () => {
+                    channel.postMessage("changed");
+                    setDone(true);
+                  },
+                );
+                return;
+              }
+              login.send(
+                {
+                  username: String(fields.get("username")),
+                  password: String(fields.get("password")),
+                },
+                change,
+              );
+            }}
+          >
+            <h1>{recover ? "Recover account" : "Sign in"}</h1>
+            {recover && (
+              <p>
+                Use a single-use recovery code to change your password. This signs you out
+                everywhere and revokes all tokens.
+              </p>
+            )}
+            {!recover && message && <p role="status">{message}</p>}
+            <label>
+              Username
+              <input
+                name="username"
+                autoComplete="username"
+                required
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            </label>
+            {recover && (
+              <label>
+                Recovery code
+                <input name="code" type="password" autoComplete="off" required />
+              </label>
+            )}
+            <label>
+              {recover ? "New password" : "Password"}
+              <input
+                name="password"
+                type="password"
+                autoComplete={recover ? "new-password" : "current-password"}
+                required
+                aria-invalid={invalid}
+                onChange={() => setInvalid(false)}
+              />
+            </label>
+            {recover && (
+              <p className="hint" role={invalid ? "alert" : undefined}>
+                Use a nonblank password of 12–256 characters.
+              </p>
+            )}
+            {login.error && <Problem error={login.error} />}
+            {reset.error && (
+              <Problem error={reset.error}>
+                {reset.error.uncertain &&
+                  "The password may have changed. Try signing in with the new password before using the code again."}
+              </Problem>
+            )}
+            {recover ? (
+              <button className="primary" disabled={reset.pending}>
+                {reset.pending ? "Changing password…" : "Reset password"}
+              </button>
+            ) : (
+              <button className="primary" disabled={login.pending}>
+                {login.pending ? "Signing in…" : "Sign in"}
+              </button>
+            )}
+            <div className="row">
+              <Link to="/explore">Explore</Link>
+              <Link className="push" to={(recover ? "/login" : "/recover") + search}>
+                {recover ? "Back to sign in" : "Recover account"}
+              </Link>
+            </div>
+          </form>
+        )}
       </section>
     </main>
   );
 }
 
-function Account({ user, change }: { user: string; change: (value: Session) => void }) {
+function Header({ user, change }: { user: string | null; change: (value: Session) => void }) {
+  const location = useLocation();
   const logout = useWrite("/logout", session);
   return (
     <header>
@@ -103,19 +196,30 @@ function Account({ user, change }: { user: string; change: (value: Session) => v
         <Link to="/" aria-label="Git Platform home">
           <Brand />
         </Link>
-        <Link className="row push" to="/notifications">
-          <Inbox />
-          Inbox
+        <Link className="push" to="/explore">
+          Explore
         </Link>
-        <span className="row account">
-          <UserRound />
-          {user}
-        </span>
-        <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
-          <LogOut />
-          {logout.pending ? "Signing out…" : "Sign out"}
-        </button>
-        {logout.error && <Problem error={logout.error} />}
+        {user ? (
+          <>
+            <Link className="row" to="/notifications">
+              <Inbox />
+              Inbox
+            </Link>
+            <Link className="row account" to="/account" aria-label={"Account for " + user}>
+              <UserRound />
+              {user}
+            </Link>
+            <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
+              <LogOut />
+              {logout.pending ? "Signing out…" : "Sign out"}
+            </button>
+            {logout.error && <Problem error={logout.error} />}
+          </>
+        ) : (
+          <Link className="button" to={signIn(location)}>
+            Sign in
+          </Link>
+        )}
       </div>
     </header>
   );
@@ -124,11 +228,11 @@ function App() {
   const [account, setAccount] = useState<Session>();
   const [error, setError] = useState<Failure>();
   const [message, setMessage] = useState("");
-  const [signedOut, setSignedOut] = useState(false);
+  const [signedOut, setSignedOut] = useState("");
   const [epoch, setEpoch] = useState(0);
   const [denied, setDenied] = useState("");
   const location = useLocation();
-  const navigate = useNavigate();
+
   const key = useRef(location.key);
   key.current = location.key;
   const refresh = useCallback(() => {
@@ -172,9 +276,11 @@ function App() {
   }, [account?.user, refresh]);
   const fail = useCallback(
     (problem: Failure) => {
-      if (problem.code === "auth_required" && account?.user) {
-        setMessage("Your session ended. Sign in again.");
-        refresh();
+      if (problem.code === "auth_required") {
+        setDenied(key.current);
+        setSignedOut("");
+        setMessage(account?.user ? "Your session ended. Sign in again." : "Sign in to continue.");
+        if (account?.user) refresh();
       }
       if (problem.code === "repository_not_found") setDenied(key.current);
       if (problem.code === "csrf_failed") renew();
@@ -190,17 +296,9 @@ function App() {
     setError(undefined);
     setAccount(next);
     setDenied("");
-    setSignedOut(!next.user);
+    setSignedOut(next.user ? "" : location.key);
     channel.postMessage("changed");
   }
-  useEffect(() => {
-    if (
-      account &&
-      !account.user &&
-      (location.pathname === "/" || (signedOut && location.pathname !== "/login"))
-    )
-      navigate("/login", { replace: true });
-  }, [account, location.pathname, navigate, signedOut]);
   if (!account)
     return (
       <main className="frame">
@@ -208,23 +306,36 @@ function App() {
       </main>
     );
   const { user } = account;
+  const recover = location.pathname === "/recover";
+  const login = location.pathname === "/login";
+  const redirect = <Navigate to={signIn(location)} replace />;
+  const deniedRepo = denied === location.key && /^\/repos\//i.test(location.pathname);
+  if (!user && signedOut === location.key) return <Navigate to="/login" replace />;
+  if (user && (recover || login))
+    return <Navigate to={recover ? "/account" : returnTarget(location.search)} replace />;
+  if (!user && (location.pathname === "/" || deniedRepo)) return redirect;
   return (
     <Access.Provider value={{ user, csrf: account.csrf, fail }}>
-      {!user ? (
-        <Login change={change} message={signedOut ? "Signed out." : message} />
+      {login || recover ? (
+        <Login
+          key={location.pathname}
+          change={change}
+          recover={recover}
+          message={signedOut ? "Signed out." : message}
+        />
       ) : (
         <>
           <a className="skip" href="#main">
             Skip to content
           </a>
-          <Account user={user} change={change} />
-          <main className="frame" tabIndex={-1} id="main">
+          <Header user={user} change={change} />
+          <main className="frame" tabIndex={-1} id="main" key={user}>
             {error && (
               <Problem error={error} retry={renew}>
                 Could not refresh the session. Retry before posting.
               </Problem>
             )}
-            {denied === location.key ? (
+            {deniedRepo ? (
               <section className="panel pad">
                 <h1>Repository unavailable</h1>
                 <p role="alert">The repository does not exist or you no longer have access.</p>
@@ -232,10 +343,11 @@ function App() {
               </section>
             ) : (
               <Routes>
-                <Route path="/login" element={<Navigate to="/" replace />} />
                 <Route path="/" element={<Repositories />} />
-                <Route path="/notifications" element={<Notifications />} />
-                <Route path="/new" element={<NewRepo user={user} />} />
+                <Route path="/explore" element={<Repositories discover />} />
+                <Route path="/account" element={user ? <Account /> : redirect} />
+                <Route path="/notifications" element={user ? <Notifications /> : redirect} />
+                <Route path="/new" element={user ? <NewRepo user={user} /> : redirect} />
                 <Route path="/repos/:id/*" element={<Repository />} />
                 <Route path="*" element={<Missing />} />
               </Routes>

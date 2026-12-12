@@ -35,7 +35,7 @@ function IssueState({ state }: { state: Issue["state"] }) {
   );
 }
 
-export function Issues({ root }: { root: string }) {
+export function Issues({ root, canCreate }: { root: string; canCreate: boolean }) {
   const list = root + "/issues";
   const { data, error, retry } = useRead(list, issues);
   const [params] = useSearchParams();
@@ -49,9 +49,11 @@ export function Issues({ root }: { root: string }) {
     <>
       <div className="heading">
         <h1>Issues</h1>
-        <Link className="button primary" to={list + "/new"}>
-          <Plus /> New issue
-        </Link>
+        {canCreate && (
+          <Link className="button primary" to={list + "/new"}>
+            <Plus /> New issue
+          </Link>
+        )}
       </div>
       <section className="panel">
         <div className="toolbar row">
@@ -86,7 +88,7 @@ export function Issues({ root }: { root: string }) {
           <div className="empty">
             <CircleDot />
             <h2>No issues yet</h2>
-            <p>Open an issue to report a problem or propose a change.</p>
+            {canCreate && <p>Open an issue to report a problem or propose a change.</p>}
           </div>
         ) : !items.length ? (
           <div className="empty">
@@ -190,12 +192,23 @@ export function IssuePage({ repo }: { repo: Repo }) {
       key={number}
       root={"/repos/" + repo.id}
       number={number}
-      canManage={repo.role !== "reader"}
+      canManage={repo.can_push}
+      canComment={repo.can_collaborate}
     />
   );
 }
 
-function Detail({ root, number, canManage }: { root: string; number: string; canManage: boolean }) {
+function Detail({
+  root,
+  number,
+  canManage,
+  canComment,
+}: {
+  canComment: boolean;
+  root: string;
+  number: string;
+  canManage: boolean;
+}) {
   const path = root + "/issues/" + number;
   const { data, error, retry, refreshing } = useRead(path, issue, true);
   const options = useRead(root + "/issues", issues, true);
@@ -210,9 +223,13 @@ function Detail({ root, number, canManage }: { root: string; number: string; can
     prs.retry();
   }
   const [stateAction, setStateAction] = useState(false);
-  const management = useChange(refresh, (problem) => {
-    if (["not_found", "forbidden", "relationship_conflict"].includes(problem.code)) refresh();
-  });
+  const management = useChange(
+    refresh,
+    (problem) => {
+      if (["not_found", "forbidden", "relationship_conflict"].includes(problem.code)) refresh();
+    },
+    canManage,
+  );
   if (!data)
     return error ? (
       <Problem error={error} retry={retry}>
@@ -274,47 +291,49 @@ function Detail({ root, number, canManage }: { root: string; number: string; can
               <p>{item.body}</p>
             </article>
           ))}
-          <form
-            className="stack panel pad"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!validBody(body)) return setValidation(bodyHint);
-              post.send(
-                post.attempt?.payload ?? { body },
-                () => {
-                  setBody("");
-                  setPosted(true);
-                  retry();
-                },
-                (problem) => {
-                  if (problem.code === "not_found") retry();
-                },
-              );
-            }}
-          >
-            <label>
-              Comment
-              <textarea
-                rows={4}
-                value={body}
-                readOnly={post.locked}
-                onChange={(e) => {
-                  setBody(e.target.value);
-                  setPosted(false);
-                  setValidation("");
-                  post.clearError();
-                }}
-              />
-            </label>
-            {validation && <span role="alert">{validation}</span>}
-            <WriteProblem {...post} />
-            <div className="actions">
-              {posted && <span role="status">Comment posted.</span>}
-              <button className="primary" disabled={post.pending || (!!error && !post.attempt)}>
-                {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
-              </button>
-            </div>
-          </form>
+          {canComment && (
+            <form
+              className="stack panel pad"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!validBody(body)) return setValidation(bodyHint);
+                post.send(
+                  post.attempt?.payload ?? { body },
+                  () => {
+                    setBody("");
+                    setPosted(true);
+                    retry();
+                  },
+                  (problem) => {
+                    if (problem.code === "not_found") retry();
+                  },
+                );
+              }}
+            >
+              <label>
+                Comment
+                <textarea
+                  rows={4}
+                  value={body}
+                  readOnly={post.locked}
+                  onChange={(e) => {
+                    setBody(e.target.value);
+                    setPosted(false);
+                    setValidation("");
+                    post.clearError();
+                  }}
+                />
+              </label>
+              {validation && <span role="alert">{validation}</span>}
+              <WriteProblem {...post} />
+              <div className="actions">
+                {posted && <span role="status">Comment posted.</span>}
+                <button className="primary" disabled={post.pending || (!!error && !post.attempt)}>
+                  {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
         <aside className="panel stack pad relations">
           <h2>Relationships</h2>

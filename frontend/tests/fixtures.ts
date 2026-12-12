@@ -68,14 +68,21 @@ export async function capture(page: Page, name: string) {
   }
   await paint();
   await page.screenshot({ path: "test-results/" + name + ".png", fullPage });
-  if (!name.startsWith("anchored") && name !== "original-match") return;
-  await page.evaluate(() => {
+  const outline =
+    name === "login"
+      ? ".signin form > .row"
+      : name === "code" || name === "discussion"
+        ? "header .frame, .trail, .tabs[aria-label=Workspace]"
+        : name.startsWith("anchored") || name === "original-match"
+          ? '.line-picker, .anchor-note, [aria-label="Original match"]'
+          : null;
+  if (!outline) return;
+  await page.evaluate((outline) => {
     const frame = document.createElement("style");
     frame.id = "capture-frame";
-    frame.textContent =
-      '.line-picker, .anchor-note, [aria-label="Original match"] { outline: 2px solid #ae5300; outline-offset: -2px }';
+    frame.textContent = outline + " { outline: 2px solid #ae5300; outline-offset: 3px }";
     document.head.append(frame);
-  });
+  }, outline);
   await paint();
   await page.screenshot({ path: "test-results/" + name + "-framed.png", fullPage });
   await page.evaluate(() => document.getElementById("capture-frame")?.remove());

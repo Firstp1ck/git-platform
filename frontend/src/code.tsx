@@ -42,13 +42,13 @@ export function Code({ repo }: { repo: Repo }) {
       ) : !names.length || !ref ? (
         <section className="panel pad stack">
           <h2>This repository is empty</h2>
-          {repo.role === "reader" ? (
+          {!repo.can_push ? (
             <p>Files will appear after the first push.</p>
           ) : (
             <>
               <p>
                 From a local repository with a commit, push your current branch to main. Use your
-                username and an operator-issued token as the Git password.
+                username and a write or account token as the Git password.
               </p>
               <CopyValue label="push command" value={`git push ${repo.clone_url} HEAD:main`} />
             </>
@@ -107,7 +107,7 @@ export function Code({ repo }: { repo: Repo }) {
                   </span>
                 ))}
               </nav>
-              {repo.role !== "reader" && (
+              {repo.can_push && (
                 <Link className="button push" to={newPullLink(repo, ref)}>
                   <GitPullRequest />
                   New pull request

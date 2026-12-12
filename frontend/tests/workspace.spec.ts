@@ -125,7 +125,10 @@ test("reader review, comment retry, reload and lost access", async ({ page }) =>
   let denied = false;
   const comments: (typeof fixtures.comment)[] = [];
   await open(page, discussion, {
-    [repo]: (route) => route.fulfill({ json: { ...fixtures.repo, role: "reader" } }),
+    [repo]: (route) =>
+      route.fulfill({
+        json: { ...fixtures.repo, role: "reader", can_push: false, can_administer: false },
+      }),
     [pull]: (route) => route.fulfill({ json: { ...fixtures.detail, comments } }),
     [pull + "/files"]: (route) =>
       denied
@@ -338,7 +341,10 @@ test("pending submission suppresses duplicates and expiry clears the private vie
 });
 test("readers can inspect pull requests and do not see creation controls", async ({ page }) => {
   await open(page, repo, {
-    [repo]: (route) => route.fulfill({ json: { ...fixtures.repo, role: "reader" } }),
+    [repo]: (route) =>
+      route.fulfill({
+        json: { ...fixtures.repo, role: "reader", can_push: false, can_administer: false },
+      }),
     [repo + "/branches"]: (route) =>
       route.fulfill({ json: { items: [fixtures.branches.items[1]] } }),
     [repo + "/blob"]: (route) =>
