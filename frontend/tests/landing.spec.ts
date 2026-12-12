@@ -539,6 +539,47 @@ test("retry survives a failed review and the verified summary supersedes a waiti
   await button(page, "Retry add to queue").click();
   await expect(page.getByText("Merge verified")).toBeVisible();
   await expect(page.getByText("Receipt for attempt #23")).toBeVisible();
+  await expect(page.getByText("Checking attempt #23")).toHaveCount(0);
   await expect(page.getByText(/Waiting for an operator/)).toHaveCount(0);
   expect(writes).toEqual([writes[0], writes[0]]);
+});
+
+test("a later job cannot resurrect the previous cancellation during a failed lookup", async ({
+  page,
+}) => {
+  let current: unknown = s.review;
+  let fail = false;
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await open(page, tab, {
+    [review]: (r) => r.fulfill({ json: current }),
+    [pull + "/queue"]: (r) => r.fulfill({ json: s.accepted }),
+    [merges + "/23"]: async (r) => {
+      if (!fail) return r.fulfill({ json: s.waiting });
+      await paused;
+      return failure(r, 503, "service_unavailable");
+    },
+  });
+  await page.getByLabel("Method").selectOption("squash");
+  await button(page, "Add to queue").click();
+  await button(page, "Confirm add to queue").click();
+  const text = (status: string) => page.getByText("Attempt #23 · " + status, { exact: true });
+  await expect(text("waiting")).toBeVisible();
+  current = { ...s.review, attempt: { ...s.waiting, status: "cancelled" } };
+  await button(page, "Refresh attempt").click();
+  await expect(text("cancelled")).toBeVisible();
+  fail = true;
+  current = { ...s.review, attempt: { ...s.waiting, id: 24 }, blockers: ["active_attempt"] };
+  try {
+    await button(page, "Refresh attempt").click();
+    await expect(page.getByText("Attempt #24 · waiting")).toBeVisible();
+    await expect(text("cancelled")).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText(/Status unknown/)).toBeVisible();
+  await expect(text("cancelled")).toBeVisible();
+  await expect(text("waiting")).toHaveCount(0);
 });

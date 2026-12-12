@@ -15,6 +15,7 @@ import {
   checkPattern,
   fingerprint,
   pin,
+  type Attempt,
   type Receipt,
   matchesReceipt,
   newerStatus,
@@ -180,7 +181,13 @@ export function MergeTab({
     result.data && submitted && matchesReceipt(result.data, pull.number, submitted)
       ? result.data
       : undefined;
-  const received = detail && latest?.id === detail.id ? newerStatus(detail, latest) : detail;
+  const [known, setKnown] = useState<Attempt>();
+  // The summary can move to a different attempt before this receipt's GET catches up.
+  const matching = latest && latest.id === receipt ? latest : undefined;
+  const observed = detail && matching ? newerStatus(detail, matching) : (detail ?? matching);
+  const prior = known && known.id === receipt ? known : undefined;
+  const received = observed && prior ? newerStatus(observed, prior) : (observed ?? prior);
+  useEffect(() => setKnown(received), [received]);
   const current = received && (!latest || latest.id <= received.id) ? received : latest;
   const [confirm, setConfirm] = useState<Action>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -207,7 +214,7 @@ export function MergeTab({
   const suspended = !!checking || stale;
   const active =
     current && ["waiting", "publishing", "recovery_required", "merged"].includes(current.status);
-  const unknown = !!receipt && (!received || !!result.error || result.refreshing);
+  const unknown = !!receipt && (!detail || !!result.error || result.refreshing);
   const blocked = summary.blockers.some(
     (reason) => reason !== "queue_only" && reason !== "queue_waiting",
   );
@@ -469,7 +476,7 @@ export function MergeTab({
                   ) : result.refreshing || !result.data ? (
                     <Loading>Checking attempt #{receipt}</Loading>
                   ) : (
-                    !received && <p role="alert">The response did not match this receipt.</p>
+                    !detail && <p role="alert">The response did not match this receipt.</p>
                   )}
                   {received && (
                     <>
