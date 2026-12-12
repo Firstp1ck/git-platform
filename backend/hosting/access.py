@@ -45,17 +45,20 @@ class Principal:
     def read_only(self):
         return self.token is not None and self.token.scope == Token.Scope.READ
 
+    def current_token(self):
+        return Token.objects.filter(
+            pk=self.token.pk,
+            digest=self.token.digest,
+            scope=self.token.scope,
+            repo_id=self.token.repo_id,
+            user=self.user,
+            user__is_active=True,
+        )
+
     def revalidate(self):
         """Run inside each write transaction. Never rely on cached session data."""
         if self.token:
-            if not Token.objects.filter(
-                pk=self.token.pk,
-                digest=self.token.digest,
-                scope=self.token.scope,
-                repo_id=self.token.repo_id,
-                user=self.user,
-                user__is_active=True,
-            ).exists():
+            if not self.current_token().exists():
                 raise invalid_credentials()
         elif self.session_key:
             current = get_user(SimpleNamespace(session=SessionStore(self.session_key)))
@@ -96,6 +99,10 @@ def repositories(actor, *, include_public=False):
     public = Q(visibility=Repository.Visibility.PUBLIC)
     if actor.user is None:
         return repos.filter(public) if include_public else repos.none()
+    if actor.token:
+        # A grant added after revocation must never combine with an earlier
+        # credential lookup, even for Git discovery and read-only requests.
+        repos = repos.filter(Exists(actor.current_token()))
     direct = Grant.objects.filter(repo_id=OuterRef("pk"), user=actor.user)
     teams = Team.objects.filter(repo_id=OuterRef("pk"), teammember__user=actor.user)
     repos = repos.annotate(
@@ -149,6 +156,8 @@ def authorized(actor, *, capability=None, **lookup):
     if not repo:
         if actor.user is None:
             raise auth_required()
+        if actor.token:
+            actor.revalidate()
         raise Problem(404, "repository_not_found", "Repository not found.")
     if capability and not getattr(permissions(actor, repo), capability):
         raise forbidden()

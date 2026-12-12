@@ -275,6 +275,37 @@ class PermissionTests(ReviewCase):
             self.post(client_for("lab"), "/api/v1/repos", name="reserved").json()["id"], pending.pk
         )
 
+    def test_revoked_token_cannot_use_a_later_grant(self):
+        def change_access(*args):
+            actor = principal(*args)
+            call_command("revoke_token", "alex")
+            call_command("grant", "lab/relay", "alex", "writer")
+            return actor
+
+        for service, discovery in (
+            ("git-receive-pack", True),
+            ("git-receive-pack", False),
+            ("git-upload-pack", True),
+            ("git-upload-pack", False),
+        ):
+            call_command("grant", "lab/relay", "alex", "writer")
+            secret = self.scoped("alex", "write")
+            if service == "git-receive-pack":
+                call_command("grant", "lab/relay", "alex", "reader")
+            else:
+                call_command("revoke", "lab/relay", "alex")
+            auth = "Basic " + base64.b64encode(f"alex:{secret}".encode()).decode()
+            client = Client(HTTP_AUTHORIZATION=auth)
+            root = "/git/lab/relay.git/"
+            with patch("hosting.transport.principal", change_access):
+                if discovery:
+                    response = client.get(root + "info/refs?service=" + service)
+                else:
+                    response = client.post(
+                        root + service, b"0000", content_type=f"application/x-{service}-request"
+                    )
+            self.error(response, 401, "invalid_credentials")
+
     def test_git_public_discovery_rpc_and_scopes(self):
         root = "/git/lab/relay.git/"
         read = root + "info/refs?service=git-upload-pack"
