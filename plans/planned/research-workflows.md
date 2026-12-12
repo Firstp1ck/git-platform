@@ -151,3 +151,16 @@ records, bounded execution and recovery after interruption.
   and expose explicit pagination and field selection. Verify account choice
   and Git access independently. Preserve return links and protect drafts
   through narrow layouts, long names and slow requests.
+
+Round 2 on a320a12 cleared collaboration with Astra 9/10, Neon 9/10 and
+Opus 8/10. Accepted the need to open the pre-upgrade backup with the
+previous backend and exercise the new tables after upgrading. The original
+acceptance script already reopens a post-upgrade backup. tests/upgrade.py
+now accepts the path to the previous backend for rollback verification.
+Keep access in the shared helper as proposed. No separate bypass is needed.
+
+The parent verified the baseline upgrade before extending the check. The
+expanded acceptance test rejected the baseline at the missing search
+command. Three isolated Astra implementations started from ac01732.
+The [identity proposal](../../docs/identity.md) awaits review against the
+integrated collaboration implementation before its workers start.
