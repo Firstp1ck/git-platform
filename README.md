@@ -50,13 +50,11 @@ backend/.venv/bin/python cli/gp.py repo list
 The [CLI guide](cli/README.md) covers browsing, reviewing patches, posting
 comments and retrying a submission after a lost response.
 
-From a local repository with a main branch, add the clone URL shown on
-the Code page. Push main and a branch containing at least one change.
+From a local repository with a main branch, push directly to the URL shown
+on the Code page. Include a branch with at least one change relative to main.
 
 ```bash
-git remote add platform http://127.0.0.1:8000/git/alice/relay.git
-git push platform main
-git push platform fix/http
+git push http://127.0.0.1:8000/git/alice/relay.git main fix/http
 ```
 
 Refresh Code, choose the branch and open **New pull request**. Select

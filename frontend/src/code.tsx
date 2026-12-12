@@ -40,10 +40,7 @@ export function Code({ repo }: { repo: Repo }) {
                 From a local repository with a commit, push your current branch to main. Use your
                 username and an operator-issued token as the Git password.
               </p>
-              <CopyValue
-                label="push commands"
-                value={`git remote add origin ${repo.clone_url}\ngit push -u origin HEAD:main`}
-              />
+              <CopyValue label="push command" value={`git push ${repo.clone_url} HEAD:main`} />
             </>
           )}
           <button onClick={retry}>

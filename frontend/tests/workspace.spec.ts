@@ -87,7 +87,9 @@ test("keyboard sign-in, conflict, empty repository, refresh, sign out", async ({
   await expect(field).toHaveValue("taken");
   await field.fill("relay");
   await page.getByText("Create repository").click();
-  await expect(page.getByText(/git remote add/)).toContainText(fixtures.repo.clone_url);
+  await expect(page.getByText(/git push/)).toHaveText(
+    `git push ${fixtures.repo.clone_url} HEAD:main`,
+  );
   await page.getByText("Refresh").click();
   await expect(page.getByText("notes.txt")).toBeVisible();
   await page.getByText("Sign out").click();
@@ -471,4 +473,61 @@ test("source stays literal and long identifiers reflow on a phone", async ({ pag
   await expect(page.getByRole("region")).toContainText("<button>");
   await expect(page.getByRole("button", { name: "Repository content" })).toHaveCount(0);
   await fits(page);
+});
+
+test("an unresolved comment can replay after its source branch disappears", async ({ page }) => {
+  let missing = false;
+  const attempts: unknown[] = [];
+  await open(page, discussion, {
+    [pull + "/files"]: (route) =>
+      missing
+        ? failure(route, 409, "comparison_unavailable")
+        : route.fulfill({ json: fixtures.files }),
+    [pull + "/comments"]: async (route) => {
+      attempts.push(route.request().postDataJSON());
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ json: { ...fixtures.comment, id: 3, body: "Before deletion" } });
+    },
+  });
+  await page.getByLabel("Comment").fill("Before deletion");
+  await page.getByText("Post comment").click();
+  await expect(page.getByText("Retry comment")).toBeVisible();
+  missing = true;
+  await page.getByText("Refresh comparison").click();
+  await expect(page.getByRole("alert")).toContainText("comparison_unavailable");
+  const retry = page.getByText("Retry comment");
+  await expect(retry).toBeEnabled({ timeout: 1000 });
+  await retry.click();
+  await expect(page.getByText("Comment posted.")).toBeVisible();
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(page.getByText("Post comment")).toBeDisabled();
+});
+
+test("drafts start only when a comparison is available", async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let loaded = false;
+  await open(page, discussion, {
+    [pull + "/files"]: async (route) => {
+      await pending;
+      const revision = loaded
+        ? { ...fixtures.files.revision, head_oid: "a".repeat(40) }
+        : fixtures.files.revision;
+      loaded = true;
+      await route.fulfill({ json: { ...fixtures.files, revision } });
+    },
+  });
+  const field = page.getByLabel("Comment", { exact: true });
+  try {
+    await expect(field).toBeVisible();
+    await expect(field).not.toBeEditable({ timeout: 1000 });
+  } finally {
+    release();
+  }
+  await field.fill("First comparison");
+  await page.getByText("Refresh comparison").click();
+  await expect(page.getByText("Use refreshed revision")).toBeVisible();
+  await expect(page.getByText("Post comment")).toBeDisabled();
 });

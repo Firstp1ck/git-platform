@@ -165,11 +165,16 @@ function PullPage({ root }: { root: string }) {
           className="panel stack pad"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!ready || (!post.attempt && moved)) return;
+            const submission =
+              post.attempt ??
+              (ready && !moved
+                ? { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid }
+                : null);
+            if (!submission) return;
             if (!draft.trim() || !validLength(draft, 16000))
               return setValidation("Enter a comment of up to 16,000 characters.");
             post.send(
-              { body: draft, base_oid: revision.base_oid, head_oid: revision.head_oid },
+              submission,
               (saved) => {
                 setPosted((current) => [...current, saved]);
                 setDraft("");
@@ -184,7 +189,7 @@ function PullPage({ root }: { root: string }) {
             <textarea
               id="comment"
               rows={5}
-              readOnly={post.locked}
+              readOnly={post.locked || !ready}
               value={draft}
               onChange={(event) => {
                 const value = event.target.value;
@@ -210,12 +215,12 @@ function PullPage({ root }: { root: string }) {
             </div>
           )}
           <WriteProblem error={changed ? undefined : post.error} attempt={post.attempt} />
-          {!ready && <div role="status">Posting requires an available comparison.</div>}
+          {!ready && <div role="status">New comments require an available comparison.</div>}
           <div className="actions">
             <span role="status">{!draft && posted.length > 0 ? "Comment posted." : ""}</span>
             <button
               className="primary"
-              disabled={!ready || post.pending || (!post.attempt && moved)}
+              disabled={post.pending || (!post.attempt && (!ready || moved))}
             >
               {post.pending ? "Posting…" : post.attempt ? "Retry comment" : "Post comment"}
             </button>
