@@ -16,6 +16,7 @@ import {
   useWrite,
   validLength,
 } from "./api";
+import { DiscussionFiles, messageTarget } from "./files";
 import { Conversation, LinkedIssues, sameTips, useLineDraft } from "./threads";
 import { review } from "./landing";
 import { MergeTab, reviewStatus } from "./merge-tab";
@@ -46,6 +47,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   const { checking, generation } = useContext(Access);
   const canComment = repo.can_collaborate && !checking;
   const summary = useRead(root + "/review", review, true, null, { version: generation });
+  const [fileDirty, setFileDirty] = useState(false);
   const [reviewDirty, setReviewDirty] = useState(false);
   const { data, error, retry } = useRead(root, detail);
   const files = useRead(root + "/files", comparison);
@@ -165,7 +167,9 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         </Link>
       </nav>
       <LeaveGuard
-        active={reviewDirty || !!draft || post.locked || line.dirty || !!dirtyThreads.length}
+        active={
+          fileDirty || reviewDirty || !!draft || post.locked || line.dirty || !!dirtyThreads.length
+        }
         within={root}
       />
       <div hidden={!merge}>
@@ -338,6 +342,21 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
               </button>
             </div>
           </form>
+        )}
+        {(discussion || fileDirty) && (
+          <DiscussionFiles
+            path={root}
+            repo={repo}
+            dirty={setFileDirty}
+            targets={[
+              { target: "pull", target_id: data.number, description: data.title },
+              ...comments.map((item) => messageTarget("comment", item)),
+              ...(conversations.data?.items.flatMap((item) => [
+                messageTarget("thread", item),
+                ...item.replies.map((reply) => messageTarget("reply", reply)),
+              ]) ?? []),
+            ]}
+          />
         )}
       </section>
     </>
