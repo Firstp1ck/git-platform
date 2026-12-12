@@ -393,3 +393,37 @@ a read-only token from a commenting reader. The CLI checks the exact
 owner/name before submitting a visibility change. A stale confirmation
 fails locally with usage and the API independently rejects it with
 invalid_input. The web integration and independent review are pending.
+
+## Identity server review
+
+Sol's three findings at 45e47fa reproduced against SQLite and Django.
+Require a current credential and grant in the same admission query.
+Allow removing inactive users from direct grants, teams and pending
+requests without enabling new grants. Preserve Django CSRF checks.
+
+The low-impact Referer finding passes the repair gate.
+
+1. A session client sends a secure Referer with explicit port 443 and no Origin.
+2. The server rejects sign-in despite a valid CSRF token.
+3. Retrying fails until the client changes its headers. No data is lost.
+4. The user sees a generic CSRF error.
+5. A small change to the existing origin check suffices, within the 2,522-line server diff. No new dependency.
+6. The client combination is uncommon but blocks every affected write.
+7. The origin check already handles this equivalence for Origin only.
+8. Limit normalization to the configured HTTPS authority. Reject wrong ports and missing tokens in tests.
+9. A clearer message cannot fix a client that always sends the explicit port.
+
+All three regressions failed before the fixes. The 81 Django cases,
+CLI acceptance, populated upgrade, 337c733 rollback and TLS proxy test
+passed after cd33b39, 81752d1 and 52227de. Sol's second review confirmed
+the Git admission and inactive-account fixes. It found the HTTPS fallback
+still rejected mixed-case hosts and a query with an empty path. Both
+variants failed in Django before normalizing the Referer authority with
+the same parser used for Host. All five origin tests and the TLS proxy
+then passed. Rerun the full suite with the integrated frontend.
+
+The headless check at 9990249 passed the existing private flows against
+the old web build and the new server. It failed at Explore because that
+build sent anonymous visitors to sign-in. The extended test compares the
+owner's active tokens through the CLI before and after the web client
+loses an issuance response, finds its matching ID and revokes the token.
