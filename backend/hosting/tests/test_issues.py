@@ -4,7 +4,7 @@ from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import Client
 
-from hosting.models import Issue, IssueBlock, IssueComment, Receipt
+from hosting.models import Issue, IssueBlock, IssueComment, IssuePull, Pull, Receipt, Repository
 
 from .base import BackendCase
 
@@ -257,6 +257,37 @@ class IssueTests(BackendCase):
         self.assertEqual(self.post(self.member, self.issues, **self.draft).json(), saved)
         del browser.defaults["HTTP_X_CSRFTOKEN"]
         self.error(self.post(browser, self.issues, **self.draft), 403, "csrf_failed")
+
+    def test_database_keeps_relationships_in_one_repository(self):
+        self.add_issues(2)
+        first, second = Issue.objects.order_by("number")
+        other = Repository.objects.create(owner=first.author, name="other")
+        foreign = Issue.objects.create(repo=other, author=first.author, title="Other", number=3)
+        pull = Pull.objects.create(
+            repo=first.repo,
+            author=first.author,
+            number=1,
+            title="Fix",
+            request_id=uuid4(),
+            base="main",
+            head="topic",
+        )
+        link = IssuePull.objects.create(issue=first, pull=pull)
+        block = IssueBlock.objects.create(source=first, target=second)
+        for write in (
+            lambda: Issue.objects.create(
+                repo=other, author=first.author, title="Bad", number=4, parent=first
+            ),
+            lambda: Issue.objects.filter(pk=first.pk).update(parent=foreign),
+            lambda: IssueBlock.objects.create(source=first, target=foreign),
+            lambda: IssueBlock.objects.filter(pk=block.pk).update(target=foreign),
+            lambda: IssuePull.objects.create(issue=foreign, pull=pull),
+            lambda: IssuePull.objects.filter(pk=link.pk).update(issue=foreign),
+            lambda: Issue.objects.filter(pk=first.pk).update(repo=other),
+            lambda: Pull.objects.filter(pk=pull.pk).update(repo=other),
+        ):
+            with self.subTest(write=write), self.assertRaises(IntegrityError), transaction.atomic():
+                write()
 
     def test_database_rejects_duplicate_keys_and_invalid_edges(self):
         self.add_issues(2)
