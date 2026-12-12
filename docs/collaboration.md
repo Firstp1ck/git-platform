@@ -177,3 +177,24 @@ empty result. For Code, split the rendered text at the selected line to
 create a real highlight and scroll target without a DOM element per line.
 The CLI lists all states by default so scripts can see closed issues. The
 website defaults to open work with an explicit filter to see closed issues.
+
+GET R/issues takes no query fields. Both clients filter the bounded list
+locally. The website uses ?state=open|closed|all&level=top|all. CLI JSON
+returns the filtered items envelope. GET /notifications requires state.
+Omit before on the first page. Empty, duplicate, unknown or malformed
+parameters give 400 invalid_input. Use 1–18 digits for positive decimal
+IDs with no leading zeroes. Invalid UTF-8 in a matching path or line gives
+400 invalid_input. Blank diff lines can have an empty string excerpt.
+
+An issue cannot be its own parent or blocker (409 relationship_conflict).
+A same-number pull request is independent. Unknown targets give 404
+not_found even on removal. Removing an absent edge between existing nodes
+succeeds. Remove inverse links through the child or blocker's endpoint.
+
+Keep line drafts and attempts above Files, which unmounts on stale tips.
+Bind each uncertain submission to its exact endpoint and payload. Retry it
+only as an explicit action. Never send it to a new target. For new writes,
+clear the locked attempt on definitive forbidden or not_found and refresh
+the affected permissions or list. Keep text for recoverable errors while
+the user still has read access. Preserve an uncertain attempt across CSRF
+failure. Never expose draft text or an old receipt after access loss.

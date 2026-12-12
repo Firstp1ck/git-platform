@@ -101,3 +101,53 @@ search refinement on 413. Kept the two intentional issue list defaults.
 A person comparing lists can select All. This difference is visible and
 reversible, risks no saved data and requires no production change. The
 state filter addresses it on each visit without changing script output.
+
+Neon scored 7/10. Accepted all four clarifications. The existing fields
+helper enforces exact keys, so issue filters belong in the clients and
+only the inbox cursor is optional. Defined errors for relationship targets
+and unsupported text, blank excerpts and inverse links. The current write
+hook can retain an old payload and Files unmounts on revision changes.
+Scope retries to the original operation and keep drafts above Files.
+
+## Platform design after collaboration
+
+The second pair of Astra plans covers the expanded scope. Preserve the
+stable repository ID, current typography and keyboard navigation. Extend
+the same Django application and JSON operations. Keep database writes
+short. Use explicit management commands for background work, with durable
+records, bounded execution and recovery after interruption.
+
+- In access.py carry the principal and credential restrictions through
+  every decision. Intersect current direct and team grants with token
+  limits. Invalid credentials never fall back to public access. Permit
+  guests to read only designated public resources. Keep old tokens working.
+  Keep login return paths local. Require an explicitly trusted HTTPS origin
+  for remote use, with loopback-only defaults. Private creation and explicit
+  publication preview belong in Settings. Account manages credentials and
+  recovery. Recheck rights even when replaying a receipt. Store no secret
+  in receipts or logs. Test revocation against every indirect surface.
+- Give Explore, contributor profiles, Activity and Inbox distinct routes.
+  Filter before computing counts, sorting or paging. Reserve old names,
+  resolve aliases against current permissions and keep independent fork
+  objects. Protect private origins from publication through a fork.
+  Make search coverage visible. Allow moving project items by keyboard.
+- Show decisions, blockers and candidate commits in Discussion. Serialize
+  receive-pack and merge publication per repository. Guard protected refs
+  on both paths. Prepare a candidate outside SQL, record intent and use
+  a Git ref transaction to check both tips and write durable evidence.
+  Verify tree and parents before finalizing. Reconcile interrupted intents
+  before another writer proceeds. Queued changes cannot reuse stale reviews.
+- Keep immutable uploads outside the web root. Publish verified bytes
+  atomically and bind to a discussion or version with source and digest.
+  Allow retry of one failed upload. Offer credential-free install examples.
+- Add Runs next to Code, Issues and Pull requests. Group Projects, Releases,
+  Packages and Settings under secondary navigation. Show trigger, revision,
+  status and searchable logs per run. Isolate execution with resource
+  limits and no default network, host state or secrets. Fail closed when
+  unavailable. Dispatch durable events with deduplication and bounded
+  retries. Limit signed delivery to authorized destinations. Show attempts
+  in Settings. Check credentials again before each delivery.
+- Extend the CLI and web schema together. Keep existing calls compatible
+  and expose explicit pagination and field selection. Verify account choice
+  and Git access independently. Preserve return links and protect drafts
+  through narrow layouts, long names and slow requests.
