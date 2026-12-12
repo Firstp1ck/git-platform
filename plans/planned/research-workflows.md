@@ -932,3 +932,60 @@ the lock. After SIGKILL a new server refused a competing push until the
 original writer stopped. The cross-client check compared two squashes
 to independent local merges, checked parent order and proved a retry
 after a lost browser response produced one merge.
+
+## Distribution design and acceptance
+
+The merge baseline is 1b96dd9. The two Astra planning passes addressed
+architecture and frontend design. The [distribution contract](../../docs/distribution.md)
+and [shared examples](../../docs/fixtures/distribution.json) cover private
+discussion files, separate Tags and Releases destinations, source browsing,
+release assets and generic packages with a dedicated credential. The file
+example contains precisely three bytes, abc without a final newline.
+
+### Storage decision
+
+A local Python 3.13 probe used SQLite 3.50.4, DELETE journaling, synchronous
+level 2 and a five-second busy timeout. In each of three batches four
+writers inserted 16 MiB each. A small discussion write started 5 ms later
+and took 1.350–1.354 seconds. Each blob transaction took 208–343 ms.
+Reading and verifying a file took 9.7–11.2 ms. The process peaked at
+234.6 MiB. All 12 hashes and the 192.2 MiB database integrity check
+passed. A constrained page count caused SQLITE_FULL and rolled back
+both metadata and bytes.
+
+With two 64 MiB files the small write took 2.65–2.95 seconds and memory
+peaked at 470.7 MiB. Separate file creation with fsync and a metadata
+transaction took 1.225–1.244 seconds for the competing write at four
+16 MiB uploads and over five seconds at four 64 MiB uploads. Use one
+SQLite commit for a file and its receipt, with 16 MiB per transfer.
+This avoids a second recovery protocol. Recheck latency and memory
+through the actual server with four uploads and a concurrent comment.
+
+### Work split
+
+1. Backend owns backend/ including migration 0008, authentication, quota
+   enforcement, Git tag resolution, publication, bytes and tests. Keep
+   existing requests within their original limits. Narrow the middleware
+   exception to the three binary POST routes. Return binary responses
+   through authenticated view handling without wrapping bytes in JSON.
+   Test SQL invariants, concurrent quota enforcement, rollback on a storage
+   error and a lost response. Test scoped reads, revocation, recovery,
+   public visibility transitions, noncommit tags and source movement.
+2. CLI owns cli/ and tests including the usage guide. Verify byte limits,
+   explicit file destinations, no replacement after a race, interrupted
+   transfers, redirect refusal, retry keys, JSON and terminal rendering.
+3. Frontend owns frontend/ and tests. Apply frontend-design. Check keyboard
+   controls, private preview lifetime, stale responses, pasted files,
+   source changes, failed saves, lost responses and separate navigation
+   on desktop and phones. Keep existing discussion and Account usable
+   if an older server lacks an endpoint.
+4. Parent owns tests/, scripts/, documentation and combined checks.
+   Integrate server, CLI and web in order. Verify a populated 1b96dd9
+   upgrade and restore, including a completed merge and a previous token.
+   Verify backups with bytes. Use real Git for names shared by tags and
+   branches, nested annotated tags, moved tags and removed sources.
+   Upload from both clients. Download with guest, member, scoped and
+   dedicated credentials over loopback and local HTTPS. Check visibility
+   changes, retained copies, digest errors, loss of acknowledgement,
+   damaged storage and the time and memory of maximum-size uploads.
+   Run independent Sol reviews for storage, access and client workflows.
