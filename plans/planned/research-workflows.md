@@ -563,3 +563,34 @@ For the two client clarifications, checked the following before dispatch.
 8. Credential routes retain their existing protections.
 9. Include a scoped social example and specify normal request errors on
    the new account routes. Exercise both cases in the client tests.
+
+Round 2 at 283006f. Astra (9/10) and Opus (8.5/10) agreed to proceed.
+The upgrade setup in dc88386 passed against Stage 2 with the 337c733
+restore. All six source kinds share a timestamp with no inbox rows.
+The test captures the twelve existing SQLite guards before migrating.
+
+Tested the ten-second copy allowance with the Stage 2 Git supervisor on
+this host. A disposable bare source held 2,018 packed objects and 36
+loose objects after twelve small pushes. Two transfers produced 66,204,357
+and 66,254,772 bytes. Capturing refs, initializing a new target, packing,
+indexing, installing and comparing refs and running strict fsck took
+1.784 and 1.792 seconds total respectively. This measures warm local Git
+plumbing. It excludes lock contention, HTTP and publication. Keep the
+deadline and cancellation path. Verify the actual fork endpoint as well.
+
+Opus also raised the possibility of repeated retries after overflow.
+
+1. An owner can revisit a pending fork after a 413 and retry manually.
+2. They lose time but can cancel and reuse the name.
+3. The retry is reversible.
+4. The 413 explicitly recommends cancellation.
+5. Storing a failure reason would add a field and change both clients.
+6. This only affects oversized sources after a second deliberate attempt.
+7. The transfer cap prevents publication and automatic retry is excluded.
+8. A saved failure could outlive a change to the source refs.
+9. Keep the cancellation guidance and defer persistent failure reasons.
+
+For the worker briefs, use the valid regex control because Git stderr is
+discarded. In the hidden_source fixture the requested repository is private
+and readable. In public_fork_hidden_source it is public. Both hide their
+parent. In a pending reservation the source is the repository being copied.
