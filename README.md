@@ -1,4 +1,6 @@
-# GitHub platform criticism research
+# GitHub platform research
+
+## Criticism
 
 Research on recurring developer and user criticism of GitHub's website, APIs, and `gh` CLI, collected on 2026-12-12.
 
@@ -6,3 +8,13 @@ Research on recurring developer and user criticism of GitHub's website, APIs, an
 - [Coverage chart](research-coverage.html): thematic coverage across the collected sources.
 
 The source sample is qualitative and does not establish population-wide complaint frequencies.
+
+## Praise
+
+Research on recurring praise for GitHub's website, APIs, and `gh` CLI, collected on 2026-12-12.
+
+- [Research findings and source ledger](github-praise-research.md)
+- [Structured evidence](github-praise-evidence.json)
+- [Evidence coverage chart](github-praise-chart.html)
+
+Discussion counts describe the collected sample and do not establish population-wide praise frequencies.
