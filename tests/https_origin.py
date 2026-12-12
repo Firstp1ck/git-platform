@@ -1,5 +1,6 @@
 """Verify the opt-in HTTPS origin via a temporary loopback Nginx proxy."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -88,6 +89,39 @@ def push_private(folder, admin, remote):
     return git("rev-parse", "HEAD")
 
 
+def verify_package(folder, gp, admin, trusted, rid, tip):
+    payload = folder / "source/sample.bin"
+    published = json.loads(
+        run(
+            *gp,
+            "package",
+            "publish",
+            rid,
+            "example",
+            "1.0",
+            str(payload),
+            "--visibility",
+            "private",
+            "--kind",
+            "branch",
+            "--ref",
+            "main",
+            "--oid",
+            tip,
+            env=admin,
+        )
+    )
+    command = ("package", "download", rid, str(published["id"]), "--output")
+    denied = folder / "guest-private"
+    refusal = run(*gp, "--anonymous", *command, str(denied), env=trusted, denied=True)
+    assert json.loads(refusal)["code"] == "auth_required" and not denied.exists()
+    result = folder / "private-copy"
+    meta = json.loads(run(*gp, *command, str(result), env=admin))
+    assert result.read_bytes() == payload.read_bytes()
+    assert hashlib.sha256(result.read_bytes()).hexdigest() == meta["sha256"]
+    return command
+
+
 def verify(folder):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -147,6 +181,7 @@ def verify(folder):
         repo = json.loads(run(*gp, "repo", "create", "demo", env=admin))
         assert repo["clone_url"] == origin + "/git/alice/demo.git"
         tip = push_private(folder, admin, repo["clone_url"])
+        download = verify_package(folder, gp, admin, trusted, str(repo["id"]), tip)
         run("git", "ls-remote", repo["clone_url"], env=trusted, cwd=folder, denied=True)
         run(
             *gp,
@@ -158,6 +193,9 @@ def verify(folder):
             "alice/demo",
             env=admin,
         )
+        target = folder / "public-copy"
+        run(*gp, "--anonymous", *download, str(target), env=trusted)
+        assert target.read_bytes() == (folder / "source/sample.bin").read_bytes()
         run("git", "clone", repo["clone_url"], "public", env=trusted, cwd=folder)
         assert (
             run("git", "rev-parse", "HEAD", env=trusted, cwd=folder / "public") == tip
@@ -179,7 +217,9 @@ def verify(folder):
         assert browser.api("/repos")["items"] == [dict(repo, visibility="public")]
         cookies = {c.name: c.secure for c in browser.cookies.cookiejar}
         assert cookies["sessionid"] and cookies["csrftoken"]
-    print("TLS trust, exact Host, secure cookies, CSRF, HTTPS CLI and Git passed.")
+    print(
+        "TLS trust, exact Host, secure cookies, CSRF, HTTPS CLI, package transfers and Git passed."
+    )
 
 
 if __name__ == "__main__":
