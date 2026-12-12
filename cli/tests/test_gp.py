@@ -55,6 +55,9 @@ class Handler(BaseHTTPRequestHandler):
         status, reply = self.server.status, self.server.body
         if self.server.preview is not None and len(self.server.calls) == 1:
             status, reply = 200, json.dumps(self.server.preview).encode()
+        if 1 < len(self.server.calls) <= 1 + len(self.server.followups):
+            status, response = self.server.followups[len(self.server.calls) - 2]
+            reply = json.dumps(response).encode()
         if status is None:
             return  # Lost acknowledgement after accepting the request.
         self.send_response(status)
@@ -97,11 +100,13 @@ class LoopbackCase(unittest.TestCase):
         machine=False,
         missing=0,
         preview=None,
+        followups=(),
         calls=None,
         **env,
     ):
         self.server.calls = []
         self.server.preview = preview
+        self.server.followups = followups
         self.server.status = status
         self.server.body = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
         self.server.missing = missing

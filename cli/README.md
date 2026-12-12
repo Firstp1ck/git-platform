@@ -35,6 +35,8 @@ Run `unset GIT_PLATFORM_TOKEN` when finished. Keep tokens out of clone URLs.
 
 ```bash
 python3.13 cli/gp.py --anonymous explore
+python3.13 cli/gp.py --anonymous explore --query 'lab/ex' --kind original
+python3.13 cli/gp.py --anonymous repo resolve lab/example
 python3.13 cli/gp.py --anonymous --json repo show 8
 python3.13 cli/gp.py --anonymous issue list 8
 python3.13 cli/gp.py explore --before 8
@@ -45,8 +47,16 @@ python3.13 cli/gp.py repo show 7
 Use `--anonymous` before the command to ignore the token and omit
 Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
 `blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
-`patch`, `issues` or `threads`. Other commands reject the flag. Without it,
+`patch`, `issues` or `threads`. It also works with `repo resolve`, `repo social`,
+`profile show`, `profile repos`, `profile activity`, `project list`, `project show`
+and `code-search`. Other commands reject the flag. Without it,
 every command requires a token. A bad credential fails even for public reads.
+
+Explore matches a literal part of owner/name ignoring ASCII case. Keep spaces
+and punctuation inside quotes. Supply 1–129 printable ASCII characters with
+at least one non-space, or omit `--query` to clear it. Choose `--kind all`
+(default), `original` or `fork`. Only a readable parent counts toward the
+fork filter. Use the same filters with `--before ID` to continue.
 
 Repository rows show the ID, owner/name, visibility, effective role and
 clone URL. A reader can normally comment. A read token is read-only even
@@ -59,7 +69,8 @@ repository and cannot manage settings. Check the four `can_*` fields in
 
 New repositories are private. Publishing exposes every reachable branch
 and its history, issues and reviews. Anyone can clone the repository.
-Making it private again stops future public reads but cannot recall clones.
+Making it private again stops future public reads. Existing clones and
+independent forks survive.
 
 Only the owner with an account token can change visibility. Check the
 target with `repo show` first. The CLI reads the current visibility and
@@ -71,6 +82,132 @@ python3.13 cli/gp.py repo show 7
 python3.13 cli/gp.py repo visibility 7 public --confirm lab/relay
 python3.13 cli/gp.py repo visibility 7 private --confirm lab/relay
 ```
+
+## Rename a repository or fork a public one
+
+An owner can run `python3.13 cli/gp.py repo rename 8 relay-core` with an
+account token. **The old name stays reserved permanently.** Even the owner
+cannot rename back. Old Git remotes and `repo resolve OWNER/NAME` still
+work under current permissions. Resolve returns the canonical name and
+clone URL. The repository ID stays the same.
+
+To make a private copy in your own account, check `can_fork` with
+`repo social`. A fork copies branches and tags from a public repository
+at one point in time. Issues, reviews and permissions stay with the source.
+
+```bash
+python3.13 cli/gp.py repo social 8
+python3.13 cli/gp.py repo fork 8 retry-work
+python3.13 cli/gp.py repo show 9
+python3.13 cli/gp.py repo social 9
+```
+
+Use the returned ID in place of 9. Human output fetches the current clone
+URL and, when readable, the upstream URL. Run the printed `git clone`
+command yourself, then run `git remote add upstream` inside the clone.
+The CLI never edits your checkout. If a follow-up read fails, the fork is
+still acknowledged. Refresh with the two reads above. With `--json` the
+command returns just the fork receipt and skips those reads.
+
+After a lost response, check `repo list` for a completed copy and
+`repo pending-forks` or Account for reserved names. Use an account token.
+A pending target is absent from ordinary repository reads. Copy the exact
+retry command printed for a still-public source, including its **original**
+UUID. The example below shows a separate cancellation of target 20.
+
+```bash
+python3.13 cli/gp.py repo pending-forks
+python3.13 cli/gp.py repo fork 8 retry-work --request-id 2eeac73e-51db-46e2-a53a-c66e287e0849
+python3.13 cli/gp.py repo cancel-fork 20 --confirm previous-work
+```
+
+HTTP 403 or 404 can leave a pending name after source access changes.
+If the source disappears, only cancellation is offered. For HTTP 413
+(pack over 64 MiB), cancel the reservation to release its name. After 503,
+retry the same operation and UUID. Cancellation takes the pending target ID
+and exact name and generates a fresh UUID. Reuse that cancellation UUID if
+its response is lost. A successful cancellation retires the fork UUID.
+
+## Stars, profiles and activity
+
+Repository members can see your username while you star a repository.
+Your biography is public wherever your profile is visible. Use an account
+token for these changes and pass `--bio ''` to clear the biography.
+
+```bash
+python3.13 cli/gp.py repo star 8
+python3.13 cli/gp.py starred
+python3.13 cli/gp.py repo stargazers 8
+python3.13 cli/gp.py profile show alex
+python3.13 cli/gp.py profile repos alex
+python3.13 cli/gp.py profile activity alex
+python3.13 cli/gp.py profile edit --bio 'I maintain the retry library.'
+python3.13 cli/gp.py activity
+python3.13 cli/gp.py repo unstar 8
+```
+
+`repo social` shows the star count, your current star, the source when
+readable and the server's `can_star` and `can_fork` decisions. A scoped token
+can see an existing star but cannot change it. Only members can list
+stargazers. Profiles count owned repositories and authored contributions
+visible to you. Biographies allow up to 500 characters. Personal activity
+covers memberships and readable starred repositories. Reading it leaves
+Inbox untouched. Activity, starred, stargazers, profile repositories and
+pending forks take the previous page's `next` ID as `--before ID`, up to
+50 entries per page. Stop when `next` is null.
+
+## Organize issues and pull requests
+
+Readers can view projects. Writers can create up to 100 projects per
+repository with unique, nonblank names of up to 80 characters. Use the
+returned project ID in place of 15.
+
+```bash
+python3.13 cli/gp.py project list 8
+python3.13 cli/gp.py project create 8 --name 'Client reliability'
+python3.13 cli/gp.py project move 8 15 issue 1 planned
+python3.13 cli/gp.py project move 8 15 pull 1 active
+python3.13 cli/gp.py project show 8 15
+python3.13 cli/gp.py project move 8 15 issue 1 none
+```
+
+`move` adds or moves a card to `triage`, `planned`, `active` or `done`.
+Use `none` to remove it. Each board holds up to 1,000 cards. Closing an
+issue leaves its position unchanged. After replaying a move, use
+`project show` for the current board.
+
+## Search across repositories
+
+```bash
+python3.13 cli/gp.py --anonymous code-search --query '^$' --mode regex
+python3.13 cli/gp.py --anonymous code-search --query '^$' --mode regex --before 9
+python3.13 cli/gp.py code-search --query retry_delay --mode symbol --definitions
+python3.13 cli/gp.py --json code-search --query=-flag --mode literal --repo 8 --ref fix/http
+```
+
+Use one nonblank line of up to 200 characters. Git evaluates extended
+regular expressions on the server. Backreferences and counted repetitions
+are unsupported. Symbol mode finds whole-word text matches for ASCII names
+starting with a letter or underscore and continuing with letters, digits
+or underscores. Likely definitions use declaration patterns and can miss
+definitions or include unrelated names. Only symbol mode accepts
+`--definitions`. It filters hits in both output formats, keeping every
+scanned repository and the page cursor.
+
+Each page scans up to five readable repositories, newest IDs first.
+Originals appear before recognizable forks within that page. Use the
+server's `next` ID even if the last displayed repository has a different ID.
+Repeat the same search with `--before ID` until `next` is null. To target
+one repository use `--repo ID` without a cursor. Only that form accepts
+`--ref`. The default branch is main or the first available branch in Git
+order. Compare the displayed commit ID before relying on line numbers.
+
+Empty repositories, successful scans with no matches and failed scans
+are distinct. Inspect each row's `status` even on exit 0. `too_large`
+means the row exceeded 200 matches, 512 KiB of raw output or 1.5 MiB of
+encoded data. `unsupported` indicates unreadable text or paths.
+`unavailable` includes scans that ran out of time. Repeat the search on
+HTTP 503 if visibility changed while Git was running.
 
 ## Request and manage access
 
@@ -264,7 +401,8 @@ on stdout. Human output escapes control characters and preserves line breaks
 in previews and discussion bodies. Use JSON for exact text. Treat decoded
 values as untrusted. Errors leave stdout empty. With `--json`, stderr has
 one JSON object per line, including the visibility preview when applicable,
-the `request_id` notice for retryable writes and any error with `code`,
+the `request_id` notice (with a `warning` for star, biography, rename
+and fork submissions) and any error with `code`,
 `detail` and, when available, HTTP `status`.
 
 | Exit | Meaning |

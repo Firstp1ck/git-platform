@@ -13,11 +13,19 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
-from gp_response import human, is_oid, relative_path, safe, slug, validate
+from gp_response import COLUMNS, display_hits, human, is_oid, relative_path, safe, slug, validate
 
 PUBLIC_READS = {
     "explore",
     "repo_show",
+    "resolve",
+    "social",
+    "profile",
+    "profile_repos",
+    "profile_activity",
+    "projects",
+    "project_show",
+    "code_search",
     "branches",
     "tree",
     "blob",
@@ -61,7 +69,7 @@ def positive(value):
 
 def identifier(value):
     if not slug(value):
-        raise argparse.ArgumentTypeError("expected a lowercase account or team slug")
+        raise argparse.ArgumentTypeError("expected a lowercase slug of up to 64 characters")
     return value
 
 
@@ -88,6 +96,24 @@ def query_text(value):
     if "\r" in value or "\n" in value:
         raise argparse.ArgumentTypeError("search for a single line")
     return short_text(value)
+
+
+def explore_query(value):
+    if not re.fullmatch(r"[ -~]{1,129}", value) or not value.strip():
+        raise argparse.ArgumentTypeError("expected 1–129 nonblank printable ASCII characters")
+    return value
+
+
+def project_name(value):
+    if not value.strip() or len(value) > 80:
+        raise argparse.ArgumentTypeError("expected a nonblank project name up to 80 characters")
+    return value
+
+
+def biography(value):
+    if len(value) > 500:
+        raise argparse.ArgumentTypeError("expected a public bio up to 500 characters")
+    return value
 
 
 def description(value):
@@ -164,6 +190,8 @@ def notification_commands(commands):
 def repository_commands(commands):
     explore = commands.add_parser("explore", allow_abbrev=False)
     explore.set_defaults(action="explore")
+    explore.option("--query", type=explore_query, help="literal part of owner/name")
+    explore.option("--kind", choices=("all", "original", "fork"))
     paged(explore)
     repos = commands.add_parser("repo").add_subparsers(required=True)
     repos.add_parser("list").set_defaults(action="repos")
@@ -171,6 +199,25 @@ def repository_commands(commands):
     create.set_defaults(action="repo")
     create.add_argument("name", metavar="NAME")
     command(repos, "show", "repo_show")
+    resolve = repos.add_parser("resolve")
+    resolve.set_defaults(action="resolve")
+    resolve.add_argument("slug", type=confirmation, metavar="OWNER/NAME")
+    command(repos, "social", "social")
+    paged(command(repos, "stargazers", "stargazers"))
+    for action in ("star", "unstar"):
+        retryable(command(repos, action, action))
+    for action in ("rename", "fork"):
+        change = command(repos, action, action)
+        change.add_argument("name", type=identifier, metavar="NAME")
+        retryable(change)
+    pending = repos.add_parser("pending-forks", allow_abbrev=False)
+    pending.set_defaults(action="pending_forks")
+    paged(pending)
+    cancel = repos.add_parser("cancel-fork", allow_abbrev=False)
+    cancel.set_defaults(action="cancel_fork")
+    cancel.add_argument("target", type=positive, metavar="ID", help="pending target ID")
+    cancel.option("--confirm", required=True, type=identifier, metavar="NAME")
+    retryable(cancel)
     visibility = command(repos, "visibility", "visibility")
     visibility.add_argument("visibility", choices=("private", "public"))
     visibility.option("--confirm", required=True, type=confirmation, metavar="OWNER/NAME")
@@ -203,6 +250,53 @@ def repository_commands(commands):
     retryable(member)
 
 
+def discovery_commands(commands):
+    for action in ("starred", "activity"):
+        listing = commands.add_parser(action, allow_abbrev=False)
+        listing.set_defaults(action=action)
+        paged(listing)
+    profiles = commands.add_parser("profile").add_subparsers(required=True)
+    for name, action in (
+        ("show", "profile"),
+        ("repos", "profile_repos"),
+        ("activity", "profile_activity"),
+    ):
+        listing = profiles.add_parser(name, allow_abbrev=False)
+        listing.set_defaults(action=action)
+        listing.add_argument("user", type=identifier, metavar="USER")
+        if name != "show":
+            paged(listing)
+    edit = profiles.add_parser("edit", allow_abbrev=False)
+    edit.set_defaults(action="profile_edit")
+    edit.option("--bio", required=True, type=biography, help="public biography, empty to clear")
+    retryable(edit)
+
+    projects = commands.add_parser("project").add_subparsers(required=True)
+    command(projects, "list", "projects")
+    create = command(projects, "create", "project_create")
+    create.option("--name", required=True, type=project_name)
+    retryable(create)
+    show = command(projects, "show", "project_show")
+    move = command(projects, "move", "project_move")
+    for parser in (show, move):
+        parser.add_argument("project", type=positive, metavar="PROJECT")
+    move.add_argument("kind", choices=("issue", "pull"))
+    move.add_argument("number", type=positive, metavar="NUMBER")
+    move.add_argument("column", choices=(*COLUMNS, "none"))
+    retryable(move)
+
+    search = commands.add_parser("code-search", allow_abbrev=False)
+    search.set_defaults(action="code_search")
+    search.option("--query", required=True, type=query_text)
+    search.option("--mode", required=True, choices=("literal", "regex", "symbol"))
+    search.option(
+        "--definitions", nargs=0, default=False, help="show only likely symbol definitions"
+    )
+    search.option("--repo", type=positive, metavar="ID")
+    search.option("--ref", help="branch name within --repo")
+    paged(search)
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
@@ -211,6 +305,7 @@ def arguments(argv):
     root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
     commands = root.add_subparsers(required=True)
     repository_commands(commands)
+    discovery_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
     tokens = auth.add_parser("tokens", allow_abbrev=False)
     tokens.set_defaults(action="tokens")
@@ -235,7 +330,7 @@ def arguments(argv):
     pull_commands(commands)
     args = root.parse_args(argv)
     if args.anonymous and args.action not in PUBLIC_READS:
-        raise UsageError("--anonymous is only available for Explore and public repository reads.")
+        raise UsageError("--anonymous is only available for public reads.")
     return args
 
 
@@ -314,9 +409,46 @@ def page(path, before, **params):
     return (path + "?" + urlencode(params) if params else path), None
 
 
+def code_search_endpoint(args):
+    if args.definitions and args.mode != "symbol":
+        raise UsageError("--definitions requires --mode symbol.")
+    if args.mode == "symbol" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,199}", args.query):
+        raise UsageError("Expected an ASCII symbol name.")
+    params = dict(q=args.query, mode=args.mode)
+    if args.repo is not None:
+        if args.before is not None:
+            raise UsageError("--before cannot be combined with --repo.")
+        params["repo"] = args.repo
+    if args.ref is not None:
+        if not args.repo or not args.ref.strip():
+            raise UsageError("--ref requires --repo and a branch name.")
+        params["ref"] = args.ref
+    return page("/api/v1/search/code", args.before, **params)
+
+
 def endpoint(args):
     if args.action == "explore":
-        return page("/api/v1/explore", args.before)
+        filters = dict(q=args.query, kind=args.kind)
+        return page(
+            "/api/v1/explore", args.before, **{k: v for k, v in filters.items() if v is not None}
+        )
+    if args.action == "code_search":
+        return code_search_endpoint(args)
+    if args.action == "resolve":
+        return f"/api/v1/resolve/{args.slug}", None
+    if args.action in ("starred", "activity"):
+        return page(f"/api/v1/{args.action}", args.before)
+    if args.action == "profile_edit":
+        return "/api/v1/account/profile", {"bio": args.bio}
+    if args.action == "profile":
+        return f"/api/v1/people/{args.user}", None
+    if args.action in ("profile_activity", "profile_repos"):
+        listing = args.action.removeprefix("profile_")
+        return page(f"/api/v1/people/{args.user}/{listing}", args.before)
+    if args.action == "pending_forks":
+        return page("/api/v1/account/forks", args.before)
+    if args.action == "cancel_fork":
+        return f"/api/v1/account/forks/{args.target}/cancel", {"name": args.confirm}
     if args.action == "tokens":
         return page("/api/v1/account/tokens", args.before)
     notices = "/api/v1/notifications"
@@ -332,6 +464,26 @@ def endpoint(args):
     repo = f"{repos}/{args.id}"
     if args.action == "repo_show":
         return repo, None
+    if args.action == "social":
+        return repo + "/social", None
+    if args.action == "stargazers":
+        return page(repo + "/stargazers", args.before)
+    if args.action in ("star", "unstar"):
+        return repo + "/star", {"state": "starred" if args.action == "star" else "unstarred"}
+    if args.action == "rename":
+        return repo + "/rename", {"name": args.name}
+    if args.action == "fork":
+        return repo + "/forks", {"name": args.name}
+    if args.action == "projects":
+        return repo + "/projects", None
+    if args.action == "project_create":
+        return repo + "/projects", {"name": args.name}
+    if args.action == "project_show":
+        return f"{repo}/projects/{args.project}", None
+    if args.action == "project_move":
+        return f"{repo}/projects/{args.project}/items", dict(
+            kind=args.kind, number=str(args.number), column=args.column
+        )
     if args.action == "visibility":
         return repo + "/visibility", dict(visibility=args.visibility, confirm=args.confirm)
     if args.action == "access":
@@ -475,13 +627,21 @@ def exchange(origin, token, path, body, action):
     return status, result
 
 
-def report(as_json, code, detail, *, token=None, status=None, request_id=None, uncertain=False):
+def report(
+    as_json, code, detail, *, token=None, status=None, request_id=None, uncertain=False, action=None
+):
     if token:
         detail = detail.replace(token, "[redacted]")
     if uncertain and request_id:
         detail += f" Outcome unknown. Retry the identical command with --request-id {request_id}."
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
+    if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
+        detail += " Check Account or gp repo pending-forks with an account token."
+        if action == "fork" and status == 413:
+            detail += " Use gp repo cancel-fork ID --confirm NAME to release the reservation."
+        elif action == "fork":
+            detail += " Check gp repo list for a completed copy."
     error = dict(code=code, detail=detail)
     if status:
         error["status"] = status
@@ -505,6 +665,7 @@ def request(args, origin, token, path, body=None, request_id=None):
             token=token,
             request_id=request_id,
             uncertain=write,
+            action=args.action,
         )
         return (130 if isinstance(error, KeyboardInterrupt) else 3), None
 
@@ -520,7 +681,7 @@ def request(args, origin, token, path, body=None, request_id=None):
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
-        if args.action == "search" and status == 413:
+        if args.action in ("search", "code_search") and status == 413:
             detail += " Narrow the query and search again."
         if not args.json and code == "forbidden" and hasattr(args, "id"):
             detail += f" Check your current access with gp repo show {args.id}."
@@ -532,6 +693,7 @@ def request(args, origin, token, path, body=None, request_id=None):
             status=status,
             request_id=request_id,
             uncertain=write and (status >= 500 or status < 400 or status == 408),
+            action=args.action,
         )
         return 1, None
 
@@ -543,6 +705,7 @@ def request(args, origin, token, path, body=None, request_id=None):
             status=status,
             request_id=request_id,
             uncertain=write,
+            action=args.action,
         )
         return 3, None
     return 0, data
@@ -558,9 +721,10 @@ def preview_visibility(args, origin, token):
     if args.confirm != target:
         raise UsageError(f"Confirmation does not match repository {args.id} ({target}).")
     warning = (
-        "Anyone can clone all reachable branches and history and read issues and reviews."
+        "Anyone can clone all reachable branches and history and read issues and reviews. "
+        "Independent forks survive unpublishing."
         if args.visibility == "public"
-        else "Existing clones cannot be recalled."
+        else "Existing clones cannot be recalled. Independent forks remain available."
     )
     current = repo["visibility"]
     if args.json:
@@ -571,6 +735,52 @@ def preview_visibility(args, origin, token):
         notice = f"{target}  {current} -> {args.visibility}. {warning}"
     print(notice, file=sys.stderr, flush=True)
     return 0
+
+
+def announce_write(args, request_id):
+    warning = None
+    if args.action == "star":
+        warning = "Repository members can see your username while you star this repository."
+    elif args.action == "profile_edit":
+        warning = "Your biography is public wherever your profile is visible."
+    elif args.action == "rename":
+        warning = (
+            f"Rename repository {args.id} to {args.name}. The old name stays reserved "
+            "permanently and cannot be used to rename back."
+        )
+    elif args.action == "fork":
+        warning = f"Create private fork {args.name} in your account from repository {args.id}."
+    notice = {"request_id": request_id}
+    if warning:
+        notice["warning"] = warning
+    if args.json:
+        print(json.dumps(notice), file=sys.stderr, flush=True)
+    else:
+        if warning:
+            print(warning, file=sys.stderr)
+        print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
+
+
+def fork_commands(repo_id, source_id, origin, token):
+    for action in ("repo_show", "social"):
+        lookup = argparse.Namespace(action=action, id=repo_id, anonymous=False, json=False)
+        path, _ = endpoint(lookup)
+        result, data = request(lookup, origin, token, path)
+        if result:
+            print(
+                f"Fork acknowledged. Refresh with gp repo show {repo_id} and gp repo social {repo_id}.",
+                file=sys.stderr,
+            )
+            return
+        if action == "repo_show":
+            print(f"git clone {data['clone_url']}")
+        elif data["source"]:
+            if data["source"]["id"] != source_id:
+                print(
+                    "Unexpected fork source. Check the upstream before adding it.", file=sys.stderr
+                )
+                return
+            print(f"git remote add upstream {data['source']['clone_url']}")
 
 
 def main(argv):
@@ -599,10 +809,7 @@ def main(argv):
         return 2
 
     if request_id:
-        notice = (
-            json.dumps({"request_id": request_id}) if args.json else f"Request ID: {request_id}"
-        )
-        print(notice, file=sys.stderr, flush=True)
+        announce_write(args, request_id)
 
     result, data = request(args, origin, token, path, body, request_id)
     if result:
@@ -614,11 +821,16 @@ def main(argv):
             if (args.state == "all" or row["state"] == args.state)
             and (not args.top_level or row["parent"] is None)
         ]
+    if args.json and args.action == "code_search" and args.definitions:
+        for row in data["items"]:
+            row["items"] = display_hits(row, args.definitions)
     if args.json:
         print(json.dumps(data))
     else:
         output = human(args, data)
         print(output, end="" if output.endswith("\n") else "\n")
+        if args.action == "fork":
+            fork_commands(data["id"], args.id, origin, token)
     return 0
 
 
