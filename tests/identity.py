@@ -98,7 +98,16 @@ def public_access(url, repo, number, cli, git, guest_git, passwords, comment, do
     assert cli("--anonymous", "explore")["items"] == []
     guest_git("ls-remote", remote, denied=True)
     visibility = ["repo", "visibility", rid]
-    cli(*visibility, "public", "--confirm", "wrong/name", error="invalid_input")
+    cli(*visibility, "public", "--confirm", "wrong/name", error="usage")
+    owner = Session(url)
+    owner.login("alice", passwords["alice"])
+    owner.api(
+        f"/repos/{rid}/visibility",
+        {"visibility": "public", "confirm": "wrong/name", "request_id": str(uuid4())},
+        expected=400,
+        error="invalid_input",
+    )
+    assert cli(*show)["visibility"] == "private"
     publish = [
         *visibility,
         "public",

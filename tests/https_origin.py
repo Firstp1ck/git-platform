@@ -151,7 +151,7 @@ def verify(folder):
             client.close()
         browser = Session(origin, HTTPSHandler(context=context))
         browser.login("alice", password)
-        assert browser.api("/repos")["items"] == [repo]
+        assert browser.api("/repos")["items"] == [dict(repo, visibility="public")]
         cookies = {c.name: c.secure for c in browser.cookies.cookiejar}
         assert cookies["sessionid"] and cookies["csrftoken"]
     print("TLS trust, exact Host, secure cookies, CSRF, HTTPS CLI and Git passed.")
