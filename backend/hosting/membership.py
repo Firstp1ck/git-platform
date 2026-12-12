@@ -16,9 +16,10 @@ def slug(value):
     return value
 
 
-def account(username):
+def account(username, *, removing=False):
+    users = User.objects.all() if removing else User.objects.filter(is_active=True)
     try:
-        return User.objects.get(username=slug(username), is_active=True)
+        return users.get(username=slug(username))
     except User.DoesNotExist:
         raise missing() from None
 
@@ -57,7 +58,7 @@ def set_role(rows, role, **target):
 
 
 def grant(repo, actor, user, role):
-    member = account(user)
+    member = account(user, removing=role == "none")
     check_member(repo, member)
     if set_role(repo.grant_set, role, user=member):
         log(repo, actor, "Revoke grant" if role == "none" else f"Grant {role}", user)
@@ -86,7 +87,7 @@ def set_team(repo, actor, name, role):
 def team_member(repo, actor, name, user, action):
     if action not in ("add", "remove"):
         raise invalid()
-    member = account(user)
+    member = account(user, removing=action == "remove")
     check_member(repo, member)
     try:
         team = repo.team_set.get(name=slug(name))
@@ -113,7 +114,7 @@ def request_access(repo, actor):
 def decide(repo, actor, user, decision):
     if decision not in ("approve", "deny"):
         raise invalid()
-    member = account(user)
+    member = account(user, removing=decision == "deny")
     try:
         pending = repo.accessrequest_set.get(user=member)
     except AccessRequest.DoesNotExist:

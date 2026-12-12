@@ -142,6 +142,33 @@ class IdentityTests(BackendCase):
                 "invalid_input" if status == 400 else "not_found",
             )
 
+    def test_inactive_accounts_can_be_removed_but_not_granted_access(self):
+        self.publish()
+        self.change("/requests", self.member)
+        self.change("/teams", name="review", role="reader")
+        self.change("/teams/members", name="review", user="alex", action="add")
+        self.change("/access", user="alex", role="writer")
+        account = User.objects.filter(username="alex")
+        account.update(is_active=False)
+        for path, data in (
+            ("/access", {"role": "writer"}),
+            ("/teams/members", {"name": "review", "action": "add"}),
+            ("/requests/decision", {"decision": "approve"}),
+        ):
+            self.error(
+                self.post(
+                    self.owner, self.url + path, request_id=str(uuid4()), user="alex", **data
+                ),
+                404,
+                "not_found",
+            )
+        self.change("/access", user="alex", role="none")
+        self.change("/teams/members", name="review", user="alex", action="remove")
+        self.change("/requests/decision", user="alex", decision="deny")
+        self.assertEqual(self.owner.get(self.url + "/access").json()["requests"], [])
+        account.update(is_active=True)
+        self.assertEqual(self.member.get(self.url).json()["role"], "visitor")
+
     def test_requests_survive_unpublishing_and_approval_preserves_writer(self):
         self.publish()
         key = str(uuid4())
