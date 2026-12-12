@@ -17,6 +17,34 @@ from uuid import uuid4
 from acceptance import BACKEND, MANAGE, run, server
 
 
+def seed_large_access_lists(db):
+    # Original installations had no grant or token caps. Keep one extra
+    # row beyond the new limit so dropping the oldest or newest is visible.
+    db.executemany(
+        """INSERT INTO auth_user
+        (id,username,password,is_superuser,first_name,last_name,email,
+         is_staff,is_active,date_joined)
+        VALUES(?,?,'!',0,'','','',0,1,CURRENT_TIMESTAMP)""",
+        ((i + 3, f"legacy-{i:04d}") for i in range(1000)),
+    )
+    db.execute(
+        """INSERT INTO hosting_grant(repo_id,user_id,role)
+        SELECT 1,id,'writer' FROM auth_user WHERE username LIKE 'legacy-%'"""
+    )
+    db.executemany(
+        "INSERT INTO hosting_token(user_id,digest) VALUES(1,?)",
+        ((hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),) for _ in range(999)),
+    )
+    owner_last = secrets.token_urlsafe(32)
+    writer_last = secrets.token_urlsafe(32)
+    for user_id, value in ((1, owner_last), (1002, writer_last)):
+        db.execute(
+            "INSERT INTO hosting_token(user_id,digest) VALUES(?,?)",
+            (user_id, hashlib.sha256(value.encode()).hexdigest()),
+        )
+    return owner_last, writer_last
+
+
 def upgrade(root, previous_backend=None):
     env = {
         "PATH": os.environ["PATH"],
@@ -84,6 +112,7 @@ def upgrade(root, previous_backend=None):
         db.execute(
             "INSERT INTO hosting_grant(repo_id,user_id,role) VALUES(1,2,'reader')"
         )
+        owner_last, writer_last = seed_large_access_lists(db)
         db.execute(
             """INSERT INTO hosting_pull
             (id,repo_id,number,title,author_id,body,base,head,created_at,request_id)
@@ -99,6 +128,14 @@ def upgrade(root, previous_backend=None):
     if previous_backend:
         shutil.copytree(data, root / "before")
     manage("migrate", "--noinput")
+    with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert db.execute(
+            "SELECT COUNT(*) FROM hosting_token WHERE user_id=1"
+        ).fetchone() == (1001,)
+        assert db.execute(
+            "SELECT COUNT(*) FROM hosting_grant WHERE repo_id=1"
+        ).fetchone() == (1001,)
     http = build_opener(ProxyHandler({}))
     with server(env) as url:
 
@@ -118,6 +155,10 @@ def upgrade(root, previous_backend=None):
                 return json.load(response)
 
         assert api("")["role"] == "reader"
+        assert api("", credential=owner_token)["role"] == "owner"
+        assert api("", credential=owner_last)["role"] == "owner"
+        assert api("", credential=writer_last)["role"] == "writer"
+        print("Upgrade retained 1,001 direct grants and 1,001 owner tokens.")
         detail = api("/pulls/1")
         assert detail["title"] == "Old pull" and len(detail["comments"]) == 1
         saved = detail["comments"][0]

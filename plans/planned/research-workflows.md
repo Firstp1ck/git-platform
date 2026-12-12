@@ -332,3 +332,10 @@ matching booleans. Keep membership queries separate from public reads in
 the inbox. Omit REMOTE_USER for guest Git reads. Test that the CLI can
 report a structured denial without a token. The parent owns the combined
 tests, including the restored credential check and a local TLS proxy.
+
+Round 2 at 0a2e846 cleared Astra's four concerns at 9/10. The parent
+extended the original-schema fixture to cover 1,001 direct grants and
+1,001 owner tokens. Counts, foreign keys, first and last credentials,
+reader and writer access and rollback with 337c733 passed on Stage 1.
+After integrating Stage 2, check the access cursor, all token pages,
+revocation of an older token and the rule against increasing an excess set.
