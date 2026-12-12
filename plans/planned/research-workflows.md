@@ -680,3 +680,16 @@ review of the new pair. Keep the current discussion, activity and inbox
 contracts intact. Coordinate the board lifecycle display with the clients
 because the Stage 3 card validator accepts only open for pull requests.
 Frontend design, the wire contract and council agreement precede dispatch.
+
+The Stage 4 frontend planner recommends one Review and merge tab,
+independent of the file list. Keep the patch as the default. Show all
+blockers first and separate the receipt, verified result and current
+reachability. Verify the draft against the Stage 3 web changes before
+council review. The draft API, CLI commands and examples are in
+[landing.md](../../docs/landing.md) and [landing.json](../../docs/fixtures/landing.json).
+
+After the backend fixes, the CLI, Git, HTTPS and large-fork checks passed
+again. The second 63 MiB transfer took 8.26 seconds end to end. The
+variation from 2.71 seconds means the earlier warm Git timings cannot
+predict whether every repository will fit the deadline. Keep cancellation
+available after a timeout.

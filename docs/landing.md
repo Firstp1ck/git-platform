@@ -143,3 +143,228 @@ in the database. Check for pre-existing evidence namespace collisions
 before reserving it. Refuse reversal before dropping any meaningful new
 state. Roll back from an offline backup and verify actual Git refs before
 reopening the host.
+
+## HTTP contract draft
+
+See the [response examples](fixtures/landing.json). Each is a separate
+snapshot. The merge and squash examples show alternative outcomes.
+The missing_source example is a public reader viewing a historical
+merge after source deletion. Use the original revision and pull request
+from [the review fixtures](fixtures/responses.json) as inputs.
+
+Keep the existing Pull POST, discussion, Files, Activity, Notice and
+receipt shapes. On GET R/pulls and GET P add state (open, closed or
+merged) to each Pull. Use the separate summary for all merge actions.
+Existing board clients accept only open for PRs. New clients request
+GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=pull&lifecycle=1
+to receive actual PR state. Preserve the old representation when omitted.
+Keep issue state and column independent.
+
+Use the existing decimal ID, UTC timestamp, JSON error and 50-row paging
+rules. A new POST takes exactly the named fields plus request_id. Send
+all values as strings. Return 200 {ok:true} except for accepted merge and
+queue attempts which return 200 {id}. All new GETs except the policy editor
+allow anonymous public reads. The existing project target picker still
+requires write access. Check current repository access first.
+Read-only tokens can read summaries. Owners need an unrestricted
+account to edit rules or post check results.
+
+### Policy editor
+
+GET R/merge-policy?branch=NAME returns a Policy. POST R/merge-policy takes
+branch, version, protected, approvals, checks and queue_only. Use "true"
+or "false" for booleans. Version is the current nonnegative integer as a
+decimal string. An untouched branch starts at 0. A real edit increments
+it by one. Use 409 policy_changed on mismatch. Disabling requires zero
+approvals, no checks and queue_only false. Permit disabling even after a
+branch disappears. Preserve at most 32 simultaneous protected branches.
+Max branch length for protection is 255 UTF-8 bytes. Reject absent
+branches on enable with 404 ref_not_found. Accept 0–10 approvals and up
+to 16 unique check names as a comma-separated string without spaces,
+empty for none. A check name matches [a-z0-9][a-z0-9_-]{0,31}.
+Return Policy {branch,version,protected,approvals,checks,queue_only},
+using real booleans, integers and a sorted list of names. This version
+requires manual contexts only. Audit the branch and version within the
+200-character audit bound, using a digest for overlong subjects.
+
+### Review resources
+
+- GET P/review returns {state,generation,revision,policy,decisions,checks,
+  blockers,attempt,can_decide,can_report,can_manage}. Use the existing
+  {base_oid,head_oid,merge_base_oid} or null when comparison is unavailable.
+  Policy describes the target. Decisions and checks are the latest effective
+  entries at this generation and pair, ordered by actor and check name
+  respectively. Omit body from summary decisions so the complete response
+  fits the CLI read limit. Omit withdrawn and ineligible decisions.
+  Use empty lists when revision is null. Attempt is the latest Attempt or null. The three
+  flags describe actor permissions (independent writer, administrator,
+  writer) before lifecycle and blockers. Never infer them from the role.
+- GET P/reviews and GET P/checks return {items,next} histories with optional
+  exclusive before ID, newest first. Include superseded, withdrawn and
+  stale records. Each Decision is {id,actor,generation,base_oid,head_oid,
+  created_at,decision,body}. Each Check is {id,actor,generation,base_oid,
+  head_oid,created_at,producer,name,status}. Producer is manual. Check
+  contexts and votes stay distinct. Return at most 1,000 current decisions
+  and 100 current check names. Enforce the cap on adding a distinct name
+  or voter for the pair. Never truncate a blocker.
+- POST P/decisions takes generation, base_oid, head_oid, decision and body.
+  Decision is approve, request_changes or withdraw. Body is at most
+  4,000 code points, nonblank for request_changes. POST P/checks takes
+  generation, base_oid, head_oid, name and status (pending, success,
+  failure or cancelled). Require an open PR and current pair on both.
+- POST P/state takes generation and state (closed or open). Require the
+  other nonterminal state. A missing branch does not prevent closing.
+- POST P/merge and POST P/queue each take generation, base_oid, head_oid
+  and method (merge or squash). GET R/merges/{id} returns Attempt.
+  GET R/merges returns a page of attempts newest first with optional before.
+  POST R/merges/{id}/cancel takes only request_id. Any current writer can
+  cancel a waiting attempt. Return 409 attempt_finished if no longer waiting.
+
+Blockers is an ordered subset of recovery_required, merged, closed,
+comparison_unavailable, empty_change, active_attempt, changes_requested,
+approvals_missing, checks_required, queue_only, queue_waiting. The last
+two prevent only immediate submission. For a terminal state return only
+merged or closed, except when repository recovery is required. Mark
+missing comparisons with comparison_unavailable on open requests.
+Queue_waiting means another PR has an older waiting job for the target. A conflict can first become
+known during preparation. An invalid generation or state transition gets
+409 state_changed. A missing comparison or changed tips on a pinned write
+use 409 comparison_unavailable or revision_changed respectively. Other
+unsatisfied merge prerequisites at submission return 409 merge_blocked.
+Refresh the summary on conflicts. Use 503 recovery_required for unresolved
+publication and 503 service_unavailable for transient lock or Git errors.
+Do not return an empty list on an operational failure.
+
+### Attempts
+
+Attempt is {id,number,actor,generation,base_oid,head_oid,method,queued,
+status,reason,created_at,result}. Number is the PR number. Queued is a
+boolean indicating how the request was submitted. Status is waiting,
+publishing, merged, cancelled, stale, blocked, conflict, failed or
+recovery_required. Waiting, publishing and recovery_required are active.
+A reason is a display string of 1–200 code points or null. No private diagnostics.
+Result is null unless merged. For a merged attempt use {oid,tree,parents,
+verified,reachable}. The first three are the historical proof. Verified
+reports whether evidence refs and commit headers still match it.
+Reachable means the candidate is an ancestor of the current target or
+equal to it. Use null for reachability if verification fails or the
+target is missing. Omit result from every attempt list row
+to avoid 50 synchronous Git checks.
+Use the individual resource to verify a merge.
+
+A direct write runs one attempt inline. After durable acceptance return
+the receipt even for a later conflict or failed attempt. A failed status
+lookup after receiving an ID cannot imply that the command failed. Read
+the same attempt again. After a lost acknowledgement, retry the identical
+request with the same UUID. Never enqueue a duplicate or accept stale
+decisions by moving them onto a new pair.
+
+## Terminal and operator commands
+
+Use the existing global flags. R and N below are the numeric repository
+ID and pull number. PIN means the three required options --generation G,
+--base-oid BASE and --head-oid HEAD. Never substitute freshly fetched
+tips. All writes support --request-id and emit the ID before transmission.
+All reads except policy show allow --anonymous. Keep --json faithful to
+the server. A human-readable merge receipt must name the attempt and the
+command to verify it. Use a separate status query even after a direct
+merge. Never display a receipt as success at landing.
+
+- pr review R N
+- pr reviews R N [--before ID]
+- pr checks R N [--before ID]
+- pr decide R N approve|request_changes|withdraw PIN [--body TEXT]
+- pr check R N NAME pending|success|failure|cancelled PIN
+- pr close R N --generation G
+- pr reopen R N --generation G
+- pr merge R N PIN --method merge|squash [--queue]
+- merge list R [--before ID]
+- merge show R ID
+- merge cancel R ID
+- policy show R --branch NAME
+- policy set R --branch NAME --version V --approvals COUNT
+  [--checks COMMA_LIST] [--queue-only]
+- policy remove R --branch NAME --version V
+
+Policy set enables protection. Omitted checks mean none. Omitted
+--queue-only means direct publication is allowed. Policy remove sends
+false, zero, empty and false for the four rule fields in wire order.
+
+Run process_merge_queue REPO_ID [--limit COUNT] and reconcile_merges
+REPO_ID as Django management commands. Process up to ten entries by
+default and at most 50, one at a time in ascending attempt ID. A
+nonempty queue needs an operator invocation. Reconcile interrupted
+immediate attempts on the same path. Report counts and IDs without
+credentials. Recovery must work without a running web process.
+
+## Integration checks
+
+Exercise a protected main through its current name and two aliases.
+Show a required check blocking the author's merge until another writer
+approves and the owner reports success. Change one tip after approval
+and show why publication is blocked. Queue two squashes at the same
+base. Advance the first, require fresh review of the second and verify
+both files in a new clone. Compare against an independent local Git
+merge, including an executable bit, a deletion and clean edits to
+different lines. Check conflicts and exact parent order for both methods.
+
+Interrupt before refs, after refs and before SQL completion. Test partial
+evidence, lost HTTP responses, duplicate submissions, revocation before
+admission, cancellation, competing pushes and missing branches. Verify
+old data and guard SQL on upgrade and offline restore. Cover author,
+reviewer, guest, reader, scoped writer and revoked access in both clients.
+
+## Website
+
+Keep Changed files as the default view. Add Review and merge as a
+sibling of Discussion at ?tab=merge. Retain path and support ordinary
+links, login return, Back and Forward. Preserve the selected file,
+reading position and unsent drafts across tabs. Use the existing leave
+warning for review text too. Show a short status by the revision row,
+for example “Open · 1 of 2 approvals · tests failed”. Keep the summary
+independent of the file list. If it fails, leave the code and discussion
+usable and offer Refresh. Never infer readiness from an empty response.
+
+In Review and merge, put blockers and their next steps first. Name the
+reviewers requesting changes. Show required checks, including missing
+ones, and separate optional reports. Identify the manual producer, actor
+and time. Let independent writers vote and withdraw. Let administrators
+select a required context or enter a name and report a manual result.
+Allow close, reopen and waiting cancellation even with missing branches.
+Explain that closing cancels waiting work and reopening requires new
+reviews. Fetch earlier reports and decisions only on demand. Label those
+from a different pair or generation as historical. On lists and boards
+display the recorded lifecycle separately from verified evidence.
+
+Before a vote, report or merge, require the generation and both tips to
+match the displayed review. Invalidate confirmations when they change.
+Keep drafts, offer Refresh comparison and require a new submission.
+Discard stale reads. Suspend controls during access checks, clear affected
+drafts and retry state after confirmed permission loss and remove all
+private views on repository denial or sign-out.
+
+Explain merge versus squash using the parent list. Confirm source, target,
+both commit IDs, method and immediate or queued operation. Explain that
+a queued attempt requires the original authorization at dispatch and an
+operator to run the queue. Show the attempt ID and status with Refresh.
+After an uncertain response offer explicit retry with the original UUID
+and payload. After reload use the attempt list and ID lookup. Never start
+another merge while publication is uncertain. For operator recovery show
+the ID and preserve the evidence.
+
+Extend the two revision tracks with the method, generation, result commit,
+tree and ordered parents. Keep the source visible as a reviewed input for
+squash. Provide selectable full IDs and CopyValue. Separate verification
+at landing from today's reachability. Show missing or unreadable evidence
+explicitly. No automatic polling.
+
+In Settings select a target branch and load its current rule. Explain
+restrictions on direct pushes and deletion. Confirm removal by name.
+On version conflict, show the latest policy alongside the retained draft
+and require a new save. Refresh audit history after success.
+
+Use the current typography and colors. Keep actions in a narrow column
+beside the reading area on desktop. Stack in reading order below 760px.
+Let the navigation wrap without obscuring content. Test at 320 and 375px,
+keyboard focus return, announced errors, reduced motion and long names.
+Use one confirmation at a time with a visible Cancel button.
