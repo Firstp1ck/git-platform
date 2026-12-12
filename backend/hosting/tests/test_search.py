@@ -94,3 +94,8 @@ class SearchTests(ReviewCase):
             self.search("good line").json()["items"],
             [{"path": "notes.txt", "line": 2, "text": "good line"}],
         )
+
+    def test_missing_branch_is_distinct_from_non_utf8_descendant(self):
+        git(self.bare, "update-ref", b"refs/heads/archive/\xff", self.head)
+        self.error(self.search("after", "archive"), 404, "ref_not_found")
+        self.error(self.member.get(self.url + "/branches"), 400, "invalid_input")

@@ -31,11 +31,14 @@ def refs(repo, *names):
         *(["refs/heads/" + name for name in names] or [f"--count={LIST_LIMIT + 1}", "refs/heads/"]),
         repo=repo,
     )
+    # Git also returns descendants of a requested ref. Ignore their
+    # bytes before decoding so unrelated names cannot mask a missing tip.
+    wanted = {name.encode() for name in names}
     result = {}
     for row in output.split(b"\n"):
         if row:
             name, oid = row.split(b"\0")
-            if not names or decode(name) in names:
+            if not wanted or name in wanted:
                 result[decode(name)] = oid.decode("ascii")
     return result
 
