@@ -6,7 +6,8 @@ architecture and frontend flows, reconcile the shared contract and have
 Astra, Neon and Opus assess it before implementation.
 
 Astra workers own backend, CLI and frontend in separate checkouts.
-Integrate in that order on feat/research-workflows. The parent owns docs,
+Integrate independent clients once compatible with the existing server,
+then verify the combined changes on feat/research-workflows. The parent owns docs,
 scripts and cross-client checks. Verify upgrade from the first release,
 fresh setup, browser and CLI behavior against real Git and SQLite, loss of
 access, and recovery after a lost response. Two Sol reviewers check the
@@ -14,7 +15,12 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
-None recorded yet.
+Context7 reported an exhausted quota during CLI implementation. The
+worker checked the installed Python source. The 23 loopback CLI tests
+passed and the parent reran the original non-browser acceptance workflow
+using CLI f43427f with the baseline server. Push, fetch, browsing, review,
+replay, revocation and restore passed. The CLI can land first because
+existing operations still work without the new server endpoints.
 
 ## First implementation
 
