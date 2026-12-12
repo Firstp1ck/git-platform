@@ -126,16 +126,20 @@ esac
             ),
         )
 
-    def cli(*args, actor="alice", denied=False):
+    def cli(*args, actor="alice", error=None):
         out = run(
             sys.executable,
             ROOT / "cli/gp.py",
             "--json",
             *args,
             env=dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=tokens[actor]),
-            denied=denied,
+            denied=error is not None,
         )
-        return out if denied else json.loads(out)
+        if error is not None:
+            # Review writes also emit a request ID before the final error.
+            assert json.loads(out.splitlines()[-1])["code"] == error
+            return None
+        return json.loads(out)
 
     with server(env) as url:
         repo = cli("repo", "create", "relay")
@@ -242,12 +246,12 @@ esac
         git("-C", "source", "push", "origin", "fix/http")
         git("-C", "review", "fetch", actor="bob")
         assert cli(*comment, actor="bob") == saved
-        cli(*comment[:-1], str(uuid.uuid4()), actor="bob", denied=True)
+        cli(*comment[:-1], str(uuid.uuid4()), actor="bob", error="revision_changed")
         discussion = cli("pr", "show", rid, number)["comments"]
         assert [c for c in discussion if c["author"] == "bob"] == [saved]
         print("Native diff, revision-bound comments and replay after a push passed.")
         manage("revoke", "alice/relay", "bob")
-        cli(*comment, actor="bob", denied=True)
+        cli(*comment, actor="bob", error="repository_not_found")
         git("-C", "review", "fetch", actor="bob", denied=True)
         assert cli("repo", "list", actor="bob")["items"] == []
         assert git("-C", "source", "ls-remote", "origin", "refs/heads/main").startswith(
