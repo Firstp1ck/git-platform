@@ -66,7 +66,9 @@ export const preview = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["binary", "unsupported", "too_large"]), text: z.null() }),
 ]);
 export const blob = z.intersection(preview, z.object({ oid }));
+export const lifecycle = z.enum(["open", "closed", "merged"]);
 export const pull = z.object({
+  state: lifecycle.optional(),
   number: id,
   base: name,
   head: name,
@@ -152,6 +154,7 @@ export class Failure extends Error {
     readonly code: string,
     message: string,
     readonly uncertain = false,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -237,7 +240,10 @@ export async function request<T>(
           : sensitive
             ? credentialError(path, code, fallback)
             : (error.data?.detail ?? fallback),
-        response.status >= 500 || response.status === 408,
+        (response.status >= 500 && !(response.status === 503 && code === "recovery_required")) ||
+          response.status === 408 ||
+          (!!post && !error.success && ![401, 413, 429].includes(response.status)),
+        response.status,
       );
     }
     const result = schema.safeParse(data);
@@ -271,6 +277,7 @@ export function useRead<T>(
   schema: z.ZodType<T>,
   retain = false,
   page: string | null = null,
+  { version, withLifecycle }: { version?: number; withLifecycle?: boolean } = {},
 ) {
   const { fail, checkPermissions } = useContext(Access);
   const [generation, setGeneration] = useState(0);
@@ -282,6 +289,8 @@ export function useRead<T>(
     path: string;
     page: string | null;
     generation: number;
+    version?: number;
+    legacy?: boolean;
     data?: T;
     error?: Failure;
   }>();
@@ -297,10 +306,31 @@ export function useRead<T>(
     );
     const controller = new AbortController();
     const { signal } = controller;
-    request(path, schema, { signal }).then(
-      (data) => {
+    async function read(url: string) {
+      if (withLifecycle) {
+        try {
+          const data = await request(
+            url + (url.includes("?") ? "&" : "?") + "lifecycle=1",
+            schema,
+            { signal },
+          );
+          return { data, legacy: false };
+        } catch (error) {
+          if (
+            signal.aborted ||
+            !(error instanceof Failure) ||
+            error.status !== 400 ||
+            error.code !== "invalid_input"
+          )
+            throw error;
+        }
+      }
+      return { data: await request(url, schema, { signal }), legacy: !!withLifecycle };
+    }
+    read(path).then(
+      ({ data, legacy }) => {
         if (signal.aborted) return;
-        setResult({ path, page, generation, data });
+        setResult({ path, page, generation, version, data, legacy });
       },
       (error: Failure) => {
         if (signal.aborted) return;
@@ -309,6 +339,8 @@ export function useRead<T>(
           path,
           page,
           generation,
+          version,
+          legacy: previous?.legacy,
           error,
           data:
             retain && previous?.path === path && previous.page === page ? previous.data : undefined,
@@ -316,11 +348,19 @@ export function useRead<T>(
       },
     );
     return () => controller.abort();
-  }, [path, page, schema, generation, fail, retain]);
+  }, [path, page, schema, generation, fail, retain, version, withLifecycle]);
   const matching = result?.path === path && result.page === page ? result : undefined;
-  const current = matching?.generation === generation ? matching : undefined;
+  const current =
+    matching?.generation === generation && matching.version === version ? matching : undefined;
   const data = retain ? matching?.data : current?.data;
-  return { data, generation, error: current?.error, refreshing: !!data && !current, retry };
+  return {
+    data,
+    legacy: matching?.legacy,
+    generation,
+    error: current?.error,
+    refreshing: !!data && !current,
+    retry,
+  };
 }
 
 // An ambiguous response keeps the original fields and UUID together. A retry

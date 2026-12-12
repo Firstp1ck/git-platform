@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import landing from "../../docs/fixtures/landing.json" with { type: "json" };
 import d from "../../docs/fixtures/discovery.json" with { type: "json" };
 import identity from "../../docs/fixtures/identity.json" with { type: "json" };
 import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
@@ -178,4 +179,76 @@ test("a replay clears only the submitted choice when a card has already moved ba
   await expect(column).toHaveValue("planned");
   await expect(apply).toBeDisabled();
   await expect(other).toHaveValue("none");
+});
+
+test("board and picker distinguish PR lifecycle from column and issue state", async ({ page }) => {
+  await open(page, board, {
+    [board]: (r, q) => {
+      expect(q.toString()).toBe("lifecycle=1");
+      return r.fulfill({ json: landing.project_lifecycle });
+    },
+    [targets]: (r, q) => {
+      expect(q.getAll("lifecycle")).toEqual(["1"]);
+      return r.fulfill({
+        json:
+          q.get("kind") === "pull"
+            ? landing.project_targets_lifecycle
+            : landing.issue_targets_lifecycle,
+      });
+    },
+  });
+  await expect(page.getByText("Pull request #42 · merged")).toBeVisible();
+  await expect(page.getByText("Pull request #41 · closed")).toBeVisible();
+  await expect(page.getByText("Issue #1 · open")).toBeVisible();
+  await page.getByLabel("Item type").selectOption("pull");
+  await page.getByLabel("Title or number").selectOption({ label: "#42 · Update notes (merged)" });
+  await capture(page, "lifecycle-board");
+});
+
+test("legacy board and picker retry once on 400 invalid_input and show unknown PR state", async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  await open(page, board, {
+    [board]: (r, q) => {
+      calls.push(q.toString());
+      return q.has("lifecycle") ? failure(r, 400, "invalid_input") : r.fulfill({ json: d.project });
+    },
+    [targets]: (r, q) => {
+      calls.push(q.toString());
+      return q.has("lifecycle")
+        ? failure(r, 400, "invalid_input")
+        : r.fulfill({
+            json:
+              q.get("kind") === "pull"
+                ? { items: [{ ...landing.project_targets_lifecycle.items[0], state: "open" }] }
+                : landing.issue_targets_lifecycle,
+          });
+    },
+  });
+  await expect(page.getByText("Pull request #1 · state unknown")).toBeVisible();
+  await page.getByLabel("Title or number").selectOption("1");
+  await page.getByLabel("Item type").selectOption("pull");
+  await page
+    .getByLabel("Title or number")
+    .selectOption({ label: "#42 · Update notes (state unknown)" });
+  expect(calls).toEqual([
+    "lifecycle=1",
+    "",
+    "kind=issue&lifecycle=1",
+    "kind=issue",
+    "kind=pull&lifecycle=1",
+    "kind=pull",
+  ]);
+});
+test("other errors do not trigger a project compatibility fallback", async ({ page }) => {
+  let count = 0;
+  await open(page, board, {
+    [board]: (r) => {
+      count++;
+      return failure(r, 409, "invalid_input");
+    },
+  });
+  await expect(page.getByRole("alert")).toContainText("invalid_input");
+  expect(count).toBe(1);
 });

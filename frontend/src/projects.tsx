@@ -90,7 +90,7 @@ export function Board(props: Props) {
 type Move = (fields: Record<string, string>) => void;
 function Project({ root, writer, path }: Props & { path: string }) {
   const { checking } = useContext(Access);
-  const board = useRead(path, project, true);
+  const board = useRead(path, project, true, null, { withLifecycle: true });
   const { error, retry, refreshing } = board;
   const data = error && !error.uncertain ? undefined : board.data;
   const save = useWrite(path + "/items", ack, true, writer);
@@ -197,7 +197,8 @@ function Project({ root, writer, path }: Props & { path: string }) {
                     return (
                       <article key={id} id={id} tabIndex={-1} className="panel project-card">
                         <div className="subtle">
-                          {title} · {item.state}
+                          {title} ·{" "}
+                          {board.legacy && item.kind === "pull" ? "state unknown" : item.state}
                         </div>
                         <Link to={root + "/" + item.kind + "s/" + item.number}>
                           <strong>{item.title}</strong>
@@ -248,11 +249,12 @@ function Picker({
   const [kind, setKind] = useState("issue");
   const [number, setNumber] = useState("");
   const [manual, setManual] = useState(false);
-  const { data, error, retry } = useRead(
+  const { data, error, retry, legacy } = useRead(
     root + "/project-targets?kind=" + kind,
     targets,
     false,
     String(generation),
+    { withLifecycle: true },
   );
   const overflow = error?.code === "limit_exceeded";
   const byNumber = manual || overflow;
@@ -311,7 +313,8 @@ function Picker({
             </option>
             {data?.items.map((item) => (
               <option key={item.number} value={item.number}>
-                #{item.number} · {item.title} ({item.state})
+                #{item.number} · {item.title} (
+                {legacy && item.kind === "pull" ? "state unknown" : item.state})
               </option>
             ))}
           </select>

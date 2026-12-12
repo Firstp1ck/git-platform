@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { ArrowRight, Files as FilesIcon, MessagesSquare, RefreshCw } from "lucide-react";
+import { ArrowRight, Files as FilesIcon, GitMerge, MessagesSquare, RefreshCw } from "lucide-react";
 import {
+  Access,
   type Comment,
   type Failure,
   type Repo,
@@ -16,6 +17,8 @@ import {
   validLength,
 } from "./api";
 import { Conversation, LinkedIssues, sameTips, useLineDraft } from "./threads";
+import { review } from "./landing";
+import { MergeTab, reviewStatus } from "./merge-tab";
 import { Files } from "./patch";
 import {
   CopyValue,
@@ -38,6 +41,12 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   const [query] = useSearchParams();
   const target = query.get("thread");
   const discussion = query.get("tab") === "discussion";
+  const merge = query.get("tab") === "merge";
+  const patch = !discussion && !merge;
+  const { checking, generation } = useContext(Access);
+  const canComment = repo.can_collaborate && !checking;
+  const summary = useRead(root + "/review", review, true, null, { version: generation });
+  const [reviewDirty, setReviewDirty] = useState(false);
   const { data, error, retry } = useRead(root, detail);
   const files = useRead(root + "/files", comparison);
   const revision = files.data?.revision;
@@ -63,9 +72,11 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   const moved = !!writtenFor && !!revision && !sameTips(writtenFor, revision);
   const position = useRef({ path: "", y: 0 });
   const visited = useRef(false);
+  const openedMerge = useRef(false);
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (discussion) {
+    if (merge) openedMerge.current = true;
+    if (!patch) {
       if (!target && tabs.current && tabs.current.getBoundingClientRect().top <= 0)
         tabs.current.scrollIntoView();
     } else {
@@ -77,7 +88,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
       window.addEventListener("scroll", remember);
       return () => window.removeEventListener("scroll", remember);
     }
-  }, [discussion, path]);
+  }, [patch, discussion, merge, path, target]);
   function link(path: string, tab = "files") {
     return root + "?" + new URLSearchParams({ tab, ...(path ? { path } : {}) });
   }
@@ -120,17 +131,27 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             <CopyValue label="comparison base ID" value={revision.merge_base_oid} short />
           </div>
         )}
+        <span className="review-status" role="status">
+          {summary.error
+            ? "Review unavailable"
+            : summary.refreshing
+              ? "Refreshing review…"
+              : summary.data
+                ? reviewStatus(summary.data)
+                : "Loading review…"}
+        </span>
       </div>
-      {blocked ? (
-        <Problem error={blocked}>
-          {repo.can_collaborate &&
-            "Refresh the comparison before starting a thread or posting a general comment. Your draft stays here."}
-        </Problem>
-      ) : (
-        !revision && <Loading>Loading comparison</Loading>
-      )}
+      {!merge &&
+        (blocked ? (
+          <Problem error={blocked}>
+            {repo.can_collaborate &&
+              "Refresh the comparison before starting a thread or posting a general comment. Your draft stays here."}
+          </Problem>
+        ) : (
+          !revision && <Loading>Loading comparison</Loading>
+        ))}
       <nav ref={tabs} className="tabs review-tabs" aria-label="Review">
-        <Link aria-current={!discussion ? "page" : undefined} to={link(path)}>
+        <Link aria-current={patch ? "page" : undefined} to={link(path)}>
           <FilesIcon />
           Changed files{ready ? " (" + files.data!.files.length + ")" : ""}
         </Link>
@@ -138,20 +159,47 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
           <MessagesSquare />
           Discussion ({comments.length + (conversations.data?.items.length ?? 0)})
         </Link>
+        <Link aria-current={merge ? "page" : undefined} to={link(path, "merge")}>
+          <GitMerge />
+          Review and merge
+        </Link>
       </nav>
       <LeaveGuard
-        active={!!draft || post.locked || line.dirty || !!dirtyThreads.length}
+        active={reviewDirty || !!draft || post.locked || line.dirty || !!dirtyThreads.length}
         within={root}
       />
-      {conversations.error && (
+      <div hidden={!merge}>
+        {summary.error && (
+          <Problem error={summary.error}>
+            Could not refresh the review. Files and discussion remain available separately.
+          </Problem>
+        )}
+        {!summary.data && !summary.error && <Loading>Loading review</Loading>}
+        {!summary.data && summary.error && <button onClick={summary.retry}>Refresh review</button>}
+        {summary.data && (merge || openedMerge.current) && (
+          <MergeTab
+            repo={repo}
+            root={root}
+            pull={data}
+            summary={summary.data}
+            stale={summary.refreshing || !!summary.error}
+            revision={revision}
+            comparison={files.generation}
+            changed={!!changed}
+            refresh={summary.retry}
+            dirty={setReviewDirty}
+          />
+        )}
+      </div>
+      {!merge && conversations.error && (
         <Problem error={conversations.error} retry={conversations.retry}>
           Could not load the latest threads.
         </Problem>
       )}
-      {conversations.refreshing && <Loading>Updating threads</Loading>}
-      {!discussion && repo.can_collaborate && line.composer}
-      {ready && (!discussion || visited.current) && (
-        <div hidden={discussion}>
+      {!merge && conversations.refreshing && <Loading>Updating threads</Loading>}
+      {patch && canComment && line.composer}
+      {ready && (patch || visited.current) && (
+        <div hidden={!patch}>
           <Files
             root={root}
             revision={revision}
@@ -159,7 +207,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             path={path}
             link={link}
             conflict={conflict}
-            select={repo.can_collaborate ? line.select : undefined}
+            select={canComment ? line.select : undefined}
             locked={line.locked}
             threads={
               conversations.data?.items.filter(
@@ -169,7 +217,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
           />
         </div>
       )}
-      {!discussion && blocked && (
+      {patch && blocked && (
         <Link className="button" to={link(path, "discussion")}>
           Read discussion
         </Link>
@@ -216,7 +264,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             root={root}
             revision={ready ? revision : undefined}
             canManage={repo.can_push}
-            canComment={repo.can_collaborate}
+            canComment={canComment}
             updating={conversations.refreshing || !!conversations.error}
             fileLink={ready && files.data!.files.includes(item.path) ? link(item.path) : undefined}
             refresh={conversations.retry}
@@ -224,7 +272,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             dirty={dirty}
           />
         ))}
-        {repo.can_collaborate && (
+        {canComment && (
           <form
             className="panel stack pad"
             onSubmit={(e) => {

@@ -304,7 +304,7 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
         <Route path="issues/:number" element={<IssuePage repo={data} />} />
         <Route path="pulls" element={<Pulls repo={data} />} />
         <Route path="pulls/new" element={<NewPull repo={current} />} />
-        <Route path="pulls/:number" element={<Review repo={data} />} />
+        <Route path="pulls/:number" element={<Review repo={current} />} />
         <Route
           path="settings"
           element={
