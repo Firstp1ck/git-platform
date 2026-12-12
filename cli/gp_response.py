@@ -61,9 +61,11 @@ def repository(row, args, origin):
             return False
     else:
         match = re.fullmatch(
-            r"http://127\.0\.0\.1:([1-9][0-9]{0,4})" + re.escape(path), row["clone_url"]
+            r"http://127\.0\.0\.1(?::([1-9][0-9]{0,4}))?" + re.escape(path), row["clone_url"]
         )
-        if not match or int(match[1]) > 65535:
+        if not match or int(match[1] or 80) > 65535:
+            return False
+        if not match[1] and origin != "http://127.0.0.1:80":
             return False
     if args.action == "explore" and row["visibility"] != "public":
         return False

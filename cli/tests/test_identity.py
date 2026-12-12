@@ -457,6 +457,16 @@ class IdentityTests(LoopbackCase):
             self.assertNotIn(char, output)
         self.assertEqual(json.loads(self.invoke(AUDIT, response, machine=True).stdout), response)
 
+    def test_default_http_port_can_be_omitted_from_clone_urls(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_response import repository
+        from argparse import Namespace
+
+        row = {**OWNER, "clone_url": "http://127.0.0.1/git/lab/relay.git"}
+        args = Namespace(action="repo_show", anonymous=False)
+        self.assertTrue(repository(row, args, "http://127.0.0.1:80"))
+        self.assertFalse(repository(row, args, "http://127.0.0.1:8000"))
+
     def test_origin_normalization_without_contacting_remote_hosts(self):
         with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
             from gp import UsageError, configured_origin
