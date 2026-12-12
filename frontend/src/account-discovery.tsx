@@ -86,8 +86,6 @@ export function PendingForks({
   const { data, error, retry } = useRead(
     "/account/forks" + (before ? "?before=" + before : ""),
     pendingForks,
-    false,
-    params.toString(),
   );
   const [message, setMessage] = useState("");
   const title = useRef<HTMLHeadingElement>(null);

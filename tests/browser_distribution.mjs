@@ -26,11 +26,21 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    if (screenshots)
+    if (screenshots) {
       await page.screenshot({
         path: join(screenshots, name + ".png"),
         fullPage: true,
       });
+      const focus =
+        name === "published-release"
+          ? "section.distribution:not(.file-list), a[href$='/tags'], a[href$='/releases']"
+          : ".file-list";
+      await page.screenshot({
+        path: join(screenshots, name + "-framed.png"),
+        fullPage: true,
+        style: `${focus} { outline: 2px solid #ce5500; outline-offset: 2px; }`,
+      });
+    }
   }
 
   if (!password) {

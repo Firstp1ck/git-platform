@@ -1228,3 +1228,45 @@ The second client finding concerns the credential list on Account.
 9. Extra instructions cannot restore the selection or browser history.
 
 Fix selection in the URL and exercise a history round trip with both cursors.
+
+Sol confirmed the branch and credential fixes and raised a regression
+in the interaction with Pending forks.
+
+1. A user switches token lists while a fork retry or cancellation is unresolved.
+2. A successful retry can leave a stale pending row and cancellation can lose its retry ID.
+3. A new request cannot reproduce the missing receipt without that ID.
+4. The pending action disappears silently.
+5. The fork endpoint already includes its cursor. Dropping two redundant arguments suffices.
+6. Switching between the two token lists now changes the query on each switch.
+7. Server receipts remain available only if the client retained the key.
+8. Fork pagination still changes the endpoint and Refresh forks still starts a fresh request.
+9. A warning cannot recover the dropped callback or the key.
+
+Test a lost cancellation acknowledgement through a package token switch.
+
+The regression test lost Retry cancellation after switching to package
+tokens. With the fork endpoint as the sole identity of that list, the
+retry sent the original UUID and confirmed the cancellation. All 37
+affected browser cases passed on the rebuilt frontend. Type checking
+and formatting passed. The token selection test waits for the package
+form before selecting a repository shared by both forms.
+
+### Distribution verification
+
+At 84133e4 the integrated check passed 159 Django, 95 CLI, 21 frontend
+unit and 114 Chromium cases plus the live workflows. Reused unchanged
+checks after the two Sol reviews. Both reviewers verified the original
+fixes. The client recheck also led to the fork regression test above.
+The final distribution and transport selection passed 20 Django tests.
+The browser published a release and recovered a lost attachment response.
+Inspected separate desktop and 320-pixel captures with the changed
+controls outlined. The production build still warns about dependency
+directives and the main chunk exceeding 500 kB.
+
+The four upload routes each accepted 16 MiB and refused one byte more.
+Four concurrent maximum uploads and a comment finished in 1.684 seconds
+on this installation. The comment took 0.129 seconds. Peak server RSS
+was 218.8 MiB during acceptance. Verified checksum rejection, withdrawal
+after restore, anonymous access changes, token isolation and revocation.
+HTTPS through the loopback proxy and offline restores across the four
+earlier releases passed. No external files or credentials were used.

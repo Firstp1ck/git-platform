@@ -268,6 +268,7 @@ test("overflow directs cancellation, Account retries original UUID and cancels h
   await open(page, root, {
     ...source,
     ...account,
+    "/account/package-tokens": send({ items: [], next: null }),
     "/account/forks": (r) =>
       r.fulfill({
         json: {
@@ -307,6 +308,10 @@ test("overflow directs cancellation, Account retries original UUID and cancels h
   await expect(page.getByText("Confirm cancellation")).toBeDisabled();
   await input.fill(target.name);
   await page.getByText("Confirm cancellation").click();
+  await expect(page.getByText("Retry cancellation")).toBeVisible();
+  await page.getByRole("button", { name: "Package tokens" }).click();
+  await expect(page.getByRole("heading", { name: "New package token" })).toBeVisible();
+  await expect(page.getByText("Retry cancellation")).toBeVisible();
   await page.getByText("Retry cancellation").click();
   await expect(page.getByText(/Cancellation confirmed/)).toBeVisible();
   expect(cancellations[1]).toEqual(cancellations[0]);

@@ -29,7 +29,7 @@ checked against the requests that motivated it.
 ## Firstpick’s additional requests
 
 [Firsthand feedback F1–F8](github-research/firstpick-feedback.md) expands
-the original inventory. These requests remain open.
+the original inventory. The table tracks implementation and open questions.
 
 | Area | Requested change | Decision or open question |
 | --- | --- | --- |
