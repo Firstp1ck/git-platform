@@ -59,17 +59,23 @@ expected latest version, 0 for a new name. Success appends version + 1.
 Disabling creates a new disabled version with the same definition.
 Old IDs remain readable and cannot be dispatched directly. To re-enable,
 publish a new version. A stale or superseded version gets 409
-workflow_changed. An inactive latest definition gets 409 workflow_disabled.
+workflow_changed. Dispatching or disabling an inactive latest definition,
+including a caller blocked by a dependency, gets 409 workflow_disabled.
+Publishing and validating a replacement remain available.
 
 - GET A/workflows returns {items} with the latest version per name,
   sorted by name. A Workflow is {id,name,version,enabled,author,
   created_at,definition,expanded,next_at}. The definition is a JSON
   object in responses. Expanded is an array of command steps. Next_at
-  is the next UTC schedule boundary or null.
+  is the next UTC schedule boundary only on the latest enabled revision
+  with the schedule trigger. Return null on every other version.
 - GET A/workflows/{id} returns one Workflow. GET A/workflows/{id}/history
   pages versions of that name.
 - POST A/workflows/validate accepts {name,version,definition} without
-  request_id. This owner-only CSRF-protected read returns {expanded}.
+  request_id. This owner-only read returns {expanded} with the same
+  authentication and session CSRF rules as publication. Check the name,
+  expected version, 32-name cap and dependencies exactly as for publish.
+  A 33rd name gets 413 limit_exceeded. Validation reserves nothing.
   POST A/workflows takes the same inputs plus request_id. Revalidate
   the complete definition before publishing. Return {id} for the new
   revision. POST A/workflows/{id}/disable requires only request_id,
@@ -88,12 +94,17 @@ A step is either {name,argv,seconds} or {uses}. A command name follows
 the workflow name grammar. Argv is a nonempty array of up to 32 strings
 of at most 512 UTF-8 bytes each, without NUL. Use an absolute executable
 under /usr/bin, without path traversal. Seconds is an integer from 1
-to 60. Uses is a positive integer ID of an enabled, earlier, reusable
-version in this repository. It expands in place without importing
-triggers. Require 1–8 expanded commands, unique names after expansion,
+to 60. Uses is the positive integer ID of an already published,
+enabled revision in this repository with an empty triggers list.
+A triggered revision cannot be reused. Expand steps in place. Only
+the outer definition selects the branch and triggers. Require 1–8
+expanded commands, unique names after expansion,
 at most four levels of inclusion, no cycles and at most 120 seconds
-total. Bound both submitted and expanded compact JSON to 16 KiB UTF-8
-each. Use 400 invalid_input for invalid definitions and 413 limit_exceeded
+total. Apply a 16 KiB UTF-8 limit independently to the raw definition
+string including whitespace, its compact JSON and the compact expanded
+steps array. Compact JSON uses no optional whitespace and preserves
+Unicode. Reject duplicate keys, booleans in integer fields and nonfinite
+numbers. Use 400 invalid_input for invalid definitions and 413 limit_exceeded
 for size or count overflow.
 
 A newer published version of a dependency leaves existing callers
@@ -101,7 +112,11 @@ pinned. Disabling its name invalidates every active caller that uses it,
 including transitive dependencies. Publishing a new version must never
 silently restore a disabled revision. Require callers to republish with
 a valid dependency. Expose enabled=false for a blocked caller as well
-as a disabled workflow. Never treat such a run as a passing requirement.
+as a disabled workflow. A revision is effectively enabled if it was
+published enabled, no later version of its name disables it and all
+pinned dependencies pass that same test. Derive this from immutable
+history. Supersession alone permits reuse of an earlier enabled revision.
+Never treat a disabled run as a passing requirement.
 
 ## Admission and observation
 
@@ -111,9 +126,10 @@ request_id}. Use current tip pins and the existing PR generation. Return
 {id} for the run. Reject a moved tip or generation with 409 revision_changed,
 a missing branch with 404 ref_not_found and an unavailable PR comparison
 with 409 comparison_unavailable. A closed PR, wrong trigger or incompatible
-target gets 409 run_unavailable. Bound waiting and running work together
-to 64 per repository. Reject additional work with 413 before any new
-receipt. Limit each repository to one executing attempt at a time.
+target gets 409 run_unavailable. Count all nonterminal runs toward the
+64-run repository cap. Reject additional work with 413 limit_exceeded
+before any new receipt. A SQL constraint permits at most one run in
+running, cancelling or recovery_required per repository, combined.
 
 POST A/runs/{id}/rerun creates another run on exactly the same source
 and workflow revision, only after a terminal result. Require request_id.
@@ -126,8 +142,10 @@ entire pin using the original dispatch's source and PR error rules.
 Keep the previous ID as retry_of.
 POST A/runs/{id}/cancel takes request_id and returns {ok:true}. Cancel
 queued work immediately. Mark running work cancelling until stopped.
-Repeated cancellation of a cancelled or cancelling run succeeds. Use
-409 run_unavailable for other terminal states or an invalid rerun.
+Repeated cancellation of a cancelled or cancelling run succeeds.
+Use 409 run_unavailable for cancellation of any other terminal state,
+cancellation during recovery_required and rerunning a nonterminal job.
+Only operator reconciliation can clear recovery_required.
 
 Use `manage.py scan_workflows REPO_ID` for one bounded observation.
 Evaluate branch changes, pull changes and UTC schedules on enabled
@@ -172,11 +190,14 @@ that revision. Revalidate the issuing owner and token on every use.
 A replay may return an already admitted ID after supersession but cannot
 admit another job. No CLI or web code may follow a redirect with a token.
 
-Derive the dispatch kind from the authenticated principal. Include
-manual or external in the receipt fingerprint and include the immutable
-dispatch token ID for external submissions. An otherwise identical
-request from a different dispatch token or the other kind gets
-409 request_id_conflict after authorization. Replaying a manual receipt
+Derive the dispatch kind from the authenticated principal. Manual
+requests use ordinary account receipts. External requests use a separate
+receipt keyed by immutable dispatch token ID and request_id. Keep these
+receipts after revocation. Include the kind, route and input fields in
+the fingerprint. Within one namespace a mismatch after authorization
+gets 409 request_id_conflict. The same UUID on different dispatch tokens
+or between manual and external requests denotes separate submissions.
+Neither can replay or reserve the other's key. Replaying a manual receipt
 with another authorized user credential of the same account cannot
 replace the original credential on the job.
 
@@ -184,7 +205,11 @@ Store the authority separately from the displayed trigger. Use one of
 automatic (publishing owner), session (user and session digest), ordinary
 token (user, ID, digest, repository and scope as in the merge queue) or
 dispatch token (issuer, ID, digest, repository and revision). Keep these
-pins immutable without preventing credential revocation. A manual PR
+pins immutable without preventing credential revocation. Enforce valid
+combinations in SQL. Only automatic authority can produce branch or
+schedule, only dispatch tokens produce external, and only sessions or
+ordinary tokens produce manual. Pull allows automatic, session and
+ordinary token authority. A manual PR
 run and an automatic PR run both display pull but must revalidate their
 own authority. A rerun always captures the requesting writer's authority.
 
@@ -320,11 +345,16 @@ runner disabled. Test repeated recovery after abrupt worker exit.
 
 GET A/requirements?branch=NAME is owner-only. Return {branch,version,
 workflows} with the existing merge-policy version and a sorted list of
-required workflow names. POST A/requirements takes {branch,version,
+required workflow names. Validate branch syntax without requiring an
+existing ref. An unprotected branch returns an empty list and the saved
+version, or zero if no rule exists. POST A/requirements takes {branch,version,
 workflows,request_id} with comma-separated names or the empty string.
 Accept up to 16 distinct enabled pull workflows targeting that protected
-branch. Reject unknown names and wrong target branches with 400
-invalid_input. Return {ok:true}. Bump the shared policy version and
+branch. Reject a nonempty list on an unprotected branch, duplicates,
+unknown, disabled or blocked workflows, missing pull triggers and wrong
+targets with 400 invalid_input. Match versions before editing. Return
+{ok:true} for a valid unchanged set without a version bump or audit
+entry. For changes return {ok:true}. Bump the shared policy version and
 audit actual changes. Use 409 policy_changed for stale edits. Keep
 requirements across legacy manual edits. Reject removing protection
 with outstanding requirements with 409 requirements_present. Explicitly
@@ -359,6 +389,35 @@ on the PR for members. With older servers an absent automation route
 must not break existing workflows. Use the [examples](fixtures/runs.json)
 for request and response shapes.
 
+### Web navigation and recovery
+
+- Settings opens General by default. Link to Automation with
+  `?tab=automation`. Guard edits, pending writes and uncertain retries
+  across tab changes, including browser history. Refresh the shared policy
+  version on return. On requirements_present, link directly to Automation
+  so the owner can clear requirements before removing branch protection.
+- Use `/account?tokens=dispatch` with dispatchBefore. Explicit family
+  selection wins. If absent prefer dispatchBefore, then packageBefore,
+  then repository tokens. Preserve the independent cursors, fork retries,
+  one-time values and uncertain issuance IDs across history navigation.
+  Offer only can_administer repositories and enabled latest workflows
+  with external. Mask credential errors. Label tokens with repository ID,
+  workflow revision ID and issuance UUID in both clients. No per-row lookup.
+- Accept the Runs list and positive-ID detail routes as safe sign-in
+  returns. Keep literal search and context out of URLs. Link log lines
+  with `#step-<name>-L<line>` and focus the selected line. Keep keyboard
+  focus and reading position on refresh. Avoid nested vertical scroll
+  areas at 320px. Treat an unpublished log as pending while running.
+- Clear member-only data immediately on authentication failure or
+  confirmed denial, including on public repositories. Do not retain
+  prior automation results while refreshing a denied membership.
+  When checks_required appears, the PR header and blocker message
+  must cover runner-only failures too. Visitors get a generic checks
+  message. Show members specific runner details only when the summary
+  and runner results agree on revision and generation.
+
+### CLI
+
 Use these gp commands with the existing --json and error conventions.
 R is a repository ID. W is a workflow revision ID. N is a run ID.
 All writes support --request-id. Print the UUID before submission.
@@ -371,7 +430,7 @@ workflow list R
 workflow show R W
 workflow history R W
 workflow validate R NAME --version V --file FILE
-workflow publish R NAME --version V --file FILE
+workflow publish R NAME --version V --file FILE [--sha256 DIGEST]
 workflow disable R W
 workflow dispatch R W --oid OID
 workflow requirements R --branch BRANCH
@@ -386,8 +445,11 @@ pr runner-checks R NUMBER
 auth dispatch-tokens
 ```
 
-Read the definition file once, bounded to 16 KiB. Bind publication
-retries to identical inputs. The log command prints the complete JSON
+Read the definition file once, bounded to 16 KiB. Publish the exact UTF-8
+string, including whitespace. Print its SHA-256 to stderr with the UUID
+before transmission. On explicit --request-id require --sha256 and reject
+changed bytes locally with exit 2, as for package publication. Retry
+dispatch with the original credential. The log command prints the complete JSON
 response with --json, rejecting output filters in that mode. In human
 mode accept a nonempty search up to 200 characters and 0–10 context
 lines, default two. Report no matches separately from expired output.

@@ -1310,3 +1310,23 @@ before registration, after readiness, after recording permission and
 during execution. Require no late job start after reconciliation, no
 workspace reuse and no surviving scope. Exercise mismatched invocation
 identity and verify the reconciler leaves the unrelated unit alone.
+
+### Automation client agreement
+
+Neon independently found that the same UUID could name manual and
+external dispatches. Fingerprinting the token alone would still allow
+an external caller to consume an owner's account key in another
+repository. Use separate receipt namespaces per dispatch token and
+test independent admissions across credentials, exact replay and
+same-token conflicts. Retry with the original credential.
+
+Only triggerless revisions are reusable. Test disabling a transitive
+dependency, publishing its replacement and explicitly updating callers.
+Check a stale validation and a 33rd name, raw and expanded limits, the
+queue cap during cancellation, and refusal to cancel a recovery case.
+Test Settings tab changes with edits in progress, a shared policy
+version conflict, a runner-only blocker, a member becoming a visitor,
+dispatch token history, and keyboard links to matching log lines.
+Bind workflow publication retries to the exact file digest using the
+package CLI pattern so a missing first submission cannot publish a
+different command on retry.
