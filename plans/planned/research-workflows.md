@@ -616,3 +616,37 @@ checks passed. Run the following after integration.
   against the integrated controls and inspect desktop and phone captures.
 - Ask independent Sol reviewers to check server and clients before
   closing discovery. Record accepted findings and focused verification.
+
+## Discovery integration
+
+CLI 7e62b9d landed at a89362a and backend 9697d2e at 76295c6.
+The parent verified each worker's exact tree and removed its clean
+merged worktree and local branch. The new CLI passed the Stage 2
+acceptance flow and HTTPS check against the previous backend.
+
+On 76295c6 both earlier servers opened their backups. A clean reverse
+and reapplication retained the twelve guards and the six tied activity
+records. The server refused a reverse after rename and still resolved the
+alias with the same history. The live CLI and Git run passed two renames,
+permissions, fork independence, board replay, attribution, stars, recovery,
+regex, definition matching and paging past an oversized JSON row.
+An approximately 63 MiB fork completed in 2.71 seconds through the CLI.
+A second push brought the source over the pack limit. The fork stayed
+unpublished. After restart and loss of access to the source the owner
+cancelled, reused the name and replayed the old operations safely.
+HTTPS, Host, CSRF, secure cookies and authenticated Git passed again.
+Browser verification and both Sol dispositions remain open.
+
+## Review to merge feasibility
+
+Context7 reported its monthly quota again. With Git 2.56.1, two branches
+adding separate files produced the expected three-file tree including
+their common file. Using that tree, commit-tree produced the exact two
+parents for a merge and the base alone for a squash. A conflicting pair
+gave merge-tree exit 1 despite writing a tree ID to stdout. Check status
+before using any output. With update-ref --stdin, a stale source check
+left the target and evidence refs untouched. With current tips the target
+and evidence refs both resolved to the intended commit. A disposable
+receive-pack configured with receive.hideRefs rejected direct changes to
+main and the evidence namespace and allowed mainline. This probe used
+local Git. Verify protection through smart HTTP and aliases separately.
