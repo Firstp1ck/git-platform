@@ -14,7 +14,20 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
-from gp_response import COLUMNS, display_hits, human, is_oid, relative_path, safe, slug, validate
+from gp_response import (
+    COLUMNS,
+    LANDING_WRITES,
+    branch_name,
+    check_name,
+    display_hits,
+    human,
+    is_oid,
+    relative_path,
+    safe,
+    sha1,
+    slug,
+    validate,
+)
 
 PUBLIC_READS = {
     "explore",
@@ -39,6 +52,11 @@ PUBLIC_READS = {
     "patch",
     "pull_issues",
     "threads",
+    "review",
+    "reviews",
+    "checks",
+    "merges",
+    "attempt",
 }
 
 
@@ -85,6 +103,40 @@ def oid(value):
     if not is_oid(value):
         raise argparse.ArgumentTypeError("expected a full 40 or 64 digit hex commit ID")
     return value.lower()
+
+
+def pinned_oid(value):
+    if not sha1(value):
+        raise argparse.ArgumentTypeError("expected a full lowercase SHA-1 commit ID")
+    return value
+
+
+def context(value):
+    if not check_name(value):
+        raise argparse.ArgumentTypeError("expected a check name matching [a-z0-9][a-z0-9_-]{0,31}")
+    return value
+
+
+def check_list(value):
+    if value:
+        names = value.split(",")
+        if len(names) > 16 or len(names) != len(set(names)):
+            raise argparse.ArgumentTypeError("expected at most 16 unique check names")
+        for entry in names:
+            context(entry)
+    return value
+
+
+def version(value):
+    if value != "0":
+        positive(value)
+    return value
+
+
+def branch(value):
+    if not branch_name(value):
+        raise argparse.ArgumentTypeError("expected a branch name of at most 255 UTF-8 bytes")
+    return value
 
 
 def short_text(value):
@@ -278,6 +330,7 @@ def discovery_commands(commands):
     create.option("--name", required=True, type=project_name)
     retryable(create)
     show = command(projects, "show", "project_show")
+    show.set_defaults(legacy_board=False)
     move = command(projects, "move", "project_move")
     for parser in (show, move):
         parser.add_argument("project", type=positive, metavar="PROJECT")
@@ -329,6 +382,7 @@ def arguments(argv):
     issue_commands(commands)
     notification_commands(commands)
     pull_commands(commands)
+    merge_commands(commands)
     args = root.parse_args(argv)
     if args.anonymous and args.action not in PUBLIC_READS:
         raise UsageError("--anonymous is only available for public reads.")
@@ -369,6 +423,57 @@ def pull_commands(commands):
     pull.add_argument("--body", default="")
     for parser in (pull, comment, thread, reply):
         retryable(parser)
+
+    command(pulls, "review", "review", numbered=True)
+    for name in ("reviews", "checks"):
+        paged(command(pulls, name, name, numbered=True))
+    decide = command(pulls, "decide", "decide", numbered=True)
+    decide.add_argument("decision", choices=("approve", "request_changes", "withdraw"))
+    decide.option("--body", type=description, default="")
+    check = command(pulls, "check", "check", numbered=True)
+    check.add_argument("name", type=context)
+    check.add_argument("status", choices=("pending", "success", "failure", "cancelled"))
+    merge = command(pulls, "merge", "merge", numbered=True)
+    merge.option("--method", choices=("merge", "squash"), required=True)
+    merge.option("--queue", nargs=0, default=False, help="wait for operator dispatch")
+    for parser in (decide, check, merge):
+        parser.option(
+            "--generation", type=positive, required=True, help="generation from pr review"
+        )
+        for tip in ("base", "head"):
+            parser.option(
+                f"--{tip}-oid", type=pinned_oid, required=True, help=f"{tip}_oid from pr review"
+            )
+        retryable(parser)
+    for name, state in (("close", "closed"), ("reopen", "open")):
+        change = command(pulls, name, "pull_state", numbered=True)
+        change.set_defaults(state=state)
+        change.option("--generation", type=positive, required=True)
+        retryable(change)
+
+
+def merge_commands(commands):
+    merges = commands.add_parser("merge").add_subparsers(required=True)
+    paged(command(merges, "list", "merges"))
+    for name, action in (("show", "attempt"), ("cancel", "cancel_merge")):
+        parser = command(merges, name, action)
+        parser.add_argument("attempt", type=positive, metavar="ATTEMPT")
+        if name == "cancel":
+            retryable(parser)
+
+    policies = commands.add_parser("policy").add_subparsers(required=True)
+    command(policies, "list", "policies")
+    show = command(policies, "show", "policy")
+    enable = command(policies, "set", "policy_set")
+    remove = command(policies, "remove", "policy_remove")
+    for parser in (show, enable, remove):
+        parser.option("--branch", type=branch, required=True)
+    for parser in (enable, remove):
+        parser.option("--version", type=version, required=True)
+        retryable(parser)
+    enable.option("--approvals", choices=tuple(map(str, range(11))), required=True)
+    enable.option("--checks", type=check_list, default="", help="comma-separated manual checks")
+    enable.option("--queue-only", nargs=0, default=False)
 
 
 def dns_host(host):
@@ -480,7 +585,7 @@ def endpoint(args):
     if args.action == "project_create":
         return repo + "/projects", {"name": args.name}
     if args.action == "project_show":
-        return f"{repo}/projects/{args.project}", None
+        return f"{repo}/projects/{args.project}?lifecycle=1", None
     if args.action == "project_move":
         return f"{repo}/projects/{args.project}/items", dict(
             kind=args.kind, number=str(args.number), column=args.column
@@ -512,6 +617,26 @@ def endpoint(args):
         return repo + "/search?" + urlencode({"ref": args.ref, "q": args.query}), None
     if args.action.startswith("issue"):
         return issue_endpoint(repo + "/issues", args)
+    if args.action == "merges":
+        return page(repo + "/merges", args.before)
+    if args.action == "attempt":
+        return f"{repo}/merges/{args.attempt}", None
+    if args.action == "cancel_merge":
+        return f"{repo}/merges/{args.attempt}/cancel", {}
+    if args.action == "policies":
+        return repo + "/merge-policy", None
+    if args.action == "policy":
+        return repo + "/merge-policy?" + urlencode({"branch": args.branch}), None
+    if args.action in ("policy_set", "policy_remove"):
+        enable = args.action == "policy_set"
+        return repo + "/merge-policy", dict(
+            branch=args.branch,
+            version=args.version,
+            protected="true" if enable else "false",
+            approvals=args.approvals if enable else "0",
+            checks=args.checks if enable else "",
+            queue_only="true" if enable and args.queue_only else "false",
+        )
     return pull_endpoint(repo + "/pulls", args)
 
 
@@ -542,6 +667,12 @@ def pull_endpoint(pulls, args):
     pull = f"{pulls}/{args.number}"
     if args.action == "detail":
         return pull, None
+    if args.action == "review":
+        return pull + "/review", None
+    if args.action in ("reviews", "checks"):
+        return page(f"{pull}/{args.action}", args.before)
+    if args.action == "pull_state":
+        return pull + "/state", dict(generation=str(args.generation), state=args.state)
     if args.action == "files":
         return pull + "/files", None
     if args.action == "pull_issues":
@@ -553,6 +684,15 @@ def pull_endpoint(pulls, args):
     if args.action == "thread_state":
         return f"{pull}/threads/{args.thread}/state", {"state": args.state}
     tips = dict(base_oid=args.base_oid, head_oid=args.head_oid)
+    if args.action in ("decide", "check", "merge"):
+        pins = dict(generation=str(args.generation), **tips)
+        if args.action == "decide":
+            if args.decision == "request_changes" and not args.body.strip():
+                raise UsageError("request_changes requires a nonblank --body.")
+            return pull + "/decisions", dict(**pins, decision=args.decision, body=args.body)
+        if args.action == "check":
+            return pull + "/checks", dict(**pins, name=args.name, status=args.status)
+        return pull + ("/queue" if args.queue else "/merge"), dict(**pins, method=args.method)
     if args.action == "patch":
         return pull + "/patch?" + urlencode({"path": args.path, **tips}), None
     if args.action == "thread":
@@ -654,10 +794,50 @@ def report(
     )
 
 
+def api_error(data, token):
+    return (
+        isinstance(data, dict)
+        and data.keys() == {"code", "detail"}
+        and isinstance(data["code"], str)
+        and re.fullmatch(r"[a-z][a-z0-9_]*", data["code"])
+        and isinstance(data["detail"], str)
+        and bool(data["detail"].strip())
+        and not re.search(r"[\x00\ud800-\udfff]", data["detail"])
+        and (token is None or token not in data["code"])
+    )
+
+
+def landing_error(args, status, code, detail, uncertain):
+    if status == 503 and code == "recovery_required":
+        detail += f" Submission refused. Contact the operator for repository {args.id}."
+        if args.action == "cancel_merge":
+            detail += f" Check attempt {args.attempt} with gp merge show {args.id} {args.attempt}."
+        return detail, False
+    if uncertain or code in ("recovery_required", "service_unavailable"):
+        return detail, True
+    if status == 409 and not args.json:
+        if code == "policy_changed" and hasattr(args, "branch"):
+            detail += f" Refresh with gp policy show {args.id} --branch={shlex.quote(args.branch)}."
+        elif args.action == "cancel_merge":
+            detail += f" Check gp merge show {args.id} {args.attempt}."
+        elif hasattr(args, "number"):
+            detail += f" Review again with gp pr review {args.id} {args.number}."
+    return detail, False
+
+
 def request(args, origin, token, path, body=None, request_id=None):
     write = body is not None
     try:
         status, data = exchange(origin, token, path, body, args.action)
+        if (
+            args.action == "project_show"
+            and not write
+            and status == 400
+            and api_error(data, token)
+            and data["code"] == "invalid_input"
+        ):
+            args.legacy_board = True
+            status, data = exchange(origin, token, path.split("?")[0], None, args.action)
     except (OSError, http.client.HTTPException, KeyboardInterrupt) as error:
         report(
             args.json,
@@ -671,14 +851,10 @@ def request(args, origin, token, path, body=None, request_id=None):
         return (130 if isinstance(error, KeyboardInterrupt) else 3), None
 
     if not 200 <= status < 300:
+        structured = api_error(data, token)
         if 300 <= status < 400:
             code, detail = "redirect", "Refused HTTP redirect."
-        elif (
-            isinstance(data, dict)
-            and isinstance(data.get("code"), str)
-            and isinstance(data.get("detail"), str)
-            and (token is None or token not in data["code"])
-        ):
+        elif structured:
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
@@ -686,6 +862,11 @@ def request(args, origin, token, path, body=None, request_id=None):
             detail += " Narrow the query and search again."
         if not args.json and code == "forbidden" and hasattr(args, "id"):
             detail += f" Check your current access with gp repo show {args.id}."
+        uncertain = write and (status >= 500 or status < 400 or status == 408)
+        if args.action in LANDING_WRITES:
+            detail, uncertain = landing_error(
+                args, status, code, detail, uncertain or not structured
+            )
         report(
             args.json,
             code,
@@ -693,12 +874,14 @@ def request(args, origin, token, path, body=None, request_id=None):
             token=token,
             status=status,
             request_id=request_id,
-            uncertain=write and (status >= 500 or status < 400 or status == 408),
+            uncertain=uncertain,
             action=args.action,
         )
         return 1, None
 
-    if not (status == 200 or (write and status == 201)) or not validate(args, data, origin):
+    if not (
+        status == 200 or (write and status == 201 and args.action not in LANDING_WRITES)
+    ) or not validate(args, data, origin):
         report(
             args.json,
             "invalid_response",
@@ -797,6 +980,35 @@ def fork_commands(repo_id, source_id, origin, token):
             print(f"git remote add upstream {data['source']['clone_url']}")
 
 
+def refresh_receipt(args, data, origin, token):
+    lookup = argparse.Namespace(id=args.id, anonymous=False, json=False)
+    if args.action == "merge":
+        lookup.action = "attempt"
+        lookup.attempt = data["id"]
+        retry = f"gp merge show {args.id} {lookup.attempt}"
+    else:
+        lookup.action = "policy"
+        lookup.branch = args.branch
+        retry = f"gp policy show {args.id} --branch={shlex.quote(args.branch)}"
+    path, _ = endpoint(lookup)
+    result, current = request(lookup, origin, token, path)
+    if result:
+        print(f"Request acknowledged. Refresh failed. Run {safe(retry)}", file=sys.stderr)
+    elif args.action == "merge" and (
+        current["queued"] != args.queue
+        or any(
+            current[field] != getattr(args, field)
+            for field in ("number", "generation", "base_oid", "head_oid", "method")
+        )
+    ):
+        print(
+            f"Attempt does not match the submission. Check {retry} before proceeding.",
+            file=sys.stderr,
+        )
+    else:
+        print(human(lookup, current))
+
+
 def main(argv):
     try:
         args = arguments(argv)
@@ -845,6 +1057,9 @@ def main(argv):
         print(output, end="" if output.endswith("\n") else "\n")
         if args.action == "fork":
             fork_commands(data["id"], args.id, origin, token)
+        elif args.action in ("merge", "policy_set", "policy_remove"):
+            sys.stdout.flush()
+            refresh_receipt(args, data, origin, token)
     return 0
 
 
