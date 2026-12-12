@@ -22,6 +22,22 @@ using CLI f43427f with the baseline server. Push, fetch, browsing, review,
 replay, revocation and restore passed. The CLI can land first because
 existing operations still work without the new server endpoints.
 
+Context7 still reported an exhausted quota for Git during discovery
+planning. Tested Git 2.56.1 locally with disposable repositories. Against
+an empty file, git grep --no-index -E returned 1 for valid patterns and
+128 with a pattern diagnostic for an unmatched bracket. An operational
+Git failure can also return 128. Keep syntax rejection distinct from a
+failed validation process.
+
+A pack built from captured head and tag OIDs with pack-objects --stdout
+--revs exceeded a 1 KiB index-pack --max-input-size limit and passed
+with 64 MiB. After installing both branches and the annotated tag with
+update-ref --stdin, strict fsck passed with the source moved away. No
+hardlinks or alternates were present. An empty source also passed and
+kept main as its unborn HEAD. This checks Git plumbing only. The worker
+must still bound producer output, time and staging, then test authorization,
+publication and recovery in the application.
+
 ## First implementation
 
 The two Astra proposals agree on a private workflow. See the [shared contract](../../docs/collaboration.md)
