@@ -7,20 +7,34 @@ import { CopyValue, Loading, Problem } from "./ui";
 type Revision = { ref: string; query: string; oid: string };
 type Selection = Revision & { path: string; line: number; text: string };
 
-// Keep source out of URLs and browser history. The keyed repository owns
-// just one selected excerpt and the last 100 query revisions.
+type Visit = Revision & { key: string };
+
+// Keep source out of URLs and browser history. A selected line may consume
+// the entire 512 KiB search budget, so bound excerpts separately from tips.
 export function useSearchHistory() {
-  const [recent, setRecent] = useState<Revision[]>([]);
-  const [selected, select] = useState<Selection>();
-  const remember = useCallback((result: Revision) => {
+  const [recent, setRecent] = useState<Visit[]>([]);
+  const [excerpts, setExcerpts] = useState<Selection[]>([]);
+  const remember = useCallback((result: Visit) => {
     setRecent((previous) =>
-      [result, ...previous.filter((r) => r.ref !== result.ref || r.query !== result.query)].slice(
-        0,
-        100,
-      ),
+      [result, ...previous.filter((r) => r.key !== result.key)].slice(0, 100),
     );
   }, []);
-  return { recent, remember, selected, select };
+  function select(item: Selection) {
+    setExcerpts((previous) =>
+      [
+        item,
+        ...previous.filter(
+          (r) =>
+            r.oid !== item.oid ||
+            r.ref !== item.ref ||
+            r.query !== item.query ||
+            r.path !== item.path ||
+            r.line !== item.line,
+        ),
+      ].slice(0, 16),
+    );
+  }
+  return { recent, remember, excerpts, select };
 }
 
 type SearchProps = { root: string; history: ReturnType<typeof useSearchHistory> };
@@ -68,17 +82,28 @@ function SearchForm({ root, names, history }: SearchProps & { names: string[] })
     searching ? root + "/search?" + new URLSearchParams({ ref: branch, q: query }) : null,
     results,
   );
-  const { recent, remember, selected, select } = history;
+  const { recent, remember, excerpts, select } = history;
+  const { key } = useLocation();
+  const selected = excerpts.find(
+    (r) =>
+      r.ref === branch &&
+      r.query === original &&
+      r.oid === params.get("oid") &&
+      r.path === params.get("path") &&
+      String(r.line) === params.get("line"),
+  );
   const previous = useRef(
-    params.get("oid") ?? recent.find((r) => r.ref === branch && r.query === query)?.oid,
+    params.get("oid") ??
+      recent.find((r) => r.key === key)?.oid ??
+      recent.find((r) => r.ref === branch && r.query === query)?.oid,
   );
   const target = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     if (search.data) {
-      remember({ ref: branch, query, oid: search.data.oid });
+      remember({ key, ref: branch, query, oid: search.data.oid });
       target.current?.focus();
     }
-  }, [branch, query, search.data, remember]);
+  }, [key, branch, query, search.data, remember]);
   function edit() {
     setDirty(true);
     setError("");
@@ -162,11 +187,6 @@ function SearchForm({ root, names, history }: SearchProps & { names: string[] })
       )}
       {!dirty &&
         selected &&
-        selected.ref === branch &&
-        selected.query === original &&
-        selected.oid === params.get("oid") &&
-        selected.path === params.get("path") &&
-        String(selected.line) === params.get("line") &&
         (missing || search.error || (search.data && search.data.oid !== selected.oid)) && (
           <section aria-label="Original match" className="panel pad stack">
             <strong>Original match</strong>

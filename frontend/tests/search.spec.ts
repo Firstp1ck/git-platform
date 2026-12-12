@@ -216,10 +216,38 @@ test("Back remembers the first query's revision after a second search", async ({
   await input.press("Enter");
   await expect(page.getByText("No matches")).toBeVisible();
   moved = true;
+  await input.fill("after");
+  await input.press("Enter");
+  await expect(page.getByText(/different revision/)).toBeVisible();
+  await page.goBack();
+  await expect(input).toHaveValue("other");
   await page.goBack();
   await expect(input).toHaveValue("after");
   await expect(page.getByText("No matches")).toBeVisible();
   await expect(page.getByText(/different revision/)).toBeVisible();
+});
+
+test("a second preview does not replace an earlier selected match", async ({ page }) => {
+  let moved = false;
+  const first = sample.search.items[0]!;
+  const items = [first, { ...first, path: "second.txt" }];
+  await open(page, route, {
+    [search]: (request) =>
+      request.fulfill({ json: moved ? { oid: next, items: [] } : { ...sample.search, items } }),
+    [repo + "/blob"]: (request) =>
+      request.fulfill({ json: { kind: "too_large", text: null, oid: sample.search.oid } }),
+  });
+  await page.getByRole("link", { name: /notes.txt/ }).click();
+  await page.getByText("Back to search results").click();
+  await page.getByRole("link", { name: /second.txt/ }).click();
+  await expect(page.getByText(/512 KiB/)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("link", { name: /second.txt/ })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText(/512 KiB/)).toBeVisible();
+  moved = true;
+  await page.getByText("Back to search results").click();
+  await expect(page.getByRole("region", { name: "Original match" })).toContainText("notes.txt");
 });
 
 test("empty search keeps edits through a new branch and a transient error", async ({ page }) => {
