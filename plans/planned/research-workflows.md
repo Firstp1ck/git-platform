@@ -1208,3 +1208,23 @@ canonical metadata. It received 400 invalid_input before the fix and
 the original 200 receipt after it, even with no remaining quota. All
 19 focused transport and distribution tests passed. The backend Sol
 review had no other material findings at 716065c.
+
+Sol found that package publishing depended on a directory listing.
+A Git fixture with a non-UTF-8 filename and a separate unreadable ref
+reproduced both list failures. The new exact branch endpoint returned
+the expected head despite a tag with the same name, and the upload
+succeeded. Both clients still confirm the selected commit at publication.
+
+The second client finding concerns the credential list on Account.
+
+1. An owner pages through package tokens, goes to Newest and reloads.
+2. Account switches to repository tokens. The user must find the correct list again.
+3. The selection is recoverable. Both credential families have numeric IDs.
+4. Different headings identify the active family but switching is silent.
+5. One component can keep the selected family in the query with both cursors.
+6. Reload, Back and Forward are ordinary account navigation.
+7. Neither cursor identifies the selected family when both lists have been paged.
+8. Keep one-time values and uncertain issuance state attached to their original family.
+9. Extra instructions cannot restore the selection or browser history.
+
+Fix selection in the URL and exercise a history round trip with both cursors.

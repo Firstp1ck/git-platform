@@ -511,6 +511,32 @@ test("public readers never request attachments and older endpoints do not block 
   await expect(page.getByText("#1 · account")).toBeVisible();
 });
 
+test("Account history keeps token type and both independent cursors", async ({ page }) => {
+  await open(page, "/account?before=2&packageBefore=4", {
+    [tokens]: mock(sample.package_tokens),
+    "/account/tokens": mock(identity.tokens),
+  });
+  const active = (name: string) =>
+    expect(button(page, name)).toHaveAttribute("aria-pressed", "true");
+  await active("Package tokens");
+  await button(page, "Repository tokens").click();
+  await active("Repository tokens");
+  await page.reload();
+  await active("Repository tokens");
+  await page.goBack();
+  await active("Package tokens");
+  await page.goForward();
+  await active("Repository tokens");
+  await button(page, "Package tokens").click();
+  await link(page, "Newest").click();
+  await expect(page).toHaveURL("/account?before=2&tokens=package");
+  await page.reload();
+  await active("Package tokens");
+  await page.goBack();
+  await active("Package tokens");
+  expect(new URL(page.url()).searchParams.get("packageBefore")).toBe("4");
+});
+
 test("dedicated credentials mask reflected errors and recover a lost issuance after membership ends", async ({
   page,
 }) => {
@@ -548,6 +574,7 @@ test("dedicated credentials mask reflected errors and recover a lost issuance af
         : r.fulfill({ json: sample.ack }),
   });
   await button(page, "Package tokens").click();
+  await expect(page.getByRole("heading", { name: "New package token" })).toBeVisible();
   const password = page.getByLabel("Current password", { exact: true });
   const submit = button(page, "Create package token");
   await page.getByLabel("Repository", { exact: true }).selectOption("7");
@@ -561,13 +588,19 @@ test("dedicated credentials mask reflected errors and recover a lost issuance af
   await password.fill(secret);
   await submit.click();
   await expect(page.getByText(sample.created_package_token.token)).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/account?before=2");
+  await expect(page.getByRole("heading", { name: "New package token" })).toBeVisible();
+  await expect(page.getByText(sample.created_package_token.token)).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL("/account?before=2&tokens=package");
   await button(page, "I’ve saved it").click();
   await expect(page.getByText(sample.created_package_token.token)).toHaveCount(0);
   await password.fill(secret);
   await submit.click();
   await expect(page.getByRole("alert")).toContainText("unconfirmed");
   await link(page, "Older").click();
-  await expect(page).toHaveURL("/account?before=2&packageBefore=4");
+  await expect(page).toHaveURL("/account?before=2&tokens=package&packageBefore=4");
   await expect(page.getByText(/Matching issuance/)).toBeVisible();
   await expect(page.getByText("Repository #7")).toBeVisible();
   await button(page, "Revoke package token #3").click();

@@ -73,8 +73,13 @@ function OneTime({ label, value, done }: { label: string; value: string; done: (
 
 export function Account({ user }: { user: string }) {
   const [dirty, setDirty] = useState(false);
-  const [params] = useSearchParams();
-  const [packages, setPackages] = useState(() => params.has("packageBefore"));
+  const [params, setParams] = useSearchParams();
+  const family = params.get("tokens");
+  const requestedPackages = family === "package" || (!family && params.has("packageBefore"));
+  const [packages, setPackages] = useState(requestedPackages);
+  const tokenParams = new URLSearchParams(params);
+  if (packages || params.has("packageBefore"))
+    tokenParams.set("tokens", packages ? "package" : "repository");
   const path = packages ? "/account/package-tokens" : "/account/tokens";
   const field = packages ? "packageBefore" : "before";
   const cursor = params.get(field);
@@ -104,6 +109,17 @@ export function Account({ user }: { user: string }) {
   const pending = create.pending || revoke.pending || replace.pending;
   const busy = pending || !!token || !!code;
   const confirming = replacing || !!code || !!list.data?.items.some((item) => item.id === target);
+  useEffect(() => {
+    // Back and Forward must not relabel a one-time credential or a lost issuance.
+    if (busy || lost || packages === requestedPackages) return;
+    setPackages(requestedPackages);
+    setId("");
+    setTarget(undefined);
+    setRevoked(undefined);
+    setReplacing(false);
+    revoke.clearError();
+    another();
+  }, [busy, lost, packages, requestedPackages]);
   useEffect(() => {
     setTarget(undefined);
     setScope(minimum);
@@ -159,15 +175,9 @@ export function Account({ user }: { user: string }) {
             disabled={busy || lost}
             onClick={() => {
               if (packages === dedicated) return;
-              setPackages(dedicated);
-              setScope(dedicated ? "download" : "read");
-              setId("");
-              setTarget(undefined);
-              setRevoked(undefined);
-              setReplacing(false);
-              revoke.clearError();
-              another();
-              choices.retry();
+              const next = new URLSearchParams(params);
+              next.set("tokens", dedicated ? "package" : "repository");
+              setParams(next);
             }}
           >
             {dedicated ? "Package tokens" : "Repository tokens"}
@@ -365,7 +375,7 @@ export function Account({ user }: { user: string }) {
             <h2>{packages ? "Active package tokens" : "Active tokens"}</h2>
             <nav className="row push" aria-label={packages ? "Package token pages" : "Token pages"}>
               {before ? (
-                <Link to={pageLink("/account", params, null, field)}>Newest</Link>
+                <Link to={pageLink("/account", tokenParams, null, field)}>Newest</Link>
               ) : (
                 <button
                   disabled={pending}
@@ -379,7 +389,10 @@ export function Account({ user }: { user: string }) {
                 </button>
               )}
               {list.data?.next && (
-                <Link className="button" to={pageLink("/account", params, list.data.next, field)}>
+                <Link
+                  className="button"
+                  to={pageLink("/account", tokenParams, list.data.next, field)}
+                >
                   Older
                 </Link>
               )}

@@ -311,6 +311,10 @@ returns and focus after a failed submit. Use these paths under /repos/{id}.
 
 Use before for paginated lists, assetBefore on release detail and
 packageBefore for the independent package credential list on Account.
+Account uses `tokens=repository` or `tokens=package` to keep the selected
+list across reloads and history navigation. Older links with only
+`packageBefore` select package tokens. Keep the current token type while
+an issuance is unconfirmed or a one-time credential is on screen.
 Use Newest and Older. Show a distinct empty state, access error, stale
 source warning and retry for network failure. A moved tag must not
 silently redirect an old release to different code. Retain the recorded
