@@ -216,6 +216,10 @@ class IdentityTests(LoopbackCase):
             result = self.invoke(args, EXAMPLES["ack"], preview=preview, calls=2)
             self.assertIn(f"lab/relay  {current} -> {intended}", result.stderr)
             self.assertIn(warning, result.stderr)
+            for subject in ("releases", "assets", "packages", "copies"):
+                self.assertIn(subject, result.stderr)
+            if intended == "public":
+                self.assertIn("member-only", result.stderr)
             self.assertIn("acknowledged", result.stdout)
             read, write = self.server.calls
             self.assertEqual(read[:3], ("GET", REPO, {}))

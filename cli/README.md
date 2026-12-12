@@ -49,8 +49,9 @@ Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
 `blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
 `patch`, `issues`, `threads`, `review`, `reviews` or `checks`. It also works with
 `merge list`, `merge show`, `repo resolve`, `repo social`,
-`profile show`, `profile repos`, `profile activity`, `project list`, `project show`
-and `code-search`. Other commands reject the flag. Without it,
+`profile show`, `profile repos`, `profile activity`, `project list`, `project show`,
+`code-search` and all reads under `tag`, `release` and `package`, including
+downloads. Other commands reject the flag. Without it,
 every command requires a token. A bad credential fails even for public reads.
 
 Explore matches a literal part of owner/name ignoring ASCII case. Keep spaces
@@ -69,9 +70,10 @@ repository and cannot manage settings. Check the four `can_*` fields in
 ## Publish or restrict a repository
 
 New repositories are private. Publishing exposes every reachable branch
-and its history, issues and reviews. Anyone can clone the repository.
-Making it private again stops future public reads. Existing clones and
-independent forks survive.
+and its history, tags, issues and reviews. Anyone can clone the repository,
+read releases and download assets and packages. Discussion attachments stay
+member-only. Making the repository private again stops future public reads.
+Existing clones, independent forks and downloaded copies survive.
 
 Only the owner with an account token can change visibility. Check the
 target with `repo show` first. The CLI reads the current visibility and
@@ -94,7 +96,8 @@ clone URL. The repository ID stays the same.
 
 To make a private copy in your own account, check `can_fork` with
 `repo social`. A fork copies branches and tags from a public repository
-at one point in time. Issues, reviews and permissions stay with the source.
+at one point in time. Issues, reviews, attachments, releases, packages and
+permissions stay with the source.
 
 ```bash
 python3.13 cli/gp.py repo social 8
@@ -265,8 +268,9 @@ Account before issuing another one. Repository and scope alone can match
 several tokens. Credential changes and recovery stay on the website or
 with the local operator.
 
-`auth tokens`, `access audit` and `explore` return up to 50 items, newest
-first. Use the last page's `next` ID as the exclusive `--before ID`. Stop
+`auth tokens`, `auth package-tokens`, `access audit` and `explore` return
+up to 50 items, newest first. Use the last page's `next` ID as the
+exclusive `--before ID`. Stop
 when `next` is null. Keep the same credentials or `--anonymous` setting.
 
 ## Browse and review
@@ -494,6 +498,158 @@ state. A reply leaves the state unchanged.
 both saved tips with `pr files` to check freshness. On `revision_changed`,
 review the new patch and select a line again for a new submission.
 
+## Attach a file to a saved discussion
+
+Save the issue, pull request or message first. An upload failure leaves
+that text in place. Only members can read attachments, even on a public
+repository. Anyone may see the surrounding text if the owner publishes
+the repository.
+
+```bash
+python3.13 cli/gp.py attachment add 7 issue 1 recording.webm
+python3.13 cli/gp.py attachment add 7 pull 42 build.bin --target reply --target-id 9
+python3.13 cli/gp.py attachment list 7 pull 42
+python3.13 cli/gp.py attachment download 7 pull 42 51 --output ./review.bin
+```
+
+The default target is the issue or pull request itself. To attach to a
+saved message, pass both `--target` and `--target-id`. Use `issue_comment`
+on an issue, or `comment`, `thread` or `reply` on a pull request. The ID
+belongs to the saved message. An explicit `issue` or `pull` target takes
+the discussion number. You need permission to collaborate to add a file.
+A repository read token can list and download attachments.
+
+## Find a tag and browse its source
+
+Git manages tags. You can look up a tag even if nobody published a
+release. Use the exact name, including case and slashes. If the list
+exceeds 1,000 entries, use `tag show` directly.
+
+```bash
+python3.13 cli/gp.py tag list 7
+python3.13 cli/gp.py --json tag show 7 build/v1
+TAG_OID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+python3.13 cli/gp.py tag tree 7 build/v1 --oid "$TAG_OID"
+python3.13 cli/gp.py tag blob 7 build/v1 --oid "$TAG_OID" --path notes.txt
+```
+
+Replace the example `TAG_OID` with the raw `oid` from `tag show`. An
+annotated tag can point through other tags to a different `commit`.
+Tree and blob results show that commit. The tree starts at the root
+unless you pass `--path`. A branch with the same name has no effect.
+Tags pointing to trees or blobs remain visible but have no commit to
+browse. On `revision_changed`, look up the tag again and review its new
+target. The `release_id` is null unless both the name and raw OID match.
+
+## Publish a release and add assets
+
+Use an unrestricted account token with push access. Check the repository
+audience and tag before publishing. Supply a nonblank title of up to
+200 characters. Notes default to empty and allow 16,000 characters.
+
+```bash
+python3.13 cli/gp.py repo show 7
+python3.13 cli/gp.py release publish 7 build/v1 --oid "$TAG_OID" --visibility private --title 'First build' --notes 'Includes the retry fix.'
+python3.13 cli/gp.py release list 7
+python3.13 cli/gp.py release show 7 8
+python3.13 cli/gp.py release upload 7 8 build.bin --visibility private
+python3.13 cli/gp.py release assets 7 8
+python3.13 cli/gp.py release download 7 8 52 --output ./release.bin
+```
+
+Publish the notes once. Use the returned release ID, here `8`, to add
+each asset separately. The upload returns a file ID, here `52`. If an
+upload fails, retry just that upload.
+
+## Publish or download a generic package
+
+Each name and version identifies one file. Start both with a lowercase
+ASCII letter or digit. The remaining characters can also include dots,
+underscores and hyphens. Each part allows up to 64 characters. Use the
+exact branch or tag name and its raw OID. For a branch, copy the OID
+from `branches 7` using a credential with repository read access.
+
+```bash
+BRANCH_OID=7777777777777777777777777777777777777777
+python3.13 cli/gp.py package publish 7 relay 1.0.0 build.bin --kind branch --ref fix/http --oid "$BRANCH_OID" --visibility private
+python3.13 cli/gp.py package list 7
+python3.13 cli/gp.py package resolve 7 relay 1.0.0
+python3.13 cli/gp.py package show 7 9
+python3.13 cli/gp.py --json package download 7 9 --output ./relay.bin
+```
+
+The package ID `9` selects the download. Its file has a separate ID,
+here `53`. Release and package details show whether the original ref is
+current, moved or missing. Downloads remain available after a ref moves
+or disappears. The recorded commit tells you which source the publisher
+selected. It cannot prove which code produced the file.
+
+### Use a dedicated package token
+
+Issue and revoke package tokens on Account. With an unrestricted account
+token, run `python3.13 cli/gp.py auth package-tokens` to find a token by
+its issuance UUID after a lost response. This lists metadata only.
+
+Set `GIT_PLATFORM_TOKEN` to a dedicated token for `package` commands only.
+The `download` scope allows reads in one repository while you remain a
+member. The `publish` scope also allows uploads while you have push access.
+An unrestricted account token with push access can publish too. Ordinary
+repository tokens cannot publish releases, assets or packages. A dedicated
+token cannot inspect tags, branches, account settings or repository details.
+Supply the source OID and audience separately to a publishing job.
+
+## Confirm publication and retry transfers
+
+`--visibility private` or `--visibility public` confirms the audience for
+each release, asset and package without prompting. Public files are open
+to anyone. Private assets and packages become public when the owner
+publishes the repository. Readers can keep copies. If the server reports
+`visibility_changed`, review the new audience and submit a new request
+only if you agree. A tag name can have one release. Asset names within
+a release are case-sensitive. On `publication_exists`, choose a new
+tag, asset name or package version. Withdrawal keeps the name reserved.
+
+Upload a regular file from 1 byte through 16 MiB. The proposed name
+defaults to its basename. Override it with `--filename NAME`. Use 1 to
+120 ASCII letters, digits, dots, underscores, spaces or hyphens. Start
+with a letter or digit and avoid a trailing dot or space. The server
+allows 4,096 active files and 1 GiB per repository, with 128 MiB for
+each contributor's discussion files in that repository.
+
+Before sending any file, gp prints the filename, UUID and SHA-256 to
+stderr. A timeout or interruption can leave a successful upload without
+a receipt. Repeat the original command with both values from stderr.
+Keep the file bytes, filename, target, visibility and source unchanged.
+For example, to retry the earlier reply attachment, substitute your
+original UUID and digest for these sample values.
+
+```bash
+python3.13 cli/gp.py attachment add 7 pull 42 build.bin --target reply --target-id 9 \
+  --request-id 79d349a4-edec-4dda-a140-86dedf5c49df \
+  --sha256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+```
+
+Any file upload with `--request-id` requires `--sha256`, even on the
+first attempt. You can also supply the digest alone to check the file.
+If the lowercase digest differs, gp exits with code 2 before sending
+anything. A successful write with `--json` prints just the ID receipt.
+
+Choose a new local file with `--output PATH` on a filesystem that supports
+hard links. gp refuses stdout, existing paths and symlinks, including
+symlinks in parent directories for both uploads and downloads. It checks
+the received length and SHA-256 against the headers and metadata before
+saving a private file. If another writer creates the destination first,
+gp leaves it alone. With `--json` a download prints only verified file
+metadata, including the target for a discussion file.
+
+For a withdrawn file, give the operator the repository ID, file ID and
+SHA-256. The metadata and previous downloads remain. A withdrawal during
+download returns `file_removed` and leaves no partial file.
+
+Attachment, release, asset and package lists use the same `--before ID`
+pagination as `auth package-tokens`. For the full wire format, see the
+[distribution contract](../docs/distribution.md).
+
 ## Page through notifications
 
 ```bash
@@ -516,7 +672,8 @@ identify the discussion.
 Every write except `repo create` prints its UUID to stderr before sending.
 If the outcome is unknown, repeat the **identical** command as the same
 account with `--request-id UUID` using that UUID, even after a push. You
-can also supply a fresh UUID on the first attempt. Changing the target or
+can also supply a fresh UUID on the first attempt. File uploads also
+require the matching `--sha256` with an explicit UUID. Changing the target or
 payload of a saved submission gives `request_id_conflict`. Omitting the
 flag generates a new UUID and can create a duplicate. The client never
 retries a write automatically. A replay acknowledges the original request,
@@ -531,21 +688,23 @@ on stdout. Human output escapes control characters and preserves line breaks
 in previews and discussion bodies. Use JSON for exact text. Treat decoded
 values as untrusted. A failed request leaves stdout empty. If a follow-up
 read fails after acknowledgement, gp keeps the receipt. With `--json`,
-stderr has one JSON object per line, including the visibility preview when applicable,
-the `request_id` notice (with a `warning` for star, biography, rename
-and fork submissions) and any error with `code`,
-`detail` and, when available, HTTP `status`.
+stderr has one JSON object per line. This includes the visibility preview
+when applicable, the `request_id` notice and any error with `code`,
+`detail` and, when available, HTTP `status`. The notice includes a
+`warning` for stars, biography changes, renames, forks, attachments and
+publications. File uploads also include `filename` and `sha256`.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Success, including empty lists and non-text preview states |
-| 1 | HTTP rejection or redirect |
+| 1 | HTTP rejection, redirect or withdrawn file |
 | 2 | Invalid arguments or configuration |
-| 3 | Transport failure or invalid success response |
-| 130 | Interrupted during the HTTP request |
+| 3 | Transport failure, invalid success response or failure to save a verified file |
+| 130 | Interrupted during the HTTP request or while saving a download |
 
-The client allows 15 seconds per socket operation and 30 seconds for the
-exchange. Requests are limited to 1 MiB of JSON. Response limits are 224 MiB
+Binary uploads and content downloads have a 60-second deadline. Ordinary
+JSON requests allow 15 seconds per socket operation and 30 seconds for the
+exchange. Requests are limited to 1 MiB of JSON. JSON response limits are 224 MiB
 for pull lists and discussions, 8 MiB for other successes and 64 KiB for
 error details. Use positive decimal IDs and line numbers of 1–18 digits
 without leading zeroes. The API allows 200 characters per title, 16,000
