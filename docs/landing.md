@@ -414,7 +414,7 @@ default and at most 50, one at a time in ascending attempt ID. A
 nonempty queue needs an operator invocation. Reconcile interrupted
 immediate attempts on the same path. Report counts and IDs without
 credentials. Recovery must work without a running web process. Distinguish
-a busy
+a busy repository lock from recovery_required in operator output.
 
 ## Integration checks
 
