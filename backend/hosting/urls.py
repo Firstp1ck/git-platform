@@ -6,6 +6,7 @@ from . import (
     code_search,
     collaboration,
     discovery,
+    distribution,
     forks,
     http,
     issues,
@@ -27,10 +28,33 @@ PULL = rf"{REPO}/pulls/(?P<number>{ID})"
 ISSUE = rf"{REPO}/issues/(?P<number>{ID})"
 THREAD = rf"{PULL}/threads/(?P<thread_id>{ID})"
 
+ATTACHMENTS = rf"{REPO}/(?P<root>issue|pull)s/(?P<number>{ID})/attachments"
+RELEASE = rf"{REPO}/releases/(?P<release_id>{ID})"
+FILE = rf"/(?P<file_id>{ID})(?P<content>/content)?\Z"
+
 urlpatterns = [
+    re_path(ATTACHMENTS + r"\Z", distribution.attachments),
+    re_path(ATTACHMENTS + FILE, distribution.file_detail),
+    re_path(REPO + r"/tags\Z", distribution.tags),
+    re_path(REPO + r"/(?P<view>tag)\Z", distribution.tags),
+    re_path(REPO + r"/tag/(?P<view>tree|blob)\Z", distribution.tags),
+    re_path(REPO + r"/releases\Z", distribution.releases),
+    re_path(RELEASE + r"\Z", distribution.release_detail),
+    re_path(RELEASE + r"/assets\Z", distribution.assets),
+    re_path(RELEASE + "/assets" + FILE, distribution.file_detail),
+    re_path(REPO + r"/packages\Z", distribution.packages),
+    re_path(REPO + r"/package\Z", distribution.package_detail),
+    re_path(
+        REPO + rf"/packages/(?P<package_id>{ID})(?P<content>/content)?\Z",
+        distribution.package_detail,
+    ),
     re_path(r"^api/v1/(?P<action>session|login|logout)\Z", accounts.session),
     path("api/v1/account/tokens", accounts.tokens),
     path("api/v1/account/tokens/<str:token_id>/revoke", accounts.revoke),
+    path("api/v1/account/package-tokens", accounts.tokens, {"packages": True}),
+    path(
+        "api/v1/account/package-tokens/<str:token_id>/revoke", accounts.revoke, {"packages": True}
+    ),
     path("api/v1/account/recovery", accounts.recovery),
     path("api/v1/recover", accounts.recover),
     path("api/v1/explore", discovery.explore),

@@ -5,7 +5,7 @@ from functools import wraps
 from urllib.parse import parse_qsl
 
 from django.db import transaction
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 
 from . import reviews
@@ -53,6 +53,10 @@ def fields(request, *keys):
             values = json.loads(request.body.decode("utf-8"), object_pairs_hook=unique_fields)
         except (ValueError, RecursionError):
             raise invalid() from None
+    return string_fields(values, keys)
+
+
+def string_fields(values, keys):
     if not isinstance(values, dict) or set(values) != set(keys):
         raise invalid()
     for value in values.values():
@@ -68,6 +72,7 @@ def endpoint(
     atomic_read=False,
     admin=False,
     anonymous=False,
+    packages=False,
 ):
     def decorate(view):
         @wraps(view)
@@ -83,7 +88,7 @@ def endpoint(
                     result = respond(request, params)
             else:
                 result = respond(request, params)
-            return result if isinstance(result, JsonResponse) else JsonResponse(result)
+            return result if isinstance(result, HttpResponse) else JsonResponse(result)
 
         def respond(request, params):
             if "pk" in params:
@@ -102,7 +107,9 @@ def endpoint(
         @csrf_exempt
         @wraps(view)
         def authenticate_request(request, **params):
-            actor = request.principal = principal(request)
+            actor = request.principal = (
+                principal(request, packages=True) if packages else principal(request)
+            )
             if actor.token:
                 request.user = actor.user
                 return dispatch(request, **params)

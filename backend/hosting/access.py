@@ -10,7 +10,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.db.models import Exists, OuterRef, Q, Subquery
 
 from .errors import Problem
-from .models import Alias, Grant, Repository, Team, Token
+from .models import Alias, Grant, PackageToken, Repository, Team, Token
 
 SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 
@@ -34,7 +34,7 @@ def forbidden():
 @dataclass(frozen=True)
 class Principal:
     user: User | None = None
-    token: Token | None = None
+    token: Token | PackageToken | None = None
     session_key: str | None = None
 
     @property
@@ -43,10 +43,13 @@ class Principal:
 
     @property
     def read_only(self):
-        return self.token is not None and self.token.scope == Token.Scope.READ
+        return self.token is not None and self.token.scope in (
+            Token.Scope.READ,
+            PackageToken.Scope.DOWNLOAD,
+        )
 
     def current_token(self):
-        return Token.objects.filter(
+        return type(self.token).objects.filter(
             pk=self.token.pk,
             digest=self.token.digest,
             scope=self.token.scope,
@@ -68,7 +71,7 @@ class Principal:
             raise auth_required()
 
 
-def principal(request, scheme="Bearer"):
+def principal(request, scheme="Bearer", *, packages=False):
     header = request.headers.get("Authorization")
     if header is None:
         if scheme == "Bearer" and request.user.is_authenticated:
@@ -82,10 +85,13 @@ def principal(request, scheme="Bearer"):
             username, value = base64.b64decode(value, validate=True).decode("ascii").split(":", 1)
         except ValueError:
             raise invalid_credentials() from None
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+    model = Token
+    if packages and scheme == "Bearer" and re.fullmatch(r"pkg_[A-Za-z0-9_-]{43}", value):
+        model = PackageToken
+    elif not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
         raise invalid_credentials()
     token = (
-        Token.objects.select_related("user")
+        model.objects.select_related("user")
         .filter(digest=digest(value), user__is_active=True)
         .first()
     )
