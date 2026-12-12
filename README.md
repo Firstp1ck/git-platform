@@ -11,16 +11,20 @@ refer to a particular pair of commits. Merge changes with Git.
 
 ## Install and start
 
-Use Git with git-http-backend, uv, Python 3.13, Bun and Node. The
+Use Bash, Git with git-http-backend, uv, Python 3.13, Bun and Node. The
 [architecture guide](docs/architecture.md) explains the storage model.
-Choose a private data directory outside the checkout. Use the same setting
-for every server and administration command.
+Choose a private data directory outside the checkout. Setup creates it with
+mode 0700 if it does not exist. Use the same setting for every server and
+administration command.
 
 ```bash
 export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
 ./scripts/setup.sh
 cd backend
-uv run --locked python manage.py create_user alice
+read -rsp 'New password for alice: ' password
+echo
+printf '%s\n' "$password" | uv run --locked python manage.py create_user alice --password-stdin
+unset password
 uv run --locked python manage.py serve --port 8000
 ```
 
@@ -43,6 +47,9 @@ export GIT_PLATFORM_TOKEN
 backend/.venv/bin/python cli/gp.py repo list
 ```
 
+The [CLI guide](cli/README.md) covers browsing, reviewing patches, posting
+comments and retrying a submission after a lost response.
+
 From a local repository with a main branch, add the clone URL shown on
 the Code page. Push main and a branch containing at least one change.
 
@@ -63,7 +70,10 @@ Run these commands from backend with the same data directory. A reader
 can fetch, browse and comment. A writer can also push and open pull requests.
 
 ```bash
-uv run --locked python manage.py create_user bob
+read -rsp 'New password for bob: ' password
+echo
+printf '%s\n' "$password" | uv run --locked python manage.py create_user bob --password-stdin
+unset password
 uv run --locked python manage.py grant alice/relay bob reader
 ```
 

@@ -51,7 +51,7 @@ comment. No merge button, inline threads, public signup or external deployment.
 After council agreement, assign separate worktrees for backend/ (Django,
 storage, access, Git, reviews, tests), frontend/ (frontend-design, UI,
 production build, interaction tests) and cli/ (Python client and tests).
-Integrate in that order. The parent owns top-level setup, documentation,
+Integrate the backend first, then each client when ready. The parent owns top-level setup, documentation,
 cross-client verification and the review ledger. Use fresh Sol reviews
 for server correctness and client integration.
 
@@ -137,3 +137,12 @@ the same arguments, pr list ID, pr create ID --base REF --head REF
 pr patch ID NUMBER --path PATH and pr comment ID NUMBER --body BODY.
 Patch and comment require the two OID flags. Accept --request-id for
 both PR creation and comments.
+
+## Integrated behavior
+
+The backend (b150697) and CLI (861ab17) were ready together. Their paths
+are independent of the web build, so both landed before the frontend.
+The real CLI and authenticated Git test passed on 088e807, including a
+2 MiB transfer, read-only access, push followed by comment replay, stale
+revision rejection, grant removal, an existing clone's denied fetch and a
+stopped-server restore. Browser checks and independent Sol reviews remain.
