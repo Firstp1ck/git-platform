@@ -1330,3 +1330,15 @@ dispatch token history, and keyboard links to matching log lines.
 Bind workflow publication retries to the exact file digest using the
 package CLI pattern so a missing first submission cannot publish a
 different command on retry.
+
+### Compatibility with the distribution server
+
+At 9130f18 a signed-in owner of a fresh repository received 404
+not_found for the workflow list, run list, branch requirements, PR
+runner checks and dispatch credentials on the distribution server.
+Repository access, account tokens and the version-zero manual policy
+remained readable. Keep these existing controls usable when an optional
+automation read is unavailable. A single missing detail can also mean
+a bad ID. Preserve the distinction from repository_not_found, 401 and
+403, which require clearing the affected private data. Repeat with the
+new clients against the archived server after integration.
