@@ -1,8 +1,10 @@
 import json
 import re
 from functools import wraps
+from urllib.parse import parse_qsl
 
 from django.contrib.auth import authenticate, login, logout
+from django.db import transaction
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
@@ -15,18 +17,39 @@ from .git import initialize
 from .models import Repository
 
 
+def unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise invalid()
+    return data
+
+
 def fields(request, *keys):
     if request.method == "GET":
-        values = request.GET.dict()
-        if any(len(items) != 1 for _, items in request.GET.lists()):
-            raise invalid()
+        # QueryDict replaces invalid UTF-8, which could search for or
+        # select a different string than the one the caller supplied.
+        try:
+            query = request.META.get("QUERY_STRING", "").encode("latin1").decode("utf-8")
+            if re.search(r"%(?![0-9a-fA-F]{2})", query):
+                raise invalid()
+            values = unique_fields(
+                parse_qsl(
+                    query,
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                    errors="strict",
+                    max_num_fields=len(keys),
+                )
+            )
+        except ValueError:
+            raise invalid() from None
     else:
         if request.content_type != "application/json":
             raise invalid("Expected a JSON object.")
         if len(request.body) > JSON_LIMIT:
             raise Limit()
         try:
-            values = json.loads(request.body.decode("utf-8"))
+            values = json.loads(request.body.decode("utf-8"), object_pairs_hook=unique_fields)
         except (ValueError, RecursionError):
             raise invalid() from None
     if not isinstance(values, dict) or set(values) != set(keys):
@@ -37,10 +60,16 @@ def fields(request, *keys):
     return values
 
 
-def endpoint(*methods, write_on_post=False):
+def endpoint(*methods, write_on_post=False, atomic_post=False):
     def decorate(view):
         @wraps(view)
         def dispatch(request, **params):
+            if atomic_post and request.method == "POST":
+                with transaction.atomic():
+                    return respond(request, params)
+            return respond(request, params)
+
+        def respond(request, params):
             if request.method not in methods:
                 raise missing()
             if "pk" in params:

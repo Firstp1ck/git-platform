@@ -1,19 +1,35 @@
 from django.urls import path, re_path
 
-from . import api, http, transport
+from . import api, collaboration, http, issues, threads, transport
 from .access import SLUG
+from .collaboration import ID
 
 handler400 = http.bad_request
 handler404 = http.not_found
 handler500 = http.failure
 
-ID = r"[1-9][0-9]{0,17}"
 REPO = rf"^api/v1/repos/(?P<pk>{ID})"
 PULL = rf"{REPO}/pulls/(?P<number>{ID})"
+ISSUE = rf"{REPO}/issues/(?P<number>{ID})"
+THREAD = rf"{PULL}/threads/(?P<thread_id>{ID})"
 
 urlpatterns = [
     re_path(r"^api/v1/(?P<action>session|login|logout)\Z", api.session),
     path("api/v1/repos", api.repos),
+    path("api/v1/notifications", collaboration.notifications),
+    re_path(
+        rf"^api/v1/notifications/(?P<notice_id>{ID})/state\Z", collaboration.notification_state
+    ),
+    re_path(REPO + r"/search\Z", collaboration.search),
+    re_path(REPO + r"/issues\Z", issues.issues),
+    re_path(ISSUE + r"\Z", issues.detail),
+    re_path(ISSUE + r"/state\Z", issues.state),
+    re_path(ISSUE + r"/comments\Z", issues.comments),
+    re_path(ISSUE + r"/links\Z", issues.links),
+    re_path(PULL + r"/issues\Z", issues.pull_issues),
+    re_path(PULL + r"/threads\Z", threads.threads),
+    re_path(THREAD + r"/state\Z", threads.state),
+    re_path(THREAD + r"/replies\Z", threads.replies),
     re_path(REPO + r"(?:/(?P<view>branches|tree|blob))?\Z", api.repository),
     re_path(REPO + r"/pulls\Z", api.pulls),
     re_path(PULL + r"(?:/(?P<view>files|patch))?\Z", api.detail),

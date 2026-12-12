@@ -1,0 +1,93 @@
+import json
+import re
+from uuid import UUID
+
+from . import browse, inbox
+from .access import digest
+from .api import endpoint, fields, submission_data
+from .errors import Problem, invalid, missing
+from .models import Receipt
+
+ID = r"[1-9][0-9]{0,17}"
+DISCUSSION_LIMIT = 100
+
+
+def positive(value):
+    if not re.fullmatch(ID, value):
+        raise invalid("Expected a positive decimal number of up to 18 digits.")
+    return int(value)
+
+
+def validate_body(body, *, required=True):
+    if len(body) > 4000 or (required and not body.strip()):
+        raise invalid("Use at most 4,000 characters. Messages cannot be blank.")
+
+
+def message_data(message):
+    return {"id": message.pk, **submission_data(message)}
+
+
+def set_state(row, state, allowed):
+    if state not in allowed:
+        raise invalid()
+    row.state = state
+    row.save(update_fields=["state"])
+    return {"ok": True}
+
+
+def submission(request, *keys):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    data = fields(request, "request_id", *keys)
+    try:
+        key = UUID(data.pop("request_id"))
+    except ValueError:
+        raise invalid("Expected a UUID request ID.") from None
+    # Each POST has one canonical path, including every target identifier.
+    return Receipt(
+        author=request.user,
+        request_id=key,
+        endpoint=request.path_info,
+        payload_digest=digest(json.dumps(data, sort_keys=True)),
+    ), data
+
+
+def replay(attempt):
+    saved = Receipt.objects.filter(author=attempt.author, request_id=attempt.request_id).first()
+    if saved is None:
+        return None
+    if saved.endpoint != attempt.endpoint or saved.payload_digest != attempt.payload_digest:
+        raise Problem(409, "request_id_conflict", "The request ID was already used.")
+    return saved.response
+
+
+def record(attempt, operation, *args, **data):
+    """Run after authorization, inside the same IMMEDIATE transaction as the write."""
+    previous = replay(attempt)
+    if previous is not None:
+        return previous
+    attempt.response = operation(*args, **data)
+    attempt.save(force_insert=True)
+    return attempt.response
+
+
+@endpoint("GET")
+def search(request, repo):
+    return browse.search(repo, **fields(request, "ref", "q"))
+
+
+@endpoint("GET")
+def notifications(request):
+    if "before" in request.GET:
+        data = fields(request, "state", "before")
+        return inbox.page(request.user, data["state"], positive(data["before"]))
+    return inbox.page(request.user, **fields(request, "state"))
+
+
+@endpoint("POST", atomic_post=True)
+def notification_state(request, notice_id):
+    notice = inbox.notices(request.user).filter(pk=notice_id).first()
+    if not notice:
+        raise missing()
+    attempt, data = submission(request, "state")
+    return record(attempt, set_state, notice, data["state"], ("inbox", "done"))

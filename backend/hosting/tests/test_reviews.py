@@ -15,7 +15,7 @@ def key():
     return str(uuid4())
 
 
-class ReviewTests(BackendCase):
+class ReviewCase(BackendCase):
     def setUp(self):
         super().setUp()
         self.work = self.root / "working"
@@ -57,6 +57,8 @@ class ReviewTests(BackendCase):
     def patch(self, path="notes.txt", tips=None):
         return self.member.get(self.detail + "/patch", {"path": path, **(tips or self.tips)})
 
+
+class ReviewTests(ReviewCase):
     def test_complete_review_and_replay(self):
         pull = self.create()
         self.assertEqual(
