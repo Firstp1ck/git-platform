@@ -7,6 +7,48 @@ and history, issues and reviews readable. Explain those consequences
 before publishing. Making a repository private stops future access and
 cannot undo a clone.
 
+## Operator checklist
+
+Keep the default loopback listener for a local installation. Public means
+anyone who can reach that installation can read the repository. Changing
+visibility leaves the listener and proxy configuration alone.
+
+For remote access, configure a TLS proxy on the same trusted host. Choose
+one DNS name and port. Set the same origin in the server environment and
+in each CLI shell before sending credentials. For example, if the proxy
+serves `https://git.example.org:8443`, use
+
+```bash
+unset GIT_PLATFORM_URL
+export GIT_PLATFORM_HTTPS_ORIGIN=https://git.example.org:8443
+```
+
+Keep the upstream on 127.0.0.1. Forward the original Host including any
+non-default port. Reject plaintext remote requests and keep the upstream
+inaccessible to untrusted clients. Preserve the request body for Git
+pushes. A proxy body limit below 64 MiB can reject a push the application
+would accept. Avoid caching repository responses or logging credentials.
+
+Before opening access, run `backend/.venv/bin/python -B tests/https_origin.py`
+from the checkout root after setup. The test uses Nginx and OpenSSL on
+loopback. It generates its own certificate and exercises a private push,
+anonymous clone after publication, cookie flags and rejection of an
+incorrect Host. It leaves system trust alone. Check your own proxy and
+certificate separately.
+
+For routine automation, issue a token from Account for one repository.
+Choose read for fetches. A write token follows the user's current role.
+After a lost creation response, find the issuance ID in Account, revoke
+that token and issue another. The original value cannot be displayed again.
+
+If a user loses access to both their password and recovery code, verify
+their identity before replacing the code. Run
+`uv run --locked python manage.py issue_recovery USER` from backend with
+the installation's data directory. Pass the one-time code to the account
+holder privately. Completing recovery signs them out everywhere and
+revokes all their tokens. They must sign in again and replace any tokens
+used by Git or automation.
+
 ## Access decisions
 
 Treat session, bearer, Git Basic and anonymous requests as distinct
