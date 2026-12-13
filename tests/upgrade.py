@@ -1009,6 +1009,15 @@ def upgrade(
     advice_env = dict(env, GIT_PLATFORM_REVIEW_ROUTES="openai-codex")
     policy_path = "/advice-policy"
     advice_path = "/pulls/1/advice"
+
+    def check_advice_guard():
+        # Django commits each reversal separately. Isolate the 0011 guard
+        # so a valid reversal of 0012 cannot mask a partial 0011 rollback.
+        manage("migrate", "hosting", "0011", "--noinput")
+        refused_downgrade(data, advice_env, "0010", "Removing advice would discard")
+        manage("migrate", "--noinput")
+        assert schema(data) == current
+
     noop = {"version": "0", "routes": "", "request_id": str(uuid4())}
     with server(advice_env) as url:
         assert api(policy_path, credential=owner_last) == {
@@ -1019,7 +1028,7 @@ def upgrade(
         assert api(advice_path, credential=owner_last) == {"items": [], "next": None}
         assert api(policy_path, noop, credential=owner_last) == {"ok": True}
     # A successful no-op still leaves a receipt that must survive rollback.
-    refused_downgrade(data, advice_env, "0010", "Removing advice would discard")
+    check_advice_guard()
     with server(advice_env) as url:
         change = dict(noop, routes="openai-codex", request_id=str(uuid4()))
         api(policy_path, change, credential=owner_last)
@@ -1052,7 +1061,7 @@ def upgrade(
         (entry,) = timeline["items"]
         assert entry["id"] == saved_advice["id"] and entry["body"] == share["body"]
         review = api("/pulls/1/review", credential=owner_last)
-    refused_downgrade(data, advice_env, "0010", "Removing advice would discard")
+    check_advice_guard()
     restored = dict(
         env, GIT_PLATFORM_DATA=str(shutil.copytree(data, root / "restored-advice"))
     )
