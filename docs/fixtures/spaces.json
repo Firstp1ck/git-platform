@@ -1,0 +1,20 @@
+{
+  "mode": {"mode":"hybrid","version":3,"enabled":true,"can_create":true,"delegates":["ben"],"branches":["main"],"paths":["README.md","docs/"],"acknowledged":true},
+  "spaces": {"items":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Release","version":5,"role":"owner","sealed":false}]},
+  "detail": {
+    "id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Release","version":5,"role":"owner","sealed":false,
+    "members":[{"user":"alice","role":"owner","source":"owner","team":null},{"user":"ben","role":"contributor","source":"direct","team":null}],
+    "publishers":[],
+    "rules":[{"id":1,"branch":"candidate","base":"main","paths":["README.md"],"pushers":["ben"],"additions":false,"deletions":false,"active":true,"publisher":"alice"}],
+    "tokens":[{"id":7,"scope":"write","issuance_id":"bab7c4e0-3c62-4587-abba-78a7135abbbb","version":5}],
+    "clone_url":"http://127.0.0.1:8000/git/spaces/7/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.git"
+  },
+  "preview_request": {"action":"invite","space":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","input":"{\"user\":\"eve\",\"team\":\"\",\"role\":\"reviewer\"}"},
+  "preview": {"plan":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","actor":"alice","project":"alice/garden","action":"invite","space":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","details":["Eve will be able to read all retained history."],"readers":["alice","ben","eve"],"expires_at":"2026-12-13T11:15:00Z"},
+  "confirmed":{"ok":true,"space":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "file":{"id":1,"filename":"build.bin","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","author":"alice","created_at":"2026-12-13T11:00:00Z","removed_at":null},
+  "pulls":{"items":[{"number":1,"title":"Guide","author":"ben","base":"main","head":"candidate","state":"open","generation":1,"created_at":"2026-12-13T11:00:00Z"}]},
+  "pull":{"number":1,"title":"Guide","author":"ben","base":"main","head":"candidate","state":"open","generation":1,"created_at":"2026-12-13T11:00:00Z","body":"Review the wording.","base_oid":"1111111111111111111111111111111111111111","head_oid":"2222222222222222222222222222222222222222","files":["README.md"],"patch":"@@ -1 +1 @@\n-old\n+new\n","comments":[{"id":1,"author":"alice","body":"Looks good.","action":"approve","generation":1,"base_oid":"1111111111111111111111111111111111111111","head_oid":"2222222222222222222222222222222222222222","created_at":"2026-12-13T11:01:00Z"}]},
+  "status":{"items":[{"sequence":2,"branch":"candidate","oid":"2222222222222222222222222222222222222222","state":"published","detail":"Public pull request opened.","public_oid":"3333333333333333333333333333333333333333","pull":3,"created_at":"2026-12-13T11:00:00Z"},{"sequence":1,"branch":"main","oid":"1111111111111111111111111111111111111111","state":"private","detail":"No rule.","public_oid":null,"pull":null,"created_at":"2026-12-13T10:00:00Z"}]},
+  "audit":{"items":[{"actor":"alice","action":"Invite","detail":"Added ben as contributor.","created_at":"2026-12-13T11:00:00Z"}]}
+}

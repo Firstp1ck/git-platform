@@ -1,0 +1,359 @@
+"""Live Hybrid release checks on a disposable platform installation."""
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import sys
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+from acceptance import BACKEND, MANAGE, ROOT, git_askpass, run, server
+from identity import Session
+from tooling import check_catalog, fixture
+
+
+def examples():
+    data = fixture("spaces")
+    space = data["detail"]
+    assert data["spaces"]["items"] == [
+        {key: space[key] for key in ("id", "name", "version", "role", "sealed")}
+    ]
+    assert space["id"] == data["preview_request"]["space"] == data["confirmed"]["space"]
+    assert data["preview"]["space"] == space["id"]
+    assert data["preview"]["readers"] == sorted(
+        [row["user"] for row in space["members"]]
+        + [json.loads(data["preview_request"]["input"])["user"]]
+    )
+    assert data["file"]["sha256"] == hashlib.sha256(b"abc").hexdigest()
+    summary = data["pulls"]["items"][0]
+    assert summary.items() <= data["pull"].items()
+    assert data["pull"]["head_oid"] == data["status"]["items"][0]["oid"]
+    print(
+        "Hybrid mode, audience plan, private review, file and publication examples agree."
+    )
+
+
+def exercise(folder):
+    env = {
+        "PATH": os.environ["PATH"],
+        "LC_ALL": "C",
+        "HOME": str(folder),
+        "GIT_PLATFORM_DATA": str(folder / "data"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    if "TMPDIR" in os.environ:
+        env["TMPDIR"] = os.environ["TMPDIR"]
+
+    def manage(*args, stdin=None):
+        return run(*MANAGE, *args, cwd=BACKEND, env=env, stdin=stdin)
+
+    manage("migrate", "--noinput")
+    passwords = {user: secrets.token_urlsafe() for user in ("alice", "ben", "dan")}
+    accounts = {}
+    for user, password in passwords.items():
+        manage("create_user", user, "--password-stdin", stdin=password + "\n")
+        accounts[user] = manage("issue_token", user)
+    ask = git_askpass(folder)
+
+    def git(cwd, *args, actor=None, token=None, denied=False):
+        config = env
+        if actor:
+            config = dict(
+                env,
+                TEST_ACTOR=actor,
+                GIT_ASKPASS=ask,
+                GIT_PLATFORM_TOKEN=token or accounts[actor],
+            )
+        return run(
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-C",
+            cwd,
+            *args,
+            env=config,
+            cwd=folder,
+            denied=denied,
+        )
+
+    def objects(repo):
+        return set(
+            git(
+                repo, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"
+            ).splitlines()
+        )
+
+    def login(user):
+        session = Session(url)
+        session.login(user, passwords[user])
+        return session
+
+    def gp(*args, actor="alice", **extra):
+        return json.loads(
+            run(
+                sys.executable,
+                "-B",
+                ROOT / "cli/gp.py",
+                "--json",
+                *args,
+                env=dict(
+                    env,
+                    GIT_PLATFORM_URL=url,
+                    GIT_PLATFORM_TOKEN=accounts[actor],
+                    **extra,
+                ),
+            )
+        )
+
+    original, author = folder / "original", folder / "author"
+    with server(env) as url:
+        alice = login("alice")
+        project = alice.api("/repos", {"name": "garden"})
+        r = "/repos/" + str(project["id"])
+        alice.api(
+            r + "/visibility",
+            {
+                "visibility": "public",
+                "confirm": "alice/garden",
+                "request_id": str(uuid4()),
+            },
+        )
+        remote = project["clone_url"]
+        git(folder, "init", "-b", "main", author)
+        (author / "guide").write_text("Baseline\n")
+        git(author, "add", "guide")
+        git(author, "commit", "-m", "Start")
+        git(author, "push", remote, "main", actor="alice")
+        git(folder, "clone", remote, original)
+        baseline = objects(original)
+
+    manage("enable_hybrid")
+    manage("enable_hybrid")
+    with server(env) as url:
+        alice, ben, dan = map(login, ("alice", "ben", "dan"))
+        check_catalog(Session(url).api("/schema"))
+        public = alice.api(r)["clone_url"]
+        git(original, "remote", "set-url", "origin", public)
+
+        def change(action, space="", **values):
+            plan = alice.api(
+                r + "/space-preview",
+                {"action": action, "space": space, "input": json.dumps(values)},
+            )
+            assert plan["actor"] == "alice" and plan["project"] == "alice/garden"
+            payload = {
+                "plan": plan["plan"],
+                "sha256": plan["sha256"],
+                "request_id": str(uuid4()),
+            }
+            result = alice.api(r + "/space-confirm", payload)
+            assert result == alice.api(r + "/space-confirm", payload)
+            return result["space"]
+
+        assert alice.api(r + "/mode")["mode"] == "public"
+        change("mode", mode="hybrid", name="alice/garden", seal="")
+        assert gp("repo", "mode", "1")["mode"] == "hybrid"
+        git(original, "fetch")
+        assert objects(original) == baseline
+        sid = change("create", name="Release", base="main")
+        s = r + "/spaces/" + sid
+        change("invite", sid, user="ben", team="", role="contributor")
+        alice.api(
+            r + "/access", {"request_id": str(uuid4()), "user": "dan", "role": "writer"}
+        )
+        assert dan.api(r)["can_push"]
+        assert dan.api(r + "/spaces") == {"items": []}
+        dan.api(s, expected=404, error="not_found")
+        detail = gp("space", "show", "1", sid, actor="ben")
+        assert detail["role"] == "contributor"
+
+        def credential():
+            return ben.api(
+                s + "/tokens",
+                {
+                    "password": passwords["ben"],
+                    "issuance_id": str(uuid4()),
+                    "scope": "write",
+                    "version": str(ben.api(s)["version"]),
+                },
+            )["token"]
+
+        path = folder / "private"
+        token = credential()
+        private = detail["clone_url"]
+        git(folder, "ls-remote", private, actor="ben", denied=True)
+        git(
+            folder,
+            "clone",
+            "-c",
+            "credential.useHttpPath=true",
+            private,
+            path,
+            actor="ben",
+            token=token,
+        )
+        git(path, "switch", "-c", "candidate")
+        git(path, "push", "-u", "origin", "candidate", actor="ben", token=token)
+        change(
+            "rule",
+            sid,
+            branch="candidate",
+            base="main",
+            paths=["guide"],
+            pushers=["ben"],
+            additions=False,
+            deletions=False,
+        )
+        (path / "draft").write_text("Withdrawn\n")
+        git(path, "add", "draft")
+        git(path, "commit", "-m", "Unreleased")
+        draft = git(path, "rev-parse", "HEAD:draft")
+        git(path, "push", actor="ben", token=token, denied=True)
+        git(path, "fetch", actor="ben", token=token)
+        token_id = str(ben.api(s)["tokens"][0]["id"])
+        consent = gp("space", "consent", "1", sid, "--token-id", token_id, actor="ben")
+        gp(
+            "space",
+            "confirm",
+            "1",
+            "--plan",
+            consent["plan"],
+            "--sha256",
+            consent["sha256"],
+            actor="ben",
+        )
+        git(path, "push", actor="ben", token=token)
+        git(path, "rm", "draft")
+        git(path, "commit", "-m", "Private deletion")
+        git(path, "push", actor="ben", token=token)
+        git(original, "fetch")
+        assert objects(original) == baseline
+        (path / "guide").write_text("Approved edit\n")
+        (path / "budget").write_text("Private budget\n")
+        git(path, "add", "guide", "budget")
+        git(path, "commit", "-m", "Internal description")
+        tip = git(path, "rev-parse", "HEAD")
+        git(path, "push", actor="ben", token=token)
+        assert (
+            git(
+                path,
+                "ls-remote",
+                "origin",
+                "refs/heads/candidate",
+                actor="ben",
+                token=token,
+            ).split()[0]
+            == tip
+        )
+        status = gp("space", "status", "1", sid)["items"][0]
+        assert status["state"] == "published" and status["oid"] == tip
+        git(original, "fetch")
+        released = status["public_oid"]
+        assert git(original, "show", released + ":guide") == "Approved edit"
+        assert git(original, "ls-tree", "--name-only", released) == "guide"
+        assert "Internal description" not in git(original, "log", "-1", released)
+        hidden = {tip, draft, git(path, "rev-parse", "HEAD:budget")}
+        assert not hidden & objects(original)
+        assert not hidden & objects(next((folder / "data/hybrid").glob("*.git")))
+        assert Session(url).api(r + "/pulls/" + str(status["pull"]))["state"] == "open"
+        print(
+            "Old public clone, staged push, consent renewal and automatic publication passed."
+        )
+
+        version = str(ben.api(s)["version"])
+        payload = folder / "notes.txt"
+        payload.write_bytes(b"Private handout")
+        digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+        upload = (
+            "space",
+            "upload",
+            "1",
+            sid,
+            payload,
+            "--version",
+            version,
+            "--sha256",
+            digest,
+            "--request-id",
+            str(uuid4()),
+        )
+        receipt = gp(*upload, actor="ben")
+        assert gp(*upload, actor="ben") == receipt
+        file_id = str(receipt["id"])
+        copy = folder / "received.txt"
+        metadata = gp("space", "download", "1", sid, file_id, "--output", copy)
+        assert (
+            metadata["sha256"] == digest and copy.read_bytes() == payload.read_bytes()
+        )
+        content = s + "/files/" + file_id + "/content"
+        dan.api(content, expected=404, error="not_found")
+        base = git(path, "rev-parse", "main")
+        number = gp(
+            "space",
+            "pr",
+            "create",
+            "1",
+            sid,
+            "--base",
+            "main",
+            "--head",
+            "candidate",
+            "--version",
+            version,
+            "--base-oid",
+            base,
+            "--head-oid",
+            tip,
+            "--title",
+            "Private review",
+            actor="ben",
+        )["number"]
+        pr = s + "/pulls/" + str(number)
+        review = alice.api(pr)
+        assert "budget" in review["files"] and review["head_oid"] == tip
+        dan.api(pr, expected=404, error="not_found")
+        for action in ("approve", "merge"):
+            alice.api(
+                pr + "/actions",
+                {
+                    "action": action,
+                    "body": "",
+                    "version": version,
+                    "generation": str(review["generation"]),
+                    "base_oid": base,
+                    "head_oid": tip,
+                    "request_id": str(uuid4()),
+                },
+            )
+        assert ben.api(pr)["state"] == "merged"
+        git(original, "fetch")
+        assert not hidden & objects(original)
+        change("remove", sid, user="ben")
+        ben.api(content, expected=404, error="not_found")
+        ben.api(pr, expected=404, error="not_found")
+        git(path, "ls-remote", "origin", actor="ben", token=token, denied=True)
+        change("mode", mode="public", name="alice/garden", seal=sid)
+        assert gp("repo", "mode", "1")["mode"] == "public"
+        alice.api(s, expected=404, error="not_found")
+        git(original, "fetch")
+        assert not hidden & objects(folder / "data/repos/1.git")
+        assert not hidden & objects(original)
+        print(
+            "A separate private review, verified upload, revocation and sealed exit passed."
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--examples", action="store_true")
+    options = parser.parse_args()
+    examples()
+    if not options.examples:
+        with tempfile.TemporaryDirectory() as root:
+            exercise(Path(root))

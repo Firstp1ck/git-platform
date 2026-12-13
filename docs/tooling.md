@@ -243,7 +243,7 @@ invalid explicit credential even on an anonymous read.
   for PR comments and threads allows a narrow exception for a published fork
   PR's own author. Check these against handlers as well as decorator flags.
 - Query, body and fields are sorted distinct arrays. Include optional
-  keys in query and body. The four binary uploads have body `["$bytes"]`,
+  keys in query and body. The five binary uploads have body `["$bytes"]`,
   replay receipt and client false. Their request_id is part of
   X-Upload-Metadata. Response is object, items for an invariant collection
   with an items key, or bytes. Use object and null paging for the
@@ -263,7 +263,7 @@ invalid explicit credential even on an anonymous read.
   a lost result and can never disclose a secret twice.
 - Client is a boolean. Mark false for browser authentication and
   recovery, credential management, byte transfers, workflow dispatch
-  and control, advice preview and sharing, and delivery retries. These
+  and control, advice preview and sharing, delivery retries and private space operations. These
   actions use their existing confirmations and dedicated clients. A
   general request never supplies credentials other than the selected
   ordinary token. Local restrictions still apply if a malformed catalog

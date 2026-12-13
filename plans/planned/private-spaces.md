@@ -151,6 +151,32 @@ The latter used Waitress, the host adapter and a test staging wrapper.
 Neither proves production recovery or permission handling. Exercise these
 with the actual implementation and a populated upgrade before release.
 
+Round two at `0f58f80` gave 9/10 from Astra and 8.5/10 from Sol, both
+in agreement. Neon held at 7.5/10. We accepted all five concerns.
+
+- Inspect each commit for valid history and types. Use net removals and
+  opposite-side additions or edits for the conservative move hold. A
+  transient draft absent at both tips does not block the mixed example.
+- Issue a secret only in a password-confirmed browser session. A current
+  user can renew consent for an existing write credential via gp or web.
+  Fetch still works in the interim. Removal revokes the credential.
+- Prepare an opaque public store before assigning the numeric repository
+  ID. A held export releases its barrier. Private work can continue.
+- Stage a private push under only its own space lock. Release it before
+  taking the project then space lock for public admission.
+- Use the space as the only private reader boundary. Keep public admission
+  rules independent from other spaces. Require explicit decisions on
+  whole-history expansion and copying a standalone file to a new audience.
+
+The [wire contract](../../docs/space-api.md) and [examples](../../docs/fixtures/spaces.json)
+are shared inputs for independent implementations. The first
+[live scenario](../../tests/spaces.py) covers the old clone, a writer
+outside the audience, mixed push, same-token consent, separate review,
+file, removal and sealed exit. Only the examples have run at this point.
+The backend owns the live gates on concurrency and storage, the clients
+own isolated command and UI tests, and the parent owns cross-client,
+restore and older-version acceptance.
+
 ## Problems
 
 - Both Claude Code and Antigravity refused Opus due to usage limits.

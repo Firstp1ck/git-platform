@@ -30,7 +30,7 @@ def check_catalog(document, *, excerpt=False):
     uploads = {
         row["path"] for row in expected["operations"] if row["body"] == ["$bytes"]
     }
-    assert len(uploads) == 4
+    assert len(uploads) == 5
     assert allowed == sorted(set(allowed))
     assert excluded == sorted(set(excluded))
     if not excerpt:

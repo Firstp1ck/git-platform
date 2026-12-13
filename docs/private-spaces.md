@@ -3,8 +3,8 @@
 **Design for council review.** A Hybrid repository has a public project
 and one or more independent private audiences. A space contains only
 material intended for everyone on its list.
-The [implementation plan](../plans/planned/private-spaces.md) records the
-user workflows and the questions for the council.
+The [client and server contract](space-api.md) specifies the first release.
+Where a broader design option appears below, use the contract for this release.
 
 ## Choosing a repository mode
 
@@ -73,7 +73,7 @@ exports, and invalidate queued work against the old mode. Block on any
 unresolved receive, proposal import or merge. Keep current public access
 through the old view only before the barrier. Return 503 during a move.
 
-A Hybrid repository's public data lives at `DATA/hybrid/ID.git`, private
+A Hybrid repository's public data lives at `DATA/hybrid/OPAQUE.git`, private
 data at `DATA/spaces/OPAQUE.git`. Neither uses a symlink or leaves a
 writable copy at `DATA/repos/ID.git`. Preserve the ordinary clone URL.
 Record the move intent and expected refs, rename on one filesystem without
@@ -83,9 +83,11 @@ locations populated, neither present or mismatched evidence require
 operator recovery. On exit only the public store moves back. Sealed
 spaces stay inaccessible with grants, credentials and rules suspended.
 
-Provision a new Hybrid store under an opaque reservation outside the
-ordinary project table. Insert the ready project and mode atomically once
-the store is prepared. Never leave a pending non-fork project that an
+Use a fresh random store ID recorded on the mode row and independent
+of the numeric repository ID. Prepare and sync the final store under
+this private reservation before inserting the ready project, estimate
+and mode in one SQL transaction. Clean up an orphan only after proving
+no live reservation or mode references it. Never leave a pending non-fork project that an
 older create request can complete. Unsupported binaries cannot rely on a
 new version marker. Deploy the upgraded database under a new installation
 format and restrict its service account and storage to the upgraded host.
@@ -144,9 +146,8 @@ changes to `README.md` from Ben's branch into a public PR against `main`.
    private ref Ben requested. His local and remote commit IDs agree.
 2. The gateway can show Ben the resulting private revision, eligible public
    changes and withheld paths. Only authorized recipients see the report.
-   If a second team owns a restricted path that Ben's space cannot read,
-   refuse the whole update. Even a temporary copy of the original commit
-   in that space would share too much.
+   The same filename in an unrelated space has no effect here. A person
+   who should read only the PDF needs a separate space for that file.
 3. The gateway automatically applies the approved rule to the final
    README. It rechecks rights, rules and both tips before disclosure,
    writes a new commit with a public parent and opens or updates a PR.
@@ -172,9 +173,10 @@ receipt and status. A publication failure leaves the private work intact.
   can suggest a destination, never change access. Start with explicit
   branches, exact file paths and directory prefixes. Compare literal Git path
   bytes on segment boundaries. Reject ambiguous paths or unsupported
-  entries. An inherited restriction cannot be relaxed by a child rule.
-  A write must satisfy every matching rule. Require a new audience for an
-  incompatible combination. A policy edit cannot undo earlier disclosures.
+  entries. Apply the published direct-write scope to the public remote
+  and each private release rule only to its own source. The sole private
+  read boundary is the space. No global private path registry or lookup
+  of another audience by branch or filename participates in a decision.
 - In Hybrid mode cover every inbound path including
   ordinary receive-pack, aliases, tags, the web editor if added, fork
   submissions and updates, merges, imports and file upload APIs. Forbid
@@ -214,12 +216,15 @@ proposed commands for discussion. IDs and digests stand for values printed
 by the previous operation.
 
 ```sh
-gp space create 7 --name Release
+gp space create 7 --name Release --base main
+gp space confirm 7 --plan PLAN --sha256 DIGEST
 gp space invite preview 7 SPACE --team release --role reviewer
 gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
 gp space invite preview 7 SPACE --user ben --role contributor
 gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
 gp space access 7 SPACE
+# Ben creates a space Git token in the browser. gp reads it from
+# GIT_PLATFORM_SPACE_TOKEN. Plain Git uses its own path-aware helper.
 gp space clone 7 SPACE ./release
 cd release
 git switch -c candidate
@@ -227,15 +232,18 @@ git push -u origin candidate
 # An owner previews and confirms the rule before Ben's first shared edit.
 gp space rule preview 7 SPACE --branch candidate --base main --path README.md --pusher ben
 gp space rule confirm 7 SPACE --plan PLAN --sha256 DIGEST
-# Ben acknowledges the new automatic sharing policy once.
-gp space access 7 SPACE --accept-policy DIGEST
+# Ben checks the audience and rules and renews consent for token 7.
+gp space consent 7 SPACE --token-id 7
+gp space confirm 7 --plan PLAN --sha256 DIGEST
 # Ben commits changes locally. This preview is optional.
 gp space preview 7 SPACE --branch candidate
 git push
 gp space status 7 SPACE --branch candidate
-gp space pr create 7 SPACE --base main --head candidate --title "Update guide"
-gp space upload 7 SPACE ./build.zip
+gp space pr create 7 SPACE --base main --head candidate --title "Update guide" \
+    --version N --base-oid BASE_OID --head-oid HEAD_OID
+gp space upload 7 SPACE ./build.zip --version N
 gp space rule pause 7 SPACE RULE
+gp space confirm 7 --plan PLAN --sha256 DIGEST
 ```
 
 Show the selected account, project, branch, destination, actual readers,
@@ -283,12 +291,9 @@ from Hybrid. Revocations and grants must cover web, CLI, Git,
 downloads and outstanding retries together.
 
 A new invitation expands access to every retained tree, even trees with
-files since deleted. Record the intersection of applicable reader limits
-for the full retained history, including uploads and archived reviews.
-Do not allow an audience change that exceeds that intersection. Removing
-a path or changing today's policy cannot relax a retained limit. An
-explicit member grant expands the general audience only after a preview
-of who would gain all prior work. Team grants import current seats and
+files since deleted, uploads and conversations. Require explicit review
+of the complete audience and historical reach. A narrower selection
+requires a separate space. Team grants import current seats and
 follow removals only. Identify each seat by its membership lifetime.
 Check every path to membership when roles, memberships or owners change.
 Only owners and delegated current co-maintainers create spaces. Managers
@@ -300,22 +305,23 @@ space expose **Files**, **Code**, **Pull requests** and **Who has access**.
 For a single upload, create an empty audience inline. To share a stored
 upload separately, a manager of the source with destination management
 rights must approve a new independent copy. Bind both audience versions,
-target, filename, digest and original file ID. Apply retained restrictions,
-charge both copies and audit each side without exposing the other space.
+target, filename, digest and original file ID. Charge both copies and audit each side without exposing the other space.
 If the caller lacks permission to create a space, offer an existing eligible
 destination or ask an owner. A branch or private PR never follows that copy.
 
 Use authenticated sessions with CSRF protection or unrestricted account
-credentials for management. Require a fresh account check for audience
-expansion and publication. Require a dedicated space credential for private
+credentials for management. Revalidate the account in the management
+transaction, without requesting a password through the CLI. Issuing
+a Git secret requires a browser session and current password. Require a dedicated space credential for private
 Git. Reject repository tokens and unrestricted tokens on that remote.
 Reject space credentials on the ordinary remote, including discovery.
 Bind the credential to an active user, one space, grant lifetime, read
-or write cap, and acknowledged policy version. Revoke on account recovery
-or removal. Adding readers, activating a rule or broadening publication
-invalidates existing write consent before it can apply. Show the new
-audience, complete file rules and destination in web or `gp`. Issue a
-replacement write credential after acknowledgment. No per-push prompt.
+or write cap, and acknowledged policy version. Permanently revoke on
+account recovery, downgrade or loss of membership. Reader expansion or
+rule changes suspend writes until the holder reviews and acknowledges
+the exact audience, rules and destination for the selected credential
+via web or gp. Keep fetch available. Update only its consent version,
+without exchanging the secret. No per-push prompt.
 
 Use a stable URL containing the project and space IDs at a distinct
 private Git path. Set `credential.useHttpPath=true` locally on a fresh
@@ -450,18 +456,20 @@ cannot predict future bytes.
 - Require byte-for-byte equality of every selected file and mode between
   the public base and private baseline. A differing baseline blocks
   activation, even if only punctuation will be edited later. Show the
-  complete difference privately. Start a clean branch from the public
+  differing paths privately and link to their contents. Start a clean branch from the public
   revision to publish a reviewed edit. No automatic backlog or silent
-  reset. An unborn source can instead pin the existing public base as
-  its initial parent. Its first push must descend linearly from that base.
+  reset. For an unborn source, first push a branch at the public base,
+  then activate the rule before making selected edits.
 - Start with one branch update per push, no force, branch deletion or tags.
   Restrict automatic delivery to regular text files with unchanged modes
   under exact paths or segment-bounded prefixes. Allow additions explicitly.
   Check every incoming commit against the recorded source tip, including
   intermediate trees. Read only final bytes for publication. A selected
-  removal needs explicit deletion permission. Any removal on one side of
-  the selection with an addition or edit on the other side holds the whole
-  delivery. This includes ambiguous renames. A copy leaving its source
+  removal needs explicit deletion permission. Evaluate moves on the net
+  old-to-new diff only. A file added and deleted within the push does
+  not count as a removal. Hold when a net deletion on one side coincides
+  with a net addition or edit on the other. This conservatively includes
+  ambiguous renames, even if the two changes were independent. A copy leaving its source
   intact is an ordinary edit and may publish the complete file. Explain
   that limitation during confirmation. Hold unexpected types or mode changes.
 - Use a server-managed public review branch with an independent random
@@ -526,7 +534,14 @@ Opening the PR triggers the normal public rules and can trigger external
 integrations. Never put unapproved objects in public storage, even briefly.
 
 Each authenticated receive stages a single command in a fresh, unserved
-store under the project lock. Validate its exact old and new tips,
+store. Stage and validate private input under only its space lock.
+A transition first stops new admissions in SQL and then drains projects
+and spaces in canonical order. Recheck mode before the durable receive
+decision. Never acquire a project lock from inside the private receive.
+Release the space lock before preparing any public delivery. Prepare
+exports outside both locks using pinned immutable inputs. Take project
+then space locks for the final recheck, authorization and installation.
+Public direct writes use the project lock. Validate its exact old and new tips,
 ref name and reachable closure. Admit only a newly built pack. Buffer
 the Git response. No successful reply until the original private ref is
 verified and any publication work is durable. The normal discovery
@@ -540,6 +555,13 @@ timestamp record cannot substitute for a receive journal.
 | Export prepared | Keep immutable tree, commit bytes and public pack outside served storage. Before disclosure check both tips, grants and every version again. Pause if revoked. |
 | Disclosure authorized | This SQL decision is irreversible. Install only the recorded public objects and exact ref under the same lock. Report that the bytes may already be public even if the PR is missing. |
 | Public ref verified | Complete the matching public PR and public events once. Record the private outcome and release the writer barrier. |
+
+An unresolved receive blocks another receive in the same store until
+its ref is verified. An irreversible public authorization blocks further
+exports on that rule and conflicting public writes until reconciled.
+A pre-disclosure hold pauses the rule and immediately releases its
+barrier. No private review or subsequent private push waits for a held
+export. A later unprocessed update cannot silently replace a queued one.
 
 Use SQL uniqueness for receive sequence, delivery identity, public PR
 association and event keys. Never reconstruct the commit from the current

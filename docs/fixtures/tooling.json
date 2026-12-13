@@ -60,6 +60,19 @@
     "/repos/{id}/pulls/{number}/advice-preview",
     "/repos/{id}/pulls/{number}/attachments/{file_id}/content",
     "/repos/{id}/releases/{release_id}/assets/{file_id}/content",
+    "/repos/{id}/space-plans/{name}",
+    "/repos/{id}/spaces",
+    "/repos/{id}/spaces/{name}",
+    "/repos/{id}/spaces/{name}/audit",
+    "/repos/{id}/spaces/{name}/blob",
+    "/repos/{id}/spaces/{name}/branches",
+    "/repos/{id}/spaces/{name}/files",
+    "/repos/{id}/spaces/{name}/files/{file_id}",
+    "/repos/{id}/spaces/{name}/files/{file_id}/content",
+    "/repos/{id}/spaces/{name}/pulls",
+    "/repos/{id}/spaces/{name}/pulls/{number}",
+    "/repos/{id}/spaces/{name}/status",
+    "/repos/{id}/spaces/{name}/tree",
     "/session"
   ],
   "generic_writes": [
@@ -101,6 +114,7 @@
       {"method":"GET","path":"/repos/{id}/pulls","access":"read","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["author","base","body","created_at","head","number","state","title"],"replay":"none","client":true},
       {"method":"POST","path":"/repos/{id}/pulls/{number}/attachments","access":"collaborate","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
       {"method":"POST","path":"/repos/{id}/releases/{release_id}/assets","access":"push","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
+      {"method":"POST","path":"/repos/{id}/spaces/{name}/files","access":"account","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
       {"method":"GET","path":"/schema","access":"public","query":[],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true},
       {"method":"GET","path":"/search/code","access":"public","query":["before","mode","q","ref","repo"],"body":[],"response":"items","paging":{"cursor":"before","order":"ranked","max":5,"opt_in":false},"fields":[],"replay":"none","client":true}
     ]
