@@ -162,7 +162,7 @@ def sql(actor, repo, action, name, values):
         modes.validate(values["mode"])
         if values["name"] != project or values["mode"] == mode.mode:
             raise invalid("Type the current owner/name and choose a different mode.")
-        modes.clear(repo)
+        modes.clear(repo, values["mode"])
         spaces = list(repo.space_set.filter(sealed=False).order_by("pk"))
         if values["seal"] != ",".join(row.pk for row in spaces):
             raise invalid("List every active space to seal, in ID order.")

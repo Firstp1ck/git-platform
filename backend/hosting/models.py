@@ -1356,3 +1356,130 @@ class HybridMerge(models.Model):
     attempt = models.OneToOneField(MergeAttempt, primary_key=True, on_delete=models.PROTECT)
     digest = models.CharField(max_length=64)
     pack = models.BinaryField()
+
+
+MIRROR_STATES = (
+    "preview_queued",
+    "checking",
+    "review",
+    "sync_queued",
+    "syncing",
+    "active",
+    "paused",
+    "removed",
+)
+MIRROR_RESULTS = (
+    "none",
+    "preview",
+    "synced",
+    "unchanged",
+    "verified",
+    "conflict",
+    "protected",
+    "not_empty",
+    "missing_source",
+    "unavailable",
+    "remote_error",
+    "limit",
+    "interrupted",
+    "uncertain",
+    "restored",
+)
+
+
+class Mirror(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    owner = models.ForeignKey(User, on_delete=models.PROTECT)
+    mode = models.CharField(max_length=7)
+    mode_version = models.PositiveBigIntegerField()
+    visibility_version = models.PositiveBigIntegerField()
+    store = models.CharField(max_length=32, null=True)
+    direction = models.CharField(max_length=4)
+    policy = models.CharField(max_length=8)
+    branches = models.JSONField(default=list)
+    tags = models.BooleanField()
+    interval = models.PositiveIntegerField()
+    on_push = models.BooleanField()
+    remote = models.CharField(max_length=32)
+    url = models.CharField(max_length=520)
+    canonical = models.CharField(max_length=520)
+    revision = models.CharField(max_length=64)
+    credential = models.CharField(max_length=32, default="")
+    version = models.PositiveBigIntegerField(default=1)
+    state = models.CharField(max_length=16, default="preview_queued")
+    result = models.CharField(max_length=16, default="none")
+    checked_at = models.DateTimeField(null=True)
+    next_at = models.DateTimeField(null=True)
+    total = models.PositiveIntegerField(default=0)
+    changes = models.JSONField(default=list)
+    baseline = models.JSONField(null=True)
+    review = models.JSONField(null=True)
+    first_sync = models.BooleanField(default=False)
+    approval = models.CharField(max_length=64, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "canonical"], condition=~Q(state="removed"), name="mirror_url"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    version__range=(1, 2**53 - 1),
+                    mode_version__range=(1, 2**53 - 1),
+                    visibility_version__lte=2**53 - 1,
+                    policy__in=("exact", "preserve"),
+                    interval__in=(0, 3600, 21600, 86400),
+                    state__in=MIRROR_STATES,
+                    result__in=MIRROR_RESULTS,
+                )
+                & (Q(direction="push") | Q(direction="pull", on_push=False) & ~Q(mode="hybrid"))
+                & (
+                    Q(mode="hybrid", store__isnull=False)
+                    | Q(mode__in=("private", "public"), store__isnull=True)
+                )
+                & (Q(remote="") | Q(credential=""))
+                & (
+                    Q(state="review", review__isnull=False, result="preview")
+                    | ~Q(state="review") & Q(review__isnull=True)
+                )
+                & (
+                    Q(state__in=("active", "sync_queued", "syncing")) & ~Q(approval="")
+                    | ~Q(state__in=("active", "sync_queued", "syncing")) & Q(approval="")
+                )
+                & (Q(state="active", baseline__isnull=False) | ~Q(state="active"))
+                & (
+                    Q(state="active", interval__gt=0, next_at__isnull=False)
+                    | ~Q(state="active", interval__gt=0) & Q(next_at__isnull=True)
+                ),
+                name="valid_mirror",
+            ),
+        ]
+
+
+class MirrorAttempt(models.Model):
+    mirror = models.ForeignKey(Mirror, on_delete=models.PROTECT, related_name="attempts")
+    version = models.PositiveBigIntegerField()
+    plan = models.JSONField()
+    approval = models.CharField(max_length=64)
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=16, default="pending")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mirror"], condition=Q(outcome="pending"), name="pending_mirror_attempt"
+            ),
+            models.UniqueConstraint(fields=["mirror", "version"], name="mirror_attempt_version"),
+            models.CheckConstraint(
+                condition=Q(version__gt=0)
+                & (
+                    Q(outcome="pending", finished_at__isnull=True)
+                    | Q(
+                        outcome__in=("synced", "interrupted", "uncertain", "verified"),
+                        finished_at__isnull=False,
+                    )
+                ),
+                name="valid_mirror_attempt",
+            ),
+        ]

@@ -610,3 +610,31 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Restore the offline backup", result.stderr)
             self.assertEqual(before, list(db.iterdump()))
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_mirror_upgrade_roundtrip_and_receipt_guard(self):
+        self.migrate("hosting", "0014")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                PRAGMA foreign_keys=ON;
+                INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                VALUES(1,1,'legacy',1,'private',7);
+            """)
+            original = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+            self.migrate("hosting", "0015")
+            self.assertEqual(
+                db.execute("SELECT name,visibility_version FROM hosting_repository").fetchall(),
+                [("legacy", 7)],
+            )
+            self.migrate("hosting", "0014")
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), original)
+            self.migrate("hosting", "0015")
+            db.execute("""INSERT INTO hosting_receipt(author_id,request_id,endpoint,payload_digest,response)
+                VALUES(1,lower(hex(randomblob(16))),'/api/v1/repos/1/mirrors/4/remove',lower(hex(randomblob(32))),'{"ok":true}')""")
+            db.commit()
+            before = list(db.iterdump())
+            result = self.migrate("hosting", "0014", check=False)
+            self.assertIn(b"Restore the offline backup to remove repository mirrors", result.stderr)
+            self.assertEqual(before, list(db.iterdump()))
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

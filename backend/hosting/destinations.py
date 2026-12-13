@@ -43,6 +43,17 @@ class Destination:
         return all(getattr(hook, key) == value for key, value in self.approval.items())
 
 
+def global_address(address):
+    ip = ipaddress.ip_address(address)
+    return (
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not (ip.version == 6 and (ip.is_site_local or ip.ipv4_mapped is not None))
+        and "%" not in address
+    )
+
+
 def parse(row):
     if not isinstance(row, dict) or set(row) != {
         "name",
@@ -59,7 +70,6 @@ def parse(row):
     )
     if not all(isinstance(v, str) for v in (name, host, address, path, key)):
         raise ValueError
-    ip = ipaddress.ip_address(address)
     if (
         not re.fullmatch(NAME, name)
         or type(generation) is not int
@@ -68,11 +78,7 @@ def parse(row):
         or port != 443
         or normalize("https://" + host) != "https://" + host
         or ":" in host
-        or not ip.is_global
-        or ip.is_multicast
-        or ip.is_reserved
-        or (ip.version == 6 and (ip.is_site_local or ip.ipv4_mapped is not None))
-        or "%" in address
+        or not global_address(address)
         or not re.fullmatch(r"/[a-zA-Z0-9/._-]{0,255}", path)
         or "//" in path
         or set(path.split("/")) & {".", ".."}
@@ -86,7 +92,7 @@ def parse(row):
     return Destination(name, generation, host, revision, address, path, bytes.fromhex(key))
 
 
-def read(path):
+def read_config(path, key):
     if not path.is_absolute() or path.resolve(strict=True) != path:
         raise ValueError
     if any(path.is_relative_to(root.resolve()) for root in (settings.DATA, settings.WEB_ROOT)):
@@ -107,11 +113,16 @@ def read(path):
     if len(raw) > MAX_BYTES:
         raise ValueError
     data = json.loads(raw.decode(), object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or set(data) != {"destinations"}:
+    if not isinstance(data, dict) or set(data) != {key}:
         raise ValueError
-    rows = data["destinations"]
+    rows = data[key]
     if not isinstance(rows, list) or len(rows) > MAX_TARGETS:
         raise ValueError
+    return rows
+
+
+def read(path):
+    rows = read_config(path, "destinations")
     targets = {}
     keys = set()
     for row in rows:

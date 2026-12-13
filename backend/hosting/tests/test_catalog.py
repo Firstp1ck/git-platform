@@ -118,6 +118,7 @@ def expected_access(view, method, params):
             "push": {"projects.picker"},
             "owner": {
                 "automation.requirements",
+                "mirrors.views.collection",
                 "integrations.hooks",
                 "integrations.deliveries",
                 "landing.policy",
@@ -170,7 +171,9 @@ def expected_access(view, method, params):
                 "automation.requirements",
                 "contributions.policy",
                 "discovery.rename",
+                "mirrors.views.collection",
                 "integrations.hooks",
+                "mirrors.views.actions",
                 "integrations.remove",
                 "integrations.retry",
                 "landing.policy",
@@ -249,6 +252,18 @@ class CatalogTests(SimpleTestCase):
         fixtures = Path(__file__).resolve().parents[3] / "docs/fixtures"
         bodies = {row["path"]: row["body"] for row in self.rows if row["method"] == "POST"}
         for contract, cases in (
+            (
+                "mirrors",
+                {
+                    "mirrors": "create",
+                    "mirrors/{mirror_id}/approve": "approve",
+                    "mirrors/{mirror_id}/reconnect": "reconnect",
+                    **{
+                        "mirrors/{mirror_id}/" + action: "control"
+                        for action in ("preview", "sync", "pause", "remove")
+                    },
+                },
+            ),
             (
                 "community",
                 {
