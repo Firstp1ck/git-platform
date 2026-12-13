@@ -13,6 +13,7 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
+import gp_advice
 import gp_integrations
 import gp_runs
 from gp_response import (
@@ -33,6 +34,7 @@ from gp_response import (
     safe,
     sha1,
     slug,
+    unique_fields,
     validate,
 )
 from gp_transfer import (
@@ -603,6 +605,37 @@ def integration_commands(commands):
     attribution.add_argument("number", type=positive)
 
 
+def advice_commands(commands):
+    group = commands.add_parser(
+        "advice", help="Preview a review, request it locally or share reviewed text"
+    ).add_subparsers(required=True)
+    command(group, "policy", "advice_policy")
+    policy = command(group, "set-policy", "advice_set_policy")
+    policy.option("--version", required=True, type=version)
+    policy.option("--routes", required=True, help="comma-separated routes or '' to disable all")
+    retryable(policy, canonical=True)
+    paged(command(group, "list", "advice_list", numbered=True))
+    preview = command(group, "preview", "advice_preview", numbered=True)
+    run = command(group, "run", "advice_run", numbered=True)
+    share = command(group, "share", "advice_share", numbered=True)
+    for parser in (preview, run, share):
+        parser.option("--route", required=True, choices=gp_advice.ROUTES)
+        parser.option("--model", required=True)
+        parser.option("--version", required=True, type=version)
+        parser.option("--generation", required=True, type=positive)
+        parser.option("--base-oid", required=True, type=pinned_oid)
+        parser.option("--head-oid", required=True, type=pinned_oid)
+    run.option("--confirm", required=True, help="SHA-256 from advice preview")
+    run.option("--handoff", nargs=0, default=False, help="export a prompt for a signed-in tool")
+    run.option("--output", help="reserve a new private file before making one paid API request")
+    share.option("--origin", required=True, help="exact host origin from advice preview")
+    share.option("--actor", required=True, type=identifier)
+    share.option("--visibility-version", required=True, type=version)
+    share.option("--body-file", required=True, help="reviewed UTF-8 file or - for piped stdin")
+    share.option("--sha256", help="digest of reviewed bytes, required with --request-id")
+    retryable(share, canonical=True)
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
@@ -615,6 +648,7 @@ def arguments(argv):
     distribution_commands(commands)
     automation_commands(commands)
     integration_commands(commands)
+    advice_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
     for name in ("tokens", "package-tokens", "dispatch-tokens"):
         tokens = auth.add_parser(name, allow_abbrev=False)
@@ -821,6 +855,19 @@ def endpoint(args):
     if args.action == "repo":
         return repos, {"name": args.name}
     repo = f"{repos}/{args.id}"
+    if args.action.startswith("advice_"):
+        policy = repo + "/advice-policy"
+        if args.action == "advice_policy":
+            return policy, None
+        if args.action == "advice_set_policy":
+            return policy, gp_advice.policy_fields(args)
+        advice = f"{repo}/pulls/{args.number}/advice"
+        if args.action == "advice_list":
+            return page(advice, args.before)
+        fields = gp_advice.fields(args)
+        if args.action == "advice_share":
+            return advice, fields
+        return page(advice + "-preview", None, **fields)
     if gp_integrations.handles(args.action):
         return integration_endpoint(repo, args)
     if args.action.startswith(("workflow_", "run_")):
@@ -1123,13 +1170,6 @@ def reject_number(value):
     raise ValueError("Expected an integer")
 
 
-def unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Duplicate JSON field")
-    return fields
-
-
 def strict_json(value):
     return json.loads(
         value,
@@ -1201,6 +1241,7 @@ def report(
     uncertain=False,
     action=None,
     digest=None,
+    share=None,
 ):
     if token:
         detail = detail.replace(token, "[redacted]")
@@ -1209,7 +1250,11 @@ def report(
             f" Outcome unknown. Retry the identical command with --request-id {request_id} "
             f"--sha256 {digest}."
         )
-        if action == "workflow_publish":
+        if share:
+            detail += (
+                f" Keep --origin {share.origin} --actor {share.actor} and the same reviewed bytes."
+            )
+        elif action == "workflow_publish":
             detail += " Keep the original definition bytes, name and version."
         else:
             detail += " Keep the original bytes, filename, target, visibility and source."
@@ -1282,6 +1327,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
     write = body is not None and args.action != "workflow_validate"
     automation = gp_runs.handles(args.action)
     integration = gp_integrations.handles(args.action)
+    advice = args.action.startswith("advice_")
     digest = getattr(args, "sha256", None)
     try:
         status, data = exchange(
@@ -1305,6 +1351,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=write,
             digest=digest,
+            share=args if args.action == "advice_share" else None,
             action=args.action,
         )
         return (130 if isinstance(error, KeyboardInterrupt) else 3), None
@@ -1351,6 +1398,8 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
             detail += f" Refresh with gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)}."
+        if advice:
+            detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
             detail += gp_integrations.advice(args, status, code)
         if args.action == "tags" and status == 413:
@@ -1367,12 +1416,12 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         uncertain = write and (status >= 500 or status < 400 or status == 408)
         if (
             request_id
-            and (automation or integration or args.action in PUBLICATIONS or upload)
+            and (automation or integration or advice or args.action in PUBLICATIONS or upload)
             and not structured
         ):
             uncertain = True
         if args.action in LANDING_WRITES or (
-            (automation or integration) and write and code == "recovery_required"
+            (automation or integration or advice) and write and code == "recovery_required"
         ):
             detail, uncertain = landing_error(
                 args, status, code, detail, uncertain or not structured
@@ -1386,6 +1435,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=uncertain,
             digest=digest,
+            share=args if args.action == "advice_share" else None,
             action=args.action,
         )
         return 1, None
@@ -1400,7 +1450,9 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             status=status,
         )
         return 3, None
-    if integration:
+    if advice:
+        valid = status == 200 and gp_advice.validate(args, data)
+    elif integration:
         valid = status == 200 and gp_integrations.validate(args, data)
     elif automation:
         valid = status == 200 and gp_runs.validate(args, data)
@@ -1422,6 +1474,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=write,
             digest=digest,
+            share=args if args.action == "advice_share" else None,
             action=args.action,
         )
         return 3, None
@@ -1491,7 +1544,9 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if gp_integrations.handles(args.action):
+    if args.action == "advice_share":
+        warning = f"Share reviewed text with repository members as {args.actor} on {args.origin}."
+    elif gp_integrations.handles(args.action):
         warning = gp_integrations.warning(args)
     elif args.action == "workflow_dispatch":
         warning = (
@@ -1527,7 +1582,7 @@ def announce_write(args, request_id):
     notice = {"request_id": request_id}
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
-    elif args.action == "workflow_publish":
+    elif args.action in ("workflow_publish", "advice_share"):
         notice["sha256"] = args.sha256
     if warning:
         notice["warning"] = warning
@@ -1538,7 +1593,7 @@ def announce_write(args, request_id):
             print(warning, file=sys.stderr)
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
-        elif args.action == "workflow_publish":
+        elif args.action in ("workflow_publish", "advice_share"):
             print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
@@ -1626,6 +1681,8 @@ def main(argv):
                 raise UsageError(
                     "A dedicated package token can only be used with package commands."
                 )
+        if args.action == "advice_share" and args.origin != origin:
+            raise gp_advice.Changed("Restore the exact configured origin from advice preview.")
         path, payload = endpoint(args)
         request_id = None
         if hasattr(args, "request_id"):
@@ -1648,6 +1705,11 @@ def main(argv):
             if request_id:
                 announce_write(args, request_id)
             result, data = request(args, origin, token, path, body, request_id, upload=upload)
+        if not result and args.action.startswith("advice_"):
+            return gp_advice.finish(args, origin, data)
+    except gp_advice.AdviceError as error:
+        report(args.json, error.code, str(error), token=token)
+        return error.exit_code
     except (UsageError, UnicodeError) as error:
         report("--json" in argv, "usage", str(error), token=os.environ.get("GIT_PLATFORM_TOKEN"))
         return 2
