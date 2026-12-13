@@ -1,7 +1,9 @@
 """Cross-check the scripting catalog against existing public row shapes."""
 
+import base64
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -104,15 +106,36 @@ def exercise_tooling(
         GIT_PLATFORM_TOKEN_READ=tokens["bob"],
     )
 
-    def gp(*args, cwd=folder, config=aliases, error=None):
-        output = run(
-            *client, *args, env=config, cwd=cwd, denied=error is not None, timeout=135
+    secrets = set(tokens.values())
+    for user in tokens:
+        for token in tokens.values():
+            secrets.add(base64.b64encode(f"{user}:{token}".encode()).decode())
+
+    def gp(*args, cwd=folder, config=aliases, error=None, disclosure=()):
+        result = subprocess.run(
+            [*client, *args],
+            check=False,
+            env=config,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=135,
         )
-        assert not any(value in output for value in tokens.values())
+        assert not any(
+            value in result.stdout or value in result.stderr for value in secrets
+        )
+        expected = 2 if error == "account_mismatch" else 1 if error else 0
+        assert result.returncode == expected, (
+            args[:2],
+            result.returncode,
+            result.stderr[-300:],
+        )
         if error is not None:
-            assert json.loads(output.splitlines()[-1])["code"] == error
+            assert not result.stdout
+            assert json.loads(result.stderr.splitlines()[-1])["code"] == error
             return
-        return json.loads(output)
+        assert all(value in result.stderr for value in disclosure)
+        return json.loads(result.stdout)
 
     check_catalog(gp("schema", config=dict(env, GIT_PLATFORM_URL=url)))
     repo = cli("repo", "create", "relay")
@@ -123,7 +146,7 @@ def exercise_tooling(
     config_path = folder / ".config/git-platform/accounts.json"
     assert config_path.stat().st_mode & 0o777 == 0o600
     assert config_path.parent.stat().st_mode & 0o777 == 0o700
-    assert not any(value in config_path.read_text() for value in tokens.values())
+    assert not any(value in config_path.read_text() for value in secrets)
     assert gp("auth", "status")["identity"]["user"] == "bob"
     work = ("--account", "WORK")
     read = ("--account", "READ")
@@ -161,7 +184,9 @@ def exercise_tooling(
     gp(*read, *command, cwd=source, error="forbidden")
     assert not git("ls-remote", repo["clone_url"], "refs/heads/" + topic)
     refs = local("show-ref")
-    raw = gp(*command, cwd=source)
+    raw = gp(
+        *command, cwd=source, disclosure=("alice", "alice/relay-core", topic, head)
+    )
     assert raw["oid"] == head and raw["branch"] == topic
     link = urlsplit(raw["new_pull"])
     assert link.path == f"/repos/{rid}/pulls/new"
@@ -194,7 +219,7 @@ def exercise_tooling(
     for checkout in (source, detached):
         git("-C", checkout, "fsck", "--strict")
         assert not any(
-            value in (checkout / ".git/config").read_text() for value in tokens.values()
+            value in (checkout / ".git/config").read_text() for value in secrets
         )
     blob = gp(*read, "browse", rid, "--ref", topic, "--path", name, "--line", "2")
     assert parse_qs(urlsplit(blob["url"]).query) == {
@@ -265,6 +290,8 @@ def exercise_tooling(
     gp("account", "unbind", "--path", str(source), config=env)
     gp("account", "remove", "WORK", config=env)
     assert gp("auth", "status", cwd=source)["source"] == "environment"
+    manage("revoke_token", "bob")
+    gp(*read, "auth", "status", error="invalid_credentials")
     print(
         "The issue receipt replayed once. Pagination omitted the key and respected revocation."
     )

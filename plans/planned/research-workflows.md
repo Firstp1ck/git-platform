@@ -2158,3 +2158,27 @@ Freeze the reviewed contract on top of 9bda8d0 before branching.
   loopback service, plus HTTPS Git, old-host compatibility, registration
   coverage and a lost acknowledgment. Sol reviews the integrated
   credential and Git paths separately from the catalog and web paths.
+
+### Stage 7 account and browser checks
+
+Astra found two conflicts at a3b507d. A named, authenticated request to
+/schema first verifies its identity, then uses its single catalog GET
+as the result. The schema command and anonymous schema reads stay
+credential-free. A review preview that resolves a named account must
+print the selector in both follow-ups, including when it came from a
+binding. Test from a different checkout with a competing default token.
+
+The parent test now checks raw tokens and encoded Basic credentials
+on both output streams, in account storage and in the resulting Git
+remotes. It checks exit status, the push disclosure and token revocation
+separately from grant removal. Exercise exact loopback ports including
+implicit port 80, TLS, linked worktrees, symlink replacement, hostile
+Git configuration, interrupted clone publication and remote verification.
+
+The browser rehearsal used a private repository with a space and a
+Greek letter in the filename. Sign-in preserved the original branch,
+line and path on a 320px screen. The new PR form selected fix/http
+and main. After a real push changed line two, the previous browser
+showed the updated file silently for an old link without a line.
+The new --tooling --browser check requires a moved-branch warning on
+both links and no stale line highlight. Run it with the integrated CLI.

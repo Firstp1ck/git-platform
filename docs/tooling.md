@@ -247,9 +247,12 @@ invalid explicit credential even on an anonymous read.
   ordinary token. Local restrictions still apply if a malformed catalog
   claims a sensitive operation is available.
 
-Fetch and validate the catalog once per generic invocation. The schema
-command and an explicit request for /schema require just the catalog
-GET. Reject unknown versions, duplicate method/path pairs, overlapping
+Fetch and validate the catalog once per generic invocation. Both
+`gp schema` and `gp --anonymous api /schema` make one unauthenticated
+GET, including with a named origin. For `gp api /schema`, perform the
+usual identity check first if a named account applies, then make one
+authenticated catalog GET. Return that catalog directly.
+Reject unknown versions, duplicate method/path pairs, overlapping
 templates and unrecognized descriptors. Report a missing route on an
 old server as an unsupported operation. Preserve commands that did not
 previously need the catalog. Never treat a path template as a URL.
@@ -353,6 +356,17 @@ newer host. Existing unbound commands keep working. For a confirmed
 review share check --origin before this request. Anonymous operations
 skip identity and all token handling. Account selection must never
 change the caller's environment.
+
+When preview uses a named account, include `--account NAME` before
+`advice` in both printed run and share commands, even if a worktree
+binding selected it. Keep the absolute interpreter and script paths,
+the origin prefix, actor and confirmation digest from the existing
+[review flow](review-agents.md#cli-flow). A missing or changed profile
+must stop the command before sending any token to a different host.
+Keep the existing environment commands when no account was selected.
+Name the original selector in retry guidance for named writes. Test
+both commands outside the bound worktree with a different default
+credential and verify which credential the original host received.
 
 Use exit 2 usage for bad local arguments, unsafe files or origins and
 unknown selectors. Bad credentials and other host errors retain status,
