@@ -1,8 +1,10 @@
 import re
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import Prefetch
 
+from . import languages
 from .access import SLUG
 from .api import endpoint, fields, newest
 from .collaboration import cursor, record, submission
@@ -75,6 +77,7 @@ def publish(repo, actor, visibility, confirm):
         repo.visibility = visibility
         repo.save(update_fields=["visibility"])
         log(repo, actor, f"Make {visibility}", confirm)
+        transaction.on_commit(lambda: languages.refresh(repo))
     return {"ok": True}
 
 

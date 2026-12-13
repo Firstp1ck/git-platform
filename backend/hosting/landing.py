@@ -211,9 +211,9 @@ def write(request, repo, action, number=None, attempt_id=None):
                 raise forbidden()
             saved = replay(receipt)
         if saved:
-            if merges.reconcile(work):
-                with transaction.atomic():
-                    reauthorize(actor, repo, capability)
+            merges.reconcile(work)
+            with transaction.atomic():
+                reauthorize(actor, repo, capability)
             return saved
         merges.ensure_resolved(work)
         validate(action, data)

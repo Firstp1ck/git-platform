@@ -351,17 +351,40 @@ class SmartHTTPTests(unittest.TestCase):
         (source / "payload").write_text("change")
         git(source, "commit", "-am", "topic")
         head = git(source, "rev-parse", "HEAD")
+
+        def recent():
+            return self.api("/recent", "lab")["items"][0]["change"]
+
+        first = recent()
+        self.assertEqual(first["kind"], "push")
         for name in ("relay", "first", "last"):
             remote = url.replace("relay", name)
             git(source, "push", remote, "HEAD:main", env=env, success=False)
             git(source, "push", remote, ":main", env=env, success=False)
             self.assertEqual(git(bare, "rev-parse", "main"), base)
+        self.assertEqual(recent(), first)
         git(source, "push", url, "HEAD:main", "HEAD:refs/heads/mainline", env=env, success=False)
+        mixed = recent()
+        self.assertNotEqual(mixed, first)
+        self.assertEqual(mixed["kind"], "push")
         self.assertEqual(git(bare, "rev-parse", "main"), base)
         self.assertEqual(git(bare, "rev-parse", "mainline"), head)
         for name in ("refs/git-platform", "refs/git-platform/merges/1/result"):
             git(source, "push", url, "HEAD:" + name, env=env, success=False)
         self.assertEqual(git(bare, "for-each-ref", "refs/git-platform"), "")
+        self.assertEqual(recent(), mixed)
+        last = mixed
+        for update in (
+            "HEAD:refs/tags/test",
+            ":refs/tags/test",
+            "+HEAD~:mainline",
+            "HEAD:mainline",
+        ):
+            git(source, "push", url, update, env=env)
+            change = recent()
+            self.assertEqual(change["kind"], "push")
+            self.assertNotEqual(last, change)
+            last = change
         self.api(
             "/repos/1/pulls",
             "lab",
@@ -381,6 +404,7 @@ class SmartHTTPTests(unittest.TestCase):
             self.assertEqual([future.result(timeout=8) for future in results], [{"id": 1}] * 3)
         result = self.api("/repos/1/merges/1", "lab")["result"]
         self.assertTrue(result["verified"])
+        self.assertEqual(recent()["kind"], "merge")
         self.assertEqual(git(bare, "rev-parse", "main"), result["oid"])
         self.assertEqual(git(bare, "rev-parse", "refs/git-platform/merges/1/source"), head)
         self.assertNotIn("refs/git-platform", git(source, "ls-remote", url, env=env))
@@ -708,3 +732,45 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
         self.assertEqual(self.api(policy, "lab", change), {"ok": True})
         self.assertEqual(self.api(history, "alex", share), {"id": 1})
         self.assertEqual(len(self.api(history, "lab")["items"]), 1)
+
+    def test_concurrent_pin_orders_and_lost_receipt(self):
+        for n in range(1, 13):
+            self.api("/repos", "lab", {"name": f"rep-{n}"})
+            self.api(
+                f"/repos/{n}/visibility",
+                "lab",
+                dict(visibility="public", confirm=f"lab/rep-{n}", request_id=str(uuid4())),
+            )
+            self.api(f"/repos/{n}/star", "alex", dict(state="starred", request_id=str(uuid4())))
+        barrier = Barrier(2, timeout=5)
+
+        def save(order):
+            payload = dict(
+                ids=",".join(map(str, order)),
+                confirm="public",
+                version="0",
+                request_id=str(uuid4()),
+            )
+            barrier.wait()
+            try:
+                self.assertEqual(self.api("/account/pins", "alex", payload), {"ok": True})
+                return payload
+            except HTTPError as error:
+                with error:
+                    self.assertEqual(error.code, 409)
+                    self.assertEqual(json.load(error)["code"], "pins_changed")
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(save, [range(1, 13), range(12, 0, -1)]))
+        self.assertEqual(results.count(None), 1)
+        saved = next(result for result in results if result)
+        editor = self.api("/account/pins", "alex")
+        self.assertEqual(editor["version"], 1)
+        self.assertEqual(
+            [r["id"] for r in editor["items"]], list(map(int, saved["ids"].split(",")))
+        )
+        self.api(
+            "/account/pins", "alex", dict(ids="", confirm="", version="1", request_id=str(uuid4()))
+        )
+        self.assertEqual(self.api("/account/pins", "alex", saved), {"ok": True})
+        self.assertEqual(self.api("/account/pins", "alex"), {"version": 2, "items": []})

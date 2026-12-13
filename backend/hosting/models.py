@@ -924,3 +924,63 @@ class Advice(Submission):
     generation = models.PositiveBigIntegerField()
     base_oid = models.CharField(max_length=40)
     head_oid = models.CharField(max_length=40)
+
+
+class PinVersion(models.Model):
+    user = models.OneToOneField(User, primary_key=True, on_delete=models.PROTECT)
+    version = models.PositiveBigIntegerField()
+
+
+class Pin(models.Model):
+    editor = models.ForeignKey(PinVersion, on_delete=models.PROTECT)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    slot = models.PositiveSmallIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["editor", "repo"], name="one_pin"),
+            models.UniqueConstraint(fields=["editor", "slot"], name="one_pin_slot"),
+            models.CheckConstraint(condition=Q(slot__range=(1, 12)), name="pin_slot"),
+        ]
+
+
+class LatestChange(models.Model):
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.CASCADE)
+    at = models.DateTimeField()
+    kind = models.CharField(max_length=13)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=["push", "merge", "release", *SOURCES]), name="change_kind"
+            )
+        ]
+
+
+class PendingReceive(models.Model):
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    baseline = models.CharField(max_length=64, null=True)
+    started = models.DateTimeField(auto_now_add=True)
+
+
+class PublicationStart(models.Model):
+    attempt = models.OneToOneField(MergeAttempt, primary_key=True, on_delete=models.PROTECT)
+    started = models.DateTimeField(auto_now_add=True)
+
+
+class Estimate(models.Model):
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.CASCADE)
+    visibility_version = models.PositiveBigIntegerField()
+    tip = models.CharField(max_length=40)
+
+
+class LanguageCount(models.Model):
+    estimate = models.ForeignKey(Estimate, on_delete=models.CASCADE)
+    language = models.CharField(max_length=10)
+    files = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["estimate", "language"], name="one_language_count"),
+            models.CheckConstraint(condition=Q(files__gt=0), name="positive_file_count"),
+        ]

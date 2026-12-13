@@ -75,7 +75,13 @@ def expected_access(view, method, params):
                 "discovery.resolve",
                 "code_search.search",
             },
-            "account": {"accounts.tokens", "automation.tokens", "forks.pending"},
+            "account": {
+                "library.feed",
+                "discovery.pins",
+                "accounts.tokens",
+                "automation.tokens",
+                "forks.pending",
+            },
             "bearer": {"accounts.identity"},
             "member": {
                 "api.repos",
@@ -89,6 +95,8 @@ def expected_access(view, method, params):
                 "collaboration.notifications",
                 "contributions.policy",
                 "contributions.submissions",
+                "library.library",
+                "library.recent",
                 "discovery.activity",
                 "discovery.starred",
                 "discovery.stargazers",
@@ -119,6 +127,7 @@ def expected_access(view, method, params):
             "account": {
                 "api.repos",
                 "discovery.profile",
+                "discovery.pins",
                 "discovery.star",
                 "forks.create",
                 "forks.cancel",
@@ -274,7 +283,19 @@ class CatalogTests(SimpleTestCase):
                     self.assertIn("issuance_id", row["body"])
                 else:
                     self.assertEqual("request_id" in row["body"], row["replay"] != "none")
-            if "after" in row["query"]:
+            if path in ("/library", "/library/stars"):
+                self.assertEqual(
+                    row["paging"],
+                    {"cursor": "page", "order": "ascending", "max": 25, "opt_in": False},
+                )
+                self.assertEqual(row["response"], "object")
+                self.assertEqual(
+                    row["query"],
+                    sorted(
+                        "q owner ownership role visibility kind language min_stars days sort page".split()
+                    ),
+                )
+            elif "after" in row["query"]:
                 self.assertEqual(
                     row["paging"],
                     {"cursor": "after", "order": "ascending", "max": 1000, "opt_in": False},

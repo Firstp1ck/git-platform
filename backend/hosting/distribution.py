@@ -4,13 +4,15 @@ import re
 from contextlib import contextmanager
 
 from django.db import transaction
+from django.http import JsonResponse
 
 from . import events, files, sources
 from .access import auth_required, authorized, forbidden, permissions, reauthorize
 from .api import endpoint, fields, newest
 from .browse import browse_commit
+from .browse import overview as root_overview
 from .collaboration import cursor, positive, record, replay, submission
-from .errors import Problem, Unavailable, invalid, missing
+from .errors import Limit, Problem, Unavailable, invalid, missing
 from .issues import get_issue
 from .membership import log
 from .models import Package, PackageToken, Release, Reply, Repository
@@ -336,3 +338,24 @@ def package_detail(request, repo, package_id=None, content=None):
         fields(request)
         row = one(packages_for(repo), pk=package_id)
     return download(request.principal, repo, row.file)
+
+
+OVERVIEW_LIMIT = 8 * 1024**2
+
+
+@endpoint("GET")
+def overview(request, repo):
+    ref = fields(request, "ref")["ref"]
+    with checked_read(request.principal, repo):
+        data = root_overview(repo, ref)
+        response = JsonResponse(data)
+        if (
+            len(response.content) > OVERVIEW_LIMIT
+            and data["readme"]
+            and data["readme"]["kind"] == "text"
+        ):
+            data["readme"].update(kind="too_large", text=None)
+            response = JsonResponse(data)
+        if len(response.content) > OVERVIEW_LIMIT:
+            raise Limit()
+    return response

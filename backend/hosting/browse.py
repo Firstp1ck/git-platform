@@ -163,3 +163,27 @@ def matches(repo, tip, q, *, mode="literal", deadline=None):
             )
             offset = end + 1
     return items
+
+
+README_NAMES = ("README.md", "README", "README.txt")
+
+
+def overview(repo, ref):
+    tip = branch_tip(repo, ref)
+    rows = []
+    candidates = []
+    for name, kind, oid in entries(repo, tip):
+        rows.append({"name": name, "kind": kind})
+        for index, exact in enumerate(README_NAMES):
+            if name.isascii() and name.lower() == exact.lower():
+                candidates.append((kind != "blob", name != exact, index, name, oid))
+    readme = None
+    if candidates:
+        unsupported, _, _, name, oid = min(candidates)
+        readme = {"name": name, "kind": "unsupported", "text": None}
+        if not unsupported:
+            try:
+                readme.update(preview("cat-file", "blob", oid, repo=repo))
+            except (Problem, OSError):
+                readme["kind"] = "unavailable"
+    return {"oid": tip, "items": rows, "readme": readme}

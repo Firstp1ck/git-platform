@@ -13,7 +13,7 @@ from .access import SLUG, auth_required, authorized, forbidden, permissions, pri
 from .browse import branches, browse
 from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, missing
 from .git import initialize
-from .models import Alias, Repository
+from .models import Alias, Estimate, Repository
 
 ID = r"[1-9][0-9]{0,17}"
 PAGE_SIZE = 50
@@ -278,6 +278,7 @@ def repos(request):
             ready=True
         ):
             raise repo_exists()
+        Estimate.objects.create(repo=repo, visibility_version=repo.visibility_version, tip="")
         return repo_data(request, repo)
 
 
