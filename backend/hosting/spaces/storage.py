@@ -14,18 +14,11 @@ from django.conf import settings
 from ..browse import decode
 from ..errors import GIT_LIMIT, Unavailable
 from ..git import HTTP_TIMEOUT, budget, git, repository_path
+from ..layout import sync
 
 
 def opaque():
     return secrets.token_hex(16)
-
-
-def sync(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def sync_tree(root):

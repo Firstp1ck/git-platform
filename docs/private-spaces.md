@@ -94,11 +94,12 @@ references it. Never leave a pending non-fork project that an older
 create request can complete. Unsupported binaries cannot rely on a
 new version marker. Deploy the upgraded database under a new installation
 format and restrict its service account and storage to the upgraded host.
-Before first enabling Hybrid, stop services, checkpoint SQLite and move
-the database to a versioned subdirectory. Reserve the old database
+Create fresh databases directly in `format-2/`. Keep existing legacy databases
+in place until the operator stops services, backs up the installation and
+runs the upgrade command. It checkpoints SQLite and moves the database
+to the versioned subdirectory. In both cases reserve the old database
 filename as a directory so older executables cannot open or create it.
-Block restart on incomplete moves. Keep the existing layout available
-to installations that have never opted in. Verify
+Block restart on incomplete moves. Verify
 this barrier by launching the previous binary against a disposable
 installation. Only an offline pre-upgrade backup supports rollback.
 Protect administrative credentials and backups separately.

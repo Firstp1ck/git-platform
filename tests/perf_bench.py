@@ -765,7 +765,10 @@ def run_benchmark(scale: str, samples: int) -> dict:
                 server.kill()
                 server.wait(timeout=10)
 
-        db_bytes = (data_dir / "platform.sqlite3").stat().st_size
+        database = data_dir / "platform.sqlite3"
+        if database.is_dir():
+            database = data_dir / "format-2/platform.sqlite3"
+        db_bytes = database.stat().st_size
         return {
             "scale": scale,
             "samples": samples,

@@ -564,7 +564,7 @@ with patch.object(socket.socket,"connect",side_effect=AssertionError),patch.obje
 """,
             expected=76,
         )
-        db = self.enterContext(closing(sqlite3.connect(data / "platform.sqlite3")))
+        db = self.enterContext(closing(sqlite3.connect(data / "format-2/platform.sqlite3")))
 
         def statuses():
             return db.execute(

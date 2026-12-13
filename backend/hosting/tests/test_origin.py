@@ -14,7 +14,9 @@ from .test_accounts import LOGIN, PASSWORD, SESSION
 class OriginTests(BackendCase):
     def configure(self, origin):
         with patch.dict(
-            os.environ, GIT_PLATFORM_HTTPS_ORIGIN=origin, GIT_PLATFORM_DATA=str(self.root)
+            os.environ,
+            GIT_PLATFORM_HTTPS_ORIGIN=origin,
+            GIT_PLATFORM_DATA=str(self.root / "origin-settings"),
         ):
             settings = runpy.run_path(
                 str(Path(__file__).resolve().parents[1] / "settings.py"),

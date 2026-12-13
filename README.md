@@ -24,7 +24,8 @@ does not run repository-supplied hooks. The
 [architecture guide](docs/architecture.md) explains the storage model.
 Choose a private data directory outside the checkout. Setup creates it with
 mode 0700 if it does not exist. Use the same setting for every server and
-administration command.
+administration command. A fresh installation supports **Private**, **Hybrid**
+and **Public** immediately. New repositories default to **Private**.
 
 ```bash
 export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
@@ -219,9 +220,10 @@ branch. **The complete contents of each published file become readable
 before merge.** The original commit stays in the space. Leaving Hybrid
 requires sealing the private work and never publishes it.
 
-See the [sharing guide and operator setup](docs/hybrid-guide.md) and
+See the [sharing guide](docs/hybrid-guide.md) and
 [gp examples](cli/README.md#share-private-work-in-a-hybrid-project).
-Hybrid requires an offline storage upgrade. Check the
+Only installations using the [older storage layout](docs/hybrid-guide.md#operator-checklist)
+need a separate upgrade to use Hybrid. Check the
 [current limits](docs/hybrid-guide.md#current-limits) before switching
 a project that accepts pull requests from forks.
 

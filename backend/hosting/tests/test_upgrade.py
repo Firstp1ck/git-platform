@@ -26,6 +26,8 @@ class UpgradeTests(unittest.TestCase):
 
         self.migrate = migrate
         self.database = root / "platform.sqlite3"
+        # Start from the database location used by the pre-Hybrid releases.
+        self.database.touch(mode=0o600)
         git(root, "init", "--bare", "--initial-branch=main", "repos/1.git")
         migrate("auth")
 

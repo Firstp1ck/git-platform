@@ -36,12 +36,7 @@ class GatewayTests(unittest.TestCase):
         git(self.checkout, "push", self.remote, "main", env=self.users["lab"])
         self.original = self.root / "original"
         git(self.root, "clone", self.remote, self.original)
-        self.stop()
-        self.manage("enable_hybrid")
-        self.manage("enable_hybrid")
-        self.start()
-        self.remote = self.origin + "/git/lab/garden.git"
-        git(self.original, "remote", "set-url", "origin", self.remote)
+        self.assertTrue(self.api(self.project + "/mode", "lab")["enabled"])
         self.change("mode", mode="hybrid", name="lab/garden", seal="")
         self.sid = self.change("create", name="Release", base="main")
         self.space = self.project + "/spaces/" + self.sid

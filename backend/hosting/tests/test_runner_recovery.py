@@ -119,7 +119,9 @@ class InterruptionTests(unittest.TestCase):
         git(self.root / "work", "commit", "--allow-empty", "-m", "initial")
         git(self.root / "work", "push", str(self.root / "repos/1.git"), "HEAD")
         self.manage("shell", "-c", SEED)
-        self.db = self.enterContext(closing(sqlite3.connect(self.root / "platform.sqlite3")))
+        self.db = self.enterContext(
+            closing(sqlite3.connect(self.root / "format-2/platform.sqlite3"))
+        )
         self.db.row_factory = sqlite3.Row
 
     def latest(self):

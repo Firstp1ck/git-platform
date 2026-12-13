@@ -185,7 +185,7 @@ class SmartHTTPTests(unittest.TestCase):
             "lab",
             {"visibility": "public", "confirm": "lab/relay", "request_id": str(uuid4())},
         )
-        database = self.root / "platform.sqlite3"
+        database = self.root / "format-2/platform.sqlite3"
         with closing(sqlite3.connect(database)) as db:
             db.execute("""CREATE TRIGGER interrupt BEFORE INSERT ON hosting_receipt
                 WHEN NEW.endpoint='/api/v1/repos/1/forks'
@@ -462,7 +462,7 @@ client=Client(HTTP_HOST="127.0.0.1:8000")
 client.force_login(User.objects.get(username="lab"))
 client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="application/json")
 """
-        with closing(sqlite3.connect(self.root / "platform.sqlite3")) as db:
+        with closing(sqlite3.connect(self.root / "format-2/platform.sqlite3")) as db:
             for n, boundary in enumerate(("prepare", "publish", "resolve", "log"), 1):
                 target = f"base-{n}"
                 self.api(
@@ -534,7 +534,7 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
             ),
         )
         self.api("/repos/1/issues", "lab", dict(title="Upload", body="", request_id=str(uuid4())))
-        database = self.root / "platform.sqlite3"
+        database = self.root / "format-2/platform.sqlite3"
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("""INSERT INTO hosting_pull(repo_id,number,author_id,request_id,title,body,base,head,created_at)
                           VALUES(1,1,1,hex(randomblob(16)),'PR','','main','topic',CURRENT_TIMESTAMP)""")
@@ -823,7 +823,7 @@ client=Client(HTTP_HOST="127.0.0.1")
 client.force_login(User.objects.get(username="alex"))
 client.post("/api/v1/repos/1/fork-pulls",data=os.environ["PAYLOAD"],content_type="application/json")
 """
-        with closing(sqlite3.connect(self.root / "platform.sqlite3")) as db:
+        with closing(sqlite3.connect(self.root / "format-2/platform.sqlite3")) as db:
             for n, boundary in enumerate(("receipt", "import", "index-pack", "update-ref"), 1):
                 (work / "test").write_text(boundary)
                 git(work, "add", "test")

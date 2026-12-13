@@ -170,6 +170,10 @@ def exercise(
         alice = login("alice")
         project = alice.api("/repos", {"name": "garden"})
         r = "/repos/" + str(project["id"])
+        if not previous:
+            mode = alice.api(r + "/mode")
+            assert mode["enabled"] and mode["mode"] == "private"
+            print("Fresh setup supports Hybrid and defaults to Private.")
         alice.api(
             r + "/visibility",
             {
@@ -223,8 +227,9 @@ def exercise(
         manage("migrate", "--noinput")
         manage("migrate", "hosting", "0013", "--noinput")
         manage("migrate", "--noinput")
-    manage("enable_hybrid")
-    manage("enable_hybrid")
+        assert (folder / "data/platform.sqlite3").is_file()
+        manage("enable_hybrid")
+        manage("enable_hybrid")
     assert (folder / "data/platform.sqlite3").is_dir()
     if previous:
         refused = run(

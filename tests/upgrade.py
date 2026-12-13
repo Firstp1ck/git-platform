@@ -770,6 +770,10 @@ def upgrade(
     def manage(*args, stdin=None):
         return run(*MANAGE, *args, cwd=BACKEND, env=env, stdin=stdin)
 
+    # The historical migration sequence starts in the original storage layout.
+    data = root / "data"
+    data.mkdir(mode=0o700)
+    (data / "platform.sqlite3").touch(mode=0o600)
     manage("migrate", "auth", "--noinput")
     manage("migrate", "sessions", "--noinput")
     manage("migrate", "hosting", "0001", "--noinput")
@@ -784,7 +788,6 @@ def upgrade(
         )
     token = secrets.token_urlsafe(32)
     owner_token = secrets.token_urlsafe(32)
-    data = root / "data"
     bare = data / "repos/1.git"
     work = root / "work"
 

@@ -2,6 +2,7 @@ import os
 import secrets
 from pathlib import Path
 
+from .layout import hybrid_enabled
 from .origin import normalize
 from .review_routes import parse_routes
 
@@ -63,18 +64,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LEGACY_DATABASE = DATA / "platform.sqlite3"
 HYBRID_DIRECTORY = DATA / "format-2"
 HYBRID_DATABASE = HYBRID_DIRECTORY / "platform.sqlite3"
-HYBRID_ENABLED = HYBRID_DIRECTORY.exists() or LEGACY_DATABASE.is_dir()
-if HYBRID_ENABLED and (
-    HYBRID_DIRECTORY.is_symlink()
-    or not HYBRID_DATABASE.is_file()
-    or HYBRID_DATABASE.is_symlink()
-    or not LEGACY_DATABASE.is_dir()
-    or LEGACY_DATABASE.is_symlink()
-    or not (HYBRID_DIRECTORY / "ready").is_file()
-):
-    raise RuntimeError(
-        "Incomplete Hybrid installation. Restore the offline backup before starting."
-    )
+HYBRID_ENABLED = hybrid_enabled(LEGACY_DATABASE, HYBRID_DATABASE)
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",

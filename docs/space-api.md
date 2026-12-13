@@ -53,8 +53,9 @@ Keep the old private creation request. For an explicit choice also support
 POST /api/v1/repositories with name and mode (private, public or hybrid)
 plus request_id. Return {id}. Create the empty ordinary view in that mode
 atomically. A new Hybrid repository has no direct writes until configured.
-GET R/mode returns the mode example. enabled means the operator enabled
-Hybrid storage. can_create means this user can create spaces here.
+GET R/mode returns the mode example. enabled means this installation
+supports Hybrid storage. It is true on fresh installations, including
+for Private and Public repositories. can_create means this user can create spaces here.
 Only an owner sees delegates. Only authorized public writers see branches
 and paths. Use empty arrays otherwise. Acknowledgment applies to one
 writer and one version. For a Hybrid project require it before direct
@@ -209,16 +210,17 @@ Only published includes a public PR number. A fresh matching baseline
 and confirmation are mandatory after a hold. Reject unrelated routes
 that could introduce history into a Hybrid store without admission.
 
-Operator commands from backend are `manage.py enable_hybrid` offline
-after migration and backup, `manage.py reconcile_spaces REPO_ID` to
+Fresh installations use Hybrid storage automatically. For an existing
+legacy database, run `manage.py enable_hybrid` offline from `backend/`
+after backup and migration. Use `manage.py reconcile_spaces REPO_ID` to
 finish interrupted work and `manage.py disarm_spaces` offline after
 restoring. All three commands are idempotent. Reconciliation finishes
 authorized disclosures first, recovers public merges, then checks pending
 exports against the resulting public state. It processes up to 100 exports
 per invocation. Repeat if the command reports outstanding work.
-A disabled installation still supports
-ordinary modes and returns 409 hybrid_disabled on Hybrid setup. Reserve
-the old database path on opt-in. No server flag may change a destination
+A legacy installation still supports ordinary modes and returns
+409 hybrid_disabled on Hybrid setup. Reserve the old database path on
+fresh setup and conversion. No server flag may change a destination
 or bypass access checks.
 
 ## Clients

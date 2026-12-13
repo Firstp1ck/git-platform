@@ -4,7 +4,8 @@ Choose **Private** if everyone should need project access to read the code.
 Choose **Public** if all Git history belongs in a public clone. Choose
 **Hybrid** when the project is public and some work needs a smaller audience.
 The owner chooses the mode during creation or in **Settings → Access**.
-Hybrid requires [operator setup](#operator-checklist). The default is Private.
+Fresh installations support all three modes. Private is the default.
+Only Hybrid repositories send pushes through the extra gateway.
 See the [gp examples](../cli/README.md#share-private-work-in-a-hybrid-project)
 for the same workflow from the terminal.
 
@@ -122,20 +123,33 @@ Hybrid requires an explicit restore and new sharing decisions.
 
 ## Operator checklist
 
+**Fresh installation.** Follow the [normal setup](../README.md#install-and-start).
+Setup creates `format-2/platform.sqlite3` inside the data directory and
+reserves the old path `platform.sqlite3` as a directory. Leave that
+directory in place. It prevents older servers from opening the installation.
+Keep all stores on the same filesystem.
+
+**Existing installation.** If `platform.sqlite3` at the root of the data
+directory is a **file**, setup keeps that database in place. To enable
+Hybrid on this installation, upgrade it once.
+
 1. Stop the server, scans, workers and timers. Follow the
    [offline backup procedure](../README.md#verification-and-recovery).
    Preserve the complete data directory and check that the backup opens
    with the old release in a separate offline location.
 2. Use the upgraded code and the same private data directory. From
    `backend/`, run `uv run --locked python manage.py migrate --noinput`.
-   To opt in, run `uv run --locked python manage.py enable_hybrid` offline.
+   Then run `uv run --locked python manage.py enable_hybrid` offline.
    Existing projects keep their modes. The storage change prevents an
    older server from using this installation. Keep the legacy database
    path reserved. Rollback requires the pre-upgrade offline backup.
-3. Keep the database, public Git stores, private stores and pending work
+
+**Backup and restore for both installation paths**
+
+1. Keep the database, public Git stores, private stores and pending work
    together in every offline backup. Never serve the data directory as
    static files. Only the application should route Git requests.
-4. After restoring, keep services stopped. Run
+2. After restoring, keep services stopped. Run
    `uv run --locked python manage.py disarm_spaces` and follow the existing
    credential and delivery recovery procedures. For each affected project,
    run `uv run --locked python manage.py reconcile_spaces REPO_ID`.
