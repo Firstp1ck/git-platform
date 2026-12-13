@@ -206,6 +206,15 @@ def read(process, size, deadline, check):
 
 
 def execute(run, workspace, step, deadline, authorize, check, output, capacity):
+    def exact(size):
+        data = bytearray()
+        while len(data) < size:
+            part = read(process, size - len(data), until, check)
+            if not part:
+                raise Stopped("isolation")
+            data.extend(part)
+        return data
+
     process = None
     try:
         process = start(run, workspace, step)
@@ -220,15 +229,20 @@ def execute(run, workspace, step, deadline, authorize, check, output, capacity):
         until = min(deadline - 5, time.monotonic() + step["seconds"])
         if read(process, 1, until, check) != b"J":
             raise Stopped("isolation")
-        while chunk := read(process, min(65536, capacity - len(output) + 1), until, check):
+        while size := int.from_bytes(exact(4), "big"):
+            if size > 65536:
+                raise Stopped("isolation")
             left = capacity - len(output)
-            output.extend(chunk[:left])
-            if len(chunk) > left:
+            output.extend(exact(min(size, left)))
+            if size > left:
                 raise Stopped("output_limit")
+        code = int.from_bytes(exact(2), "big", signed=True)
         while process.poll() is None:
             check()
             time.sleep(remaining(until, 0.04))
-        return process.returncode
+        if process.returncode or not -64 <= code <= 255:
+            raise Stopped("isolation")
+        return code
     except (TimeoutError, subprocess.TimeoutExpired):
         raise Stopped("timeout") from None
     except ISOLATION_ERRORS:

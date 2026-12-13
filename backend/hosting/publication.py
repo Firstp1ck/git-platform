@@ -23,7 +23,7 @@ class Busy(Unavailable):
 
 
 @contextmanager
-def locked(repo):
+def locked(repo, *, deadline=None):
     root = repository_path(repo).parent
     path = root / f".writer-{repo.pk}.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -38,6 +38,8 @@ def locked(repo):
         ):
             raise Unavailable("Repository lock")
         until = time.monotonic() + LOCK_TIMEOUT
+        if deadline is not None:
+            until = min(until, deadline)
         while True:
             try:
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)

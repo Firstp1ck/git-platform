@@ -25,6 +25,9 @@ from .publication import Busy, locked
 
 RUN_SECONDS = 180
 CLEANUP_SECONDS = 5
+# Leave the SQLite busy timeout plus a margin for the final commit.
+SQL_WAIT_MS = 300
+COMMIT_RESERVE = SQL_WAIT_MS / 1000 + 0.05
 LAUNCH = ("unit", "cgroup", "launch", "step_index", "invocation")
 execution_lock = ContextVar("execution_lock", default=None)
 
@@ -169,6 +172,8 @@ def source(work, run):
 
 
 def finish(run, status, reason, capture=None):
+    if run.launch == "pending" and status == "cancelled":
+        run.steps[run.step_index]["status"] = "skipped"
     admission.end_steps(run.steps, status == "cancelled")
     run.status, run.reason, run.finished_at = status, reason, timezone.now()
     run.save(update_fields=["steps", "status", "reason", "finished_at"])
@@ -211,9 +216,10 @@ def claim(repo):
 
 
 def publish(run, reason, capture, deadline):
+    deadline -= COMMIT_RESERVE
     if time.monotonic() >= deadline:
         raise sandbox.Uncertain()
-    with locked(run.repo) as work:
+    with locked(run.repo, deadline=deadline) as work:
         work.deadline = min(work.deadline, deadline)
         merges.ensure_resolved(work)
         with transaction.atomic():
@@ -295,6 +301,8 @@ def execute(run, deadline, capture):
             capture.truncated = reason == "output_limit"
         finally:
             sandbox.cleanup(run, deadline - CLEANUP_SECONDS)
+        if reason == "cancelled" and run.launch == "pending":
+            return reason
         step["duration_ms"] = int((time.monotonic() - started) * 1000)
         step["status"] = "cancelled" if reason == "cancelled" else "failed" if reason else "success"
         capture.chunks.append(dict(step=step["name"], text=output.decode(errors="replace")))

@@ -63,6 +63,21 @@ class RunnerLimitTests(AutomationCase):
         self.assertEqual(result["steps"][0]["exit_code"], 74)
         self.assertEqual(self.log(real)["chunks"][0]["text"], "ran\n")
 
+    def test_child_holding_stdout_cannot_delay_next_step(self):
+        command = "import os,time; time.sleep(8) if os.fork() == 0 else print('done')"
+        run = self.dispatch(self.publish(steps=[step(command, seconds=2), step("pass", "two")]))
+        self.process()
+        self.assertEqual(self.data(run)["status"], "success")
+        self.assertEqual(self.log(run)["chunks"][0]["text"], "done\n")
+
+    def test_signal_is_not_an_exit_code(self):
+        command = "import signal; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.raise_signal(signal.SIGPIPE)"
+        run = self.dispatch(self.publish(steps=[step(command)]))
+        self.process()
+        result = self.data(run)
+        self.assertEqual(result["reason"], "exit")
+        self.assertIsNone(result["steps"][0]["exit_code"])
+
     def test_cancellation_before_pending_launch_skips_step(self):
         run = self.dispatch(self.publish(steps=[step("print('never')")]))
         location = sandbox.location
@@ -73,6 +88,22 @@ class RunnerLimitTests(AutomationCase):
             return result
 
         with patch.object(sandbox, "location", cancel):
+            self.process()
+        result = self.data(run)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["steps"][0]["status"], "skipped")
+        self.assertFalse(self.log(run)["chunks"])
+
+    def test_cancellation_while_waiting_for_permit_skips_step(self):
+        run = self.dispatch(self.publish(steps=[step("print('never')")]))
+        invocation = sandbox.invocation
+
+        def cancel(*args):
+            identity = invocation(*args)
+            self.write(f"{self.runs}/{run}/cancel")
+            return identity
+
+        with patch.object(sandbox, "invocation", cancel):
             self.process()
         result = self.data(run)
         self.assertEqual(result["status"], "cancelled")
@@ -112,6 +143,30 @@ class RunnerLimitTests(AutomationCase):
         self.assertFalse(self.log(run)["chunks"])
         self.operate("reconcile_automation")
         self.assertEqual(self.data(run)["reason"], "interrupted")
+
+    def test_commit_must_have_time_to_wait_for_sqlite_readers(self):
+        run = self.dispatch(self.publish(steps=[step("print('private')")]))
+        finish = runner.finish
+        with patch.object(runner, "time", wraps=time) as clock:
+            before_deadline = time.monotonic() + runner.RUN_SECONDS - 0.1
+
+            def near_limit(*args, **kwargs):
+                finish(*args, **kwargs)
+                clock.monotonic.return_value = before_deadline
+
+            with patch.object(runner, "finish", near_limit), self.assertRaises(CommandError):
+                self.process()
+        self.assertEqual(self.data(run)["status"], "recovery_required")
+        self.assertFalse(self.log(run)["chunks"])
+        self.operate("reconcile_automation")
+
+    def test_writer_lock_wait_respects_run_deadline(self):
+        with runner.locked(self.repo_row):
+            start = time.monotonic()
+            with self.assertRaises(runner.Busy):
+                with runner.locked(self.repo_row, deadline=start + 0.05):
+                    self.fail("writer lock unexpectedly acquired")
+            self.assertLess(time.monotonic() - start, 1)
 
     def test_stalled_cleanup_respects_remaining_run_budget(self):
         run = self.dispatch(self.publish(steps=[step("print('private')")]))

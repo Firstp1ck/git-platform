@@ -46,21 +46,30 @@ def permitted():
 
 
 # Popen waits for exec's close-on-exec pipe. Buffer job output separately until
-# that handshake succeeds, so even a real exit 74 differs from launcher failure.
-ENTRY = """import os,subprocess,sys
+# that handshake succeeds. Length-prefixed chunks separate arbitrary job bytes
+# from the signed wait result, which bubblewrap cannot relay via its exit code.
+ENTRY = """import os,select,subprocess,sys
 try:
     job = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env={'PATH':'/usr/bin','HOME':'/tmp','LANG':'C.UTF-8'})
 except OSError:
     os._exit(74)
 os.write(1,b'J')
-while chunk := os.read(job.stdout.fileno(), 65536):
+# Descendants can retain stdout. Drain queued bytes without waiting for them.
+while True:
+    done = job.poll() is not None
+    if not select.select([job.stdout], [], [], 0 if done else 0.04)[0]:
+        if done:
+            break
+        continue
+    chunk = os.read(job.stdout.fileno(), 65536)
+    if not chunk:
+        break
+    sys.stdout.buffer.write(len(chunk).to_bytes(4, 'big'))
     sys.stdout.buffer.write(chunk)
     sys.stdout.buffer.flush()
 code = job.wait()
-if code < 0:
-    os.kill(os.getpid(), -code)
-sys.exit(code)
+sys.stdout.buffer.write(bytes(4) + code.to_bytes(2, 'big', signed=True))
 """
 
 
