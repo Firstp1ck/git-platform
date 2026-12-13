@@ -1,0 +1,143 @@
+# Developing Git Platform
+
+[First use](README.md) · [Operating a host](TECHNICAL.md) · [Architecture](docs/architecture.md)
+
+The website and the `gp` command both use the versioned HTTP API. When
+changing a workflow, check what both clients send, what Git records and
+what a retry will do if the response goes missing.
+
+## Set up a checkout
+
+Use Linux, Bash, Git with `git-http-backend`, uv, Python 3.13, Bun and
+Node.js. The [web manifest](frontend/package.json) specifies Bun 1.4.5.
+The [backend manifest](backend/pyproject.toml) requires Python 3.13.
+Merge verification has been tested with Git 2.56.1.
+
+Keep the executable bit on [the branch protection hook](backend/hosting/receive_hooks/update).
+It protects an exact branch name even when the branch is absent. The
+server disables repository-supplied hooks.
+
+**Setup runs migrations.** For development, choose a new absolute path
+outside the checkout on a local filesystem. Never point tests or a second
+checkout at a live installation. For an existing host, first follow
+[the offline upgrade procedure](TECHNICAL.md#upgrade-an-existing-host).
+
+For a **fresh installation**, start at the checkout root in Bash. Choose
+an unused directory for data. This
+example uses the default path. For a separate development copy, choose a
+different path and keep it set for every command.
+
+```bash
+export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
+./scripts/setup.sh
+```
+
+[Setup](scripts/setup.sh) installs the locked web dependencies, builds
+the website, creates or updates the locked Python environment and runs
+the migrations. Keep the same
+`GIT_PLATFORM_DATA` in this shell. Follow
+[Create the first account and start the host](TECHNICAL.md#create-the-first-account-and-start-the-host)
+to sign in. For later web changes, rebuild with
+`(cd frontend && bun run build)` from the checkout root.
+
+## Where a change belongs
+
+| If you change | Start here |
+| --- | --- |
+| HTTP routes, permissions or errors | [Routes](backend/hosting/urls.py), [request handling](backend/hosting/api.py), [HTTP contract and limits](docs/contract.md) and [access decisions](docs/identity.md) |
+| Storage, migrations or operator commands | [Models](backend/hosting/models.py), [migrations](backend/hosting/migrations), [management commands](backend/hosting/management/commands) and [installation layout](backend/hosting/layout.py) |
+| A Git read, push or merge | [Git adapter](backend/hosting/git.py), [Smart HTTP](backend/hosting/transport.py), [writer locks and publication](backend/hosting/publication.py) and [merge rules](docs/landing.md) |
+| Browser navigation or forms | [Web client](frontend/src), [design guide](docs/frontend.md) and [browser and unit tests](frontend/tests) |
+| A terminal command | [Command dispatcher](cli/gp.py), [CLI tests](cli/tests), [tooling contract](docs/tooling.md) and [CLI guide](cli/README.md) |
+| Behavior shared by clients | [Wire examples](docs/fixtures), [backend tests](backend/hosting/tests) and [cross-client scenarios](tests) |
+
+Django serves the built React client and API on the same origin.
+SQLite holds account and review records. Git owns objects and refs.
+An interrupted Git write can leave work for a later process to reconcile.
+Keep the durable decision and the exact revision together. A later branch
+tip cannot stand in for the revision the user approved.
+
+## Read a list from a script
+
+The public [API catalog](docs/tooling.md#api-access-from-scripts) at
+`GET /api/v1/schema` lists operations, permissions, accepted fields and
+paging rules. With an ordinary bearer token, `GET /api/v1/account/identity`
+returns the username, scope and repository ID when restricted to one repository.
+
+For example, `GET /api/v1/repos?fields=id,name&limit=10` returns up to ten
+memberships, newest ID first. If `next` is 27, add `&before=27` to the next
+request. Stop when `next` is null. Issues and pull requests use their local
+numbers as cursors. A cursor still works when you omit the number from
+the selected fields. Each page checks access again.
+
+For a write with a receipt, preserve the request ID and original inputs
+when retrying. Check the current state separately. A replay can acknowledge
+an earlier action even if someone has since changed the result.
+
+## Workflow contracts
+
+- [Collaboration](docs/collaboration.md), [discussions and fork proposals](docs/community.md), [discovery and forks](docs/discovery.md) and [filters, pins and Feed](docs/personal-discovery.md)
+- [Private spaces](docs/private-spaces.md), [space API](docs/space-api.md) and [repository mirrors](docs/mirrors.md)
+- [File distribution](docs/distribution.md), [automation](docs/automation.md), [run results](docs/runs.md), [events and declared contributions](docs/integrations.md) and [review agents](docs/review-agents.md)
+- [GitHub research](docs/github-research/README.md) and [research gaps](docs/research-gaps.md)
+
+## Verification
+
+Run commands here from the checkout root after setup. The browser tests
+need Chromium for the locked Playwright version. If it is missing, run
+`(cd frontend && bun run playwright install chromium)`. Mirror tests use
+OpenSSL to issue a disposable certificate.
+
+```bash
+./scripts/check.sh
+```
+
+[The check script](scripts/check.sh) uses a temporary data directory.
+It checks web types, unit tests, a production build, Chromium workflows,
+migration drift, Django tests, CLI tests and live cross-client scenarios.
+The scenarios create users, push real Git changes, review them, drop a
+comment response, revoke access and exercise recovery on loopback.
+
+With the full Git history available, run
+`./scripts/check-restore.sh --browser`. [The restore script](scripts/check-restore.sh)
+extracts previous releases without changing branches. It checks populated
+upgrades and old clients, including a host without Discussions, an older
+public clone after enabling Hybrid and restored mirrors that must stay
+paused. Omit `--browser` to skip the web compatibility checks.
+
+### Focused and optional checks
+
+Use the built website for browser scenarios. The large and host-specific
+checks below have their own prerequisites. A normal check run can skip
+the optional runner sandbox tests.
+
+| Command | What it exercises |
+| --- | --- |
+| `backend/.venv/bin/python -B tests/mirrors.py --tls --browser` | Real Git transfers in both directions against a disposable HTTPS peer, including CLI setup and browser approval |
+| `backend/.venv/bin/python -B tests/acceptance.py --large-fork` | Fork size limit, restart and cancellation |
+| `backend/.venv/bin/python -B tests/spaces.py --large-history` | Incremental private pushes after 69 MiB of history |
+| `backend/.venv/bin/python -B tests/distribution.py --load` | Four simultaneous 16 MiB uploads, one comment and peak memory on Linux |
+| `backend/.venv/bin/python -B tests/receive.py --personal` | Protected history, a large pack and recovery after Git advances a branch. This Linux check terminates its own disposable host and writer. |
+| `backend/.venv/bin/python -B tests/https_origin.py --tooling` | Git and a named CLI account through a loopback proxy. Requires Nginx and OpenSSL. |
+| `backend/.venv/bin/python -B tests/acceptance.py --automation --runner --browser` | Isolated jobs and required merge checks on a [configured Linux worker](TECHNICAL.md#run-checks-on-a-branch-or-pull-request) |
+
+See [performance measurements](docs/performance.md) for the reproducible
+CLI, Git and HTTP workloads and the two installation sizes.
+
+## Upgrade and rollback checks
+
+Exercise upgrades against populated data and verify refused downgrades
+leave the installation intact. Use the [offline recovery procedure](TECHNICAL.md#restore-an-offline-copy)
+for an actual rollback. The [migrations](backend/hosting/migrations)
+guard more than the current rows visible in the UI.
+
+| Migration | What to check |
+| --- | --- |
+| 0005 and 0006 | An older binary would treat scoped tokens as unrestricted credentials. Preserve aliases, pending and completed forks and authored discovery data. |
+| 0007 | Check for collisions with the reserved `refs/git-platform` namespace before adding merge evidence. Preserve reviews, branch policies and attempts. |
+| 0008 to 0010 | Check retained files and package credentials, workflow history and credentials, delivery records and contribution receipts before reversal. |
+| 0011 | Policy changes, shared advice and even receipts for unchanged policy settings can prevent rollback. |
+| 0012 | Resolve in-flight merge publications with the previous release first. Check pins, receipts and whether backfill would change recorded activity. |
+| 0013 | Check `refs/git-platform/proposals` for existing refs. Protect submitted revisions, contributions and receipts. |
+| 0014 | Test both fresh and legacy layouts. Check that earlier binaries cannot reopen an installation upgraded for Hybrid. |
+| 0015 | Preserve mirror history and receipts, including after removal. Check that restored mirrors require approval again. |
