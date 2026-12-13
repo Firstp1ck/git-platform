@@ -478,6 +478,39 @@ test("a lost policy response retains its original version through access checks 
   expect(received).toEqual([{ ...s.set_policy, request_id: uuid }, received[0]]);
 });
 
+test("the retry offer expires on an idle delivery page", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-13T18:59:00Z") });
+  await open(page, settings + "&delivery=26", {
+    ...admin,
+    [deliveries + "/26"]: mock(s.delivery),
+  });
+  await page.getByLabel(/duplicate processing/).check();
+  await expect(button(page, "Retry delivery now")).toBeEnabled();
+  await page.clock.fastForward(61_000);
+  await expect(button(page, "Retry delivery now")).toHaveCount(0);
+  await expect(page.getByLabel(/duplicate processing/)).toHaveCount(0);
+});
+
+test("expiry preserves recovery of the original retry receipt", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-13T18:59:00Z") });
+  const received: unknown[] = [];
+  await open(page, settings + "&delivery=26", {
+    ...admin,
+    [deliveries + "/26"]: mock(s.delivery),
+    [deliveries + "/26/retry"]: (r) => {
+      received.push(r.request().postDataJSON());
+      return received.length === 1 ? r.abort() : r.fulfill({ json: s.ack });
+    },
+  });
+  await page.getByLabel(/duplicate processing/).check();
+  await button(page, "Retry delivery now").click();
+  await expect(button(page, "Retry original request")).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await button(page, "Retry original request").click();
+  await expect(page.getByText(/Retry request acknowledged/)).toBeVisible();
+  expect(received).toEqual([{ ...s.retry, request_id: uuid }, received[0]]);
+});
+
 test("a superseded attempt requires new confirmation and an interrupted sending attempt cannot be retried", async ({
   page,
 }) => {

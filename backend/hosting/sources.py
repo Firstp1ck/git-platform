@@ -8,7 +8,8 @@ from .publication import OID
 
 
 def resolve(work, kind, name):
-    if kind not in ("branch", "tag") or not name or len(name.encode()) > 1024:
+    max_bytes = 4096 if kind == "branch" else 1024
+    if kind not in ("branch", "tag") or not name or len(name.encode()) > max_bytes:
         raise invalid()
     ref = ("refs/heads/" if kind == "branch" else "refs/tags/") + name
     if work.run("check-ref-format", ref, missing_ok=True) is None:
@@ -87,6 +88,9 @@ def tags(work, name=None):
 
 
 def pinned_commit(work, kind, name, oid):
+    # Publication metadata has a smaller budget than review branch names.
+    if len(name.encode()) > 1024:
+        raise invalid()
     exact(work, kind, name, oid)
     info = describe(work, [(name, oid)])[0]
     if not info["commit"]:

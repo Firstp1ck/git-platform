@@ -59,6 +59,10 @@ const summary = z.object({
 export const deliveries = z.object({ items: z.array(summary), next: id.nullable() });
 export const delivery = summary.extend({ attempts: z.array(attempt).max(4) });
 export type Delivery = z.infer<typeof delivery>;
+export function retryDeadline(item: Delivery) {
+  return Date.parse(item.occurred_at) + 24 * 60 * 60 * 1000;
+}
+
 export function canRetry(item: Delivery, subscriptions: Hooks, now: number) {
   return (
     item.status === "waiting" &&
@@ -68,7 +72,7 @@ export function canRetry(item: Delivery, subscriptions: Hooks, now: number) {
     item.last.finished_at !== null &&
     item.last.outcome !== "accepted" &&
     item.last.outcome !== "sending" &&
-    now < Date.parse(item.occurred_at) + 24 * 60 * 60 * 1000 &&
+    now < retryDeadline(item) &&
     subscriptions.configuration === "ready" &&
     subscriptions.items.some((s) => s.id === item.hook && s.active)
   );

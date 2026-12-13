@@ -1800,3 +1800,29 @@ Ordinary issue creation and listing still worked. Removed the clean
 merged worker checkout and its branch. The worker reported 128 tests,
 then 17 affected tests after a final change. Combined verification is
 still pending for the new APIs.
+
+### Stage 6b web integration and client review
+
+Merged 669b1d0 at 1ff7a8d and removed the clean merged checkout and
+branch. The integrated production build and headless workflow check
+passed on the previous server. All 129 integrated CLI tests passed.
+Committed a separate live browser moderation check at 441b4d1.
+
+Sol identified two edge cases in newly introduced client flows.
+Assess the small changes before applying them.
+
+1. An owner leaves an uncertain delivery open overnight. A contributor
+   chooses a long nested branch that already works for manual review.
+2. The owner sees an unusable action and the contributor cannot submit.
+3. Neither failure permanently changes server data.
+4. Both errors are visible but the cause of a rejected branch is unclear.
+5. A deadline check and timer fit the existing details view. Exact
+   branch resolution can use the ordinary 4096-byte limit while package
+   and tag validation keep 1024 bytes. No new dependencies.
+6. Both cases are uncommon. Old tabs are plausible after an outage.
+7. Server-side expiry prevents late sends. Only the new declared browser
+   path requires the restrictive lookup to open an otherwise valid PR.
+8. Keep uncertain retry receipts available after expiry. Verify package
+   limits independently and retain the original Git lock.
+9. Disable the expired action and check time again on click. An error
+   message alone cannot make a valid branch usable. Cover both with tests.

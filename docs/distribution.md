@@ -172,7 +172,9 @@ and credentials remain in the original repository.
 - GET R/branch?name=NAME returns {name,oid} for one exact branch head
   or 404 ref_not_found. Use this to pin package source even when a full
   listing overflows or contains unsupported filenames. A same-named tag
-  has no effect on the selected branch.
+  has no effect on the selected branch. This read also serves automated
+  PR previews and accepts the branch browser's 4,096 UTF-8 bytes.
+  Package uploads retain their separate 1,024-byte limit.
 - GET R/tags returns {items}, ordered by raw name bytes, maximum 1,000.
   On overflow return 413 and offer exact lookup, which still works.
 - GET R/tag?name=NAME returns one Tag or 404 ref_not_found.

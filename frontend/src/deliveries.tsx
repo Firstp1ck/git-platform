@@ -5,6 +5,7 @@ import {
   canRetry,
   deliveries,
   delivery,
+  retryDeadline,
   statuses,
   type Delivery,
   type Hooks,
@@ -162,14 +163,27 @@ function DeliveryDetail({
   const advance = useWrite(path + "/retry", ack, true);
   const [confirmed, confirm] = useState("");
   const [message, notify] = useState("");
-  const eligible = data && subscriptions && canRetry(data, subscriptions, Date.now());
+  const [expired, setExpired] = useState(false);
+  const eligible = !expired && data && subscriptions && canRetry(data, subscriptions, Date.now());
   const attempt = eligible ? String(data.attempt_count) : "";
+  useEffect(() => {
+    if (!data || !eligible) return;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, retryDeadline(data) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [data, eligible]);
   useEffect(() => {
     dirty(advance.locked);
     return () => dirty(false);
   }, [dirty, advance.locked]);
   function send() {
-    if (!advance.attempt && (!attempt || confirmed !== attempt)) return;
+    if (!advance.attempt) {
+      if (!attempt || confirmed !== attempt || !data || !subscriptions) return;
+      // A suspended tab can resume with its deadline timer still queued.
+      if (!canRetry(data, subscriptions, Date.now())) {
+        setExpired(true);
+        return;
+      }
+    }
     notify("");
     advance.send(
       advance.attempt?.payload ?? { attempt },

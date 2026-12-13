@@ -120,6 +120,16 @@ class DistributionCase(ReviewCase):
 
 
 class SourceTests(DistributionCase):
+    def test_review_can_pin_a_long_branch_without_widening_package_sources(self):
+        name = "/".join(["segment" * 30] * 5)
+        git(self.bare, "branch", name, self.head)
+        result = self.member.get(self.url + "/branch", {"name": name})
+        self.assertEqual(result.json(), {"name": name, "oid": self.head})
+        package = dict(self.package, kind="branch", ref=name)
+        self.error(send(self.owner, self.packages, package), 400, "invalid_input")
+        too_long = "/".join(["segment" * 30] * 20)
+        self.error(self.member.get(self.url + "/branch", {"name": too_long}), 400, "invalid_input")
+
     def test_branch_pin_is_independent_of_unreadable_tree_and_branch_list(self):
         (self.work / "bad\udcff").write_bytes(BODY)
         tip = self.push()
