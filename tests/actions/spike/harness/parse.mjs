@@ -2,106 +2,24 @@
 //
 // Usage: node parse.mjs <node_modules dir> <workflow.yml> [recorded-outputs.json]
 //
-// Parses one workflow with the pinned @actions/workflow-parser, converts it,
-// applies the M0 capability gate and, when recorded outputs are given,
-// evaluates each job's matrix expression with the pinned @actions/expressions
-// evaluator. Prints one JSON document. It never executes workflow content.
+// Parses and converts one workflow with the pinned @actions/workflow-parser,
+// applies the shared M0 admission gate (admission.mjs) and, when recorded
+// outputs are given, evaluates each job's matrix expression with the pinned
+// @actions/expressions evaluator. Prints one JSON document. It never
+// executes workflow content.
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
-import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename } from "node:path";
+import { EXPRESSIONS, PARSER, admit, loadEngine } from "./admission.mjs";
 
 const [modulesDir, workflowPath, outputsPath] = process.argv.slice(2);
 if (!modulesDir || !workflowPath) {
   console.error("usage: node parse.mjs <node_modules> <workflow.yml> [recorded-outputs.json]");
   process.exit(2);
 }
-// The published package imports its JSON schema without an import attribute,
-// which Node rejects. Supply the attribute for .json files only.
-registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith(".json")) return nextLoad(url, { ...context, importAttributes: { type: "json" } });
-    return nextLoad(url, context);
-  },
-});
-const load = (p) => import(pathToFileURL(join(modulesDir, p)).href);
-const wp = await load("@actions/workflow-parser/dist/index.js");
-const ex = await load("@actions/expressions/dist/index.js");
-
-// Keys the M0 experiment can enforce or observe. Anything else is refused by
-// name before admission, even on a job whose condition is false.
-const M0_KEYS = {
-  root: new Set(["name", "on", "jobs"]),
-  job: new Set(["runs-on", "needs", "outputs", "strategy", "steps", "if", "name"]),
-  strategy: new Set(["matrix"]),
-  step: new Set(["name", "id", "run", "uses", "with", "env", "if", "shell", "continue-on-error", "timeout-minutes"]),
-};
-const M0_LABELS = new Set(["ubuntu-latest"]);
-const REVIEWED_ACTIONS = new Map([
-  ["actions/upload-artifact@v4", "ea165f8d65b6e75b540449e92b4886f43607fa02"],
-  ["actions/download-artifact@v5", "634f93cb2916e3fdff6788551b99b062d0335ce0"],
-  ["actions/checkout@11d5960a326750d5838078e36cf38b85af677262", "11d5960a326750d5838078e36cf38b85af677262"],
-  ["actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830", "0057852bfaa89a56745cba8c7296529d2fc39830"],
-]);
-
+const { wp, ex } = await loadEngine(modulesDir);
 const content = readFileSync(workflowPath, "utf8");
-const parsed = wp.parseWorkflow({ name: basename(workflowPath), content }, new wp.NoOperationTraceWriter());
-const parseErrors = parsed.context.errors.getErrors().map((e) => e.message);
-const refusals = [];
-
-function keyName(k) {
-  return k.toString();
-}
-function refuse(path, token, reason) {
-  refusals.push({ path, line: token?.line ?? null, key: path.split(".").pop(), reason });
-}
-function gateMapping(token, allowed, path) {
-  if (!token || !wp.isMapping(token)) return;
-  for (let i = 0; i < token.count; i++) {
-    const { key, value } = token.get(i);
-    const name = keyName(key);
-    if (!allowed.has(name)) refuse(path ? `${path}.${name}` : name, key, "unsupported capability in M0");
-    else void value;
-  }
-}
-
-const root = parsed.value;
-gateMapping(root, M0_KEYS.root, "");
-const jobsToken = root && wp.isMapping(root) ? root.find("jobs") : undefined;
-if (jobsToken && wp.isMapping(jobsToken)) {
-  for (let i = 0; i < jobsToken.count; i++) {
-    const { key, value } = jobsToken.get(i);
-    const jp = `jobs.${keyName(key)}`;
-    gateMapping(value, M0_KEYS.job, jp);
-    if (!wp.isMapping(value)) continue;
-    gateMapping(value.find("strategy"), M0_KEYS.strategy, `${jp}.strategy`);
-    const matrix = value.find("strategy") && wp.isMapping(value.find("strategy")) ? value.find("strategy").find("matrix") : undefined;
-    if (matrix && wp.isMapping(matrix)) {
-      for (let m = 0; m < matrix.count; m++) {
-        const mk = keyName(matrix.get(m).key);
-        if (mk === "include" || mk === "exclude" || matrix.count > 1)
-          refuse(`${jp}.strategy.matrix.${mk}`, matrix.get(m).key, "only a single matrix dimension is supported in M0");
-      }
-    }
-    const runsOn = value.find("runs-on");
-    if (runsOn && wp.isString(runsOn) && !M0_LABELS.has(runsOn.value))
-      refuse(`${jp}.runs-on`, runsOn, `label ${runsOn.value} has no mapped pool`);
-    const steps = value.find("steps");
-    if (steps && wp.isSequence(steps)) {
-      for (let s = 0; s < steps.count; s++) {
-        const step = steps.get(s);
-        gateMapping(step, M0_KEYS.step, `${jp}.steps[${s}]`);
-        const uses = wp.isMapping(step) ? step.find("uses") : undefined;
-        if (uses && wp.isString(uses) && !uses.value.startsWith("./") && !REVIEWED_ACTIONS.has(uses.value))
-          refuse(`${jp}.steps[${s}].uses`, uses, `${uses.value} has no reviewed mapping and no network lookup is allowed`);
-      }
-    }
-  }
-}
-
-const template = parseErrors.length
-  ? undefined
-  : await wp.convertWorkflowTemplate(parsed.context, parsed.value, undefined, { errorPolicy: 0 });
+const gate = await admit(wp, basename(workflowPath), content);
+const template = gate.template;
 const recorded = outputsPath ? JSON.parse(readFileSync(outputsPath, "utf8")) : undefined;
 
 function evalExpr(text, context) {
@@ -152,12 +70,12 @@ const jobs = (template?.jobs ?? []).map((job) => {
 
 console.log(JSON.stringify({
   workflow: basename(workflowPath),
-  parser: "@actions/workflow-parser@0.3.62",
-  expressions: "@actions/expressions@0.3.62",
-  parse_errors: parseErrors,
-  template_errors: (template?.errors ?? []).map((e) => e.Message),
-  refusals,
-  admitted: parseErrors.length === 0 && refusals.length === 0,
+  parser: PARSER,
+  expressions: EXPRESSIONS,
+  parse_errors: gate.parse_errors,
+  template_errors: gate.template_errors,
+  refusals: gate.refusals,
+  admitted: gate.admitted,
   triggers: template ? Object.keys(template.events) : [],
   jobs,
 }, null, 2));

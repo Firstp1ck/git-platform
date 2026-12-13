@@ -5,26 +5,20 @@
 // spec.json: { workflow, job, event, eventName, repository, sha, ref,
 //              serviceUrl, inputs?, matrix?, needs?, runId?, workspace? }
 //
-// The pinned @actions/workflow-parser parses and converts the workflow; its
-// template tokens serialize in the same JSON form the runner reads
+// The shared admission gate (admission.mjs) parses, converts and admits the
+// workflow with the pinned @actions/workflow-parser; its template tokens
+// serialize in the same JSON form the runner reads
 // (TemplateTokenJsonConverter). The converter drops some step keys (with,
 // shell, working-directory, timeout-minutes), so those come from the raw
 // parsed step mapping. Expressions stay unevaluated: the runner evaluates
 // step conditions, env and inputs itself. Prints the message JSON.
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
-import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename } from "node:path";
 import { createHash } from "node:crypto";
+import { admit, loadEngine } from "./admission.mjs";
 
 const [modulesDir, specPath] = process.argv.slice(2);
-registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith(".json")) return nextLoad(url, { ...context, importAttributes: { type: "json" } });
-    return nextLoad(url, context);
-  },
-});
-const wp = await import(pathToFileURL(join(modulesDir, "@actions/workflow-parser/dist/index.js")).href);
+const { wp } = await loadEngine(modulesDir);
 const spec = JSON.parse(readFileSync(specPath, "utf8"));
 
 // Deterministic identifiers keep repeated compiles byte-identical.
@@ -41,10 +35,14 @@ function ctx(value) {
 }
 
 const content = readFileSync(spec.workflow, "utf8");
-const parsed = wp.parseWorkflow({ name: basename(spec.workflow), content }, new wp.NoOperationTraceWriter());
-const errors = parsed.context.errors.getErrors().map((e) => e.message);
-if (errors.length) throw new Error(`parse errors: ${errors.join("; ")}`);
-const template = await wp.convertWorkflowTemplate(parsed.context, parsed.value, undefined, { errorPolicy: 0 });
+// Compile only what parse.mjs would admit, so no job message exists for a
+// workflow the controller refuses.
+const gate = await admit(wp, basename(spec.workflow), content);
+if (!gate.admitted) {
+  const { parse_errors, template_errors, refusals } = gate;
+  throw new Error(`workflow not admitted: ${JSON.stringify({ parse_errors, template_errors, refusals })}`);
+}
+const { parsed, template } = gate;
 const job = template.jobs.find((j) => j.id.value === spec.job);
 if (!job) throw new Error(`job ${spec.job} not found`);
 
