@@ -2533,3 +2533,11 @@ Require backend tests for the following recovery cases.
   when delayed merge verification would displace a newer discussion.
 - A failed visibility refresh must hide the old estimate. Rebuild it
   without changing recency.
+
+Neon approved b19a382 at 9.5/10. All three reviewers agree to proceed.
+Use the commit containing this decision for the three isolated
+implementations. It includes the recovery clarification at 8d56a4c
+and an opt-in browser check at 3588dc5 for an older server. Use the
+same timestamp representation as the existing Django SQLite writes
+for whole seconds and fractional times. Check keyboard focus on opening
+and closing Switch repository, and the Jump to files link.
