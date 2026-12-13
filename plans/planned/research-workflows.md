@@ -2470,3 +2470,28 @@ The bare repository held the exact intended main commit. The test reached
 refresh_discovery, which the previous release lacks. With the new release
 check that refreshing twice preserves the original observation time and
 indexes one Python file. The transport wrapper lives in tests only.
+
+### First personal discovery review decisions
+
+Astra scored the first draft 8/10. The profile now requires a fresh
+eligibility check when pins disappear between reads. The live check
+stars the oldest repository last, so sorting Stars by repository ID
+would fail across the page boundary. Reject stale pin versions before
+asking for new confirmation. Resolve older interrupted publications
+with the previous release before migrating. Refuse reversal when a
+fresh backfill would change the latest event, including a delayed
+merge that would displace a newer discussion.
+
+Opus scored the draft 7/10. The queue calls merges.reconcile directly,
+so use that shared entry to check interrupted receives. Test a stalled
+final snapshot and verify later pushes and queued merges stay blocked
+until normal recovery succeeds or an operator accepts the missing time.
+Test that --accept-gap cannot override a busy lock, a SQL error or a
+merge problem. A second refresh must never invent a push time. Cover
+a killed Git group with a surviving writer before reading the final
+snapshot. Test that a failed visibility refresh withholds old estimates
+and that a later refresh rebuilds them without affecting recency.
+
+The language scan now specifies raw ls-tree bytes and regular modes.
+Use source timestamps when inserting Activity summaries. One fixture
+uses milliseconds. Keep the full stored precision for ordering.

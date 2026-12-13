@@ -83,7 +83,7 @@ tip. Count regular files by recognized extension, without opening blobs.
 Show the basis of the estimate. Cache by repository ID, visibility
 version and tip. A changed tip or audience invalidates the cached answer.
 A failed or incomplete scan is unknown. Keep ordinary lists and Code
-available while the index catches up. Include a way to rebuild the
+available even if an estimate stays unknown. Include a way to rebuild the
 index on upgraded installations without changing the reported last
 change. Verify coverage and ranking with disjoint project sets.
 
@@ -132,11 +132,12 @@ as described in [distribution](distribution.md).
 
 ### Language coverage when a scan stops
 
-For the first implementation, test a two-second scan limit, 4 MiB of
-recursive tree output and at most 50,000 regular files. The first limit
-reached stops the scan. Ignore symlinks and submodules. Count a file
-once at each path even when several files have identical contents.
-Discard all partial counts on overflow or timeout.
+Run `git ls-tree -r -z --full-tree OID` against the selected commit.
+Allow two seconds, at most 4 MiB of raw output including record headers
+and NUL separators, and at most 50,000 files with mode 100644 or 100755.
+Include regular files without a recognized suffix in that limit. Count
+each path once even when several files have identical contents. Ignore
+symlinks and submodules. Discard all counts on overflow or timeout.
 
 Keep an unindexed repository in results when no language filter is
 active. When filtering by language, report how many otherwise matching
@@ -191,7 +192,8 @@ order. Star count sorts descending. Put unknown dates last. Break
 remaining ties by descending repository ID. Star IDs stay private.
 Verify the star order on the server and in live acceptance. Clients
 preserve that order without inferring it from repository IDs.
-Recheck filters and counts on every navigation. Preserve the selected query when changing pages.
+Recheck filters and counts on every navigation. Preserve the selected
+query when changing pages.
 
 ## Language estimates
 
@@ -306,8 +308,11 @@ the current repository out of the results if it no longer qualifies.
 For both reads, apply current authorization, membership, publication,
 star and language checks in one short SQL transaction. Never invoke
 Git, refresh an index or make a remote request on these paths. A change
-is null or {at,kind}. Use a UTC timestamp and one of push, merge,
-release, issue, issue_comment, pull, comment, thread or reply.
+is null or {at,kind}. Use the Activity created_at format for at, a UTC
+timestamp ending in Z with optional milliseconds. Compare full stored
+times on the server. Clients preserve server order when serialized times
+match. The kinds are push, merge, release, issue, issue_comment, pull,
+comment, thread and reply.
 Use the corresponding human action in the clients. Keep raw ref names,
 commit messages, issue titles and actor names out of this summary.
 
@@ -368,7 +373,10 @@ to highest priority.
     push merge release issue issue_comment pull comment thread reply
 
 Use the six Activity sources' creation times and the release creation
-time. Update the summary in the same transaction as each new row.
+time. Use SQLite insert triggers on Activity and release rows so every
+creation path updates the summary in the same transaction. Activity
+stores a source ID. Read created_at from that source. Keep the existing
+Activity triggers intact.
 Record a verified merge only when publication changes to merged. Store
 the time the writer entered publishing with the intent, so a later
 reconciliation cannot put it ahead of a newer discussion. Never use
@@ -385,7 +393,9 @@ evidence and all refs outside refs/heads/ and refs/tags/.
 1. Under the lock, resolve any earlier interrupted receive before the
    next ref mutation, including publication of a merge. Keep the existing
    merge recovery and branch protection checks. An unresolved merge must
-   still prevent a push.
+   still prevent a push. Apply the receive check at the start of
+   merges.reconcile under the writer lock. Both process_merge_queue
+   and reconcile_merges enter there directly. Neither may bypass it.
 2. Before receive-pack, hash the raw bytes of the ref list ordered by
    full ref name. Use SHA-256 over rows containing the raw object ID,
    a space, the full ref name and LF. Use the raw output of
@@ -399,11 +409,15 @@ evidence and all refs outside refs/heads/ and refs/tags/.
    language estimate while a receive or merge publication is pending.
    If saving fails, do not launch the writer. Never log ref names.
 4. Once Git stops, compare a second snapshot under the lock, including
-   on a transport error. In one transaction apply a push change at the
-   saved start time only if the digests differ, invalidate any out-of-date
-   estimate and clear the pending record. Keep the Git response intact
-   even when later bookkeeping fails. A successful push with no changed
-   branch or tag has no effect on recency.
+   on a transport error. If the supervisor kills a process group and
+   cannot confirm the writers have stopped, retain the pending record.
+   Recover only after releasing and reacquiring the lock. A surviving
+   writer still holds the inherited descriptor. In one transaction
+   apply a push change at the saved start time only if the digests differ,
+   invalidate any out-of-date estimate and clear the pending record.
+   Keep the Git response intact even when later bookkeeping fails.
+   A successful push with no changed branch or tag has no effect on
+   recency.
 5. After interruption use the same comparison under the lock. Never run
    receive-pack again. If the final read or SQL write fails, keep the
    pending record, report the repository ID to the operator and leave the
@@ -419,6 +433,19 @@ finish it as the same documented gap so even a deletion that brings the
 repository back under the limit can proceed. Never treat a failed read
 as an empty list.
 
+If the final listing keeps timing out, the operator may run
+`manage.py refresh_discovery REPO_ID --accept-gap`. Require one
+repository ID and reject --all with this option. Acquire the same
+writer lock and retry the pending observation normally first. Only if
+that final snapshot times out again may the command finish the pending
+receive as a gap. In one transaction remove the pending record and the
+estimate, retaining the prior last change. Report the repository ID and
+that the push time is unknown. Skip indexing on this invocation. This
+never edits refs, resolves a merge, ignores a busy lock or suppresses
+a database or Git error other than that timeout. If no receive is
+pending, perform an ordinary refresh. Later pushes can proceed even
+when the next initial snapshot needs the unknown-baseline rule.
+
 ### Refreshing estimates
 
 Use the writer lock to serialize scans against ref changes. On publish
@@ -427,7 +454,12 @@ refresh after a changed push, verified merge, completed fork and change
 of visibility. Run it after the write commits. Reuse a held lock or
 acquire it after leaving the transaction. Never acquire the lock while
 holding SQLite. Do not turn a committed operation into a reported
-failure because its estimate is missing.
+failure because its estimate is missing. A busy lock or a failed
+refresh leaves the estimate unknown until another qualifying write or
+an operator refresh succeeds. Report the ID for repair. Suggest a
+periodic refresh_discovery --all to operators. There is no implicit
+background worker. Never copy private estimates across a visibility
+change.
 
 Read the selected branch tip under the lock, then scan that commit.
 In a short transaction publish counts only for the same ready repository
@@ -455,6 +487,8 @@ the upgrade and identify affected repository IDs. With the old release
 and writers stopped, resolve each with reconcile_merges and rerun the
 upgrade. Backfill the latest known changes from Activity source rows,
 releases and the existing verified “Merge pull request” audit events.
+Historical audit times approximate publication and can reflect later
+verification. New merges record the start of publication.
 Leave all other change times unknown. Never read Git from the migration.
 Run the refresh command after upgrade. Include this step on an offline
 restore after checking merge recovery.
