@@ -218,6 +218,40 @@ def exercise_personal(
     }
     public = cli("--anonymous", "profile", "pins", "bob")
     assert [r["id"] for r in public["items"]] == all_ids[:12]
+
+    def read_token(key):
+        return alice.api(
+            "/account/tokens",
+            {
+                "repo_id": str(key),
+                "scope": "read",
+                "issuance_id": str(uuid4()),
+                "password": passwords["alice"],
+            },
+        )["token"]
+
+    # Bob qualifies only through his pins. Alice owns both projects, but
+    # neither credential may use a pin outside its own repository.
+    scoped = read_token(rid)
+    unrelated = read_token(all_ids[-1])
+    selection = cli(
+        "library", "repos", "--ownership", "mine", "--role", "reader", token=scoped
+    )
+    assert ids(selection) == [int(rid)] and selection["total"] == 1
+    assert selection["unknown"] == 0 and selection["next"] is None
+    assert cli("library", "repos", "--role", "owner", token=scoped)["total"] == 0
+    assert ids(cli("recent", token=scoped)) == [int(rid)]
+    cli("feed", token=scoped, error="forbidden")
+    cli("pins", "show", token=scoped, error="forbidden")
+    assert cli("profile", "show", "bob", token=scoped)["bio"] == "I collect guides."
+    (visible,) = cli("profile", "pins", "bob", token=scoped)["items"]
+    assert visible == selection["items"][0]["repo"]
+    for command in ("show", "pins", "repos", "activity"):
+        cli("profile", command, "bob", token=unrelated, error="not_found")
+    print(
+        "Scoped reads confined library counts, pins and biography access to one project."
+    )
+
     bob.api(
         "/account/pins",
         {
@@ -236,7 +270,9 @@ def exercise_personal(
     visibility(guide, "private")
     guest.api(f"/repos/{rid}/overview?ref=main", expected=401, error="auth_required")
     assert not ids(bob.api("/recent?q=guide-00"))
+    cli("profile", "pins", "bob", token=scoped, error="not_found")
     visibility(guide, "public")
+    cli("profile", "show", "bob", token=scoped, error="not_found")
     cli("repo", "unstar", str(all_ids[1]), actor="bob")
     cli("repo", "star", str(all_ids[1]), actor="bob")
     editor = cli("pins", "show", actor="bob")
