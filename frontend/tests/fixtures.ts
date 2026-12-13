@@ -33,6 +33,7 @@ const replies: Record<string, unknown> = {
   [repo + "/automation/workflows"]: { items: [] },
   [pull + "/review"]: landing.review,
   [repo + "/merge-policy"]: landing.policies,
+  [repo + "/advice-policy"]: { version: 0, available: [], enabled: [] },
   [pull + "/files"]: fixtures.files,
   [pull + "/patch"]: fixtures.patch,
   [pull + "/issues"]: { items: [] },
@@ -47,7 +48,7 @@ export async function open(page: Page, url: string, handlers: Record<string, Han
   await page.route("**/*", async (route) => {
     const request = route.request();
     const { origin, pathname, searchParams } = new URL(request.url());
-    expect(origin).toBe("http://127.0.0.1:8000");
+    expect(origin).toBe(new URL(url, "http://127.0.0.1:8000").origin);
     if (!pathname.startsWith("/api/")) {
       if (/^\/assets\/[\w.-]+$/.test(pathname)) return route.fulfill({ path: "dist" + pathname });
       return route.fulfill({ path: "dist/index.html" });
@@ -99,6 +100,7 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("advice-")) return ".advice-settings, .review-agents";
   if (name.startsWith("integration-"))
     return ".integrations, .tabs[aria-label='Repository settings']";
   if (name.startsWith("attribution-")) return ".attribution";

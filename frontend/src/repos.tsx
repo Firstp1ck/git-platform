@@ -127,6 +127,7 @@ function RepoRoutes({ root }: { root: string }) {
         problem.code === "forbidden" ||
         (problem.status === 403 &&
           problem.code !== "csrf_failed" &&
+          problem.code !== "advice_disabled" &&
           problem.code !== "automation_declined")
       ) {
         denyAutomation(true);
