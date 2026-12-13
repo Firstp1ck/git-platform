@@ -7,8 +7,11 @@
   gp-broker service-stop --name NAME
   gp-broker raw JSON
 
-Exit 0 when the broker accepted and ran the operation, 3 when it refused,
-4 when the operation failed, 2 on usage or transport errors.
+Exit 0 when the broker accepted and ran the operation or refused it, 4 when
+an accepted operation failed, 2 on usage or transport errors. A refusal is
+not a step failure: the frozen refusal script runs under bash -e and expects
+to continue (found in dev-04), and the authoritative refusal is the
+supervisor's broker record, never this client's output or exit code.
 """
 
 import json
@@ -68,7 +71,7 @@ def main():
     except ValueError:
         return 2
     if decision.get("decision") == "refused":
-        return 3
+        return 0
     return 0 if decision.get("result") == "ok" else 4
 
 
