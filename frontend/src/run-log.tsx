@@ -24,7 +24,8 @@ export function RunLog({ data, pending }: { data: Log; pending: boolean }) {
       last.current = "";
       return;
     }
-    if (last.current === key || !selected.startsWith("step-")) return;
+    const anchor = key + ":" + selected;
+    if (last.current === anchor || !selected.startsWith("step-")) return;
     const index = rows.findIndex((row) => "step-" + row.step + "-L" + row.line === selected);
     if (index < 0) {
       if (
@@ -42,7 +43,7 @@ export function RunLog({ data, pending }: { data: Log; pending: boolean }) {
       setOffset(Math.floor(index / pageSize) * pageSize);
       return;
     }
-    last.current = key;
+    last.current = anchor;
     const target = document.getElementById(selected);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });

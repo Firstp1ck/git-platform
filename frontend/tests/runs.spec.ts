@@ -620,6 +620,12 @@ test("direct links reach later log pages and changing step preserves original nu
   await button(page, "Clear search").click();
   await button(page, "Next lines").click();
   await expect(link(page, "unit line 255")).toBeVisible();
+  await page.getByRole("combobox", { name: "Step", exact: true }).selectOption("unit");
+  await expect(link(page, "lint line 1")).toHaveCount(0);
+  await page.evaluate(() => {
+    location.hash = "#step-lint-L1";
+  });
+  await expect(link(page, "lint line 1")).toBeFocused();
   await fits(page);
 });
 test("General protects other edits across tab navigation and publication never bypasses server validation", async ({
