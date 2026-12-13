@@ -22,6 +22,7 @@ import {
   type ReviewSummary,
 } from "./landing";
 import { AttemptBrowser, Evidence, Inputs, ReviewHistory } from "./merge-history";
+import { ReviewAgents } from "./review-agents";
 import { RunnerChecks } from "./runner-checks";
 import { sameTips } from "./threads";
 import { Loading, Person, Problem, Timestamp, WriteProblem } from "./ui";
@@ -133,6 +134,7 @@ type Props = {
   summary: ReviewSummary;
   stale: boolean;
   revision?: Revision;
+  hasChanges: boolean;
   comparison: number;
   changed: boolean;
   refresh: () => void;
@@ -146,6 +148,7 @@ export function MergeTab({
   summary,
   stale,
   revision,
+  hasChanges,
   comparison,
   changed,
   refresh,
@@ -533,6 +536,22 @@ export function MergeTab({
               paused={disabled || !canSubmit || !revision}
               refresh={refresh}
               dirty={setRunning}
+            />
+          )}
+          {member && (
+            <ReviewAgents
+              root={root}
+              repo={repo}
+              number={pull.number}
+              summary={summary}
+              current={
+                !suspended &&
+                canSubmit &&
+                !!revision &&
+                hasChanges &&
+                !summary.blockers.includes("empty_change") &&
+                !summary.blockers.includes("comparison_unavailable")
+              }
             />
           )}
           <ReviewHistory root={root} summary={summary} version={generation} />

@@ -191,6 +191,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             stale={summary.refreshing || !!summary.error}
             revision={revision}
             comparison={files.generation}
+            hasChanges={!!files.data?.files.length}
             changed={!!changed}
             refresh={summary.retry}
             dirty={setReviewDirty}

@@ -1838,3 +1838,38 @@ textarea#bio {
     display: none;
   }
 }
+
+.review-agents .check {
+  flex-wrap: nowrap;
+  padding-block: 6px;
+}
+.review-agents .check input {
+  flex: none;
+}
+.review-agents .stack > .hint {
+  margin-top: -8px;
+}
+.review-agents .event-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 295px), 1fr));
+}
+.advice-command .copy {
+  align-items: start;
+  flex-wrap: nowrap;
+}
+.advice-command .copy:has(.manual) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.advice-command .manual {
+  grid-column: 1/-1;
+}
+.advice-settings .subtle {
+  font-weight: 400;
+}
+.advice-command .icon {
+  background: white;
+  border-color: var(--edge);
+  color: var(--violet);
+  min-width: 40px;
+  min-height: 40px;
+}

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Access, ack, type Failure, useRead, useWrite } from "./api";
+import { AdviceSettings } from "./advice-settings";
 import { unsupported } from "./automation";
 import { Deliveries } from "./deliveries";
 import { receipt } from "./distribution";
@@ -13,6 +14,7 @@ export function IntegrationSettings({ root }: { root: string }) {
   const [query] = useSearchParams();
   const [editing, setEditing] = useState(false);
   const [changing, setChanging] = useState(false);
+  const [editingAdvice, setEditingAdvice] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const path = root + "/integrations";
   const list = useRead(automationDenied ? null : path + "/hooks", hooks, true, null, {
@@ -26,7 +28,7 @@ export function IntegrationSettings({ root }: { root: string }) {
       className={"automation integrations stack" + (cursor(query, "delivery") ? " selected" : "")}
     >
       <LeaveGuard
-        active={editing || changing || retrying}
+        active={editing || changing || editingAdvice || retrying}
         within={(path, search) =>
           !retrying &&
           path === root + "/settings" &&
@@ -63,6 +65,7 @@ export function IntegrationSettings({ root }: { root: string }) {
               />
             )}
             <ContributionPolicy path={path + "/contribution-policy"} dirty={setChanging} />
+            <AdviceSettings path={root + "/advice-policy"} dirty={setEditingAdvice} />
           </div>
           <Deliveries
             path={path + "/deliveries"}
