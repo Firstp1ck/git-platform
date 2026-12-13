@@ -117,6 +117,15 @@ test("explicit legacy list fallback, invalid links and old cursor links", async 
   await expect(page.getByText(/original list only/)).toBeVisible();
   await expect(page.getByText("relay")).toBeVisible();
   expect(reads).toEqual(["repos", "before=9", ""]);
+  await page.goto("/starred?before=9");
+  const search = page.getByRole("searchbox");
+  await search.fill("relay");
+  await search.press("Enter");
+  const fallback = page.getByRole("link", { name: "Open the unfiltered list" });
+  await expect(fallback).toBeVisible();
+  await expect(page.getByRole("region", { name: "Repository results" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(fallback).toBeFocused();
 });
 
 test("a full page preserves sorting on Next and reports an empty page after changes", async ({

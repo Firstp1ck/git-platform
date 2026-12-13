@@ -37,6 +37,17 @@ try {
     await expect(relay).toBeVisible();
   }
 
+  await page.goto(url + "/starred?before=9");
+  const search = page.getByRole("searchbox");
+  await search.fill("relay");
+  await search.press("Enter");
+  const fallback = page.getByRole("link", { name: "Open the unfiltered list" });
+  await expect(fallback).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(fallback).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(relay).toBeVisible();
+
   const pins = url + "/api/v1/people/alice/pins";
   const unsupported = page.waitForResponse(
     (r) => r.url() === pins && r.status() === 404,

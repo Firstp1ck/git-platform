@@ -319,92 +319,87 @@ export function Library({ stars = false }: { stars?: boolean }) {
         )}
       </div>
       <Destinations />
-      {problem ? (
-        <div role="alert" className="problem">
-          {problem} <Link to={path}>Clear filters</Link>
-        </div>
-      ) : legacy && params.size ? (
-        <div className="problem" role="alert">
-          This host cannot apply this search or page.{" "}
-          <Link to={path}>Open the unfiltered list</Link>
-        </div>
-      ) : (
-        <>
-          {!legacy && (
-            <SearchForm
-              key={key}
-              params={params}
-              stars={stars}
-              path={path}
-              expanded={expanded}
-              setExpanded={setExpanded}
-            />
-          )}
-          <section aria-label="Repository results" tabIndex={-1} ref={results}>
-            {legacy || before ? (
-              <Legacy stars={stars} before={before} />
-            ) : error ? (
-              <Problem error={error} retry={retry} />
-            ) : !data ? (
-              <Loading>Loading repositories</Loading>
-            ) : (
-              <>
-                <div className="row result-count" role="status">
-                  <strong>
-                    {data.total} {data.total === 1 ? "repository" : "repositories"} · Page{" "}
-                    {data.page}
-                  </strong>
-                  <span className="subtle">Language estimates count files by extension.</span>
-                  {data.unknown > 0 && (
-                    <span>
-                      {data.unknown} {data.unknown === 1 ? "estimate" : "estimates"} missing
-                      {params.has("language") ? " among otherwise matching repositories" : ""}.
-                    </span>
+      {!problem && !legacy && (
+        <SearchForm
+          key={key}
+          params={params}
+          stars={stars}
+          path={path}
+          expanded={expanded}
+          setExpanded={setExpanded}
+        />
+      )}
+      <section aria-label="Repository results" tabIndex={-1} ref={results}>
+        {problem ? (
+          <div role="alert" className="problem">
+            {problem} <Link to={path}>Clear filters</Link>
+          </div>
+        ) : legacy && params.size ? (
+          <div className="problem" role="alert">
+            This host cannot apply this search or page.{" "}
+            <Link to={path}>Open the unfiltered list</Link>
+          </div>
+        ) : legacy || before ? (
+          <Legacy stars={stars} before={before} />
+        ) : error ? (
+          <Problem error={error} retry={retry} />
+        ) : !data ? (
+          <Loading>Loading repositories</Loading>
+        ) : (
+          <>
+            <div className="row result-count" role="status">
+              <strong>
+                {data.total} {data.total === 1 ? "repository" : "repositories"} · Page {data.page}
+              </strong>
+              <span className="subtle">Language estimates count files by extension.</span>
+              {data.unknown > 0 && (
+                <span>
+                  {data.unknown} {data.unknown === 1 ? "estimate" : "estimates"} missing
+                  {params.has("language") ? " among otherwise matching repositories" : ""}.
+                </span>
+              )}
+            </div>
+            <section className="panel">
+              {data.items.length ? (
+                data.items.map((item) => <Entry key={item.repo.id} item={item} />)
+              ) : (
+                <div className="empty">
+                  <h2>
+                    {data.total
+                      ? "No repositories on this page"
+                      : filtered
+                        ? "No matching repositories"
+                        : stars
+                          ? "No starred repositories yet"
+                          : "No repositories yet"}
+                  </h2>
+                  {data.page > 1 ? (
+                    <Link to={link(1)}>First page</Link>
+                  ) : filtered ? (
+                    <Link to={path}>Show all</Link>
+                  ) : stars ? (
+                    <Link to="/explore">Explore repositories</Link>
+                  ) : (
+                    <p>Create a private repository or ask an owner for access.</p>
                   )}
                 </div>
-                <section className="panel">
-                  {data.items.length ? (
-                    data.items.map((item) => <Entry key={item.repo.id} item={item} />)
-                  ) : (
-                    <div className="empty">
-                      <h2>
-                        {data.total
-                          ? "No repositories on this page"
-                          : filtered
-                            ? "No matching repositories"
-                            : stars
-                              ? "No starred repositories yet"
-                              : "No repositories yet"}
-                      </h2>
-                      {data.page > 1 ? (
-                        <Link to={link(1)}>First page</Link>
-                      ) : filtered ? (
-                        <Link to={path}>Show all</Link>
-                      ) : stars ? (
-                        <Link to="/explore">Explore repositories</Link>
-                      ) : (
-                        <p>Create a private repository or ask an owner for access.</p>
-                      )}
-                    </div>
-                  )}
-                </section>
-                <nav className="row pages" aria-label="Result pages">
-                  {data.page > 1 && (
-                    <Link className="button" to={link(data.page - 1)}>
-                      Previous
-                    </Link>
-                  )}
-                  {data.next && (
-                    <Link className="button push" to={link(data.next)}>
-                      Next
-                    </Link>
-                  )}
-                </nav>
-              </>
-            )}
-          </section>
-        </>
-      )}
+              )}
+            </section>
+            <nav className="row pages" aria-label="Result pages">
+              {data.page > 1 && (
+                <Link className="button" to={link(data.page - 1)}>
+                  Previous
+                </Link>
+              )}
+              {data.next && (
+                <Link className="button push" to={link(data.next)}>
+                  Next
+                </Link>
+              )}
+            </nav>
+          </>
+        )}
+      </section>
     </>
   );
 }
