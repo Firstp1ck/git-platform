@@ -216,7 +216,7 @@ def remote_name(origin, url):
     raise UsageError("Git URL must match the trusted origin, port and /git/OWNER/NAME.git.")
 
 
-def local_origin(git, origin):
+def local_url(git):
     def values(scope, key):
         status, data = git.run(
             "config", scope, "--no-includes", "-z", "--get-all", key, check=False
@@ -242,9 +242,13 @@ def local_origin(git, origin):
     if len(urls) != 1 or any(values(scope, "remote.origin.pushurl") for scope in scopes):
         raise UsageError("Require exactly one local origin URL and no pushurl.")
     try:
-        return remote_name(origin, urls[0].decode("ascii"))
+        return urls[0].decode("ascii")
     except UnicodeError as error:
         raise UsageError("Use a canonical Git origin URL.") from error
+
+
+def local_origin(git, origin):
+    return remote_name(origin, local_url(git))
 
 
 def source(git, branch, oid):

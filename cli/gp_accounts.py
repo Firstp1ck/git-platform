@@ -32,6 +32,7 @@ FILE = "accounts.json"
 LIMIT = 256 * 1024
 URL = "GIT_PLATFORM_URL"
 HTTPS = "GIT_PLATFORM_HTTPS_ORIGIN"
+SPACE_TOKEN = re.compile(r"spc_[A-Za-z0-9_-]{43}")
 
 
 def normalize(origin, *, https):
@@ -240,11 +241,16 @@ def dispatch_credential(token):
     return token is not None and re.fullmatch(r"run_[A-Za-z0-9_-]{43}", token) is not None
 
 
+def space_credential(token):
+    return token is not None and SPACE_TOKEN.fullmatch(token) is not None
+
+
 def credential(name):
     key = f"GIT_PLATFORM_TOKEN_{name}" if name else "GIT_PLATFORM_TOKEN"
     token = os.environ.get(key, "")
     if (
         not re.fullmatch(r"[!-~]+", token)
+        or space_credential(token)
         or name
         and (package_credential(token) or dispatch_credential(token))
     ):
