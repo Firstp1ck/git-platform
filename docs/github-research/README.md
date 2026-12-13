@@ -1,5 +1,9 @@
 # GitHub platform research
 
+[Compare Git Platform with GitHub](feature-comparison.md) by task,
+including the differences behind each rating and the research that
+informed the changes.
+
 ## Architecture
 
 - [When to use the shared template for Git hosting](template-fit.md)
