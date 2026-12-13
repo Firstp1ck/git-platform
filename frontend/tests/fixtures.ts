@@ -111,6 +111,8 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("mirrors-"))
+    return ".mirrors, .tabs[aria-label='Repository settings'] a[aria-current]";
   if (name.startsWith("spaces-")) return ".space-banner, .space-panel, .mode-picker";
   if (name.startsWith("community-")) return ".community-frame";
   if (name.startsWith("personal-"))

@@ -20,6 +20,7 @@ import {
   useWrite,
 } from "./api";
 import { ModeSettings } from "./space-settings";
+import { MirrorSettings } from "./mirror-settings";
 import { PrivateBoundary, DecisionPanel } from "./space-decision";
 import type { ModeRead } from "./space-settings";
 import { CommunitySettings } from "./community-settings";
@@ -314,13 +315,16 @@ export function Settings({ repo, mode }: { repo: Repo; mode: ModeRead }) {
   const access = query.get("tab") === "access";
   const community = query.get("tab") === "community";
   const integrations = query.get("tab") === "integrations";
+  const mirrors = repo.role === "owner" && query.get("tab") === "mirrors";
   const automation = query.get("tab") === "automation";
   return (
     <>
       <nav aria-label="Repository settings" className="tabs">
         <Link
           to={path}
-          aria-current={!access && !community && !automation && !integrations ? "page" : undefined}
+          aria-current={
+            !access && !community && !automation && !integrations && !mirrors ? "page" : undefined
+          }
         >
           General
         </Link>
@@ -336,6 +340,11 @@ export function Settings({ repo, mode }: { repo: Repo; mode: ModeRead }) {
         <Link to={path + "?tab=integrations"} aria-current={integrations ? "page" : undefined}>
           Integrations
         </Link>
+        {repo.role === "owner" && (
+          <Link to={path + "?tab=mirrors"} aria-current={mirrors ? "page" : undefined}>
+            Mirrors
+          </Link>
+        )}
       </nav>
       {access ? (
         mode.error ? (
@@ -360,6 +369,8 @@ export function Settings({ repo, mode }: { repo: Repo; mode: ModeRead }) {
         <CommunitySettings root={root} />
       ) : integrations ? (
         <IntegrationSettings root={root} />
+      ) : mirrors ? (
+        <MirrorSettings root={root} />
       ) : automation ? (
         <AutomationSettings root={root} />
       ) : (
