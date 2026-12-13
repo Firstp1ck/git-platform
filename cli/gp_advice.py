@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 
@@ -359,7 +360,6 @@ def instructions(args, data):
     origin = data["origin"]
     local, remote = "GIT_PLATFORM_URL", "GIT_PLATFORM_HTTPS_ORIGIN"
     use, unset = (remote, local) if origin.startswith("https://") else (local, remote)
-    command = f"env -u {unset} {use}='{origin}' python3.13 cli/gp.py advice"
     pins = (
         f"{args.id} {args.number} --route {args.route} --model {args.model} "
         f"--version {args.version} --generation {args.generation} "
@@ -370,6 +370,14 @@ def instructions(args, data):
         json.dumps(preview, indent=2),
         f"SHA-256: {data['sha256']}",
     ]
+    # The user may be working inside the repository under review.
+    script = os.path.realpath(sys.argv[0])
+    if not (
+        script.isprintable() and sys.executable.isprintable() and os.path.isabs(sys.executable)
+    ):
+        lines.append("Cannot safely display commands for this installation path.")
+        return "\n".join(lines)
+    command = shlex.join(["env", "-u", unset, f"{use}={origin}", sys.executable, script, "advice"])
     if preview["files"]:
         flag = "--handoff" if args.route in TOOLS else "--output FILE"
         lines.append(f"{command} run {pins} --confirm {data['sha256']} {flag}")

@@ -1,7 +1,6 @@
 # Asking for a review on a specific change
 
-This proposal addresses [Firstpick’s review-agent request](github-research/firstpick-feedback.md#f5-choosing-a-review-agent).
-A reviewer can use a direct API or a provider's own signed-in tool.
+A reviewer can [choose a direct API or a provider’s own signed-in tool](github-research/firstpick-feedback.md#f5-choosing-a-review-agent).
 An owner decides which routes the repository offers. A reviewer decides
 which change to send and which advice to share with members. No provider
 request originates on the Git host.
@@ -115,7 +114,7 @@ Verify that sharing advice makes no change to the
 existing review decision, check results or branch. Do not use live
 credentials, public receivers or paid requests in acceptance tests.
 
-## Proposed service contract
+## Service contract
 
 Use R = /api/v1/repos/{id}, P = R/pulls/{number}. Preserve existing
 responses. Routes are openai-api, openai-codex, google-api,
@@ -218,7 +217,7 @@ manual review as usual. Reject non-UTF-8 paths as in Files. Use 413
 limit_exceeded if an encoded preview including omitted paths exceeds
 8 MiB. A timeout fails the entire preview with 503 service_unavailable.
 
-## Proposed CLI flow
+## CLI flow
 
 Use `gp advice policy R` and `gp advice set-policy R --version V --routes CSV`.
 Support the ordinary --request-id option on set-policy. Replaying a
@@ -231,6 +230,10 @@ commands share the same positional R N and required flags `--route ROUTE
 - `gp advice preview` reads the authorized preview and displays it with
   the trusted host origin, route destination, warning and confirmation
   digest. Copying this command is the only web-to-terminal handoff.
+  The printed run and share commands set that same origin and unset
+  the competing origin variable for each invocation. They use the
+  absolute paths of the preview interpreter and script so changing
+  directories cannot select a different client.
 - `gp advice run --confirm SHA256` fetches a fresh preview and refuses a
   mismatch before reading any provider credential or printing
   handoff content. For a user-operated tool require an additional

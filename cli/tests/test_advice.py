@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from test_gp import FIXTURES, PR, REPOS, ROOT, TIPS, TOKEN, LoopbackCase
+from test_gp import CLI, FIXTURES, PR, REPOS, TIPS, TOKEN, LoopbackCase
 
 CASES = json.loads((FIXTURES / "advice.json").read_bytes())
 PREVIEW = CASES["preview"]
@@ -146,6 +146,9 @@ class AdviceTests(LoopbackCase):
         self.assertEqual(len(lines), 2)
         file = self.folder / "review"
         file.write_text("Check the wording.")
+        decoy = self.folder / "cli/gp.py"
+        decoy.parent.mkdir()
+        decoy.write_text("raise SystemExit(42)")
         for line, action in zip(lines, ("run", "share"), strict=True):
             words = shlex.split(line)
             self.assertEqual(
@@ -155,8 +158,8 @@ class AdviceTests(LoopbackCase):
                     "-u",
                     "GIT_PLATFORM_HTTPS_ORIGIN",
                     "GIT_PLATFORM_URL=" + self.origin,
-                    "python3.13",
-                    "cli/gp.py",
+                    sys.executable,
+                    str(CLI),
                     "advice",
                     action,
                 ],
@@ -167,7 +170,7 @@ class AdviceTests(LoopbackCase):
                 words[-1] = str(file)
             result = subprocess.run(
                 words,
-                cwd=ROOT,
+                cwd=self.folder,
                 capture_output=True,
                 timeout=6,
                 env={

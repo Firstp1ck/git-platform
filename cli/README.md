@@ -381,7 +381,9 @@ relying on an entry. Reopening a PR changes its generation.
 
 Copy the preview command from **Review and merge** or use the `pin` array
 above with the current policy version, route and model. Keep the same
-trusted Git host configured throughout.
+trusted Git host configured throughout. The follow-up commands printed
+by preview set the same origin for each invocation and use the absolute
+paths of the interpreter and script that ran the preview.
 
 ```bash
 review=(7 42 "${pin[@]}" --version "$VERSION" --route "$ROUTE" --model "$MODEL")
