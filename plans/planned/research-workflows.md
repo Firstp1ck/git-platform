@@ -2246,3 +2246,13 @@ bob writer access and repeat the same command from a checkout bound
 to alice. Require bob, alice/relay-core, the branch and the commit in
 stderr. Restore reader access before the detached checkout. The fixture
 and lint checks pass. This test needs the new CLI for live execution.
+
+### HTTPS tooling rehearsal
+
+The original tests/https_origin.py scenario passed on the disposable
+Nginx host, including the untrusted-certificate denial, protected cookie
+checks, private Git, package transfers and public clone. Its new
+--tooling option reached account add and stopped with exit 2 on the old
+CLI as expected. After integration the named account must check the
+Git advertisement, clone and push a new commit using SSL_CERT_FILE
+alone. Compare its URL and remote branch with an independent Git read.

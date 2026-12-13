@@ -1,5 +1,6 @@
 """Verify the opt-in HTTPS origin via a temporary loopback Nginx proxy."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -122,7 +123,74 @@ def verify_package(folder, gp, admin, trusted, rid, tip):
     return command
 
 
-def verify(folder):
+def verify_tooling(folder, gp, repo, tip, admin):
+    # Only the CLI's CA setting should be needed by isolated Git children.
+    env = dict(admin)
+    del env["GIT_SSL_CAINFO"]
+    env["GIT_PLATFORM_TOKEN_WORK"] = env.pop("GIT_PLATFORM_TOKEN")
+    origin = env["GIT_PLATFORM_HTTPS_ORIGIN"]
+    rid = str(repo["id"])
+    run(*gp, "account", "add", "WORK", "--user", "alice", "--origin", origin, env=env)
+    client = [*gp, "--account", "WORK"]
+    doctor = json.loads(run(*client, "doctor", rid, env=env))
+    assert doctor["upload_pack"] and doctor["status"]["origin"] == origin
+    target = folder / "trusted-copy"
+    clone = json.loads(run(*client, "repo", "clone", rid, str(target), env=env))
+    assert clone["oid"] == tip
+    local = {key: env[key] for key in ("HOME", "PATH", "GIT_CONFIG_NOSYSTEM")}
+    assert (
+        run("git", "remote", "get-url", "origin", env=local, cwd=target)
+        == repo["clone_url"]
+    )
+    run("git", "switch", "-c", "https-check", cwd=target, env=local)
+    (target / "notes.txt").write_text("HTTPS topic\n")
+    run("git", "add", "notes.txt", cwd=target, env=local)
+    run(
+        "git",
+        "-c",
+        "user.name=Alice",
+        "-c",
+        "user.email=alice@example.invalid",
+        "commit",
+        "-m",
+        "Publish the HTTPS branch",
+        cwd=target,
+        env=local,
+    )
+    topic = run("git", "rev-parse", "HEAD", cwd=target, env=local)
+    assert topic != tip
+    push = json.loads(
+        run(
+            *client,
+            "repo",
+            "push",
+            rid,
+            "--branch",
+            "https-check",
+            "--oid",
+            topic,
+            cwd=target,
+            env=env,
+            timeout=135,
+        )
+    )
+    assert push["oid"] == topic
+    assert push["new_pull"] == f"{origin}/repos/{rid}/pulls/new?ref=https-check"
+    remote = run(
+        "git",
+        "ls-remote",
+        repo["clone_url"],
+        "refs/heads/https-check",
+        cwd=target,
+        env=dict(admin, GIT_ASKPASS=folder / "askpass", TEST_ACTOR="alice"),
+    )
+    assert remote == topic + "\trefs/heads/https-check"
+    print(
+        "The named account verified HTTPS discovery, clone and push using the local CA."
+    )
+
+
+def verify(folder, *, tooling=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -181,6 +249,8 @@ def verify(folder):
         repo = json.loads(run(*gp, "repo", "create", "demo", env=admin))
         assert repo["clone_url"] == origin + "/git/alice/demo.git"
         tip = push_private(folder, admin, repo["clone_url"])
+        if tooling:
+            verify_tooling(folder, gp, repo, tip, admin)
         download = verify_package(folder, gp, admin, trusted, str(repo["id"]), tip)
         run("git", "ls-remote", repo["clone_url"], env=trusted, cwd=folder, denied=True)
         run(
@@ -223,5 +293,8 @@ def verify(folder):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tooling", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gp-https-") as directory:
-        verify(Path(directory))
+        verify(Path(directory), tooling=args.tooling)
