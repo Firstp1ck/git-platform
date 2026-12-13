@@ -153,6 +153,10 @@ a label. Resolve the actual head from the immutable association, never by
 splitting the label or searching the target's branches. List and projection
 shapes stay unchanged. GET P adds a fork object on these PRs only, with
 {branch,head_oid,ref,generation,ready,can_comment,can_update,source_id}.
+fork.generation is the current lifecycle generation. The immutable ref
+suffix is the generation when the revision was submitted. It is positive
+and no greater than fork.generation. PR 42 reopened at generation 2
+can still point at proposals/42/1. Updating from 2 publishes proposals/42/3.
 source_id is null except to the author currently eligible to update.
 can_update requires ready and open. can_comment covers existing collaborators
 plus the narrow author exception. A pending import is visible as ready=false.
@@ -316,7 +320,7 @@ Validate all response shapes, cross-field limits, pins and cursors.
 
 Extend gp pr checkout to fetch the exact advertised proposal ref from the
 target in the existing isolated staged checkout. Validate the literal
-namespace and numeric segments against the requested PR and generation,
+namespace, exact PR number and submission suffix in 1..fork.generation,
 check the fetched commit, reread PR detail to verify ready, ref, generation
 and OID, and recheck the repository URL before atomic publication.
 Use detached HEAD and the existing result shape. No fallback to a branch,
