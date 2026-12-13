@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -59,6 +60,18 @@ def observe():
         return response
 
     transport.smart_http = timed
+    if (data / "interrupt-after-receive").exists():
+        execute = transport.git
+
+        def stop_after_update(*args, **kwargs):
+            result = execute(*args, **kwargs)
+            if kwargs.get("env", {}).get("PATH_INFO", "").endswith("/git-receive-pack"):
+                # Git returned, but the host has yet to persist its observation.
+                (data / "receive-finished").touch()
+                os._exit(86)
+            return result
+
+        transport.git = stop_after_update
     if (data / "pause").exists():
         # Hold back the incoming pack, leaving the actual receive-pack process
         # blocked on its input. The test driver owns the FIFO's write end.
@@ -234,6 +247,42 @@ def interrupt(folder, data, env, client, git, password):
             stop_writer(group)
 
 
+def interrupted_observation(folder, data, env, git, password):
+    work = folder / "changed"
+    git("init", "-b", "main", work)
+    (work / "guide.py").write_text("answer = 42\n")
+    git("-C", work, "add", "guide.py")
+    git("-C", work, "commit", "-m", "Publish before restart")
+    head = git("-C", work, "rev-parse", "HEAD")
+    (data / "interrupt-after-receive").touch()
+    with server(env, launcher=Path(__file__).resolve()) as url:
+        session = Session(url)
+        session.login("alice", password)
+        repo = session.api("/repos", {"name": "changed"})
+        git("-C", work, "push", repo["clone_url"], "main", denied=True)
+        assert (data / "receive-finished").exists()
+
+    (data / "interrupt-after-receive").unlink()
+    rid = str(repo["id"])
+    bare = data / "repos" / (rid + ".git")
+    assert git("-C", bare, "rev-parse", "main") == head
+    before = time.time()
+    recovered = []
+    for _ in range(2):
+        run(*MANAGE, "refresh_discovery", rid, cwd=BACKEND, env=env)
+        with server(env) as url:
+            session = Session(url)
+            session.login("alice", password)
+            (row,) = session.api("/recent?q=alice/changed")["items"]
+            recovered.append(row["change"])
+            assert row["change"]["kind"] == "push"
+            assert datetime.fromisoformat(row["change"]["at"]).timestamp() <= before
+            assert row["languages"] == [{"language": "python", "files": 1}]
+            assert git("-C", bare, "rev-parse", "main") == head
+    assert recovered[0] == recovered[1]
+    print("An interrupted receive kept its original push time through two refreshes.")
+
+
 def exercise(folder):
     data = folder / "data"
     env = {
@@ -276,6 +325,8 @@ def exercise(folder):
             denied=denied,
         )
 
+    if "--personal" in sys.argv[1:]:
+        interrupted_observation(folder, data, env, git, password)
     measure(folder, data, env, git, password)
     interrupt(folder, data, env, client, git, password)
 

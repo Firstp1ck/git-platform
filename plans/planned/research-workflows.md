@@ -2455,3 +2455,18 @@ The first release of Tags, Releases and review advice covers F8 and F5.
 Use the existing two independent Sol reviews of the integrated work,
 one for storage, access and recovery and one for both clients, followed
 by a focused check of accepted corrections.
+
+### Personal discovery compatibility and recovery probes
+
+The opt-in upgrade check built a populated copy, published and starred
+the repository with the 28b018c client and compared repository, star
+and profile responses. It stopped at the new library command as expected
+with the pre-discovery CLI. The restore script will include that baseline
+when the new clients and service are integrated.
+
+A test-only Git transport wrapper stopped the disposable application
+immediately after Git returned. The client saw no success response.
+The bare repository held the exact intended main commit. The test reached
+refresh_discovery, which the previous release lacks. With the new release
+check that refreshing twice preserves the original observation time and
+indexes one Python file. The transport wrapper lives in tests only.
