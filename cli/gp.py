@@ -8,14 +8,19 @@ import os
 import re
 import shlex
 import signal
-import ssl
 import sys
 import uuid
 from urllib.parse import urlencode
 
+import gp_accounts
 import gp_advice
+import gp_api
 import gp_integrations
 import gp_runs
+import gp_tools
+from gp_accounts import configured_origin as configured_origin
+from gp_accounts import dispatch_credential, package_credential
+from gp_http import Failure, api_error, exchange, strict_json
 from gp_response import (
     COLUMNS,
     DOWNLOADS,
@@ -26,7 +31,6 @@ from gp_response import (
     branch_name,
     check_name,
     display_hits,
-    dns_host,
     human,
     is_oid,
     package_part,
@@ -34,7 +38,6 @@ from gp_response import (
     safe,
     sha1,
     slug,
-    unique_fields,
     validate,
 )
 from gp_transfer import (
@@ -44,12 +47,17 @@ from gp_transfer import (
     prepare_upload,
     publish_file,
     read_upload,
-    verified_content,
 )
 
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
+SHORTCUTS = {"doctor", "browse", "clone", "checkout", "push", "status"}
 PUBLIC_READS = {
+    "schema",
+    "api",
+    "browse",
+    "clone",
+    "checkout",
     *PACKAGE_READS,
     "contribution_attribution",
     "tags",
@@ -360,6 +368,15 @@ def repository_commands(commands):
     explore.option("--kind", choices=("all", "original", "fork"))
     paged(explore)
     repos = commands.add_parser("repo").add_subparsers(required=True)
+    clone = repos.add_parser("clone", allow_abbrev=False)
+    clone.set_defaults(action="clone")
+    clone.add_argument("repo", type=target)
+    clone.add_argument("directory")
+    push = repos.add_parser("push", allow_abbrev=False)
+    push.set_defaults(action="push")
+    push.add_argument("repo", type=target)
+    push.option("--branch", required=True, type=git_branch)
+    push.option("--oid", required=True, type=pinned_oid)
     repos.add_parser("list").set_defaults(action="repos")
     create = repos.add_parser("create")
     create.set_defaults(action="repo")
@@ -636,13 +653,64 @@ def advice_commands(commands):
     retryable(share, canonical=True)
 
 
+def target(value):
+    return confirmation(value) if "/" in value else positive(value)
+
+
+def git_branch(value):
+    if not branch_name(value, limit=4096):
+        raise argparse.ArgumentTypeError("expected an exact Git branch name")
+    return value
+
+
+def tooling_commands(commands):
+    account = commands.add_parser("account").add_subparsers(required=True)
+    for edit in ("list", "add", "remove", "bind", "unbind"):
+        parser = account.add_parser(edit, allow_abbrev=False)
+        parser.set_defaults(action="account", edit=edit)
+        if edit not in ("list", "unbind"):
+            parser.add_argument("name", type=gp_accounts.selector)
+        if edit == "add":
+            parser.option("--user", required=True, type=identifier)
+            parser.option("--origin", required=True)
+        elif edit == "bind":
+            parser.option("--replace", nargs=0, default=False)
+        elif edit == "unbind":
+            parser.option("--path", metavar="ABSOLUTE_ROOT")
+    doctor = commands.add_parser("doctor", allow_abbrev=False)
+    doctor.set_defaults(action="doctor")
+    doctor.add_argument("repo", nargs="?", type=target)
+    browse = commands.add_parser("browse", allow_abbrev=False)
+    browse.set_defaults(action="browse")
+    browse.add_argument("repo", type=target)
+    browse.option("--pr", type=positive)
+    browse.option("--tab", choices=("files", "discussion", "merge"))
+    browse.option("--thread", type=positive)
+    browse.option("--ref", type=git_branch)
+    browse.option("--path")
+    browse.option("--line", type=positive)
+    commands.add_parser("schema").set_defaults(action="schema")
+    api = commands.add_parser("api", allow_abbrev=False)
+    api.set_defaults(action="api")
+    api.add_argument("path")
+    api.option("--method", choices=("GET", "POST"), default="GET")
+    api.add_argument("--query", action="append", default=[], metavar="KEY=VALUE")
+    api.option("--fields")
+    api.option("--paginate", nargs=0, default=False)
+    api.option("--input")
+    retryable(api, canonical=True)
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
     root = Parser(prog="gp", description=__doc__, allow_abbrev=False)
+    root.add_argument("--version", action="version", version="gp 0.1.0")
+    root.option("--account", type=gp_accounts.selector, metavar="NAME")
     root.add_argument("--json", action="store_true", help="write API JSON to stdout")
     root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
     commands = root.add_subparsers(required=True)
+    tooling_commands(commands)
     repository_commands(commands)
     discovery_commands(commands)
     distribution_commands(commands)
@@ -650,6 +718,7 @@ def arguments(argv):
     integration_commands(commands)
     advice_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
+    auth.add_parser("status").set_defaults(action="status")
     for name in ("tokens", "package-tokens", "dispatch-tokens"):
         tokens = auth.add_parser(name, allow_abbrev=False)
         tokens.set_defaults(action=name.replace("-", "_"))
@@ -687,6 +756,11 @@ def arguments(argv):
 
 def pull_commands(commands):
     pulls = commands.add_parser("pr").add_subparsers(required=True)
+    checkout = pulls.add_parser("checkout", allow_abbrev=False)
+    checkout.set_defaults(action="checkout")
+    checkout.add_argument("repo", type=target)
+    checkout.add_argument("number", type=positive)
+    checkout.add_argument("directory")
     command(pulls, "list", "pulls")
     command(pulls, "show", "detail", numbered=True)
     command(pulls, "files", "files", numbered=True)
@@ -773,27 +847,6 @@ def merge_commands(commands):
     enable.option("--approvals", choices=tuple(map(str, range(11))), required=True)
     enable.option("--checks", type=check_list, default="", help="comma-separated manual checks")
     enable.option("--queue-only", nargs=0, default=False)
-
-
-def configured_origin():
-    if "GIT_PLATFORM_HTTPS_ORIGIN" in os.environ:
-        if "GIT_PLATFORM_URL" in os.environ:
-            raise UsageError("Set only one of GIT_PLATFORM_URL and GIT_PLATFORM_HTTPS_ORIGIN.")
-        match = re.fullmatch(
-            r"https://([A-Za-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?",
-            os.environ["GIT_PLATFORM_HTTPS_ORIGIN"],
-        )
-        if not match or not dns_host(match[1]) or int(match[2] or 443) > 65535:
-            raise UsageError(
-                "GIT_PLATFORM_HTTPS_ORIGIN must be https://HOST[:PORT] with a DNS name."
-            )
-        port = f":{match[2]}" if match[2] not in (None, "443") else ""
-        return f"https://{match[1].lower()}{port}"
-    origin = os.environ.get("GIT_PLATFORM_URL", "http://127.0.0.1:8000")
-    match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})/?", origin)
-    if not match or not 1 <= int(match[1]) <= 65535:
-        raise UsageError("GIT_PLATFORM_URL must be http://127.0.0.1:PORT (1-65535).")
-    return f"http://127.0.0.1:{int(match[1])}"
 
 
 def page(path, before, **params):
@@ -1162,74 +1215,6 @@ def pull_endpoint(pulls, args):
     raise UsageError("Unknown pull request command.")
 
 
-def deadline_expired(signum, frame):
-    raise TimeoutError("HTTP deadline exceeded")
-
-
-def reject_number(value):
-    raise ValueError("Expected an integer")
-
-
-def strict_json(value):
-    return json.loads(
-        value,
-        parse_float=reject_number,
-        parse_constant=reject_number,
-        object_pairs_hook=unique_fields,
-    )
-
-
-def exchange(origin, token, path, body, action, *, upload=None, expected=None):
-    transfer = upload is not None or expected is not None
-    headers = {
-        "Accept": "application/octet-stream, application/json" if expected else "application/json"
-    }
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-    if upload is not None:
-        headers["Content-Type"] = "application/octet-stream"
-        headers["X-Upload-Metadata"] = upload
-    elif body is not None:
-        headers["Content-Type"] = "application/json"
-    # Connect directly. No proxy discovery, URL resolution or redirect handling.
-    scheme, host = origin.split("://")
-    timeout = 60 if transfer else 15
-    if scheme == "https":
-        connection = http.client.HTTPSConnection(
-            host, timeout=timeout, context=ssl.create_default_context()
-        )
-    else:
-        connection = http.client.HTTPConnection(host, timeout=timeout)
-    # A socket timeout alone allows a peer to keep the CLI waiting byte by byte.
-    signal.signal(signal.SIGALRM, deadline_expired)
-    signal.alarm(60 if transfer else 30)
-    try:
-        connection.request("GET" if body is None else "POST", path, body, headers)
-        with connection.getresponse() as response:
-            status = response.status
-            if 300 <= status < 400:
-                return status, None
-            if expected is not None and status == 200:
-                return status, verified_content(response, expected)
-            # A discussion can include 1,000 comments of 16k escaped code points.
-            limit = (224 if action in ("detail", "pulls") else 8) * 1024 * 1024
-            if status >= 400:
-                limit = 64 * 1024
-            if response.length is not None and response.length > limit:
-                return status, None
-            data = response.read(limit + 1)
-            if len(data) > limit or response.length:
-                return status, None
-    finally:
-        signal.alarm(0)
-        connection.close()
-    try:
-        result = strict_json(data.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return status, None
-    return status, result
-
-
 def report(
     as_json,
     code,
@@ -1242,6 +1227,8 @@ def report(
     action=None,
     digest=None,
     share=None,
+    account=None,
+    retry_after=None,
 ):
     if token:
         detail = detail.replace(token, "[redacted]")
@@ -1270,7 +1257,11 @@ def report(
             detail += " Use gp repo cancel-fork ID --confirm NAME to release the reservation."
         elif action == "fork":
             detail += " Check gp repo list for a completed copy."
+    if account and (uncertain or request_id or code == "actor_changed"):
+        detail += f" Keep --account {account} and GIT_PLATFORM_TOKEN_{account}."
     error = dict(code=code, detail=detail)
+    if retry_after is not None:
+        error["retry_after"] = retry_after
     if status:
         error["status"] = status
     if request_id:
@@ -1279,28 +1270,6 @@ def report(
     print(
         json.dumps(error) if as_json else f"{prefix}{safe(code)}: {safe(detail)}", file=sys.stderr
     )
-
-
-def api_error(data, token):
-    return (
-        isinstance(data, dict)
-        and data.keys() == {"code", "detail"}
-        and isinstance(data["code"], str)
-        and re.fullmatch(r"[a-z][a-z0-9_]*", data["code"])
-        and isinstance(data["detail"], str)
-        and bool(data["detail"].strip())
-        and not re.search(r"[\x00\ud800-\udfff]", data["detail"])
-        and (token is None or token not in data["code"])
-    )
-
-
-def package_credential(token):
-    # An older 43-character account token can also start with pkg_.
-    return token is not None and re.fullmatch(r"pkg_[A-Za-z0-9_-]{43}", token) is not None
-
-
-def dispatch_credential(token):
-    return token is not None and re.fullmatch(r"run_[A-Za-z0-9_-]{43}", token) is not None
 
 
 def landing_error(args, status, code, detail, uncertain):
@@ -1351,6 +1320,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=write,
             digest=digest,
+            account=getattr(args, "account", None),
             share=args if args.action == "advice_share" else None,
             action=args.action,
         )
@@ -1435,6 +1405,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=uncertain,
             digest=digest,
+            account=getattr(args, "account", None),
             share=args if args.action == "advice_share" else None,
             action=args.action,
         )
@@ -1474,6 +1445,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             request_id=request_id,
             uncertain=write,
             digest=digest,
+            account=getattr(args, "account", None),
             share=args if args.action == "advice_share" else None,
             action=args.action,
         )
@@ -1485,8 +1457,11 @@ def withdrawn_detail(file):
     return f" File {file['id']} (SHA-256 {file['sha256']}). Metadata and previous downloads remain."
 
 
-def download(args, origin, token, path):
+def download(args, client, path):
+    origin, token = client.origin, client.token
     with destination(args.output) as (directory, name):
+        if client.name and token:
+            client.verify()
         result, metadata = request(args, origin, token, path)
         if result:
             return result, None
@@ -1663,24 +1638,31 @@ def refresh_receipt(args, data, origin, token):
 
 
 def main(argv):
+    token = None
+    args = None
     try:
         args = arguments(argv)
-        origin = configured_origin()
-        token = None
-        if not args.anonymous:
-            token = os.environ.get("GIT_PLATFORM_TOKEN", "")
-            if not re.fullmatch(r"[!-~]+", token):
-                raise UsageError("Set GIT_PLATFORM_TOKEN to an account or repository token.")
-            if dispatch_credential(token) and args.action != "workflow_dispatch":
-                raise UsageError("A dispatch token can only be used with workflow dispatch.")
-            if (
-                package_credential(token)
-                and args.action not in PACKAGE_READS
-                and args.action != "package_publish"
-            ):
-                raise UsageError(
-                    "A dedicated package token can only be used with package commands."
-                )
+        if args.action == "account":
+            data = gp_accounts.administer(args)
+            print(json.dumps(data) if args.json else gp_tools.human(args, data))
+            return 0
+        client = gp_accounts.select(args)
+        origin, token = client.origin, client.token
+        if dispatch_credential(token) and args.action != "workflow_dispatch":
+            raise UsageError("A dispatch token can only be used with workflow dispatch.")
+        if (
+            package_credential(token)
+            and args.action not in PACKAGE_READS
+            and args.action != "package_publish"
+        ):
+            raise UsageError("A dedicated package token can only be used with package commands.")
+        if args.action in ("schema", "api"):
+            print(json.dumps(gp_api.run(args, client)))
+            return 0
+        if args.action in SHORTCUTS:
+            data = gp_tools.run(args, client)
+            print(json.dumps(data) if args.json else gp_tools.human(args, data))
+            return 0
         if args.action == "advice_share" and args.origin != origin:
             raise gp_advice.Changed("Restore the exact configured origin from advice preview.")
         path, payload = endpoint(args)
@@ -1695,23 +1677,52 @@ def main(argv):
             body = json.dumps(payload).encode() if payload is not None else None
             if body and len(body) > 1024 * 1024:
                 raise UsageError("JSON request exceeds 1 MiB.")
+        if args.account and token and args.action not in DOWNLOADS:
+            client.verify()
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
             if result:
                 return result
         if args.action in DOWNLOADS:
-            result, data = download(args, origin, token, path)
+            result, data = download(args, client, path)
         else:
             if request_id:
                 announce_write(args, request_id)
             result, data = request(args, origin, token, path, body, request_id, upload=upload)
         if not result and args.action.startswith("advice_"):
             return gp_advice.finish(args, origin, data)
+    except Failure as error:
+        report(
+            args.json or args.action in ("api", "schema"),
+            error.code,
+            error.detail,
+            token=token,
+            status=error.status,
+            request_id=error.request_id,
+            retry_after=error.retry_after,
+            account=args.account,
+        )
+        return error.exit_code
+    except KeyboardInterrupt:
+        report("--json" in argv, "interrupted", "Interrupted.")
+        return 130
+    except OSError:
+        report(
+            "--json" in argv,
+            "io_error",
+            "Local I/O failed or timed out. Check files and permissions.",
+        )
+        return 3
     except gp_advice.AdviceError as error:
         report(args.json, error.code, str(error), token=token)
         return error.exit_code
     except (UsageError, UnicodeError) as error:
-        report("--json" in argv, "usage", str(error), token=os.environ.get("GIT_PLATFORM_TOKEN"))
+        report(
+            "--json" in argv or bool(args and args.action in ("api", "schema")),
+            "usage",
+            str(error),
+            token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
+        )
         return 2
 
     if result:
@@ -1744,5 +1755,11 @@ def main(argv):
     return 0
 
 
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
     sys.exit(main(sys.argv[1:]))

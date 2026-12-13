@@ -258,7 +258,8 @@ def validate(args, data):
 
 def hint(args, status, code):
     if code == "actor_changed" and args.action == "advice_share":
-        return f" Restore GIT_PLATFORM_TOKEN for {args.actor} on {args.origin} before retrying."
+        variable = f"GIT_PLATFORM_TOKEN_{args.account}" if args.account else "GIT_PLATFORM_TOKEN"
+        return f" Restore {variable} for {args.actor} on {args.origin} before retrying."
     if args.json:
         return ""
     if status == 404 and code == "not_found":
@@ -377,7 +378,10 @@ def instructions(args, data):
     ):
         lines.append("Cannot safely display commands for this installation path.")
         return "\n".join(lines)
-    command = shlex.join(["env", "-u", unset, f"{use}={origin}", sys.executable, script, "advice"])
+    selector = ["--account", args.account] if args.account else []
+    command = shlex.join(
+        ["env", "-u", unset, f"{use}={origin}", sys.executable, script, *selector, "advice"]
+    )
     if preview["files"]:
         flag = "--handoff" if args.route in TOOLS else "--output FILE"
         lines.append(f"{command} run {pins} --confirm {data['sha256']} {flag}")

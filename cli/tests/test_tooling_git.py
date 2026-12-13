@@ -1,0 +1,396 @@
+"""Real Git smart HTTP on a disposable loopback host with a synthetic API."""
+
+import base64
+import json
+import os
+import signal
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from test_gp import CLI, EXAMPLE, TOKEN
+
+BASIC = "Basic " + base64.b64encode(f"lab:{TOKEN}".encode()).decode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def reply(self, status, body, kind="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def api(self, url):
+        host = self.server
+        if url.path == "/api/v1/account/identity":
+            return dict(user="lab", scope="account", repo_id=None)
+        if url.path in ("/api/v1/repos/7", "/api/v1/resolve/lab/old", "/api/v1/resolve/lab/relay"):
+            return host.repo
+        if url.path == "/api/v1/repos/7/pulls/42":
+            return EXAMPLE["detail"]
+        if url.path == "/api/v1/repos/7/branch":
+            branch = parse_qs(url.query)["name"][0]
+            result = subprocess.run(
+                ["git", "rev-parse", "--verify", "refs/heads/" + branch],
+                cwd=host.root / "relay.git",
+                env=host.env,
+                capture_output=True,
+                timeout=5,
+            )
+            if branch == "main" and host.fail_main:
+                return None
+            if result.returncode:
+                return dict(code="ref_not_found", detail="Missing.")
+            return dict(name=branch, oid="1" * 40 if host.move else result.stdout.decode().strip())
+        return None
+
+    def do_GET(self):
+        host = self.server
+        url = urlsplit(self.path)
+        auth = self.headers.get("Authorization")
+        host.calls.append((self.command, url.path, auth))
+        if url.path.startswith("/api/"):
+            data = self.api(url)
+            if data is None:
+                return self.reply(503, b"{}")
+            return self.reply(404 if "code" in data else 200, json.dumps(data).encode())
+        if not url.path.startswith("/git/lab/relay.git/") or auth != host.expected:
+            return self.reply(401, b"{}")
+        if host.block:
+            host.ready.set()
+            host.resume.wait(6)
+            return
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        result = subprocess.run(
+            ["git", "http-backend"],
+            env=dict(
+                host.env,
+                GIT_PROJECT_ROOT=str(host.root),
+                GIT_HTTP_EXPORT_ALL="1",
+                PATH_INFO=url.path.removeprefix("/git/lab"),
+                QUERY_STRING=url.query,
+                REQUEST_METHOD=self.command,
+                REMOTE_USER="lab",
+                CONTENT_LENGTH=str(len(body)),
+                CONTENT_TYPE=self.headers.get("Content-Type", ""),
+            ),
+            input=body,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        headers, payload = result.stdout.split(b"\r\n\r\n", 1)
+        kind = next(
+            line[14:] for line in headers.decode().splitlines() if line.startswith("Content-Type: ")
+        )
+        if host.lose and url.path.endswith("/git-receive-pack"):
+            return
+        if host.claim:
+            host.claim.mkdir()
+            host.claim = None
+        self.reply(200, payload, kind)
+
+    do_POST = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+class SmartHTTPTests(unittest.TestCase):
+    def start(self, tls=False):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = dict(
+            HOME=str(self.root), TMPDIR=str(self.root), PATH=os.defpath, GIT_CONFIG_NOSYSTEM="1"
+        )
+        self.git(self.root, "init", "--bare", "-b", "main", "relay.git")
+        host = self.host = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(host.server_close)
+        self.origin = f"http://127.0.0.1:{host.server_port}"
+        self.gp_env = dict(GIT_PLATFORM_URL=self.origin)
+        if tls:
+            self.origin = f"https://localhost:{host.server_port}"
+            cert, key = self.root / "cert", self.root / "key"
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-noenc",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=localhost",
+                    "-addext",
+                    "subjectAltName=DNS:localhost",
+                    "-keyout",
+                    key,
+                    "-out",
+                    cert,
+                ],
+                env=self.env,
+                capture_output=True,
+                check=True,
+                timeout=10,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            host.socket = context.wrap_socket(host.socket, server_side=True)
+            self.gp_env = dict(GIT_PLATFORM_HTTPS_ORIGIN=self.origin, SSL_CERT_FILE=str(cert))
+        host.root, host.env, host.calls = self.root, self.env, []
+        host.repo = dict(EXAMPLE["repo"], clone_url=self.origin + "/git/lab/relay.git")
+        host.lose = host.move = host.fail_main = host.block = False
+        host.expected, host.claim = BASIC, None
+        worker = threading.Thread(target=host.serve_forever, args=(0.05,))
+        worker.start()
+        self.addCleanup(worker.join, 3)
+        self.addCleanup(host.shutdown)
+
+    def git(self, cwd, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Lab", "-c", "user.email=lab@example.invalid", *args],
+            cwd=cwd,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=8,
+        ).stdout.strip()
+
+    def gp(self, *args, cwd=None, code=0, **env):
+        self.host.calls.clear()
+        result = subprocess.run(
+            [sys.executable, "-B", CLI, "--json", *args],
+            cwd=cwd or self.root,
+            env={**self.env, **self.gp_env, "GIT_PLATFORM_TOKEN": TOKEN, **env},
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, code, result.stderr)
+        for secret in (BASIC.split()[1], TOKEN):
+            self.assertNotIn(secret, result.stderr + result.stdout)
+        self.err = result.stderr
+        if code:
+            self.assertFalse(result.stdout)
+            return json.loads(result.stderr.splitlines()[-1])
+        return json.loads(result.stdout)
+
+    def clone(self):
+        source = self.root / 'checkout : α "here"'
+        self.assertEqual(self.gp("repo", "clone", "7", source)["oid"], None)
+        self.assertIn("git switch", self.err)
+        self.assertEqual(self.git(source, "symbolic-ref", "HEAD"), "refs/heads/main")
+        path = source / "notes α.txt"
+        path.write_text("one\n")
+        self.git(source, "add", path)
+        self.git(source, "commit", "-m", "Initial")
+        return source
+
+    def push(self, source, branch="main", **kwargs):
+        oid = self.git(source, "rev-parse", "HEAD")
+        return self.gp("repo", "push", "7", "--branch", branch, "--oid", oid, cwd=source, **kwargs)
+
+    def test_real_git_with_named_account_linked_checkout_and_alias(self):
+        self.start()
+        self.gp(
+            "account",
+            "add",
+            "WORK",
+            "--user",
+            "lab",
+            "--origin",
+            self.origin,
+            GIT_PLATFORM_TOKEN_WORK=TOKEN,
+        )
+        self.gp_env["GIT_PLATFORM_TOKEN_WORK"] = TOKEN
+        self.assertTrue(self.gp("--account", "WORK", "doctor", "lab/old")["alias"])
+        self.assertEqual(self.host.calls[-1], ("GET", "/git/lab/relay.git/info/refs", BASIC))
+        source = self.clone()
+        self.gp("account", "bind", "WORK", cwd=source)
+        self.assertEqual(
+            self.gp("auth", "status", cwd=source, GIT_DIR="/invalid")["source"], "binding"
+        )
+        self.assertIsNone(self.push(source)["new_pull"])
+        self.assertTrue(self.gp("doctor", "7", cwd=source)["upload_pack"])
+        linked = self.root / "linked"
+        self.git(source, "worktree", "add", "-b", "fix/http", linked)
+        self.assertEqual(self.gp("auth", "status", cwd=linked)["source"], "environment")
+        self.gp("account", "bind", "WORK", cwd=linked)
+        self.git(linked, "commit", "--allow-empty", "-m", "Next")
+        head = self.git(linked, "rev-parse", "HEAD")
+        alias = self.origin + "/git/lab/old.git"
+        self.git(source, "config", "remote.origin.url", alias)
+        self.git(source, "config", "url.file:///invalid.insteadOf", self.origin)
+        sentinel = self.root / "unexpected"
+        self.git(source, "config", "credential.helper", f"!touch {sentinel}")
+        hook = source / ".git/hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch {sentinel}\nexit 1\n")
+        hook.chmod(0o700)
+        refs = self.git(source, "show-ref")
+        result = self.push(linked, "fix/http", GIT_DIR="/invalid", GIT_CONFIG_COUNT="99")
+        self.assertEqual(result["new_pull"], self.origin + "/repos/7/pulls/new?ref=fix%2Fhttp")
+        for part in ("lab/old", "lab/relay", "fix/http", head, "as lab"):
+            self.assertIn(part, self.err)
+        self.assertEqual(self.git(source, "show-ref"), refs)
+        self.assertFalse(sentinel.exists())
+        self.assertEqual(self.git(source, "config", "remote.origin.url"), alias)
+        target = self.root / "review"
+        self.assertIsNone(self.gp("pr", "checkout", "7", "42", target)["branch"])
+        self.assertEqual(self.git(target, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.git(target, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+        self.git(target, "fsck", "--strict")
+        self.host.move = True
+        failed = self.root / "moved"
+        self.gp("pr", "checkout", "7", "42", failed, code=3)
+        self.assertFalse(failed.exists())
+        self.assertFalse(list(self.root.glob(".gp-*")))
+        self.git(source, "config", "remote.origin.pushurl", alias)
+        self.push(linked, "fix/http", code=2)
+        self.assertFalse(self.host.calls)
+
+    def test_https_clone_push_and_anonymous_read(self):
+        self.start(tls=True)
+        self.assertTrue(self.gp("doctor", "7")["upload_pack"])
+        source = self.clone()
+        oid = self.push(source)["oid"]
+        self.host.expected = None
+        self.host.repo.update(
+            visibility="public",
+            role="visitor",
+            can_administer=False,
+            can_collaborate=False,
+            can_push=False,
+        )
+        copy = self.root / "copy"
+        self.assertEqual(self.gp("--anonymous", "repo", "clone", "7", copy)["oid"], oid)
+        self.assertTrue(all(auth is None for _, _, auth in self.host.calls))
+        self.assertEqual((copy / "notes α.txt").read_text(), "one\n")
+        self.assertNotIn(TOKEN, (copy / ".git/config").read_text())
+
+    def test_rejection_lost_result_and_failed_verification(self):
+        self.start()
+        source = self.clone()
+        self.host.lose = True
+        self.assertEqual(self.push(source, code=3)["code"], "push_unverified")
+        self.assertFalse(any(path.endswith("/branch") for _, path, _ in self.host.calls))
+        self.assertEqual(
+            self.git(self.root / "relay.git", "rev-parse", "main"),
+            self.git(source, "rev-parse", "HEAD"),
+        )
+        self.host.lose = False
+        self.host.move = True
+        error = self.push(source, code=3)
+        self.assertEqual(error["code"], "push_unverified")
+        self.assertIn("acknowledged", error["detail"])
+        self.host.move = False
+        self.host.fail_main = True
+        linked = self.root / "topic"
+        self.git(source, "worktree", "add", "-b", "topic", linked)
+        self.assertIsNone(self.push(linked, "topic")["new_pull"])
+        self.assertIn("Could not check main", self.err)
+        self.host.fail_main = False
+        other = self.root / "other"
+        self.gp("repo", "clone", "7", other)
+        self.git(other, "commit", "--allow-empty", "-m", "Advance")
+        self.push(other)
+        self.assertEqual(self.push(source, code=3)["code"], "push_rejected")
+
+    def test_cancel_in_flight_git_and_preserve_destination(self):
+        self.start()
+        self.host.block = True
+        self.host.ready = threading.Event()
+        self.host.resume = threading.Event()
+        target = self.root / "cancelled"
+        with subprocess.Popen(
+            [sys.executable, "-B", CLI, "--json", "repo", "clone", "7", target],
+            cwd=self.root,
+            env={**self.env, **self.gp_env, "GIT_PLATFORM_TOKEN": TOKEN},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                self.assertTrue(self.host.ready.wait(5))
+                process.send_signal(signal.SIGINT)
+                stdout, stderr = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 130, stderr)
+                self.assertFalse(stdout)
+                self.assertNotIn(TOKEN.encode(), stderr)
+                self.assertNotIn(BASIC.encode(), stderr)
+                self.assertFalse(target.exists())
+                self.assertFalse(list(self.root.glob(".gp-*")))
+            finally:
+                self.host.resume.set()
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=3)
+
+    def test_only_local_url_and_confirmed_commit_can_be_sent(self):
+        self.start()
+        source = self.clone()
+        self.gp("repo", "push", "7", "--branch", "main", "--oid", "0" * 40, cwd=source, code=2)
+        self.assertFalse(self.host.calls)
+        included = self.root / "included"
+        included.write_text('[remote "origin"]\nurl = ' + self.host.repo["clone_url"] + "\n")
+        self.git(source, "config", "include.path", included)
+        self.git(source, "config", "--unset", "remote.origin.url")
+        self.push(source, code=2)
+        self.assertFalse(self.host.calls)
+        for url in (
+            "http://127.0.0.1:1/git/lab/relay.git",
+            self.origin.replace("://", "://lab@") + "/git/lab/relay.git",
+        ):
+            self.git(source, "config", "remote.origin.url", url)
+            self.push(source, code=2)
+            self.assertFalse(self.host.calls)
+        self.git(source, "config", "--add", "remote.origin.url", self.host.repo["clone_url"])
+        self.push(source, code=2)
+        self.assertFalse(self.host.calls)
+
+    def test_origin_publication_and_advertisement_guards(self):
+        self.start()
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_git import remote_name, valid_advertisement
+            from gp_transfer import UsageError
+        self.assertEqual(
+            remote_name("http://127.0.0.1:80", "http://127.0.0.1/git/lab/relay.git"), "lab/relay"
+        )
+        for url in (
+            "http://127.0.0.1/git/lab/relay.git",
+            "http://127.0.0.1:1/git/lab/relay.git",
+            self.origin + "/git/lab/relay.git?x",
+            "file:///tmp/repo",
+        ):
+            with self.assertRaises(UsageError):
+                remote_name(self.origin, url)
+        for data in (
+            b"",
+            b"0000",
+            b"001e# service=git-upload-pack\n0000",
+            b"001e# service=git-upload-pack\n00000000noise",
+        ):
+            self.assertFalse(valid_advertisement(data))
+        link = self.root / "alias"
+        link.symlink_to(self.root)
+        for path in (self.root, link, link / "copy"):
+            self.gp("repo", "clone", "7", path, code=2)
+            self.assertFalse(self.host.calls)
+        target = self.host.claim = self.root / "claimed"
+        self.gp("repo", "clone", "7", target, code=3)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertFalse(list(self.root.glob(".gp-*")))
+        self.host.repo["clone_url"] = "http://127.0.0.1:1/git/lab/relay.git"
+        self.gp("doctor", "7", code=2)
+        self.assertFalse(any(path.startswith("/git/") for _, path, _ in self.host.calls))
