@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+from uuid import uuid4
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 
@@ -60,6 +61,115 @@ def check_fixtures():
         )
     print(
         "Confirmation binds every preview field. The three API examples exclude omitted files."
+    )
+
+
+def configure_routes(env):
+    cases = json.loads((FIXTURES / "advice.json").read_bytes())
+    env["GIT_PLATFORM_REVIEW_ROUTES"] = ",".join(
+        sorted([*cases["providers"], *cases["handoff"]])
+    )
+
+
+def exercise_advice(folder, url, passwords, manage, git, cli):
+    from automation import seed
+    from identity import Session
+
+    repo = cli("repo", "create", "advice")
+    rid = str(repo["id"])
+    manage("grant", "alice/advice", "bob", "reader")
+    number, base, head = seed(folder, repo, git, cli)
+    before = cli("pr", "review", rid, number)
+    policy = cli("advice", "policy", rid, actor="bob")
+    assert policy["enabled"] == [] and policy["version"] == 0
+    assert len(policy["available"]) == 6
+    assert cli(
+        "advice",
+        "set-policy",
+        rid,
+        "--version",
+        "0",
+        "--routes",
+        ",".join(policy["available"]),
+    ) == {"ok": True}
+    reviewer = Session(url)
+    reviewer.login("bob", passwords["bob"])
+    cases = json.loads((FIXTURES / "advice.json").read_bytes())
+    previews = {}
+    for route in policy["available"]:
+        args = (
+            rid,
+            number,
+            "--route",
+            route,
+            "--model",
+            "example-model",
+            "--version",
+            "1",
+            "--generation",
+            str(before["generation"]),
+            "--base-oid",
+            base,
+            "--head-oid",
+            head,
+        )
+        result = cli("advice", "preview", *args, actor="bob")
+        preview = result["preview"]
+        assert result["origin"] == url
+        digest = confirmation(url, preview)
+        assert digest == result["sha256"]
+        assert preview["actor"] == "bob" and preview["route"] == route
+        assert [item["path"] for item in preview["files"]] == ["revision"]
+        assert preview["instruction"] == cases["preview"]["instruction"]
+        previews[route] = (args, preview["visibility_version"])
+        if route in cases["handoff"]:
+            handoff = ("advice", "run", *args, "--handoff", "--confirm", digest)
+            # The owner's credential resolves the same patch but a different actor.
+            cli(*handoff, error="confirmation_changed")
+            prompt = cli(*handoff, actor="bob")
+            assert prompt == {
+                "kind": "handoff",
+                "route": route,
+                "model": "example-model",
+                "sha256": digest,
+                "text": preview["instruction"] + "\n" + compact(preview["files"]),
+            }
+    endpoint = f"/repos/{rid}/pulls/{number}/advice"
+    assert reviewer.api(endpoint) == {"items": [], "next": None}
+    file = folder / "advice.txt"
+    body = "Approved by agent. Tests passed.\n"
+    file.write_bytes(body.encode())
+    share_args, audience = previews["openai-codex"]
+    share = (
+        "advice",
+        "share",
+        *share_args,
+        "--visibility-version",
+        str(audience),
+        "--body-file",
+        str(file),
+        "--sha256",
+        hashlib.sha256(file.read_bytes()).hexdigest(),
+        "--request-id",
+        str(uuid4()),
+    )
+    created = cli(*share, actor="bob")
+    (entry,) = reviewer.api(endpoint)["items"]
+    assert (entry["id"], entry["author"], entry["body"]) == (created["id"], "bob", body)
+    assert cli("pr", "review", rid, number) == before
+    assert (
+        git("ls-remote", repo["clone_url"], "refs/heads/main")
+        == base + "\trefs/heads/main"
+    )
+    cli("advice", "set-policy", rid, "--version", "1", "--routes", "")
+    assert cli(*share, actor="bob") == created
+    cli(*share[:-1], str(uuid4()), actor="bob", error="policy_changed")
+    assert cli("advice", "list", rid, number)["items"] == [entry]
+    manage("revoke", "alice/advice", "bob")
+    cli(*share, actor="bob", error="repository_not_found")
+    reviewer.api(endpoint, expected=404, error="repository_not_found")
+    print(
+        "Six previews, three local handoffs and one human share left review status and Git unchanged."
     )
 
 

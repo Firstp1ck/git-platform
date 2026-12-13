@@ -187,6 +187,7 @@ def exercise(
     landing=False,
     automation=False,
     integrations=False,
+    advice=False,
     runner=False,
 ):
     env = {
@@ -257,7 +258,15 @@ def exercise(
 
         check_fixtures()
         configure_destination(folder, env)
+    if advice:
+        import advice as review_agents
+
+        review_agents.check_fixtures()
+        review_agents.configure_routes(env)
     with server(env) as url:
+        if advice:
+            review_agents.exercise_advice(folder, url, passwords, manage, git, cli)
+            return
         if integrations:
             exercise_contributions(url, passwords, manage, cli, git, folder)
             return
@@ -705,6 +714,11 @@ if __name__ == "__main__":
     mode.add_argument(
         "--integrations", action="store_true", help="exercise contribution moderation"
     )
+    mode.add_argument(
+        "--advice",
+        action="store_true",
+        help="exercise review handoff without a provider",
+    )
     parser.add_argument(
         "--runner",
         action="store_true",
@@ -728,5 +742,6 @@ if __name__ == "__main__":
             landing=args.landing,
             automation=args.automation,
             integrations=args.integrations,
+            advice=args.advice,
             runner=args.runner,
         )
