@@ -178,7 +178,16 @@ esac
     return str(ask)
 
 
-def exercise(folder, browser, screenshots, large_fork=False, *, landing=False):
+def exercise(
+    folder,
+    browser,
+    screenshots,
+    large_fork=False,
+    *,
+    landing=False,
+    automation=False,
+    runner=False,
+):
     env = {
         key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG") if key in os.environ
     }
@@ -239,6 +248,36 @@ def exercise(folder, browser, screenshots, large_fork=False, *, landing=False):
         return json.loads(out)
 
     with server(env) as url:
+        if automation:
+            from automation import exercise_automation
+
+            def process(rid):
+                # Only this operator process can reach the user's scope manager.
+                runtime = {
+                    key: os.environ[key]
+                    for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+                    if key in os.environ
+                }
+                return run(
+                    *MANAGE,
+                    "process_automation",
+                    rid,
+                    "--limit",
+                    "1",
+                    cwd=BACKEND,
+                    env=dict(
+                        env,
+                        **runtime,
+                        GIT_PLATFORM_RUNNER="1",
+                        TEST_HOST_ONLY="private",
+                    ),
+                    timeout=200,
+                )
+
+            exercise_automation(
+                folder, url, passwords, manage, git, cli, process if runner else None
+            )
+            return
         if landing:
 
             def check_merge(rid, number):
@@ -614,14 +653,25 @@ def exercise(folder, browser, screenshots, large_fork=False, *, landing=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--landing", action="store_true", help="run the merge installation separately"
+    )
+    mode.add_argument(
+        "--automation", action="store_true", help="exercise workflow admission"
+    )
+    parser.add_argument(
+        "--runner",
+        action="store_true",
+        help="opt in to real isolated jobs with --automation",
     )
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument(
         "--large-fork", action="store_true", help="exercise the 64 MiB fork boundary"
     )
     args = parser.parse_args()
+    if args.runner and not args.automation:
+        parser.error("--runner requires --automation")
     if not PYTHON.is_file():
         parser.error("Install the backend dependencies first")
     with tempfile.TemporaryDirectory(prefix="git-accept-") as temp:
@@ -631,4 +681,6 @@ if __name__ == "__main__":
             args.screenshots,
             args.large_fork,
             landing=args.landing,
+            automation=args.automation,
+            runner=args.runner,
         )

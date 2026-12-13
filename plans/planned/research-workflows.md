@@ -1342,3 +1342,22 @@ automation read is unavailable. A single missing detail can also mean
 a bad ID. Preserve the distinction from repository_not_found, 401 and
 403, which require clearing the affected private data. Repeat with the
 new clients against the archived server after integration.
+
+### Stage 6a implementation and initial reproduction
+
+The second round approved 9130f18. Astra went from 7 to 9, Neon from
+7.5 to 9 and Sol (covering Opus under the quota fallback) from 8.5 to
+9. The three Astra worktrees start at 54408ba which adds only the
+older-server compatibility observation.
+
+The new acceptance path creates a disposable repository, pushes main
+and topic and opens a PR. On 54408ba that setup succeeded before the
+installed CLI rejected workflow validate as an unknown operation.
+The acceptance assertions after that point await implementation.
+Run tests/acceptance.py --automation with execution disabled and repeat
+with --runner on a capable host. Only the opt-in operator subprocess
+receives the systemd connection and runner setting. Check three distinct
+admissions using one UUID on two dispatch tokens and an account, blocked
+revoked work, immutable dependency history, reader logs, merge eligibility,
+schedule deduplication and source recreation. Verify separately that a
+failed latest attempt also prevents landing.
