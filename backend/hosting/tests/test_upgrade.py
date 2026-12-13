@@ -332,7 +332,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM hosting_runaudience").fetchall(), [])
             self.migrate("hosting", "0009")
             self.assertEqual(guards(), before)
-            self.migrate()
+            self.migrate("hosting", "0010")
             db.execute(
                 "INSERT INTO hosting_contributionpolicy(repo_id,version,mode) VALUES (1,1,'allow')"
             )
@@ -346,7 +346,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
 
     def test_integrations_keep_noop_receipts_on_downgrade(self):
-        self.migrate()
+        self.migrate("hosting", "0010")
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript("""
             PRAGMA foreign_keys=ON;
@@ -362,3 +362,33 @@ class UpgradeTests(unittest.TestCase):
             result = self.migrate("hosting", "0009", check=False)
             self.assertIn(b"Removing integrations would discard", result.stderr)
             self.assertEqual(list(db.iterdump()), snapshot)
+
+    def test_advice_preserves_triggers_and_refuses_receipt_only_downgrade(self):
+        self.migrate("hosting", "0010")
+        with closing(sqlite3.connect(self.database)) as db:
+
+            def guards():
+                return set(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+
+            before = guards()
+            self.migrate()
+            self.assertLess(before, guards())
+            self.migrate("hosting", "0010")
+            self.assertEqual(guards(), before)
+            self.migrate()
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+              VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+              VALUES(1,1,'legacy',1,'private',7);
+            INSERT INTO hosting_receipt(author_id,request_id,endpoint,payload_digest,response)
+              VALUES(1,lower(hex(randomblob(16))),'/api/v1/repos/1/advice-policy',
+                     lower(hex(randomblob(32))),'{"ok":true}');
+            """)
+            snapshot = list(db.iterdump())
+            result = self.migrate("hosting", "0010", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Removing advice would discard", result.stderr)
+            self.assertEqual(list(db.iterdump()), snapshot)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

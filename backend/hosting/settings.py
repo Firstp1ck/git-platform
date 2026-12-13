@@ -3,6 +3,12 @@ import secrets
 from pathlib import Path
 
 from .origin import normalize
+from .review_routes import parse_routes
+
+try:
+    REVIEW_ROUTES = parse_routes(os.environ.get("GIT_PLATFORM_REVIEW_ROUTES", ""))
+except ValueError as error:
+    raise RuntimeError("Invalid GIT_PLATFORM_REVIEW_ROUTES.") from error
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 WEB_ROOT = BASE_DIR.parent / "frontend" / "dist"

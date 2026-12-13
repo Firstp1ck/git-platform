@@ -154,13 +154,13 @@ def items(query, serializer):
     return {"items": [serializer(row) for row in bounded(list(query[: LIST_LIMIT + 1]))]}
 
 
-def newest(rows, before, serialize):
+def newest(rows, before, serialize, *, page_size=PAGE_SIZE):
     if before is not None:
         rows = rows.filter(pk__lt=before)
-    result = list(rows.order_by("-pk")[: PAGE_SIZE + 1])
+    result = list(rows.order_by("-pk")[: page_size + 1])
     return {
-        "next": result[PAGE_SIZE - 1].pk if len(result) > PAGE_SIZE else None,
-        "items": [serialize(row) for row in result[:PAGE_SIZE]],
+        "next": result[page_size - 1].pk if len(result) > page_size else None,
+        "items": [serialize(row) for row in result[:page_size]],
     }
 
 
