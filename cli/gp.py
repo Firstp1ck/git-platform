@@ -42,7 +42,6 @@ from gp_transfer import (
     read_upload,
 )
 
-
 _CLI_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -78,7 +77,15 @@ http_client = _Lazy("http.client")
 shlex = _Lazy("shlex")
 uuid = _Lazy("uuid")
 
-PERSONAL_ACTIONS = {"library", "recent", "feed", "profile_pins", "pins_show", "pins_set", "overview"}
+PERSONAL_ACTIONS = {
+    "library",
+    "recent",
+    "feed",
+    "profile_pins",
+    "pins_show",
+    "pins_set",
+    "overview",
+}
 
 
 def is_integration(action):
@@ -91,6 +98,7 @@ def is_automation(action):
         "pr_run",
         "dispatch_tokens",
     )
+
 
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
@@ -852,7 +860,10 @@ def _selected_command(argv):
     i = 0
     while i < len(argv):
         token = argv[i]
-        if token in ("-h", "--help", "--version", "--"):
+        if token == "--":
+            command = argv[i + 1] if i + 1 < len(argv) else None
+            return command if command in TOP_LEVEL_GROUPS else None
+        if token in ("-h", "--help", "--version"):
             return None
         if token in ("--json", "--anonymous"):
             i += 1

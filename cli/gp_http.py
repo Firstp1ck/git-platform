@@ -98,7 +98,17 @@ def exchange(
     # Connect directly. No proxy discovery, URL resolution or redirect handling.
     scheme, host = origin.split("://")
     timeout = 60 if transfer else 15
-    reusable = client is not None and not transfer and basic is None and client.origin == origin
+    # A server may retire an idle socket between identity verification and a write.
+    # Start each write on a fresh connection and never replay it on disconnect.
+    if body is not None and client is not None:
+        client.close()
+    reusable = (
+        body is None
+        and client is not None
+        and not transfer
+        and basic is None
+        and client.origin == origin
+    )
     # A socket timeout alone allows a peer to keep the CLI waiting byte by byte.
     seconds = 60 if transfer else 30
     if client:

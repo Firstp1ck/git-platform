@@ -1,6 +1,5 @@
 import http.server
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -23,7 +22,7 @@ class KeepAliveHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         type(self).request_count += 1
-        type(self).connections_seen.add(self.connection.fileno())
+        type(self).connections_seen.add(self.client_address)
         if type(self).fail_once_on_second and type(self).request_count == 2:
             type(self).fail_once_on_second = False
             self.close_connection = True
@@ -35,8 +34,11 @@ class KeepAliveHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        if self.path == "/api/v1/last":
+            self.close_connection = True
 
     def do_POST(self):
+        type(self).connections_seen.add(self.client_address)
         length = int(self.headers.get("Content-Length", 0))
         _ = self.rfile.read(length)
         type(self).request_count += 1
@@ -66,10 +68,23 @@ class CliPerformanceInvariantTests(unittest.TestCase):
         self.assertEqual(bad_run.returncode, 2)
         self.assertIn("invalid choice", bad_run.stderr)
         sub_help = subprocess.run(
-            [sys.executable, str(CLI), "library", "--help"], capture_output=True, text=True, check=True
+            [sys.executable, str(CLI), "library", "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
         )
         self.assertIn("repos", sub_help.stdout)
         self.assertIn("stars", sub_help.stdout)
+
+    def test_option_separator_still_selects_the_full_command(self):
+        result = subprocess.run(
+            [sys.executable, str(CLI), "--", "repo", "list", "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        self.assertIn("gp repo list", result.stdout)
 
     def test_client_keep_alive_reuse_and_safe_get_reconnect_only(self):
         sys.path.insert(0, str(CLI_DIR))
@@ -105,6 +120,18 @@ class CliPerformanceInvariantTests(unittest.TestCase):
                 finally:
                     client2.close()
 
+                # The server may retire a pooled connection without warning after a GET.
+                KeepAliveHandler.connections_seen.clear()
+                KeepAliveHandler.request_count = 0
+                writer = gp_http.Client(f"http://127.0.0.1:{port}", "A" * 43)
+                try:
+                    self.assertEqual(writer.api("/last")["n"], 1)
+                    self.assertEqual(writer.api("/submit", b'{"x":"1"}'), {"ok": True})
+                    self.assertEqual(KeepAliveHandler.request_count, 2)
+                    self.assertEqual(len(KeepAliveHandler.connections_seen), 2)
+                finally:
+                    writer.close()
+
                 # POST must never silently auto-retry on disconnect
                 KeepAliveHandler.request_count = 0
                 KeepAliveHandler.fail_once_on_second = True
@@ -114,6 +141,7 @@ class CliPerformanceInvariantTests(unittest.TestCase):
                     with self.assertRaises(gp_http.Failure) as ctx:
                         client3.api("/submit", b'{"x":"1"}')
                     self.assertEqual(ctx.exception.code, "transport_error")
+                    self.assertEqual(KeepAliveHandler.request_count, 2)
                 finally:
                     client3.close()
             finally:

@@ -27,6 +27,7 @@ def _worktree(*args, **kwargs):
             sys.path.remove(_CLI_DIR)
     return module.worktree(*args, **kwargs)
 
+
 FILE = "accounts.json"
 LIMIT = 256 * 1024
 URL = "GIT_PLATFORM_URL"
