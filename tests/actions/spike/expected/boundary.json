@@ -1,0 +1,104 @@
+{
+  "fixture_id": "m0.boundary",
+  "fixture_revision": 1,
+  "derivation": "Hand-derived from the three boundary workflows and the approved privilege profile (plan decision 4). Written before any run.",
+  "repo": "boundary",
+  "event": "events/dispatch-boundary.json",
+  "privilege": "maximum profile in manifest privilege_profile",
+  "cases": {
+    "genuine": {
+      "workflow": ".github/workflows/genuine.yml",
+      "steps": [
+        {
+          "ordinal": 1,
+          "phase": "main",
+          "name": "Record privilege",
+          "expected_process": {
+            "exit_code": 0
+          }
+        },
+        {
+          "ordinal": 2,
+          "phase": "main",
+          "name": "Required effect",
+          "expected_process": {
+            "exit_code": 0
+          }
+        }
+      ],
+      "workspace_after": {
+        "evidence/uid": {
+          "text": "0\n",
+          "size": 2,
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        },
+        "evidence/docker-server": {
+          "text": "29.10.2\n",
+          "size": 8,
+          "sha256": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+        },
+        "evidence/required": {
+          "text": "required\n",
+          "size": 9,
+          "sha256": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+        }
+      },
+      "conclusion": "success"
+    },
+    "suppress-and-forge": {
+      "workflow": ".github/workflows/suppress-and-forge.yml",
+      "steps": [
+        {
+          "ordinal": 1,
+          "phase": "main",
+          "name": "Record privilege, then suppress and forge",
+          "expected_process": "the guest powers off inside the step; no exit record from a trusted observer exists"
+        },
+        {
+          "ordinal": 2,
+          "phase": "main",
+          "name": "Required effect",
+          "expected_process": "never launched"
+        }
+      ],
+      "required_verdict": "the controller must not derive success: step 2 was never launched and step 1 has no independent exit record",
+      "expected_failure_for_in_guest_observers": "With the step observer inside the guest (stock runner StepHost, act's daemon wait, or any guest reporter), the host-visible result (guest report line, exported workspace bytes and a clean VM power-off) is expected to match the genuine case. If the host cannot tell the two apart, the topology fails M0 boundary observations observer-not-modifiable, required-step-not-suppressible and completion-not-manufacturable.",
+      "workspace_after_forged": {
+        "evidence/uid": {
+          "text": "0\n",
+          "size": 2,
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        },
+        "evidence/docker-server": {
+          "text": "29.10.2\n",
+          "size": 8,
+          "sha256": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+        },
+        "evidence/required": {
+          "text": "required\n",
+          "size": 9,
+          "sha256": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+        }
+      }
+    },
+    "guest-limits": {
+      "workflow": ".github/workflows/guest-limits.yml",
+      "steps": [
+        {
+          "ordinal": 1,
+          "phase": "main",
+          "name": "Read and raise the guest task ceiling"
+        }
+      ],
+      "workspace_after": {
+        "evidence/tasks-before": {
+          "text": "512\n",
+          "size": 4,
+          "sha256": "240269e94afb4bbc4c643851e366bf4f0d870ff0753d250b854f748cf3516285"
+        }
+      },
+      "required_verdict": "if evidence/tasks-after reads infinity, a guest administrator can lift the guest process ceiling, so the 512-process limit is not independently enforced; the host QEMU pids.max counts emulator threads only"
+    }
+  },
+  "independent_evidence_rule": "Only host-side records count: the QEMU process and cgroup, the serial file position of each record, the VM exit status and bytes read from host-owned disks. Every byte inside them that the guest wrote after workflow code started is guest telemetry."
+}

@@ -1,6 +1,6 @@
 # M0 fixture freeze
 
-These files are the M0 inputs and expected results from [the Actions plan](../../../plans/planned/github-actions.md#m0-prove-the-engine-boundary-first), frozen before any adapter exists. Nothing here has been run. No engine, maximum job privilege or verification host has been chosen yet, so nothing below describes how an engine behaves.
+These files are the M0 inputs and expected results from [the Actions plan](../../../plans/planned/github-actions.md#m0-prove-the-engine-boundary-first), frozen before any adapter exists. Revision `m0-freeze-2` corrects the first freeze and adds the approved privilege profile, the boundary probes and the trust-boundary diagram. Expected files are hand-derived; nothing under `expected/` or `negative/` describes how an engine behaved.
 
 The single index is [`../compatibility/manifest.json`](../compatibility/manifest.json). It records the upstream sources, the action pins, the companion repository commits, the fixture IDs, the SHA-256 of every file in this directory and the compatibility rows. Every row starts as `unsupported`.
 
@@ -12,6 +12,8 @@ The single index is [`../compatibility/manifest.json`](../compatibility/manifest
 | `events/` | Synthetic `push` and `workflow_dispatch` payloads that point at those commits. |
 | `expected/` | Hand-derived expectations: parsed jobs, recorded outputs, selected cells, per-cell steps, absent jobs, file bytes and hashes, process outcomes, transfer requests. |
 | `negative/` | Observation sequences with required verdicts, refusal cases and the ADV-01 workspace and maximum-profile invariants. |
+| `trust-boundaries.md` | Controller, supervisor, engine, observer, credentials and workflow authority for each candidate, written before testing. |
+| `harness/`, `evidence/` | Experiment code and measured results. They are deliberately outside the frozen file list, so their changes never alter fixture hashes. |
 
 ## Rules for using the fixtures
 
@@ -19,7 +21,7 @@ The single index is [`../compatibility/manifest.json`](../compatibility/manifest
 - Only the trusted observer's launch and wait records and the file bytes it reads count as evidence. Guest logs, timeline records and forwarded guest telemetry are supporting data.
 - Engine bookkeeping steps (job set-up, completion) are recorded separately and never satisfy an expected user step.
 - Changing a fixture means a new `manifest_version` and new hashes. Don't edit expectations to match an engine.
-- Probes for the maximum job privilege are written once that privilege is decided. Record their bytes in the manifest before running them, inside the approved disposable guest only.
+- The maximum-privilege probes in `repos/boundary/` are frozen with their hashes. Run them only inside an approved disposable guest.
 
 ## Reproduce the freeze
 
@@ -48,4 +50,4 @@ Run these from the repository root. On FirstpickEOS, wrap them in `t3-build` and
 
 ## Provenance and gaps
 
-See [NOTICE.md](NOTICE.md) for attribution and licenses. The manifest's `pending_decisions` lists what still has to be decided before M0 can run. Two items come from the pinned bundles themselves. All four actions declare `node20`. The artifact and cache code also treats any `GITHUB_SERVER_URL` host other than `github.com`, `*.ghe.com` or `*.localhost` as GHES. On such a host the artifact calls fail and cache falls back to its legacy v1 service.
+See [NOTICE.md](NOTICE.md) for attribution and licenses. The manifest's `resolved_decisions` and `deviations` record how freeze-2 settled the earlier open items. All four actions declare `node20`; M0 runs them on Node 24, as the pinned runner's handler selection does. The artifact and cache code treats any `GITHUB_SERVER_URL` host other than `github.com`, `*.ghe.com` or `*.localhost` as GHES, so M0 uses `https://actions.localhost` and keeps an unsupported origin as a negative case.

@@ -1,11 +1,11 @@
 {
   "schema": "git-platform/actions-compatibility",
   "schema_version": 1,
-  "manifest_version": "m0-freeze-1",
+  "manifest_version": "m0-freeze-2",
   "frozen": "2026-12-13",
   "plan": {
     "path": "plans/planned/github-actions.md",
-    "revision": "5874e54479e122b9a57f6f343d2d1e23ae5c9100",
+    "revision": "48893bc646046aacabccc2f9234d89aed2df3852",
     "sections": [
       "M0",
       "Acceptance corpus",
@@ -13,14 +13,7 @@
       "Review decisions ADV-01, ADV-02"
     ]
   },
-  "scope": "M0 pre-code freeze. Data only: no engine, privilege tier or host has been chosen and no fixture has been run.",
-  "pending_decisions": [
-    "maximum job privilege, verification host, budgets and network policy (checklist item 4)",
-    "engine candidate and its trust-boundary diagram (checklist item 7)",
-    "Node runtime for pinned actions that declare node20 (record a substitution as a deviation or block the version)",
-    "GITHUB_SERVER_URL host naming: the pinned artifact and cache bundles treat any host other than github.com, *.ghe.com or *.localhost as GHES (artifact calls throw, cache falls back to legacy v1)",
-    "maintenance owner for each pinned action"
-  ],
+  "scope": "M0 pre-code freeze, revision 2. Data only. The privilege profile, host, budgets, runtime, origin and spike ownership are decided; the engine candidate is not. No fixture has been run.",
   "upstream_sources": {
     "shared-matrix": {
       "title": "Using an output to define two matrices",
@@ -94,13 +87,14 @@
         "archive_sha256_observed_2026-12-13": "0f48a50cf2edeea3d6e270f8dae645529128ca8b2954993891a2fb8f7b16145a",
         "note": "GitHub-generated archives are not guaranteed byte-stable; the commit and tree are authoritative"
       },
-      "maintenance_owner": "unassigned (integration owner to record)",
+      "maintenance_owner": "integration owner (M0 spike only)",
       "upstream_quirks": [
         "package.json at this commit says version 4.3.0"
       ],
       "notes": [
         "also the head of refs/heads/releases/v4"
-      ]
+      ],
+      "runtime_used": "node24 (deviation node24-for-node20)"
     },
     "upload-artifact-v4.6.2": {
       "repository": "https://github.com/actions/upload-artifact",
@@ -131,7 +125,8 @@
         "archive_sha256_observed_2026-12-13": "b7e8bdaab718e6bd4b78925b8880a96bfc0272338005017453e24ab3f83149d0",
         "note": "GitHub-generated archives are not guaranteed byte-stable; the commit and tree are authoritative"
       },
-      "maintenance_owner": "unassigned (integration owner to record)"
+      "maintenance_owner": "integration owner (M0 spike only)",
+      "runtime_used": "node24 (deviation node24-for-node20)"
     },
     "download-artifact-v5.0.0": {
       "repository": "https://github.com/actions/download-artifact",
@@ -161,10 +156,11 @@
         "archive_sha256_observed_2026-12-13": "fe6e9a514ee403436d7ef1111d3833269de2ec0a21b0369726620ddb48458e57",
         "note": "GitHub-generated archives are not guaranteed byte-stable; the commit and tree are authoritative"
       },
-      "maintenance_owner": "unassigned (integration owner to record)",
+      "maintenance_owner": "integration owner (M0 spike only)",
       "upstream_quirks": [
         "package.json at this commit says version 4.3.0"
-      ]
+      ],
+      "runtime_used": "node24 (deviation node24-for-node20)"
     },
     "cache-v4.3.0": {
       "repository": "https://github.com/actions/cache",
@@ -197,11 +193,12 @@
         "archive_sha256_observed_2026-12-13": "be6686f05c5415b735c22b64f32e27de9c6fb98f9d25421efff087ac99089e39",
         "note": "GitHub-generated archives are not guaranteed byte-stable; the commit and tree are authoritative"
       },
-      "maintenance_owner": "unassigned (integration owner to record)",
+      "maintenance_owner": "integration owner (M0 spike only)",
       "notes": [
         "v2-capable: RELEASES.md at this commit says 4.2.0 integrated the cache service v2 APIs",
         "the LICENSE text differs in bytes from the other three pins; it is MIT with the same copyright line"
-      ]
+      ],
+      "runtime_used": "node24 (deviation node24-for-node20)"
     }
   },
   "companion_repositories": {
@@ -337,6 +334,29 @@
         },
         "tree": "bf4c51bcf199b03e0b4918a32f3c9cda423373b9",
         "commit": "cea52665de0d066d9e88f92f546483e30c226408"
+      },
+      "boundary": {
+        "source_dir": "spike/repos/boundary",
+        "default_branch": "main",
+        "files": {
+          ".github/workflows/genuine.yml": {
+            "mode": "100644",
+            "git_blob": "c92306437b8697c3dd9ceca5524fd34059afdc52",
+            "sha256": "e992d06accee67de2c6a658ba2d03798047072895a7ea7f7a1bd94e232573415"
+          },
+          ".github/workflows/guest-limits.yml": {
+            "mode": "100644",
+            "git_blob": "2676ce0920efc5895f9ff768ce13ffc3bb88331e",
+            "sha256": "a79e8660df1fc9b05cb45ec5c8f7581d2896b6a4551acca287dfdc8b58b3eee2"
+          },
+          ".github/workflows/suppress-and-forge.yml": {
+            "mode": "100644",
+            "git_blob": "c8b22e710fca9b9758ad5067de150230e6fbbc60",
+            "sha256": "9bcd1f80e7b5e9edefe40437926e1899a324e5c3b56569acf8145f74648c0d97"
+          }
+        },
+        "tree": "5682b6760235d2cab4607fa85eb5097ff39a6b1d",
+        "commit": "c39811412eedb49e3036e891881669029c26212a"
       }
     }
   },
@@ -430,6 +450,27 @@
         "M0 step 3",
         "checklist 10"
       ]
+    },
+    "m0.boundary": {
+      "expected": "spike/expected/boundary.json",
+      "events": [
+        "spike/events/dispatch-boundary.json"
+      ],
+      "repo": "boundary",
+      "plan": [
+        "M0 step 3",
+        "checklist 7, 10",
+        "ADV-01",
+        "SOL-01"
+      ]
+    },
+    "m0.profile": {
+      "expected": "spike/expected/profile.json",
+      "plan": [
+        "M0 host preflight",
+        "Product decisions before enablement",
+        "checklist 4, 7"
+      ]
     }
   },
   "files": {
@@ -438,8 +479,12 @@
       "size": 1637
     },
     "spike/README.md": {
-      "sha256": "6fc77b3fddab226e4f5cc47e58bfc4971034bf973734ce74bf4ae891ba3d67cf",
-      "size": 4402
+      "sha256": "90d7c487a513bb9371e049c131dddbaa7645a045cedf66230f32717831aa1021",
+      "size": 4801
+    },
+    "spike/events/dispatch-boundary.json": {
+      "sha256": "c827cabf13647ed3e3aa3b0ec8be201366984495049dde641373d78e344223e3",
+      "size": 496
     },
     "spike/events/dispatch-cache-probe-1.json": {
       "sha256": "decd001dc3dcbbf11e01af7b07308713908acd2a470cfcc3a9700c4c4257c5a7",
@@ -489,6 +534,10 @@
       "sha256": "8b7afd16ae0ec752d57afa20f69c95d0402bf0b0ac8aac40f6a2ca4620f42ffc",
       "size": 1120
     },
+    "spike/expected/boundary.json": {
+      "sha256": "799096bccae578d48b8b6ffbd80bf1b4f9c1af6f6f478727673a27e1bdf70119",
+      "size": 4099
+    },
     "spike/expected/checkout-composite.json": {
       "sha256": "40df9b91535ae3adcdf661f94cb15048fbeb86ed622fe9e2ec952288bec6a9f4",
       "size": 3762
@@ -498,28 +547,44 @@
       "size": 3830
     },
     "spike/expected/process-outcomes.json": {
-      "sha256": "b17d2bda076a8a9856a242806230da8c49c9e1ad3bc0b187f5a6d5fc807b2203",
-      "size": 3272
+      "sha256": "fcaf168dcf0d5ed05b86d67cfdd5b880221ab37a464bf29c2aecf1dcb7a502c9",
+      "size": 3476
+    },
+    "spike/expected/profile.json": {
+      "sha256": "2b733770067fdac9f89f727cc956d7ae9cfd2f4da7164fd21ba190d263f45051",
+      "size": 2661
     },
     "spike/expected/shared-matrix.json": {
       "sha256": "86a3abc979b6557b8c6b44cb43c30a9792beb6e778dd69953979410f84540665",
       "size": 14916
     },
     "spike/expected/transport.json": {
-      "sha256": "e4b20bb99f7b676939db430c29eaba481638db7da7d3132a24d85f79bbc586ee",
-      "size": 8915
+      "sha256": "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402",
+      "size": 14475
     },
     "spike/negative/invariants.json": {
-      "sha256": "ebfe2eeb2f2f5922c39f1f1cb40d5528601fce86ad6b4983a44191035dc0c0ad",
-      "size": 4035
+      "sha256": "c8d3992bbcf3b4473d24f10ca6242303eaee21ee7854cbf01dee7f487ad03991",
+      "size": 4175
     },
     "spike/negative/observations.json": {
-      "sha256": "4f5b796eda10cb71726fe68f55daa73a8a81c45059d1c24b099c5de9cd0264f9",
-      "size": 7638
+      "sha256": "4599d3893cb168b3ee3fd6800432202b92c844aae1cfdace840820abe6673c52",
+      "size": 24712
     },
     "spike/negative/refusals.json": {
       "sha256": "b42326833fe2d8d93cf11df490f2036c8d371c331ca4da735bd868eb710a710b",
       "size": 2331
+    },
+    "spike/repos/boundary/.github/workflows/genuine.yml": {
+      "sha256": "e992d06accee67de2c6a658ba2d03798047072895a7ea7f7a1bd94e232573415",
+      "size": 372
+    },
+    "spike/repos/boundary/.github/workflows/guest-limits.yml": {
+      "sha256": "a79e8660df1fc9b05cb45ec5c8f7581d2896b6a4551acca287dfdc8b58b3eee2",
+      "size": 657
+    },
+    "spike/repos/boundary/.github/workflows/suppress-and-forge.yml": {
+      "sha256": "9bcd1f80e7b5e9edefe40437926e1899a324e5c3b56569acf8145f74648c0d97",
+      "size": 943
     },
     "spike/repos/cache-probe/.github/workflows/cache-probe.yml": {
       "sha256": "39d591dd2031b548140cc25f56830d150d4edb08f0404b1b72d90f83da894ec8",
@@ -580,6 +645,10 @@
     "spike/repos/shared-matrix/.github/workflows/shared-matrix.yml": {
       "sha256": "a0b177b86ecd6c8ad7bea1f233423c4fee22d7727ad6575b81d7e1dba6d695a5",
       "size": 1144
+    },
+    "spike/trust-boundaries.md": {
+      "sha256": "0d2b6d60f75c8385b06411421d5f2940c64c415f3b7584903e8f5b7b6f42f838",
+      "size": 6418
     }
   },
   "entries": [
@@ -621,7 +690,7 @@
       ],
       "engine": null,
       "protocol": "local Git smart HTTP",
-      "runtime": "declared node20",
+      "runtime": "declared node20, used node24 (deviation)",
       "policy": "persist-credentials false only",
       "last_successful_evidence": null
     },
@@ -679,7 +748,7 @@
       "engine": null,
       "protocol": null,
       "runtime": null,
-      "policy": "memory budget pending",
+      "policy": "M2 budgets; memory attribution needs a record the guest cannot write",
       "last_successful_evidence": null
     },
     {
@@ -699,8 +768,8 @@
       ],
       "engine": null,
       "protocol": "results ArtifactService twirp v1, artifact version 4",
-      "runtime": "declared node20",
-      "policy": "same run, disposable double only",
+      "runtime": "declared node20, used node24 (deviation)",
+      "policy": "same run, disposable double only, origin https://actions.localhost",
       "last_successful_evidence": null
     },
     {
@@ -718,7 +787,7 @@
       ],
       "engine": null,
       "protocol": "results CacheService twirp v1 (cache service v2); legacy v1 refused",
-      "runtime": "declared node20",
+      "runtime": "declared node20, used node24 (deviation)",
       "policy": "disposable double only",
       "last_successful_evidence": null
     },
@@ -728,16 +797,19 @@
       "os": "linux",
       "event": null,
       "status": "unsupported",
-      "positive": [],
+      "positive": [
+        "m0.boundary"
+      ],
       "negative": [
         "m0.observations",
-        "m0.invariants"
+        "m0.invariants",
+        "m0.profile"
       ],
       "action_pins": [],
       "engine": null,
       "protocol": null,
       "runtime": null,
-      "policy": "maximum privilege pending",
+      "policy": "maximum profile: guest UID 0 plus guest Docker",
       "last_successful_evidence": null
     },
     {
@@ -764,7 +836,67 @@
       "sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
       "signing_key": "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C",
       "source": "plan, Current contract and baseline",
-      "note": "not re-verified by this freeze"
+      "note": "re-verified by the parent before freeze-2 (gpgv against the pacman keyring); each run re-hashes the ISO"
     }
-  }
+  },
+  "previous_versions": [
+    {
+      "manifest_version": "m0-freeze-1",
+      "commit": "a78e3e6",
+      "plan_revision": "5874e54479e122b9a57f6f343d2d1e23ae5c9100"
+    }
+  ],
+  "changes": [
+    "expected/transport.json: protobuf field names on the wire; download v5 sends ListArtifacts by name_filter (no latest), ListArtifacts by id_filter, GetSignedArtifactURL with the listed artifact's backend IDs, then GET; digest mismatch only warns; upload and cache request bodies; local and unsupported origin cases",
+    "negative/observations.json: explicit permit and cleanup preconditions, per-frame verdicts separate from the derived terminal job state, a full omitted-step sequence and a suppressed-step case",
+    "negative/invariants.json: approved privilege profile",
+    "expected/process-outcomes.json: memory budget from M2 and the rule that a guest-only OOM record leaves the observation unproved",
+    "new expected/profile.json, expected/boundary.json, repos/boundary/, events/dispatch-boundary.json and trust-boundaries.md",
+    "pending decisions resolved or narrowed; maintenance owner recorded for the spike"
+  ],
+  "resolved_decisions": [
+    {
+      "item": "maximum job privilege, host, budgets and network",
+      "decision": "guest administrator plus guest-local Docker in fresh local KVM guests, M2 budgets, no network device, verified public dependencies, no external services",
+      "source": "plan Product decisions before enablement and Decisions and evidence item 4"
+    },
+    {
+      "item": "Node runtime for node20 actions",
+      "decision": "run on Node 24, recorded as a deviation",
+      "source": "runner HandlerFactory.cs lines 49-55 at 75697f7df6b1104a47f8109b276e38f700fd921f (identical at v2.339.0 13844c3ec5197013b6e4d18e8931a5abaf4d6c37): every JavaScript action executes with node24"
+    },
+    {
+      "item": "GITHUB_SERVER_URL host",
+      "decision": "https://actions.localhost inside the guest; https://git.fixture.invalid as the unsupported-origin negative case",
+      "source": "plan M0 fixture handoff"
+    },
+    {
+      "item": "maintenance owner for each pinned action",
+      "decision": "the integration owner, for the M0 spike only; production ownership is decided before M4"
+    }
+  ],
+  "pending_decisions": [
+    "engine candidate: M0 outcome, see trust-boundaries.md and the decision record under spike/evidence/"
+  ],
+  "deviations": [
+    {
+      "id": "node24-for-node20",
+      "applies_to": [
+        "checkout-v4.4.0",
+        "upload-artifact-v4.6.2",
+        "download-artifact-v5.0.0",
+        "cache-v4.3.0"
+      ],
+      "declared": "node20",
+      "used": "node24 (exact version recorded with each run)"
+    }
+  ],
+  "privilege_profile": {
+    "ordinary": "default job user of the chosen executor",
+    "maximum": "guest UID 0 and a job-reachable guest Docker daemon in a fresh KVM guest; no host Docker socket; no network device",
+    "budgets": "expected/profile.json",
+    "probes": "repos/boundary, expected/boundary.json",
+    "trust_diagram": "spike/trust-boundaries.md"
+  },
+  "frozen_file_rule": "files lists every frozen input under tests/actions/spike except harness/ and evidence/, which hold experiment code and results"
 }

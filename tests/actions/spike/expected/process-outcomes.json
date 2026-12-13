@@ -77,21 +77,22 @@
     },
     "memory-exhaustion": {
       "class": "resource_exhaustion",
-      "budget": "pending the owner's host and budget decision (checklist item 4)",
+      "budget": "M2: guest RAM 3584 MiB inside a host cgroup with memory.max 4 GiB and no swap",
       "observer": {
         "launched": true,
         "accepted_terminations": [
-          "killed by the enforced memory limit (signal 9 with a limit event)",
-          "allocator failure exit with a limit event"
+          "killed by an enforcement mechanism whose record the guest cannot write (for example a host cgroup oom_kill event for the VM scope)"
         ]
       },
       "rules": [
         "attribute exhaustion from the enforcement mechanism's record, not from log text",
+        "the guest kernel's own OOM kill is guest telemetry under the maximum profile; if it is the only record, the observation is unproved, not passed",
         "the host and sibling guests stay within their budgets",
         "no job process remains afterwards"
       ],
       "step_conclusion": "failure",
       "job_conclusion": "failure"
     }
-  }
+  },
+  "fixture_revision": 2
 }
