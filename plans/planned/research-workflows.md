@@ -1781,3 +1781,22 @@ then a separate one for transport. Never expose a credential to a Git
 operation reading the source checkout's configuration. Never let a
 repository select a credential origin. Preserve the caller's checkout,
 branch tip and configured remotes on success or failure.
+
+The Git transport check against the current loopback server used an
+isolated temporary sender, a process-local authorization header and two
+disposable users. A reader could not push. The owner pushed through the
+canonical URL. A reader fetched the advertised tip through the old URL
+after a rename and cloned through the new one. The saved clone configuration
+contained no credential. Revocation denied a later read through the old
+name. The sequence took 0.462 seconds after setup. This checks a possible
+transport for the [tooling proposal](../../docs/tooling.md). CLI account
+selection and error handling still need implementation and acceptance.
+
+### Stage 6b CLI integration
+
+Merged 58695af at c5f2206 after checking the new CLI against the previous
+live service. Both hook list and contribution policy reported not_found.
+Ordinary issue creation and listing still worked. Removed the clean
+merged worker checkout and its branch. The worker reported 128 tests,
+then 17 affected tests after a final change. Combined verification is
+still pending for the new APIs.
