@@ -233,3 +233,7 @@ A restored copy can reactivate old credentials and access. Follow the
 reopening the host.
 
 [Installation checks](DEVELOPMENT.md#verification) · [Developer documentation](DEVELOPMENT.md)
+
+## License
+
+Git Platform is available under the [MIT License](LICENSE).
