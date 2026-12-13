@@ -128,13 +128,16 @@ def guards():
     yield guard(
         "keep_pin_version",
         "BEFORE UPDATE ON hosting_pinversion",
-        "OLD.user_id!=NEW.user_id OR NEW.version<OLD.version OR typeof(NEW.version)!='integer'",
+        """OLD.user_id!=NEW.user_id OR NEW.version<OLD.version OR typeof(NEW.version)!='integer'
+            OR (NEW.replacement IS NOT NULL AND (NEW.version!=OLD.version+1
+                OR json_type(NEW.replacement)!='array' OR json_array_length(NEW.replacement)>12
+                OR EXISTS(SELECT 1 FROM json_each(NEW.replacement) WHERE type!='integer')))""",
     )
     yield guard("no_reset_pin_version", "BEFORE DELETE ON hosting_pinversion", "1")
     yield guard(
         "no_replace_pin_version",
         "BEFORE INSERT ON hosting_pinversion",
-        """typeof(NEW.version)!='integer' OR
+        """typeof(NEW.version)!='integer' OR NEW.replacement IS NOT NULL OR
                    EXISTS(SELECT 1 FROM hosting_pinversion WHERE user_id=NEW.user_id)""",
     )
     yield guard("keep_pin", "BEFORE UPDATE ON hosting_pin", "1")
@@ -142,6 +145,8 @@ def guards():
         "eligible_pin",
         "BEFORE INSERT ON hosting_pin",
         """typeof(NEW.slot)!='integer' OR NOT EXISTS(
+                    SELECT 1 FROM hosting_pinversion WHERE user_id=NEW.editor_id AND replacement IS NOT NULL)
+                OR NOT EXISTS(
                     SELECT 1 FROM hosting_repository WHERE id=NEW.repo_id AND ready AND visibility='public'
                     AND (owner_id=NEW.editor_id OR EXISTS(
                         SELECT 1 FROM hosting_star WHERE user_id=NEW.editor_id AND repo_id=NEW.repo_id)))""",
@@ -152,20 +157,33 @@ def guards():
         """EXISTS(SELECT 1 FROM hosting_pin WHERE id=NEW.id OR
                     (editor_id=NEW.editor_id AND (repo_id=NEW.repo_id OR slot=NEW.slot)))""",
     )
+    # A whole-list save advances the version once, regardless of the number
+    # of rows replaced. Any other deletion must invalidate open editors.
+    yield trigger(
+        "replace_pin_list",
+        "AFTER UPDATE OF replacement ON hosting_pinversion WHEN NEW.replacement IS NOT NULL",
+        """DELETE FROM hosting_pin WHERE editor_id=NEW.user_id;
+            INSERT INTO hosting_pin(editor_id,repo_id,slot)
+                SELECT NEW.user_id,value,key+1 FROM json_each(NEW.replacement);
+            UPDATE hosting_pinversion SET replacement=NULL WHERE user_id=NEW.user_id""",
+    )
+    yield trigger(
+        "advance_pin_version",
+        "AFTER DELETE ON hosting_pin",
+        """UPDATE hosting_pinversion SET version=version+1
+            WHERE user_id=OLD.editor_id AND replacement IS NULL""",
+    )
     yield trigger(
         "withdraw_private_pin",
         "AFTER UPDATE OF ready, visibility ON hosting_repository WHEN NOT NEW.ready OR NEW.visibility!='public'",
-        """UPDATE hosting_pinversion SET version=version+1
-            WHERE user_id IN (SELECT editor_id FROM hosting_pin WHERE repo_id=NEW.id);
-            DELETE FROM hosting_pin WHERE repo_id=NEW.id""",
+        "DELETE FROM hosting_pin WHERE repo_id=NEW.id",
     )
     yield trigger(
         "withdraw_unstarred_pin",
         """AFTER DELETE ON hosting_star
             WHEN EXISTS(SELECT 1 FROM hosting_pin WHERE editor_id=OLD.user_id AND repo_id=OLD.repo_id)
             AND NOT EXISTS(SELECT 1 FROM hosting_repository WHERE id=OLD.repo_id AND owner_id=OLD.user_id)""",
-        """UPDATE hosting_pinversion SET version=version+1 WHERE user_id=OLD.user_id;
-            DELETE FROM hosting_pin WHERE editor_id=OLD.user_id AND repo_id=OLD.repo_id""",
+        "DELETE FROM hosting_pin WHERE editor_id=OLD.user_id AND repo_id=OLD.repo_id",
     )
     yield trigger(
         "discard_estimate",
@@ -233,6 +251,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("version", models.PositiveBigIntegerField()),
+                ("replacement", models.JSONField(null=True)),
             ],
         ),
         migrations.CreateModel(

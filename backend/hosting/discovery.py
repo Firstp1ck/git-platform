@@ -226,11 +226,11 @@ def pin_version(user):
 def replace_pins(user, version, ids, confirm):
     if not re.fullmatch(r"0|[1-9][0-9]{0,17}", version) or confirm not in ("", "public"):
         raise invalid()
-    if ids.count(",") >= 12:
-        raise Limit()
     selected = [positive(key) for key in ids.split(",")] if ids else []
     if len(selected) != len(set(selected)):
         raise invalid()
+    if len(selected) > 12:
+        raise Limit()
     if pin_version(user) != int(version):
         raise Problem(
             409, "pins_changed", "Your pins changed. Compare the saved order before trying again."
@@ -247,11 +247,8 @@ def replace_pins(user, version, ids, confirm):
             409, "pin_unavailable", "Refresh the list of public repositories you can pin."
         )
     if current != selected:
-        PinVersion.objects.update_or_create(user=user, defaults={"version": int(version) + 1})
-        pins.delete()
-        Pin.objects.bulk_create(
-            [Pin(editor_id=user.pk, repo_id=key, slot=slot) for slot, key in enumerate(selected, 1)]
-        )
+        PinVersion.objects.get_or_create(user=user, defaults={"version": 0})
+        PinVersion.objects.filter(user=user).update(version=int(version) + 1, replacement=selected)
     return {"ok": True}
 
 

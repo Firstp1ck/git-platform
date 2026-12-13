@@ -929,6 +929,8 @@ class Advice(Submission):
 class PinVersion(models.Model):
     user = models.OneToOneField(User, primary_key=True, on_delete=models.PROTECT)
     version = models.PositiveBigIntegerField()
+    # SQLite consumes and clears the ordered IDs in the same UPDATE.
+    replacement = models.JSONField(null=True)
 
 
 class Pin(models.Model):

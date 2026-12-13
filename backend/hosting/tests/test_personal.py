@@ -270,7 +270,7 @@ class PinTests(DiscoveryCase):
         )
 
     def test_eligibility_consent_noop_and_exact_replay(self):
-        for value in ("0", "1,1", "01", "1, 2", "１", "2,", "1" * 19):
+        for value in ("0", "1,1", "01", "1, 2", "１", "2,", "1" * 19, "," * 12, "1," * 12 + "1"):
             self.error(self.save(ids=value), 400, "invalid_input")
         for version in ("00", "-1", "1" * 19, " 0", 0):
             self.error(self.save(version=version), 400, "invalid_input")
@@ -323,6 +323,28 @@ class PinTests(DiscoveryCase):
         self.assertEqual(self.member.get(PINS).json(), {"version": 4, "items": []})
         for suffix in ("", "/pins", "/repos", "/activity"):
             self.error(self.client.get(ALEX + suffix), 404, "not_found")
+
+    def test_version_required_for_eligible_pin_mutations(self):
+        for repo in (self.first, self.second):
+            Star.objects.create(user=self.alex, repo=repo)
+        self.assertEqual(self.save().json(), {"ok": True})
+        with connection.cursor() as cursor:
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                cursor.execute("UPDATE hosting_pinversion SET replacement='[2]' WHERE user_id=2")
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                cursor.execute(
+                    "UPDATE hosting_pinversion SET version=2,replacement='[1,1]' WHERE user_id=2"
+                )
+            self.assertEqual(Pin.objects.get().repo_id, 1)
+            self.assertEqual(PinVersion.objects.get().version, 1)
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                cursor.execute("INSERT INTO hosting_pin(editor_id,repo_id,slot) VALUES(2,2,2)")
+            cursor.execute("DELETE FROM hosting_pin WHERE editor_id=2")
+        self.assertEqual(self.member.get(PINS).json(), {"version": 2, "items": []})
+        self.error(self.save(version="1", ids="2"), 409, "pins_changed")
+        self.assertEqual(self.save(version="2", ids="1,2").json(), {"ok": True})
+        self.assertEqual(self.save(version="3", ids="2,1").json(), {"ok": True})
+        self.assertEqual(self.member.get(PINS).json()["version"], 4)
 
     def test_sql_guards_and_atomic_removals(self):
         star = Star.objects.create(user=self.alex, repo=self.first)
