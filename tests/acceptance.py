@@ -27,7 +27,7 @@ PYTHON = BACKEND / ".venv/bin/python"
 MANAGE = [PYTHON, BACKEND / "manage.py"]
 
 
-def run(*args, env, cwd=ROOT, stdin=None, denied=False, timeout=30):
+def run(*args, env, cwd=ROOT, stdin=None, denied=False, timeout=30, warnings=()):
     result = subprocess.run(
         args,
         check=False,
@@ -45,6 +45,8 @@ def run(*args, env, cwd=ROOT, stdin=None, denied=False, timeout=30):
         raise RuntimeError(
             f"{args[0]} exited {result.returncode}: {result.stderr[-1000:]}"
         )
+    for warning in warnings:
+        assert warning in result.stderr, "Missing disclosure or handoff instruction"
     return result.stdout.strip()
 
 
@@ -231,7 +233,7 @@ def exercise(
             ),
         )
 
-    def cli(*args, actor="alice", error=None, token=None):
+    def cli(*args, actor="alice", error=None, token=None, warnings=()):
         out = run(
             sys.executable,
             ROOT / "cli/gp.py",
@@ -241,6 +243,7 @@ def exercise(
                 env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token or tokens[actor]
             ),
             denied=error is not None,
+            warnings=warnings,
         )
         if error is not None:
             # Review writes also emit a request ID before the final error.

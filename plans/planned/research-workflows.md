@@ -1893,3 +1893,23 @@ envelopes. Test the actual adapters after implementation. No external
 API or subscription was used. The restore script now covers 5734086
 as its seventh archived backend. Its held issue, original receipt and
 queued event passed upgrade and offline disarm before adding 0011.
+
+### Review-agent recovery and billing
+
+Opus raised lost paid answers, partial output and ambiguous billing.
+A direct run now reserves a new local file before contacting the service.
+Save the complete answer before writing stdout. Keep the reservation on
+failure so repeating a command cannot silently buy another invocation.
+The 16,000-character limit applies at share time. Use a 300-second
+deadline and 8192 output tokens for each API. This doubles the proposed
+token ceiling while bounding exposure. Explain the budget before sending.
+The provider still controls completion, prices and account eligibility.
+
+The [request contract](../../docs/review-agents.md) links to the service
+references checked for reasoning budgets, finish reasons, Google data
+terms and Claude Code credential selection. Keep the region-specific
+conditions in the Google disclosure. Require protocol 1 on all previews
+and bind it to the confirmation. The fixture now specifies URLs, headers,
+warnings, tool recipes and failure cases. The local TLS probe passed for
+each route with exact headers, answer bytes, output permissions and
+stderr checks using a synthetic sender. The eventual CLI must repeat it.

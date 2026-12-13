@@ -11,6 +11,7 @@
   },
   "origin": "http://127.0.0.1:8000",
   "preview": {
+    "protocol": 1,
     "repo_id": 7,
     "number": 42,
     "actor": "alex",
@@ -36,7 +37,7 @@
       }
     ]
   },
-  "sha256": "df7278d974c2291a7e18a5dcf193ebc5c2a101ed765c44333f32be225e76abf9",
+  "sha256": "a169a4dd2216529497921c97b10ea86370dc8d42168e663994548a7ead00a70e",
   "advice": {
     "items": [
       {
@@ -70,11 +71,16 @@
   },
   "providers": {
     "openai-api": {
+      "url": "https://api.openai.com/v1/responses",
+      "headers": {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer KEY"
+      },
       "request": {
         "model": "MODEL",
         "input": "PROMPT",
         "store": false,
-        "max_output_tokens": 4096
+        "max_output_tokens": 8192
       },
       "response": {
         "status": "completed",
@@ -94,6 +100,11 @@
       }
     },
     "google-api": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/MODEL:generateContent",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "KEY"
+      },
       "request": {
         "contents": [
           {
@@ -106,7 +117,7 @@
           }
         ],
         "generationConfig": {
-          "maxOutputTokens": 4096
+          "maxOutputTokens": 8192
         }
       },
       "response": {
@@ -126,9 +137,15 @@
       }
     },
     "anthropic-api": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "KEY"
+      },
       "request": {
         "model": "MODEL",
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "messages": [
           {
             "role": "user",
@@ -209,5 +226,121 @@
       "code": "limit_exceeded",
       "detail": "The comparison exceeds a local limit."
     }
-  ]
+  ],
+  "failures": [
+    {
+      "route": "openai-api",
+      "response": {
+        "status": "incomplete",
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      },
+      "code": "provider_incomplete"
+    },
+    {
+      "route": "google-api",
+      "response": {
+        "candidates": [
+          {
+            "finishReason": "MAX_TOKENS"
+          }
+        ]
+      },
+      "code": "provider_incomplete"
+    },
+    {
+      "route": "anthropic-api",
+      "response": {
+        "type": "message",
+        "role": "assistant",
+        "stop_reason": "max_tokens",
+        "content": [
+          {
+            "type": "text",
+            "text": "partial"
+          }
+        ]
+      },
+      "code": "provider_incomplete"
+    },
+    {
+      "route": "openai-api",
+      "response": {
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "refusal",
+                "refusal": "No."
+              }
+            ]
+          }
+        ]
+      },
+      "code": "invalid_response"
+    },
+    {
+      "route": "google-api",
+      "response": {
+        "promptFeedback": {
+          "blockReason": "SAFETY"
+        }
+      },
+      "code": "invalid_response"
+    },
+    {
+      "route": "anthropic-api",
+      "response": {
+        "type": "message",
+        "role": "assistant",
+        "stop_reason": "tool_use",
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "example"
+          }
+        ]
+      },
+      "code": "invalid_response"
+    },
+    {
+      "route": "openai-api",
+      "headers": {
+        "Content-Encoding": "gzip"
+      },
+      "response": {
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Check the wording."
+              }
+            ]
+          }
+        ]
+      },
+      "code": "invalid_response"
+    }
+  ],
+  "warnings": {
+    "api": "This sends the selected patch to an external API. Each run may incur a new charge. Check the provider’s data terms before sending private code.",
+    "google-api": "Check your Google service tier and region. Unpaid use may allow Google to use your input to improve its products.",
+    "handoff": "Manual handoff only. Start a fresh session outside the checkout without API keys or Git credentials. Check billing and model, disable tools and extensions, and stop if you cannot isolate the review.",
+    "share": "Review the answer before sharing. Save only the text you want members to read and pass that file to advice share --body-file."
+  },
+  "recipes": {
+    "openai-codex": "Open Codex in an empty workspace. Confirm ChatGPT sign-in and the selected model. Paste the prompt as review data.",
+    "google-antigravity": "Open Antigravity in an empty workspace. Check the active Google account and plan. Paste the prompt as review data.",
+    "anthropic-claude-code": "Open Claude Code in an empty directory. Check /status for subscription sign-in and the selected model. Paste the prompt as review data."
+  }
 }

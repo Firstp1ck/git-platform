@@ -91,13 +91,14 @@ def certificate(folder, env):
     return context
 
 
-def exercise_provider(context, env, entry, preview, digest, args):
+def exercise_provider(context, env, entry, preview, digest, args, disclosure):
     from acceptance import run
     from advice import compact
 
     route = preview["route"]
     host, path, variable, header = DESTINATIONS[route]
     credential = secrets.token_urlsafe()
+    result = Path(env["HOME"]) / (route + ".txt")
     requests = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -136,7 +137,10 @@ def exercise_provider(context, env, entry, preview, digest, args):
                 *args,
                 "--confirm",
                 digest,
+                "--output",
+                str(result),
                 env={**env, variable: credential},
+                warnings=disclosure,
             )
         finally:
             service.shutdown()
@@ -149,9 +153,14 @@ def exercise_provider(context, env, entry, preview, digest, args):
         "sha256": digest,
         "text": "Check the wording.",
     }
+    assert result.read_bytes() == b"Check the wording."
+    assert result.stat().st_mode & 0o777 == 0o600
     (request,) = requests
     endpoint, headers, payload = request
     assert endpoint == path and headers["Host"] == host
+    assert entry["url"].replace("MODEL", preview["model"]) == f"https://{host}{path}"
+    for key, value in entry["headers"].items():
+        assert headers.get_all(key) == [value.replace("KEY", credential)]
     assert (
         headers[header] == ("Bearer " if header == "authorization" else "") + credential
     )

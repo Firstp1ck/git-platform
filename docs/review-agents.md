@@ -97,11 +97,15 @@ data on loss of access.
 
 ## Verification boundary
 
-Exercise all six choices with synthetic changes, local API stand-ins
-and disposable input collectors in place of provider sessions. Assert
-exact request bytes, one confirmed attempt, deadlines, bounded diagnostics,
-inert text, receipt replay and suppression after policy, permission or
-revision changes. Verify that sharing advice makes no change to the
+Exercise all six choices with synthetic changes. The root test uses
+temporary loopback TLS receivers and captures handoffs on stdout.
+Only test code may substitute local resolution and a temporary trust
+root. Never provide an endpoint override in the product. Assert exact
+request bytes, headers, one confirmed attempt, private output, receipt
+replay and suppression after account, policy or revision changes.
+CLI tests inject local connections and exercise the fixture failures,
+deadlines, bounded diagnostics, inert text and output errors.
+Verify that sharing advice makes no change to the
 existing review decision, check results or branch. Do not use live
 credentials, public receivers or paid requests in acceptance tests.
 
@@ -129,9 +133,10 @@ already read a repository from sharing their own copy independently.
   [A-Za-z0-9][A-Za-z0-9._-]{0,99}. Use a fixed instruction with the
   exact wording in the [fixture](fixtures/advice.json). No arbitrary
   instructions, endpoint, file selection or local context. Return
-  {repo_id,number,actor,visibility,visibility_version,version,generation,
+  {protocol,repo_id,number,actor,visibility,visibility_version,version,generation,
   base_oid,head_oid,route,model,instruction,files,omitted}. IDs and
-  versions are integers in responses. Files contains {path,patch} for
+  versions are integers in responses. Require protocol 1 for this exact
+  prompt and the adapters below. Files contains {path,patch} for
   each selected patch. Omitted contains {path,reason} for every other
   path. Never send the omitted entries to a provider.
 - GET P/advice lists shared entries for members. Use the existing
@@ -177,7 +182,13 @@ current rights and SQL state even if Git failed before reporting the
 comparison error. A close and reopen invalidates the old generation at
 unchanged tips. Exact share retries require no Git reads. No Git I/O inside SQL.
 Protect immutable entries and ownership in the additive migration. Guard
-reversal after policy or advice writes. Preserve all earlier triggers.
+reversal after policy or advice writes, including policy receipts with
+no changed row. Preserve all earlier triggers. In 0011 enforce a current
+policy version that advances by one per edit, distinct known routes,
+valid model names, positive generation, two 40-character lowercase
+hexadecimal OIDs and a nonblank body of at most 16,000 code points.
+Forbid replacement, reassignment, update and deletion of advice and
+its receipts, including conflicts on either unique key.
 
 Resolve the changed paths once in the existing Git order. Examine up
 to 20 patches against immutable commits using the same literal paths and
@@ -213,12 +224,12 @@ commands share the same positional R N and required flags `--route ROUTE
   `--handoff` and clearly identify the output as input for that tool.
   Show the API hostname and possible charge before a direct send. A
   handoff only exports the prompt. No result is published. Never fall
-  back from an API or tool failure
-  to a different provider, payment method or handoff.
+  back to a different provider, payment method or handoff.
+  Require `--output FILE` for a direct API and forbid it for handoffs.
 - `gp advice share --origin ORIGIN --actor USER --visibility-version V --body-file FILE [--request-id UUID]`
   reads reviewed UTF-8 text from a file or stdin with a byte cap of
   64,000. Preserve exact text including final newline. Report the digest
-  of those bytes and require a matching `--sha256` on explicit retries.
+  of those bytes and require a matching `--sha256` whenever --request-id is supplied.
   Require the same trusted canonical origin and actor from preview on
   every attempt. Reject a different configured origin locally with exit 2
   and confirmation_changed before reading the file or making a request.
@@ -243,7 +254,7 @@ the operating system trust store, hostname verification and a fixed
 service host independent of the Git host. Read only the named API
 variable after validating the fresh preview. Keys are opaque printable
 ASCII without spaces, one through 4096 bytes. Never put a key in a URL.
-Use application/json, the compact encoding above and a 4096-token output
+Use application/json, the compact encoding above and an 8192-token output
 budget. The [test requests](fixtures/advice.json) specify the body
 construction and representative successful responses. Replace PROMPT
 with the single prompt string and MODEL with the selected model.
@@ -254,17 +265,29 @@ with the single prompt string and MODEL with the selected model.
 | google-api | [POST generativelanguage.googleapis.com/v1beta/models/MODEL:generateContent](https://ai.google.dev/api/generate-content) | GEMINI_API_KEY in x-goog-api-key | exactly one STOP candidate with model content and text parts |
 | anthropic-api | [POST api.anthropic.com/v1/messages](https://platform.claude.com/docs/en/api/messages/create) | ANTHROPIC_API_KEY in x-api-key and anthropic-version 2023-06-01 | assistant message with end_turn and text blocks |
 
-Accept HTTP 200 JSON only. Enforce a 60-second wall clock limit including
+Accept HTTP 200 JSON only. Enforce a 300-second wall clock limit including
 DNS, connection, TLS and read. Give the Git host its own existing CLI
 deadline. Bound provider responses to 1 MiB, refuse compressed content
 and ignore extra metadata. Reject duplicate keys, tool calls, partial
 results, blocked prompts and empty answers. Ignore separate OpenAI
 reasoning items, Google thought parts and Anthropic thinking blocks.
 Concatenate visible text in order without intermediate separators.
-Apply the same 16,000-character, nonblank and no-NUL rules as sharing.
+The 8192-token budget includes [OpenAI reasoning tokens](https://developers.openai.com/api/reference/resources/responses/methods/create/).
+It limits potential cost and cannot guarantee completion. Return exit 3
+provider_incomplete on OpenAI incomplete, [Google MAX_TOKENS](https://aistudio.google.com/api-reference/generate-content)
+or [Anthropic max_tokens](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+Keep complete nonblank UTF-8 answers without NULs up to the response
+bound. Warn when text exceeds 16,000 characters. Apply that limit only
+when sharing, so the reviewer can shorten the answer locally.
 Provider failure after dispatch must warn that the request may have
 incurred charges. Never retry automatically, including on 429 or 5xx.
 Do not imply that a provider discards the request after processing.
+
+Show the API warning and output budget before confirmation, including
+the additional Google warning on google-api. [Google's terms](https://aistudio.google.com/docs/terms)
+distinguish paid and unpaid services and include regional exceptions
+for the EEA, Switzerland and the UK. Do not infer eligibility, location
+or data use from the key.
 
 For subscription access, let the reviewer start their own signed-in
 Codex, Antigravity or Claude Code session. Give them the exact prompt
@@ -279,8 +302,28 @@ recipe per tool for using the request and bringing the response back.
 The user can save or edit the answer, then share the resulting text
 through --body-file. No subscription data is read by gp. A user-operated
 handoff has no automatic completion, timeout or cost guarantee.
+Start without OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY,
+ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, Git host credentials or
+provider overrides in that session. An [approved API key in Claude Code](https://code.claude.com/docs/en/authentication)
+can change how the session is billed. Use the fixture recipes per tool.
+The CLI prints the relevant warnings and recipe verbatim on stderr.
+For preview and run use warnings.api plus warnings.google-api when
+applicable, or warnings.handoff for a tool. Add the route recipe and
+warnings.share when exporting a prompt.
+Show the same choices and risks in the browser without exposing keys.
 
 ## CLI results and failures
+
+For direct APIs, after a fresh match and local validation, reserve the
+output path before sending. Use a new regular file in a trusted private
+directory, exclusive creation at mode 0600, no symlink traversal, no
+overwrite, no stdout destination. Keep the descriptor open. Save the
+complete UTF-8 answer without adding a newline, flush and fsync before
+printing success. Keep the reservation on an uncertain or failed send.
+An empty file is not proof of success. On a local write failure report
+exit 3 output_failed and warn that the result may be partial. A broken
+stdout cannot erase a saved answer. Refuse a second run with the same
+path before dispatch. Choosing another path can incur another charge.
 
 Print a disclosure warning on stderr before showing the preview and
 before sending or exporting. Keep JSON stdout usable. With --json,

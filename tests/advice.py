@@ -48,6 +48,9 @@ def check_fixtures():
         "anthropic-claude-code",
     }
     assert set(cases["providers"]) == {"openai-api", "google-api", "anthropic-api"}
+    assert preview["protocol"] == 1
+    assert set(cases["recipes"]) == set(cases["handoff"])
+    assert {case["route"] for case in cases["failures"]} == set(cases["providers"])
     prompt = preview["instruction"] + "\n" + compact(preview["files"])
     for entry in cases["providers"].values():
         encoded = compact(entry["request"])
@@ -122,7 +125,14 @@ def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_toke
             "--head-oid",
             head,
         )
-        result = cli("advice", "preview", *args, actor="bob")
+        warnings = cases["warnings"]
+        if route in cases["providers"]:
+            disclosure = [warnings["api"]]
+            if route == "google-api":
+                disclosure.append(warnings[route])
+        else:
+            disclosure = [warnings["handoff"]]
+        result = cli("advice", "preview", *args, actor="bob", warnings=disclosure)
         preview = result["preview"]
         assert result["origin"] == url
         digest = confirmation(url, preview)
@@ -133,13 +143,23 @@ def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_toke
         previews[route] = (args, preview["visibility_version"])
         if route in cases["providers"]:
             exercise_provider(
-                context, local, cases["providers"][route], preview, digest, args
+                context,
+                local,
+                cases["providers"][route],
+                preview,
+                digest,
+                args,
+                disclosure,
             )
         if route in cases["handoff"]:
             handoff = ("advice", "run", *args, "--handoff", "--confirm", digest)
             # The owner's credential resolves the same patch but a different actor.
             cli(*handoff, error="confirmation_changed")
-            prompt = cli(*handoff, actor="bob")
+            prompt = cli(
+                *handoff,
+                actor="bob",
+                warnings=[*disclosure, cases["recipes"][route], warnings["share"]],
+            )
             assert prompt == {
                 "kind": "handoff",
                 "route": route,
