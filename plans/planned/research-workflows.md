@@ -2341,3 +2341,21 @@ comparison and an issue. All three plain lists matched. Projecting one
 field on each returned the same values, with the documented reverse
 repository order. Revoking the token denied identity, repository and PR
 list requests. Combined acceptance awaits the new CLI.
+
+### Pinned directory recovery
+
+Sol reviewed the integrated backend and web changes at 3d4f481. The
+catalog, identity and list contracts passed static inspection. A Code
+link with a saved revision lost its movement warning if a push removed
+the directory. The new Chromium test first showed only path_not_found.
+Moved the file view's branch check into the shared error component.
+Pinned directories now get the same explanation and link back to their
+branch. Tag reads stay independent.
+
+The first typecheck caught a leftover unused variable. After removing
+it, typecheck, formatting, production build and all 41 tooling, search,
+code search and distribution Chromium tests passed. I also pushed the
+deletion to a disposable live server and inspected the resulting warning.
+Sign-in, branch selection, command text, line highlighting and handling
+of a deleted branch passed against the integrated web and backend with
+the earlier CLI supplying the test setup.

@@ -177,9 +177,34 @@ function SourceError({
   error: Failure;
   retry: () => void;
 }) {
+  const { id, branch, tagOid } = location;
+  const [query] = useSearchParams();
+  const oid = tagOid ? null : query.get("oid");
+  const check = useRead(
+    oid && error.code === "path_not_found" ? "/repos/" + id + "/branches" : null,
+    branches,
+  );
+  const tip = check.data?.items.find((item) => item.name === branch)?.oid;
+  const moved = !!oid && !!tip && oid !== tip;
+  const missing = error.code === "ref_not_found" || (check.data && !tip);
+  if (tagOid) return <Problem error={error} retry={retry} />;
+  if (check.error)
+    return (
+      <Problem error={check.error} retry={check.retry}>
+        Could not check the branch tip. {query.has("q") && <SearchReturn id={id} />}
+      </Problem>
+    );
+  if (oid && error.code === "path_not_found" && !check.data)
+    return <Loading>Checking branch</Loading>;
   return (
     <Problem error={error} retry={retry}>
-      {!location.tagOid && <Link to={"/repos/" + location.id}>Return to root</Link>}
+      {missing
+        ? "The branch no longer exists."
+        : moved && "The branch moved and this path is missing."}
+      {query.has("q") && <SearchReturn id={id} moved={moved} />}
+      <Link to={missing ? "/repos/" + id : codeLink(id, branch)}>
+        {missing ? "Return to Code" : "Branch root"}
+      </Link>
     </Problem>
   );
 }
@@ -259,45 +284,18 @@ function SearchReturn({ id, moved = false }: { id: number; moved?: boolean }) {
 }
 
 export function Source(location: Location) {
-  const { id, branch, path, tagOid } = location;
+  const { id, path, tagOid } = location;
   const [query] = useSearchParams();
   const oid = tagOid ? null : query.get("oid");
   const line = tagOid ? null : query.get("line");
   const { data, error, retry } = useRead(sourcePath(location, "blob"), blob);
-  const check = useRead(
-    oid && error?.code === "path_not_found" ? "/repos/" + id + "/branches" : null,
-    branches,
-  );
-  const tip = check.data?.items.find((item) => item.name === branch)?.oid ?? data?.oid;
-  const moved = !!oid && !!tip && oid !== tip;
-  const missing = error?.code === "ref_not_found" || (check.data && !tip);
   const target = useRef<HTMLElement>(null);
   useEffect(() => {
     target.current?.scrollIntoView({ block: "center", inline: "nearest" });
   }, [data]);
-  if (error) {
-    if (tagOid) return <SourceError location={location} error={error} retry={retry} />;
-    if (check.error)
-      return (
-        <Problem error={check.error} retry={check.retry}>
-          Could not check the branch tip. {query.has("q") && <SearchReturn id={id} />}
-        </Problem>
-      );
-    if (oid && error.code === "path_not_found" && !check.data)
-      return <Loading>Checking branch</Loading>;
-    return (
-      <Problem error={error} retry={retry}>
-        {missing
-          ? "The branch no longer exists."
-          : moved && "The branch moved and this path is missing."}
-        {query.has("q") && <SearchReturn id={id} moved={moved} />}
-        <Link to={missing ? "/repos/" + id : codeLink(id, branch)}>
-          {missing ? "Return to Code" : "Branch root"}
-        </Link>
-      </Problem>
-    );
-  }
+  if (error) return <SourceError location={location} error={error} retry={retry} />;
   if (!data) return <Loading>Loading file</Loading>;
+  const moved = !!oid && oid !== data.oid;
   const lines = data.text ? data.text.replace(/\n$/, "").split("\n") : [];
   const index = oid && !moved && line && positiveId.test(line) ? Number(line) - 1 : -1;
   const highlight = index >= 0 && index < lines.length;

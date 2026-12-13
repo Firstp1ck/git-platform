@@ -23,6 +23,24 @@ test("file links report a moved branch with or without a line", async ({ page })
   await expect(page.getByRole("link", { name: "notes.txt" })).toBeVisible();
 });
 
+test("a pinned directory removed by a push reports the changed revision", async ({ page }) => {
+  const link = repo + "?ref=fix%2Fhttp&path=old&oid=" + "a".repeat(40);
+  let checks = 0;
+  await open(page, link, {
+    [repo + "/branches"]: (route) =>
+      route.fulfill({
+        json: { items: [{ name: "fix/http", oid: (checks++ ? "b" : "a").repeat(40) }] },
+      }),
+    [repo + "/tree"]: (route) => failure(route, 404, "path_not_found"),
+  });
+  await expect(page.getByRole("alert")).toContainText("The branch moved and this path is missing.");
+  expect(checks).toBe(2);
+  await expect(page.getByRole("link", { name: "Branch root" })).toHaveAttribute(
+    "href",
+    repo + "?ref=fix%2Fhttp&path=&view=tree",
+  );
+});
+
 test("a missing push source stays selected until the writer chooses a replacement", async ({
   page,
 }) => {

@@ -70,6 +70,15 @@ try {
     await page.goto(blob);
     await expect(warning).toBeVisible();
     await expect(page.locator("mark")).toHaveCount(0);
+    const directory = new URL(file);
+    directory.searchParams.set("view", "tree");
+    directory.searchParams.set("path", "old");
+    await page.goto(directory.href);
+    const missing = page.getByRole("alert");
+    await expect(missing).toContainText(
+      "The branch moved and this path is missing.",
+    );
+    await capture("tooling-directory", missing);
   } else {
     const target = page.locator("mark#L2");
     await expect(target).toHaveText("second");

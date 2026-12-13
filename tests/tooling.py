@@ -211,7 +211,9 @@ def exercise_tooling(
     local("config", "user.email", "alice@example.invalid")
     name = "notes α.txt"
     (source / name).write_text("first\n")
-    local("add", name)
+    (source / "old").mkdir()
+    (source / "old/readme").write_text("Original directory\n")
+    local("add", name, "old/readme")
     local("commit", "-m", "Initial notes")
     base = local("rev-parse", "HEAD")
     push = ("repo", "push", rid, "--branch")
@@ -290,6 +292,7 @@ def exercise_tooling(
         for phase in ("current", "moved", "missing"):
             if phase == "moved":
                 (source / name).write_text("first\nchanged\n")
+                local("rm", "old/readme")
                 local("commit", "-am", "Move the topic")
                 gp(*push, topic, "--oid", local("rev-parse", "HEAD"), cwd=source)
             elif phase == "missing":
