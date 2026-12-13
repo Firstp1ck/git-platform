@@ -1806,7 +1806,10 @@ def request(
         if community and not args.json and structured:
             detail += gp_community.hint(args, status, code)
         if args.action == "pr_run" and code == "run_unavailable" and not args.json:
-            detail += f" Fork pull requests cannot run workflows. Check gp pr show {args.id} {args.number}."
+            detail += (
+                f" Check gp pr show {args.id} {args.number} and the pull trigger"
+                f" in gp workflow show {args.id} {args.workflow}."
+            )
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:

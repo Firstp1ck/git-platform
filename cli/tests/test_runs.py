@@ -288,6 +288,12 @@ class AutomationTests(LoopbackCase):
         self.invoke(["auth", "tokens"], dict(items=[], next=None))
         self.invoke(REVIEW, LANDING["review"])
 
+    def test_missing_pull_trigger_does_not_identify_a_fork(self):
+        unavailable = dict(code="run_unavailable", detail="Refresh the run and its source.")
+        result = self.invoke(PULL, unavailable, status=409, exit_code=1)
+        self.assertIn("run_unavailable", result.stderr)
+        self.assertNotIn("fork", result.stderr.lower())
+
     def test_runner_only_blocker_keeps_private_reads_separate(self):
         summary = dict(
             LANDING["review"],
