@@ -196,6 +196,26 @@ forked it keeps their independent copy.
 
 ## Find and follow work
 
+After sign-in, Repositories opens with your memberships ordered by last
+change. Stars opens with your most recent star first. Both search the
+whole list before paging. To find starred Python projects owned by
+others with changes in the last 30 days, run
+
+```bash
+backend/.venv/bin/python cli/gp.py library stars --ownership others --language python --days 30
+```
+
+Language estimates count recognized file extensions. Projects without
+an estimate appear in the coverage count and may be missing from a
+language search. Feed suggests unstarred projects that share languages
+with your own public repositories. Each result shows the overlap.
+
+**Switch repository** lists up to 15 projects from your memberships and
+stars. A branch or tag change, verified merge, release, new issue, pull
+request or discussion can move a project up. Opening it leaves the order
+alone. Search the switcher to find an older project. On a branch, use
+**Jump to files** to skip the README and reach the tree at the same commit.
+
 Open Explore to filter public repositories by owner or name. Use code
 search to look across repositories you can read. Each page covers up to
 five repositories. Originals appear before visible forks on that page.
@@ -208,6 +228,13 @@ Activity includes contributions in your memberships and readable starred
 repositories. Inbox keeps a separate list of notifications you can mark
 done. Select a contributor's name to see their profile and work visible
 to you. A biography is public wherever the profile is visible.
+
+From Account, pin up to 12 public repositories you own or have starred,
+including other people's forks. **Your first pin can make your profile
+and biography public**, even if you have no public projects or
+contributions. Making a repository private removes it from every profile.
+Unstarring someone else's project removes it from your pins. To feature
+it again, add it back explicitly.
 
 Writers can use Projects to move issues and pull requests through triage,
 planned, active and done. Moving a card to done leaves the underlying
@@ -413,14 +440,18 @@ Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
 the review, identity, discovery, merge, distribution, workflow,
-integration and review agent versions of the server.
+integration, review agent and developer tooling versions of the server.
+Add `--browser` to check the current web build against the previous
+server, including filtered links and profiles without pin support.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and
 measure peak server memory.
-Run `backend/.venv/bin/python -B tests/receive.py` separately on Linux
+Run `backend/.venv/bin/python -B tests/receive.py --personal` separately on Linux
 to check a long protected history, a large pack and a forced restart
-during a push. The test terminates its own disposable host and Git writer.
+during a push. It also checks recovery after Git updates a branch and
+the host stops before recording the change. The test terminates its own
+disposable host and Git writer.
 Run `backend/.venv/bin/python -B tests/https_origin.py --tooling` separately
 with Nginx and OpenSSL installed. It checks HTTPS on loopback, including
 a named account that clones and pushes through the proxy.
@@ -454,6 +485,12 @@ of these records exist, rolling back requires the pre-upgrade backup.
 Leave `GIT_PLATFORM_REVIEW_ROUTES` unset while checking a restored copy.
 Members can read earlier advice with all routes disabled.
 
+Migration 0012 stops if a merge is still publishing or requires recovery.
+Use the previous release to [reconcile each affected repository](#recover-an-interrupted-merge)
+with writers stopped, then retry the upgrade. Restore the pre-upgrade
+backup for rollback if reversing the migration would lose pins, retry
+receipts or change history.
+
 Migration 0007 reserves `refs/git-platform` for merge evidence. If the
 preflight reports a collision, preserve the old repository and inspect
 the conflicting refs offline before retrying. Reversal is blocked once
@@ -471,6 +508,26 @@ on versions that support them. If you
 cannot identify affected accounts, rotate credentials for all of them.
 Verify refs, comments and grants before reopening access or retiring
 the previous copy.
+
+### Refresh discovery after an upgrade or restore
+
+After checking merge recovery, run
+`uv run --locked python manage.py refresh_discovery --all` from `backend/`.
+This rebuilds language estimates and checks for interrupted pushes.
+Repeat it periodically to catch missed scans. A scan that exceeds the
+[filename limits](docs/personal-discovery.md#language-coverage-when-a-scan-stops)
+leaves the estimate unknown. A busy repository or an operational failure
+returns a nonzero exit status. Retry one repository by replacing `--all`
+with its ID.
+
+If a push stopped after Git updated the refs, refresh compares the saved
+and current refs under the writer lock. It never repeats the push.
+If the final comparison repeatedly times out, an operator can run
+`uv run --locked python manage.py refresh_discovery 7 --accept-gap`
+for repository 7. This retries the comparison first. On another timeout
+it keeps the previous known change time, discards the language estimate
+and lets later writes proceed. The push time is lost. Run a normal
+refresh again to rebuild the estimate.
 
 ### Recover an interrupted merge
 
@@ -491,6 +548,7 @@ result and current branch before accepting pushes.
 
 See the [HTTP contract and size limits](docs/contract.md),
 [collaboration API](docs/collaboration.md), [access rules](docs/identity.md),
-[discovery and forks](docs/discovery.md), [review and merge](docs/landing.md),
+[discovery and forks](docs/discovery.md), [filters, pins and Feed](docs/personal-discovery.md),
+[review and merge](docs/landing.md),
 [research gaps](docs/research-gaps.md),
 [frontend design](docs/frontend.md) and [GitHub research](docs/github-research/README.md).
