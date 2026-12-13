@@ -96,9 +96,16 @@ def configure_destination(folder, env):
         "path": "/events",
         "key": secrets.token_hex(32),
     }
+    notifier = dict(
+        target,
+        name="releases",
+        host="notifier.invalid",
+        key=secrets.token_hex(32),
+        manifest=json.loads(EXAMPLES.with_name("extensions.json").read_bytes()),
+    )
     config = folder / "destinations.json"
     config.touch(mode=0o600, exist_ok=False)
-    config.write_text(json.dumps({"destinations": [target]}))
+    config.write_text(json.dumps({"destinations": [target, notifier]}))
     env["GIT_PLATFORM_DESTINATIONS"] = str(config)
 
 
@@ -109,7 +116,52 @@ def exercise_contributions(url, passwords, manage, cli, git, folder):
     manage("grant", name, "bob", "reader")
     settings = cli("hook", "list", rid)
     assert settings["configuration"] == "ready"
-    (target,) = settings["destinations"]
+    target, notifier = settings["destinations"]
+    candidate = folder / "destinations.json"
+    validated = json.loads(manage("check_extensions", str(candidate)))
+    assert validated == json.loads(manage("check_extensions"))
+    catalog = cli("hook", "extensions", rid)
+    assert catalog["subscriptions"] == []
+    assert catalog["destinations"] == [
+        {k: row[k] for k in ("name", "revision", "manifest")} for row in validated
+    ]
+    assert validated == [
+        dict(target, manifest=None),
+        dict(
+            notifier,
+            manifest=json.loads(EXAMPLES.with_name("extensions.json").read_bytes()),
+        ),
+    ]
+    cli("hook", "extensions", rid, actor="bob", error="forbidden")
+    install = (
+        "hook",
+        "subscribe",
+        rid,
+        notifier["name"],
+        "--origin",
+        notifier["origin"],
+        "--revision",
+        notifier["revision"],
+        "--generation",
+        str(notifier["generation"]),
+        "--visibility",
+        settings["visibility"],
+        "--visibility-version",
+        str(settings["visibility_version"]),
+        "--events",
+    )
+    cli(*install, "issue.opened", error="invalid_input")
+    cli(*install, "release.published", actor="bob", error="forbidden")
+    request = (*install, "release.published", "--request-id", str(uuid4()))
+    subscription = cli(*request)
+    assert cli(*request) == subscription
+    assert cli("hook", "extensions", rid)["subscriptions"] == [
+        dict(subscription, name="releases", revision=notifier["revision"])
+    ]
+    cli("hook", "remove", rid, str(subscription["id"]))
+    print(
+        "The operator and owner saw the same release notifier. A disallowed event was refused."
+    )
     assert target["origin"] == "https://receiver.invalid"
     subscribe = (
         "hook",

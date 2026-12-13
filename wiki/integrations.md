@@ -47,7 +47,9 @@ bare repositories and paths copied by the backup procedure. Operators
 provision signing material separately from the application.
 
 The JSON file has a destinations array. Each record has name, generation,
-host, port, address, path and key. Name uses the workflow name grammar.
+host, port, address, path and key. An optional [extension manifest](extensions.md)
+describes the service and limits the events it may receive. The entire
+manifest participates in the destination revision. Name uses the workflow name grammar.
 Generation is an operator-assigned integer between 1 and 2,147,483,647. Host is a lowercase
 ASCII DNS name. Port is 443. Address is a single operator-pinned global
 unicast IP. Use a simple absolute path of up to 256 characters containing
@@ -92,8 +94,10 @@ whenever they replace the recipient or key.
   pull.opened, pull.merged, release.published and run.completed. Require
   at least one, no duplicates, and return sorted arrays. A changed target
   gets 409 destination_changed. After access, replay and input checks,
-  check the audience (409 visibility_changed), destination, duplicate and
-  cap in that order.
+  check the audience (409 visibility_changed), destination, permitted
+  events, duplicate and cap in that order. A current destination that
+  disallows any selected event gets 400 invalid_input, including when
+  an older client submits the request.
   Return {id}. Permit at most one nonremoved subscription per name in a
   repository, with 409 subscription_exists for a duplicate. Keep old IDs
   reserved. Cap nonremoved subscriptions at 32 per repository, with
@@ -383,6 +387,7 @@ state. A successful receipt may describe an earlier acknowledgment.
 
 ```text
 hook list R
+hook extensions R
 hook subscribe R NAME --generation G --origin ORIGIN --revision HASH --events CSV --visibility VISIBILITY --visibility-version VISIBLE_VERSION
 hook remove R H
 hook deliveries R [--hook H] [--status STATUS]

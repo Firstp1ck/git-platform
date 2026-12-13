@@ -907,6 +907,7 @@ def integration_commands(commands):
         required=True
     )
     command(hooks, "list", "hook_list")
+    command(hooks, "extensions", "hook_extensions")
     subscribe = command(hooks, "subscribe", "hook_subscribe")
     subscribe.add_argument("name", type=context)
     subscribe.option("--generation", type=positive, required=True, help="generation from hook list")
@@ -1603,6 +1604,8 @@ def integration_endpoint(repo, args):
     match args.action:
         case "hook_list":
             return hooks, None
+        case "hook_extensions":
+            return root + "/extensions", None
         case "hook_subscribe":
             return hooks, gp_integrations.subscription_fields(args)
         case "hook_remove":

@@ -28,7 +28,9 @@ def allowed(row, configuration):
         return False
     state, targets = configuration
     # An unreadable file is not evidence that the recipient changed.
-    return state != "ready" or (hook.name in targets and targets[hook.name].matches(hook))
+    return state != "ready" or (
+        hook.name in targets and targets[hook.name].matches(hook, row.event)
+    )
 
 
 def finish(row, number, outcome, status, configuration):

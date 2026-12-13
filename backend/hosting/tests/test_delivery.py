@@ -25,6 +25,8 @@ from django.utils import timezone
 from hosting import delivery, receiver
 from hosting.models import Audit, Delivery, DeliveryAttempt, Subscription
 
+from .base import git
+from .test_extensions import MANIFEST
 from .test_integrations import EXAMPLES, IntegrationCase
 from .test_reviews import key
 
@@ -54,18 +56,7 @@ class DeliveryTests(IntegrationCase):
         call_command("disarm_deliveries", stdout=output)
         return output.getvalue()
 
-    def test_tls_post_signature_redirect_and_lost_response(self):
-        vector = EXAMPLES["signature"]
-        headers = vector["headers"]
-        self.assertEqual(
-            receiver.signed_headers(
-                bytes(range(32)),
-                headers["X-GP-Delivery"],
-                vector["body"].encode(),
-                int(headers["X-GP-Time"]),
-            ),
-            headers,
-        )
+    def disposable_receiver(self):
         cert = self.root / "cert.pem"
         private = self.root / "test.pem"
         subprocess.run(
@@ -136,6 +127,74 @@ class DeliveryTests(IntegrationCase):
                     stream.sendall(reply)
                 return start, fields, body
 
+        return pool, receive, client, names
+
+    def test_release_notifier_signed_retry_has_one_effect(self):
+        self.write(f"{self.hooks}/{self.hook}/remove")
+        self.configure(dict(self.target, manifest=MANIFEST))
+        hook = self.subscribe("release.published")
+        self.open_issue()
+        git(self.bare, "tag", "-a", "v1", self.head, "-m", "release")
+        fields = dict(
+            tag="v1",
+            title="Private title",
+            notes="Private notes",
+            visibility="private",
+            request_id=key(),
+            oid=git(self.bare, "rev-parse", "refs/tags/v1"),
+        )
+        for _ in range(2):
+            release = self.write(self.url + "/releases", **fields)
+        row = Delivery.objects.get(hook_id=hook)
+        self.blocked("UPDATE hosting_delivery SET body='{}' WHERE id=%s", (row.pk,))
+        expected = dict(
+            delivery=str(row.delivery),
+            event="release.published",
+            oid=self.head,
+            occurred_at=self.owner.get(f"{self.deliveries}/{row.pk}").json()["occurred_at"],
+            repo_id=self.repo_row.pk,
+            subject_id=release["id"],
+        )
+        pool, receive, client, _ = self.disposable_receiver()
+        self.enterContext(patch.object(receiver, "trust", return_value=client))
+        seen = set()
+        notifications = []
+        for attempt, reply in enumerate((None, b"HTTP/1.1 204 No Content\r\n\r\n")):
+            if attempt:
+                self.write(f"{self.deliveries}/{row.pk}/retry", attempt="1")
+            future = pool.submit(receive, reply)
+            now = int(time.time()) + attempt
+            with patch.object(receiver.time, "time", return_value=now):
+                self.run_worker()
+            _, headers, body = future.result(timeout=4)
+            self.assertEqual(headers["X-GP-Time"], str(now))
+            identifier = headers["X-GP-Delivery"]
+            self.assertEqual(identifier, str(row.delivery))
+            signed = f"{now}.{identifier}.".encode() + body
+            signature = hmac.new(bytes.fromhex(self.target["key"]), signed, "sha256").hexdigest()
+            self.assertTrue(hmac.compare_digest(headers["X-GP-Signature"], "sha256=" + signature))
+            self.assertEqual(body, row.body.encode())
+            self.assertEqual(json.loads(body), expected)
+            if identifier not in seen:
+                seen.add(identifier)
+                notifications.append(json.loads(body))
+        self.assertEqual(notifications, [expected])
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.attempt_count), ("delivered", 2))
+
+    def test_tls_post_signature_redirect_and_lost_response(self):
+        vector = EXAMPLES["signature"]
+        headers = vector["headers"]
+        self.assertEqual(
+            receiver.signed_headers(
+                bytes(range(32)),
+                headers["X-GP-Delivery"],
+                vector["body"].encode(),
+                int(headers["X-GP-Time"]),
+            ),
+            headers,
+        )
+        pool, receive, client, names = self.disposable_receiver()
         self.decision(self.declare())
         self.assertEqual(Delivery.objects.count(), 1)
         untrusted = pool.submit(receive, None)
