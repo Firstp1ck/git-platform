@@ -87,3 +87,10 @@ The CLI now builds only the selected parser group. Test new subcommands with
 global flags. The old release at `241bdd6` supplies the 0012 restore fixture.
 Check each older migration refusal at its own immediate successor so a
 successful reversal of an empty newer schema cannot mask the assertion.
+
+Round two reviewed the revised contract at `886cc36`. Astra, Sol and Neon
+each agreed at 9/10. Confidence was 97, 92 and 92 out of 100 respectively.
+This was a degraded council with two inference providers. After review we
+passed the environment to the browser harness, isolated the pin downgrade
+check and preserved historical merge evidence for unreadable target refs.
+Use the integrated tip containing those fixes for all three workers.
