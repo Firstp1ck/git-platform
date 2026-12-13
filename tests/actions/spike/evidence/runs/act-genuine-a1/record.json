@@ -2,19 +2,16 @@
   "name": "gp-m0-act-genuine-c87dc2c4",
   "label": "act-genuine",
   "host": {
-    "other_emulators_at_start": [
-      "template-release-windows"
-    ],
     "iso_sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
     "seed_iso_sha256": "93433b6ce33fec5e34fa1029af77eaabbc0d46438b0169694aa33f95f468944b",
     "t3_vm_check": {
       "exit": 0,
       "output": [
         "gp-m0-act-genuine-c87dc2c4",
-        "  dev  disk sda (read-only): /mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/archlinux-2026.12.01-x86_64.iso",
-        "  dev  disk vda (read-only): /mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/seed.iso",
-        "  dev  disk vdb: /mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/out.img",
-        "  dev  disk vdc: /mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/diag.img"
+        "  dev  disk sda (read-only): <iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "  dev  disk vda (read-only): <vm-root>/gp-m0-act-genuine-c87dc2c4/seed.iso",
+        "  dev  disk vdb: <vm-root>/gp-m0-act-genuine-c87dc2c4/out.img",
+        "  dev  disk vdc: <vm-root>/gp-m0-act-genuine-c87dc2c4/diag.img"
       ]
     },
     "qemu_argv": [
@@ -37,28 +34,28 @@
       "-m",
       "3584",
       "-serial",
-      "file:/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/serial.log",
+      "file:<vm-root>/gp-m0-act-genuine-c87dc2c4/serial.log",
       "-pidfile",
-      "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/qemu.pid",
+      "<vm-root>/gp-m0-act-genuine-c87dc2c4/qemu.pid",
       "-kernel",
-      "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/vmlinuz-linux",
+      "<vm-root>/gp-m0-act-genuine-c87dc2c4/vmlinuz-linux",
       "-initrd",
-      "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/initramfs-linux.img",
+      "<vm-root>/gp-m0-act-genuine-c87dc2c4/initramfs-linux.img",
       "-append",
       "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
       "-drive",
-      "media=cdrom,if=ide,format=raw,readonly=on,file=/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/archlinux-2026.12.01-x86_64.iso",
+      "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
       "-drive",
-      "if=virtio,format=raw,readonly=on,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/seed.iso",
+      "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/seed.iso",
       "-drive",
-      "if=virtio,format=raw,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/out.img",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/out.img",
       "-drive",
-      "if=virtio,format=raw,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/diag.img"
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/diag.img"
     ],
     "qemu": {
       "pid": 119121,
       "exe": "/usr/bin/qemu-system-x86_64",
-      "cgroup": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/t3build.slice/gp-m0-act-genuine-c87dc2c4.scope",
+      "cgroup": "<user-cgroup>/t3build.slice/gp-m0-act-genuine-c87dc2c4.scope",
       "limits": {
         "cpu.max": "200000 100000",
         "memory.max": "4294967296",
@@ -86,23 +83,23 @@
         "-m",
         "3584",
         "-serial",
-        "file:/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/serial.log",
+        "file:<vm-root>/gp-m0-act-genuine-c87dc2c4/serial.log",
         "-pidfile",
-        "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/qemu.pid",
+        "<vm-root>/gp-m0-act-genuine-c87dc2c4/qemu.pid",
         "-kernel",
-        "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/vmlinuz-linux",
+        "<vm-root>/gp-m0-act-genuine-c87dc2c4/vmlinuz-linux",
         "-initrd",
-        "/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/initramfs-linux.img",
+        "<vm-root>/gp-m0-act-genuine-c87dc2c4/initramfs-linux.img",
         "-append",
         "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
         "-drive",
-        "media=cdrom,if=ide,format=raw,readonly=on,file=/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/archlinux-2026.12.01-x86_64.iso",
+        "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
         "-drive",
-        "if=virtio,format=raw,readonly=on,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/seed.iso",
+        "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/seed.iso",
         "-drive",
-        "if=virtio,format=raw,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/out.img",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/out.img",
         "-drive",
-        "if=virtio,format=raw,file=/mnt/SSD_NVME_4TB/Development/VMs/gp-m0-act-genuine-c87dc2c4/diag.img"
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-act-genuine-c87dc2c4/diag.img"
       ]
     },
     "slice": {

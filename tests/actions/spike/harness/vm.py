@@ -118,9 +118,8 @@ def main():
         sys.exit("runtime above the 1800 s job budget")
     if run(["pgrep", "-f", "^" + QEMU + " -name gp-m0-"], check=False).stdout.strip():
         sys.exit("another M0 guest is running; M0 runs one VM at a time")
-    # Emulators owned by other sessions keep running under their own units;
-    # the record lists them so resource measurements can be read in context.
-    others = run(["pgrep", "-a", "-f", "^" + QEMU], check=False).stdout.split("\n")
+    # Emulators owned by other sessions are deliberately not listed: their
+    # names identify unrelated work and the M0 limits do not depend on them.
 
     name = f"gp-m0-{options.label}-{secrets.token_hex(4)}"
     vm = VM_ROOT / name
@@ -131,7 +130,6 @@ def main():
                   "host": "independent: QEMU process, cgroup, exit status, timing, byte positions and hashes of host-owned files",
                   "guest_telemetry": "written by the guest after boot; not independent evidence of any step"}}
     host = record["host"]
-    host["other_emulators_at_start"] = [line.split(" -name ")[1].split()[0] for line in others if " -name " in line]
     failures = []
     proc = None
     scope = f"{name}.scope"
