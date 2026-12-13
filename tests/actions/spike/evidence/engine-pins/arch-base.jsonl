@@ -1,0 +1,455 @@
+{"name":"acl","version":"2.4.0-1","arch":"x86_64","licenses":["LGPL-2.1-or-later AND GPL-2.0-or-later"]}
+{"name":"adwaita-fonts","version":"51.0-2","arch":"any","licenses":["OFL-1.1"]}
+{"name":"alsa-lib","version":"1.2.16.1-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"alsa-topology-conf","version":"1.2.5.1-4","arch":"any","licenses":["BSD"]}
+{"name":"alsa-ucm-conf","version":"1.2.16.1-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"alsa-utils","version":"1.2.16-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"amd-ucode","version":"20261124-1","arch":"any","licenses":["LicenseRef-amd-ucode"]}
+{"name":"arch-install-scripts","version":"32-1","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"archinstall","version":"4.5-1","arch":"any","licenses":["GPL-3.0-only"]}
+{"name":"archlinux-keyring","version":"20260909-1","arch":"any","licenses":["GPL-3.0-or-later"]}
+{"name":"at-spi2-core","version":"2.62.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"attr","version":"2.6.0-1","arch":"x86_64","licenses":["LGPL-2.1-or-later AND GPL-2.0-or-later"]}
+{"name":"audit","version":"4.2.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.0-or-later"]}
+{"name":"b43-fwcutter","version":"021-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"base","version":"3-3","arch":"any","licenses":["GPL"]}
+{"name":"bash","version":"5.3.20-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"bc","version":"1.08.2-1","arch":"x86_64","licenses":["GPL-3.0-only"]}
+{"name":"bcachefs-tools","version":"3:1.39.7-2","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"bind","version":"9.20.31-1","arch":"x86_64","licenses":["MPL2"]}
+{"name":"binutils","version":"2.47-4","arch":"x86_64","licenses":["GPL-2.0-or-later","GPL-3.0-or-later","LGPL-2.0-or-later","LGPL-3.0-or-later","GFDL-1.3","FSFAP"]}
+{"name":"bluez-libs","version":"5.88-1","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"bolt","version":"0.9.11-3","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"boost-libs","version":"1.92.0-2","arch":"x86_64","licenses":["BSL-1.0"]}
+{"name":"brltty","version":"6.9.1-3","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"brotli","version":"1.2.1-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"btrfs-progs","version":"7.3-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"bzip2","version":"1.0.8-6","arch":"x86_64","licenses":["BSD"]}
+{"name":"ca-certificates","version":"20240618-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"ca-certificates-mozilla","version":"3.134-1","arch":"x86_64","licenses":["MPL-2.0"]}
+{"name":"ca-certificates-utils","version":"20240618-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"ccid","version":"1.8.4-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"cifs-utils","version":"7.9-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"clonezilla","version":"5.21.2-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"cloud-init","version":"26.2-1","arch":"any","licenses":["GPL-3.0-only OR Apache-2.0"]}
+{"name":"coreutils","version":"9.12-3","arch":"x86_64","licenses":["GPL-3.0-or-later","GFDL-1.3-or-later"]}
+{"name":"cryptsetup","version":"2.8.9-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"curl","version":"8.23.0-2","arch":"x86_64","licenses":["curl"]}
+{"name":"darkhttpd","version":"1.17-1","arch":"x86_64","licenses":["ISC"]}
+{"name":"db5.3","version":"5.3.28-7","arch":"x86_64","licenses":["Sleepycat"]}
+{"name":"dbus","version":"1.16.4-1","arch":"x86_64","licenses":["AFL-2.1 OR GPL-2.0-or-later"]}
+{"name":"dbus-broker","version":"37-3","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"dbus-broker-units","version":"37-3","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"dbus-units","version":"37-3","arch":"x86_64","licenses":["CC0-1.0"]}
+{"name":"dconf","version":"51.0-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"ddrescue","version":"1.30-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"device-mapper","version":"2.03.44-1","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"dhcpcd","version":"10.5.2-2","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"diffutils","version":"3.12-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"ding-libs","version":"0.7.0-1","arch":"x86_64","licenses":["GPL-3.0-or-later","LGPL-3.0-or-later"]}
+{"name":"dmidecode","version":"3.7-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"dmraid","version":"1.0.0.rc16.3-15","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"dnsmasq","version":"2.93-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"dnssec-anchors","version":"20250524-1","arch":"any","licenses":["custom:none"]}
+{"name":"dosfstools","version":"4.2-5","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"drbl","version":"5.11.25-1","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"duktape","version":"2.7.0-7","arch":"x86_64","licenses":["MIT"]}
+{"name":"e2fsprogs","version":"1.47.4-1","arch":"x86_64","licenses":["GPL","LGPL","MIT"]}
+{"name":"ecryptfs-utils","version":"111-10","arch":"x86_64","licenses":["GPL"]}
+{"name":"edk2-shell","version":"202608-1","arch":"any","licenses":["Apache-2.0","BSD-2-Clause-Patent","MIT"]}
+{"name":"efibootmgr","version":"18-4","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"efivar","version":"39-2","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"ell","version":"0.83-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"espeak-ng","version":"1.52.0-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"espeakup","version":"0.90-4","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"ethtool","version":"1:7.2-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"exfatprogs","version":"1.4.5-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"expat","version":"2.10.0-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"f2fs-tools","version":"1.17.0-1","arch":"x86_64","licenses":["GPL-2.0-only AND (GPL-2.0-only OR LGPL-2.1-only)"]}
+{"name":"fatresize","version":"1.1.0-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"fftw","version":"3.3.11-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"file","version":"5.48-1","arch":"x86_64","licenses":["BSD-2-Clause-Darwin"]}
+{"name":"filesystem","version":"2025.10.12-1","arch":"any","licenses":["0BSD"]}
+{"name":"findutils","version":"4.11.0-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"flac","version":"1.5.0-1","arch":"x86_64","licenses":["BSD-3-Clause","GPL-2.0-or-later"]}
+{"name":"flex","version":"2.7.9-1","arch":"x86_64","licenses":["custom:flex"]}
+{"name":"foot-terminfo","version":"1.28.0-2","arch":"x86_64","licenses":["MIT"]}
+{"name":"fsarchiver","version":"0.8.9-1","arch":"x86_64","licenses":["GPL2"]}
+{"name":"fuse-common","version":"3.18.3-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"fuse2","version":"2.9.9-6","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"fuse3","version":"3.18.3-1","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"gawk","version":"5.4.1-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"gcc-libs","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"gdbm","version":"1.26-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"gettext","version":"1.0-2","arch":"x86_64","licenses":["GFDL-1.2-only","GPL-2.0-only","GPL-2.0-or-later","LGPL-2.0-only"]}
+{"name":"ghostty-terminfo","version":"1.4.0-2","arch":"x86_64","licenses":["MIT"]}
+{"name":"glib2","version":"2.90.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"glibc","version":"2.44+r78+gfcfb867c58ab-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.1-or-later"]}
+{"name":"gmp","version":"6.3.0-3","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-3.0-or-later"]}
+{"name":"gnulib-l10n","version":"20241231-1","arch":"any","licenses":["LGPL-2.0-or-later"]}
+{"name":"gnupg","version":"2.4.9-4","arch":"x86_64","licenses":["BSD-2-Clause","BSD-3-Clause","BSD-4-Clause","CC0-1.0","GPL-2.0-or-later","GPL-3.0-or-later","LGPL-2.1-or-later","LGPL-3.0-or-later OR GPL-2.0-or-later","MIT","Unicode-TOU"]}
+{"name":"gnutls","version":"3.8.14-1","arch":"x86_64","licenses":["GPL-3.0-or-later AND LGPL-2.1-or-later"]}
+{"name":"gpart","version":"0.3-6","arch":"x86_64","licenses":["GPL"]}
+{"name":"gpgme","version":"2.3.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.0-or-later","LGPL-2.1-or-later","MIT"]}
+{"name":"gpm","version":"1.20.7.r38.ge82d1a6-7","arch":"x86_64","licenses":["GPL"]}
+{"name":"gptfdisk","version":"1.0.10-2","arch":"x86_64","licenses":["GPL2"]}
+{"name":"grep","version":"3.12-2","arch":"x86_64","licenses":["GPL3"]}
+{"name":"grml-zsh-config","version":"0.21.0-1","arch":"any","licenses":["GPL2"]}
+{"name":"groff","version":"1.24.2-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"grub","version":"2:2.16-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"gsettings-desktop-schemas","version":"51.0-1","arch":"any","licenses":["LGPL-2.1-or-later"]}
+{"name":"gsettings-system-schemas","version":"51.0-1","arch":"any","licenses":["LGPL-2.1-or-later"]}
+{"name":"gssproxy","version":"0.9.3-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"gzip","version":"1.15-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"hdparm","version":"9.65-3","arch":"x86_64","licenses":["LicenseRef-BSD","GPL-3.0-or-later"]}
+{"name":"hicolor-icon-theme","version":"0.18-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"hidapi","version":"0.15.0-1","arch":"x86_64","licenses":["GPL3","BSD","custom"]}
+{"name":"hwdata","version":"0.412-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"hyperv","version":"7.3.7-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"iana-etc","version":"20260617-1","arch":"any","licenses":["custom:none"]}
+{"name":"icu","version":"78.3-1","arch":"x86_64","licenses":["LicenseRef-Unicode-3.0","BSD-2-Clause","BSD-3-Clause","NAIST-2003"]}
+{"name":"intel-ucode","version":"20261110-1","arch":"any","licenses":["custom"]}
+{"name":"iproute2","version":"7.3.0-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"iptables","version":"1:1.8.13-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"iputils","version":"20250605-1","arch":"x86_64","licenses":["BSD-3-Clause","GPL-2.0-or-later"]}
+{"name":"irssi","version":"1.4.5-7","arch":"x86_64","licenses":["GPL"]}
+{"name":"iw","version":"6.17-1","arch":"x86_64","licenses":["GPL"]}
+{"name":"iwd","version":"3.12-2","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"jansson","version":"2.15.1-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"jemalloc","version":"1:5.4.0-1","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"jfsutils","version":"1.1.15-9","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"jq","version":"1.8.2-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"json-c","version":"0.19-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"kbd","version":"2.10.0-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"keyutils","version":"1.6.3-4","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.1-or-later"]}
+{"name":"kitty-terminfo","version":"0.51.1-1","arch":"x86_64","licenses":["GPL-3.0-only"]}
+{"name":"kmod","version":"34.4-1","arch":"x86_64","licenses":["LGPL-2.1-or-later","GPL-2.0-or-later"]}
+{"name":"kmscon-terminfo","version":"10.1.0-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"krb5","version":"1.22.2-2","arch":"x86_64","licenses":["custom"]}
+{"name":"lame","version":"4.0-1","arch":"x86_64","licenses":["LGPL-2.0-only"]}
+{"name":"lbzip2","version":"2.5-6","arch":"x86_64","licenses":["GPL3"]}
+{"name":"ldns","version":"1.9.2-2","arch":"x86_64","licenses":["custom:BSD"]}
+{"name":"leancrypto","version":"1.9.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LicenseRef-BSDvariant","LicenseRef-leancrypto"]}
+{"name":"less","version":"1:710-1","arch":"x86_64","licenses":["GPL-3.0-or-later OR LicenseRef-Less"]}
+{"name":"lftp","version":"4.9.3-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"libaio","version":"0.3.113-5","arch":"x86_64","licenses":["LGPL-2.0-or-later"]}
+{"name":"libarchive","version":"3.8.11-2","arch":"x86_64","licenses":["BSD-2-Clause","BSD-4-Clause-UC","Apache-2.0 OR CC0-1.0 OR OpenSSL"]}
+{"name":"libasan","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libassuan","version":"3.0.0-1","arch":"x86_64","licenses":["FSFULLR","GPL-2.0-or-later","LGPL-2.1-or-later"]}
+{"name":"libasyncns","version":"1:0.8+r3+g68cd5af-3","arch":"x86_64","licenses":["LGPL"]}
+{"name":"libatomic","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libbpf","version":"1.8.0-1","arch":"x86_64","licenses":["LGPL-2.1-only OR BSD-2-Clause"]}
+{"name":"libbsd","version":"0.12.2-2","arch":"x86_64","licenses":["custom"]}
+{"name":"libcap","version":"2.78-1","arch":"x86_64","licenses":["BSD-3-Clause OR GPL-2.0-only"]}
+{"name":"libcap-ng","version":"0.9.6-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.1-or-later"]}
+{"name":"libcbor","version":"0.14.0-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"libdnet","version":"1.18.2-1","arch":"x86_64","licenses":["BSD"]}
+{"name":"libedit","version":"20260512_3.1-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libelf","version":"0.197-1","arch":"x86_64","licenses":["GPL-2.0-or-later OR LGPL-3.0-or-later"]}
+{"name":"libevent","version":"2.1.13-3","arch":"x86_64","licenses":["BSD-3-Clause-Modification"]}
+{"name":"libffi","version":"3.8.1-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"libfido2","version":"1.17.0-2","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"libgcc","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libgcrypt","version":"1.12.4-1","arch":"x86_64","licenses":["BSD-3-Clause","BSD-3-Clause OR GPL-2.0-only","GPL-2.0-or-later","LGPL-2.0-or-later","LGPL-2.1-or-later","X11","LicenseRef-scancode-public-domain","LicenseRef-OCB1"]}
+{"name":"libgfortran","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libgomp","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libgpg-error","version":"1.61-1","arch":"x86_64","licenses":["LGPL-2.1-or-later","BSD-3-Clause OR LGPL-2.1-or-later","FSFULLR","GPL-2.0-or-later"]}
+{"name":"libgudev","version":"238-4","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libhwasan","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libice","version":"1.1.2-1","arch":"x86_64","licenses":["MIT-open-group"]}
+{"name":"libidn2","version":"2.3.8-1","arch":"x86_64","licenses":["GPL2","LGPL3"]}
+{"name":"libimobiledevice","version":"1.4.0-3","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libimobiledevice-glue","version":"1.3.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libinih","version":"62-2","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libjpeg-turbo","version":"3.2.1-1","arch":"x86_64","licenses":["BSD-3-Clause","IJG"]}
+{"name":"libksba","version":"1.8.1-1","arch":"x86_64","licenses":["GPL-2.0-only","GPL-3.0-only","LGPL-3.0-only"]}
+{"name":"libldap","version":"2.7.2-3","arch":"x86_64","licenses":["OLDAP-2.8"]}
+{"name":"liblouis","version":"3.40.0-1","arch":"x86_64","licenses":["GPL-3.0-or-later AND LGPL-2.1-or-later"]}
+{"name":"liblsan","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libmakepkg-dropins","version":"20-2","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"libmaxminddb","version":"1.14.1-1","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"libmbim","version":"1.34.0-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libmd","version":"1.3.0-1","arch":"x86_64","licenses":["BSD-3-Clause AND BSD-2-Clause AND ISC AND Beerware AND CC-PDM-1.0"]}
+{"name":"libmm-glib","version":"1.24.2-2","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libmnl","version":"1.0.5-2","arch":"x86_64","licenses":["LGPL2.1"]}
+{"name":"libmspack","version":"1:1.12-1","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"libnetfilter_conntrack","version":"1.1.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libnewt","version":"0.52.25-2","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"libnfnetlink","version":"1.0.2-2","arch":"x86_64","licenses":["GPL"]}
+{"name":"libnftnl","version":"1.3.2-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libnghttp2","version":"1.71.0-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"libnghttp3","version":"1.19.0-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"libngtcp2","version":"1.26.0-2","arch":"x86_64","licenses":["MIT"]}
+{"name":"libnl","version":"3.12.0-1","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"libnsl","version":"2.0.1-2","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"libntfs-3g","version":"2026.9.28-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libobjc","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libogg","version":"1.3.6-1","arch":"x86_64","licenses":["BSD"]}
+{"name":"libotr","version":"4.1.1-6","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"libp11-kit","version":"0.26.6-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libpcap","version":"1.11.0-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libpipeline","version":"1.5.8-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"libplist","version":"2.7.0-3","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libproxy","version":"0.5.12-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libpsl","version":"0.21.5-2","arch":"x86_64","licenses":["MIT"]}
+{"name":"libpulse","version":"17.0+r134+g77d25a1e6-2","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libqmi","version":"1.38.0-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libqrtr-glib","version":"1.4.0-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"libquadmath","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libsamplerate","version":"0.2.2-3","arch":"x86_64","licenses":["BSD"]}
+{"name":"libsasl","version":"2.1.28-6","arch":"x86_64","licenses":["BSD-3-Clause-Attribution"]}
+{"name":"libseccomp","version":"2.6.2-1","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"libsecret","version":"0.21.8.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libsigc++","version":"2.12.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libsm","version":"1.2.6-1","arch":"x86_64","licenses":["MIT","MIT-open-group"]}
+{"name":"libsndfile","version":"1.2.2-4","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libsodium","version":"1.0.22-1","arch":"x86_64","licenses":["custom:ISC"]}
+{"name":"libsonic","version":"0.2.0-2","arch":"x86_64","licenses":["Apache"]}
+{"name":"libspeechd","version":"0.12.1-3","arch":"x86_64","licenses":["GPL2","FDL"]}
+{"name":"libssh2","version":"1.11.1-8","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libstdc++","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libsysprof-capture","version":"51.0-1","arch":"x86_64","licenses":["BSD-2-Clause-Patent"]}
+{"name":"libtasn1","version":"4.21.0-1","arch":"x86_64","licenses":["GPL-3.0-or-later","LGPL-2.1-or-later","GFDL-1.3-or-later"]}
+{"name":"libtatsu","version":"1.0.5-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libtirpc","version":"1.3.8-1","arch":"x86_64","licenses":["SISSL","BSD-3-Clause"]}
+{"name":"libtool","version":"2.6.2-5","arch":"x86_64","licenses":["LGPL-2.0-or-later WITH Libtool-exception"]}
+{"name":"libtorrent-rasterbar","version":"1:2.1.3-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libtsan","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libubsan","version":"16.2.1+r23+gd564253eb6c8-1","arch":"x86_64","licenses":["GPL-3.0-or-later WITH GCC-exception-3.1","GFDL-1.3-or-later"]}
+{"name":"libunistring","version":"1.4.2-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-3.0-or-later"]}
+{"name":"libunwind","version":"1.8.3-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"liburcu","version":"0.15.7-1","arch":"x86_64","licenses":["LGPL2.1"]}
+{"name":"liburing","version":"2.15-1","arch":"x86_64","licenses":["GPL-2.0-only WITH Linux-syscall-note OR MIT","LGPL-2.0-or-later","MIT"]}
+{"name":"libusb","version":"1.0.30-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libusb-compat","version":"0.1.9-1","arch":"x86_64","licenses":["LGPL-2.0-or-later"]}
+{"name":"libusbmuxd","version":"2.1.1-2","arch":"x86_64","licenses":["GPL-2.0-or-later AND LGPL-2.1-or-later"]}
+{"name":"libutempter","version":"1.2.3-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"libuv","version":"1.53.0-1","arch":"x86_64","licenses":["MIT","BSD-2-Clause","ISC","CC-BY-4.0"]}
+{"name":"libverto","version":"0.3.2-6","arch":"x86_64","licenses":["MIT"]}
+{"name":"libvorbis","version":"1.3.7-4","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"libwbclient","version":"2:4.25.1-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"libx11","version":"1.8.14-1","arch":"x86_64","licenses":["MIT AND X11"]}
+{"name":"libxau","version":"1.0.12-1","arch":"x86_64","licenses":["MIT-open-group"]}
+{"name":"libxaw","version":"1.0.16-2","arch":"x86_64","licenses":["MIT-open-group","X11","HPND","HPND-sell-variant","SMLNJ","NTP"]}
+{"name":"libxcb","version":"1.17.0-1","arch":"x86_64","licenses":["X11"]}
+{"name":"libxcrypt","version":"4.5.2-1","arch":"x86_64","licenses":["LGPL"]}
+{"name":"libxdmcp","version":"1.1.5-2","arch":"x86_64","licenses":["MIT-open-group"]}
+{"name":"libxext","version":"1.3.7-1","arch":"x86_64","licenses":["LicenseRef-libxext"]}
+{"name":"libxfixes","version":"6.0.2-1","arch":"x86_64","licenses":["MIT","HPND-sell-variant"]}
+{"name":"libxi","version":"1.8.4-1","arch":"x86_64","licenses":["MIT-open-group","SMLNJ","MIT"]}
+{"name":"libxml2","version":"2.15.4-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"libxmu","version":"1.3.1-1","arch":"x86_64","licenses":["MIT-open-group AND SMLNJ AND X11 AND ISC"]}
+{"name":"libxpm","version":"3.5.20-1","arch":"x86_64","licenses":["MIT","X11-distribute-modifications-variant"]}
+{"name":"libxslt","version":"1.1.45-3","arch":"x86_64","licenses":["MIT"]}
+{"name":"libxss","version":"1.2.5-1","arch":"x86_64","licenses":["X11"]}
+{"name":"libxt","version":"1.3.1-1","arch":"x86_64","licenses":["MIT","HPND-sell-variant","SMLNJ","MIT-open-group","X11"]}
+{"name":"libxtst","version":"1.2.6-1","arch":"x86_64","licenses":["MIT-open-group","HPND-sell-variant","X11","HPND-doc","HPND-doc-sell"]}
+{"name":"libyaml","version":"0.2.5-3","arch":"x86_64","licenses":["MIT"]}
+{"name":"licenses","version":"20240728-1","arch":"any","licenses":["LicenseRef-None"]}
+{"name":"linux","version":"7.3.6.arch1-2","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"linux-api-headers","version":"7.3-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"linux-firmware","version":"20261124-1","arch":"any","licenses":["CC0-1.0"]}
+{"name":"linux-firmware-amd","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-amd"]}
+{"name":"linux-firmware-amdgpu","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-amdgpu","MIT"]}
+{"name":"linux-firmware-atheros","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","GPL-2.0-only","LicenseRef-atheros"]}
+{"name":"linux-firmware-broadcom","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-broadcom"]}
+{"name":"linux-firmware-cirrus","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-cirrus"]}
+{"name":"linux-firmware-intel","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","Apache-2.0","GPL-2.0-only","LicenseRef-intel"]}
+{"name":"linux-firmware-marvell","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-marvell"]}
+{"name":"linux-firmware-mediatek","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-mediatek"]}
+{"name":"linux-firmware-nvidia","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-nvidia"]}
+{"name":"linux-firmware-other","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE"]}
+{"name":"linux-firmware-radeon","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-radeon"]}
+{"name":"linux-firmware-realtek","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","LicenseRef-realtek"]}
+{"name":"linux-firmware-ti","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE","GPL-2.0-or-later","LicenseRef-ti"]}
+{"name":"linux-firmware-whence","version":"20261124-1","arch":"any","licenses":["LicenseRef-WHENCE"]}
+{"name":"livecd-sounds","version":"1.0-3","arch":"any","licenses":["custom:CCPL"]}
+{"name":"lmdb","version":"0.9.35-1","arch":"x86_64","licenses":["custom:OpenLDAP"]}
+{"name":"lrzip","version":"1:0.7.3-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"lsb-release","version":"2.0.r55.a25a4fc-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"lsscsi","version":"0.32-2","arch":"x86_64","licenses":["GPL"]}
+{"name":"lua54","version":"5.4.9-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"lvm2","version":"2.03.44-1","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"lynx","version":"2.9.3-2","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"lz4","version":"1:1.11.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"lzo","version":"2.10-5","arch":"x86_64","licenses":["GPL"]}
+{"name":"lzop","version":"1.04-4","arch":"x86_64","licenses":["GPL"]}
+{"name":"m4","version":"1.4.21-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"man-db","version":"2.13.3-1","arch":"x86_64","licenses":["GPL-2.0-or-later AND GPL-3.0-or-later"]}
+{"name":"man-pages","version":"6.20-1","arch":"any","licenses":["BSD-2-Clause","BSD-3-Clause","BSD-4.3TAHOE","BSD-4-Clause-UC","GPL-1.0-or-later","GPL-2.0-only","GPL-2.0-or-later","GPL-3.0-or-later","LGPL-3.0-linking-exception","LGPL-3.0-or-later","LicenseRef-Public-Domain","LicenseRef-UltraPermissive","Linux-man-pages-1-para","Linux-man-pages-copyleft","Linux-man-pages-copyleft-2-para","Linux-man-pages-copyleft-var","MIT","Spencer-94"]}
+{"name":"mc","version":"4.8.33-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"mdadm","version":"4.6-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"memtest86+","version":"9.00-1","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"memtest86+-efi","version":"9.00-1","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"mkinitcpio","version":"42.2-1","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"mkinitcpio-archiso","version":"73-1","arch":"any","licenses":["GPL-3.0-or-later"]}
+{"name":"mkinitcpio-busybox","version":"1.36.1-1","arch":"x86_64","licenses":["GPL"]}
+{"name":"mkinitcpio-nfs-utils","version":"0.3-8","arch":"x86_64","licenses":["GPL2"]}
+{"name":"mmc-utils","version":"1.0-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"mobile-broadband-provider-info","version":"20261111-1","arch":"any","licenses":["CC-PDDC"]}
+{"name":"modemmanager","version":"1.24.2-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"mpdecimal","version":"4.0.1-3","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"mpfr","version":"4.2.2-1","arch":"x86_64","licenses":["GPL-3.0-or-later","LGPL-3.0-or-later"]}
+{"name":"mpg123","version":"1.33.7-1","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"mtools","version":"1:4.0.50-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"nano","version":"9.3-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"nbd","version":"3.27.1-4","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"ncurses","version":"6.6-2","arch":"x86_64","licenses":["MIT-open-group"]}
+{"name":"ndisc6","version":"1.0.9-1","arch":"x86_64","licenses":["GPL-2.0-only OR GPL-3.0-only"]}
+{"name":"net-tools","version":"2.10-3","arch":"x86_64","licenses":["GPL2"]}
+{"name":"nettle","version":"4.0-1","arch":"x86_64","licenses":["LGPL-3.0-or-later OR GPL-2.0-or-later"]}
+{"name":"nfs-utils","version":"3.2.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"nfsidmap","version":"3.2.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"nftables","version":"1:1.1.7-3","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"nilfs-utils","version":"2.3.1-1","arch":"x86_64","licenses":["GPL-2.0-or-later","LGPL-2.1-or-later"]}
+{"name":"nmap","version":"7.993-2","arch":"x86_64","licenses":["LicenseRef-Nmap-Public-Source-License-Version-0.95"]}
+{"name":"npth","version":"1.8-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"nspr","version":"4.41-1","arch":"x86_64","licenses":["MPL-2.0"]}
+{"name":"nss","version":"3.134-1","arch":"x86_64","licenses":["MPL-2.0"]}
+{"name":"ntfs-3g","version":"2026.9.28-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"ntfsprogs","version":"2026.9.28-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"numactl","version":"2.0.19-1","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"nvme-cli","version":"3.3-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"oath-toolkit","version":"2.6.15-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"oniguruma","version":"6.9.10-3","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"open-iscsi","version":"2.1.13-2","arch":"x86_64","licenses":["GPL"]}
+{"name":"open-isns","version":"0.103-2","arch":"x86_64","licenses":["GPL"]}
+{"name":"open-vm-tools","version":"6:13.1.0-5","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"openbsd-netcat","version":"1.239_1-1","arch":"x86_64","licenses":["BSD-2-Clause","BSD-3-Clause"]}
+{"name":"openconnect","version":"1:9.21-2","arch":"x86_64","licenses":["LGPL-2.1-only"]}
+{"name":"openpgp-card-tools","version":"0.11.16-1","arch":"x86_64","licenses":["Apache-2.0 OR MIT"]}
+{"name":"openssh","version":"10.6p2-1","arch":"x86_64","licenses":["0BSD","BSD-2-Clause","BSD-3-Clause","ISC","LicenseRef-Public-Domain","MIT"]}
+{"name":"openssl","version":"4.1.0-1","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"openssl-3","version":"3.5.9-2","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"openvpn","version":"2.7.9-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"opus","version":"1.6.1-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"p11-kit","version":"0.26.6-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"pacman","version":"7.1.0.r9.g54d9411-4","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"pacman-mirrorlist","version":"20260610-1","arch":"any","licenses":["GPL-2.0-or-later"]}
+{"name":"pam","version":"1.7.3-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"pambase","version":"20260616-1","arch":"any","licenses":["GPL-3.0-or-later"]}
+{"name":"partclone","version":"0.3.55-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"parted","version":"3.8-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"partimage","version":"0.6.9-17","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"pbzip2","version":"1.1.13-6","arch":"x86_64","licenses":["bzip2-1.0.6"]}
+{"name":"pcaudiolib","version":"1.3-1","arch":"x86_64","licenses":["GPL3"]}
+{"name":"pciutils","version":"3.15.0-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"pcre","version":"8.45-5","arch":"x86_64","licenses":["BSD"]}
+{"name":"pcre2","version":"10.49-1","arch":"x86_64","licenses":["BSD-2-Clause","BSD-3-Clause WITH PCRE2-exception"]}
+{"name":"pcsclite","version":"2.5.4-1","arch":"x86_64","licenses":["BSD-3-Clause","GPL-3.0-or-later","BSD-2-Clause","0BSD"]}
+{"name":"perl","version":"5.44.0-1","arch":"x86_64","licenses":["Artistic-1.0-Perl","GPL-1.0-or-later"]}
+{"name":"pigz","version":"2.8-2","arch":"x86_64","licenses":["custom"]}
+{"name":"pinentry","version":"1.3.3-1","arch":"x86_64","licenses":["GPL"]}
+{"name":"pixz","version":"1.0.7-5","arch":"x86_64","licenses":["custom"]}
+{"name":"pkcs11-helper","version":"1.31.0-2","arch":"x86_64","licenses":["GPL-2.0-only","BSD"]}
+{"name":"polkit","version":"128-1","arch":"x86_64","licenses":["LGPL-2.0-or-later"]}
+{"name":"popt","version":"1.19-2","arch":"x86_64","licenses":["custom"]}
+{"name":"ppp","version":"2.5.5-2","arch":"x86_64","licenses":["GPL-2.0-or-later","BSD-3-Clause"]}
+{"name":"pptpclient","version":"1.10.0-4","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"procps-ng","version":"4.0.7-1","arch":"x86_64","licenses":["GPL","LGPL"]}
+{"name":"psmisc","version":"23.7-2","arch":"x86_64","licenses":["GPL"]}
+{"name":"pv","version":"1.12.7-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"python","version":"3.14.10-1","arch":"x86_64","licenses":["PSF-2.0"]}
+{"name":"python-annotated-types","version":"0.8.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-attrs","version":"26.1.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-certifi","version":"2026.10.23-1","arch":"any","licenses":["MPL-2.0"]}
+{"name":"python-cffi","version":"2.1.1-1","arch":"x86_64","licenses":["MIT-0"]}
+{"name":"python-charset-normalizer","version":"3.5.1-1","arch":"any","licenses":["MIT"]}
+{"name":"python-configobj","version":"5.0.9-6","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-cryptography","version":"50.0.2-2","arch":"x86_64","licenses":["Apache-2.0","BSD-3-Clause"]}
+{"name":"python-idna","version":"3.20-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-jinja","version":"1:3.1.6-3","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-jsonpatch","version":"1.48-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-jsonpointer","version":"3.12-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-jsonschema","version":"4.26.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-jsonschema-specifications","version":"2025.9.1-2","arch":"any","licenses":["MIT"]}
+{"name":"python-linkify-it-py","version":"2.2.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-markdown-it-py","version":"4.2.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-markupsafe","version":"3.0.4-1","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"python-mdit_py_plugins","version":"0.7.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-mdurl","version":"0.1.2-9","arch":"any","licenses":["MIT"]}
+{"name":"python-netifaces","version":"0.11.0-9","arch":"x86_64","licenses":["MIT"]}
+{"name":"python-oauthlib","version":"4.0.1-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-platformdirs","version":"4.14.9-1","arch":"any","licenses":["MIT"]}
+{"name":"python-pycparser","version":"3.12-1","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-pydantic","version":"2.14.2-1","arch":"any","licenses":["MIT"]}
+{"name":"python-pydantic-core","version":"3:2.50.2-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"python-pygments","version":"2.21.0-1","arch":"any","licenses":["BSD-2-Clause"]}
+{"name":"python-pyparted","version":"3.13.0-6","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"python-pyserial","version":"3.5-9","arch":"any","licenses":["BSD-3-Clause"]}
+{"name":"python-referencing","version":"0.37.0-4","arch":"any","licenses":["MIT"]}
+{"name":"python-requests","version":"2.34.2-1","arch":"any","licenses":["Apache-2.0"]}
+{"name":"python-rich","version":"15.0.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-rpds-py","version":"2026.11.1-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"python-textual","version":"8.2.8-2","arch":"any","licenses":["MIT"]}
+{"name":"python-typing-inspection","version":"0.4.5-1","arch":"any","licenses":["MIT"]}
+{"name":"python-typing_extensions","version":"4.16.0-1","arch":"any","licenses":["Python-2.0.1"]}
+{"name":"python-urllib3","version":"2.8.0-1","arch":"any","licenses":["MIT"]}
+{"name":"python-yaml","version":"6.0.4-1","arch":"x86_64","licenses":["MIT"]}
+{"name":"qemu-guest-agent","version":"11.1.3-1","arch":"x86_64","licenses":["BSD-2-Clause","BSD-2-Clause-Patent","BSD-3-Clause","CC0-1.0","FSFAP","GPL-1.0-or-later","GPL-2.0-only","GPL-2.0-only WITH Linux-syscall-note","GPL-2.0-only WITH Linux-syscall-note OR BSD-2-Clause","GPL-2.0-only WITH Linux-syscall-note OR BSD-3-Clause","GPL-2.0-or-later","GPL-2.0-or-later OR BSD-3-Clause","GPL-2.0-or-later WITH Linux-syscall-note","ISC","LGPL-2.1-only OR BSD-3-Clause","LGPL-2.0-or-later","LGPL-2.1-or-later","LicenseRef-Public-Domain","MIT"]}
+{"name":"readline","version":"8.3.6-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"refind","version":"0.14.2-3","arch":"x86_64","licenses":["BSD-2-Clause","CC-BY-SA-3.0","CC-BY-SA-4.0","GPL-2.0-only","GPL-2.0-or-later","GPL-3.0-or-later","LGPL-2.1-or-later","LGPL-3.0-or-later OR CC-BY-SA-3.0"]}
+{"name":"reflector","version":"2023-5","arch":"any","licenses":["GPL-2.0-only"]}
+{"name":"rpcbind","version":"1.3.1-3","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"rsync","version":"3.5.2-3","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"rxvt-unicode-terminfo","version":"9.32-1","arch":"x86_64","licenses":["GPL-3.0-only"]}
+{"name":"screen","version":"5.0.3-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"sdparm","version":"1.12-1","arch":"x86_64","licenses":["BSD"]}
+{"name":"sed","version":"4.10-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"sequoia-sq","version":"1.4.1-2","arch":"x86_64","licenses":["LGPL-2.0-or-later"]}
+{"name":"sg3_utils","version":"1.49-1","arch":"x86_64","licenses":["GPL-2.0-or-later AND BSD-2-Clause"]}
+{"name":"shadow","version":"4.20.4.arch1-1","arch":"x86_64","licenses":["0BSD","BSD-3-Clause"]}
+{"name":"slang","version":"2.3.3-4","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"smartmontools","version":"7.5-2","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"sof-firmware","version":"2026.09.2-1","arch":"x86_64","licenses":["BSD-3-Clause AND ISC"]}
+{"name":"sqlite","version":"3.54.1-1","arch":"x86_64","licenses":["LicenseRef-Sqlite"]}
+{"name":"squashfs-tools","version":"4.7.5-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"sshfs","version":"3.7.7-1","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"stoken","version":"0.92-6","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"sudo","version":"1.9.17.p2-7","arch":"x86_64","licenses":["custom"]}
+{"name":"sysfsutils","version":"2.1.1-2","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.0-only"]}
+{"name":"syslinux","version":"6.04.pre3.r3.g05ac953c-5","arch":"x86_64","licenses":["GPL-2.0-or-later"]}
+{"name":"systemd","version":"262.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later","CC0-1.0","GPL-2.0-or-later","MIT-0"]}
+{"name":"systemd-libs","version":"262.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later","CC0-1.0","GPL-2.0-or-later WITH Linux-syscall-note"]}
+{"name":"systemd-resolvconf","version":"262.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"systemd-sysvcompat","version":"262.2-1","arch":"x86_64","licenses":["LGPL-2.1-or-later"]}
+{"name":"talloc","version":"2.5.0-2","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"tar","version":"1.35-5","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"tcl","version":"8.6.16-1","arch":"x86_64","licenses":["TCL"]}
+{"name":"tcpdump","version":"4.99.7-2","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"terminus-font","version":"4.49.1-8","arch":"any","licenses":["GPL2","custom:OFL"]}
+{"name":"testdisk","version":"7.2-5","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"thin-provisioning-tools","version":"1.3.4-1","arch":"x86_64","licenses":["GPL-3.0-only"]}
+{"name":"tmux","version":"3.8-1","arch":"x86_64","licenses":["BSD"]}
+{"name":"tpm2-tools","version":"5.8-2","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"tpm2-tss","version":"4.2.2s-2","arch":"x86_64","licenses":["BSD-2-Clause"]}
+{"name":"tzdata","version":"2026f-1","arch":"x86_64","licenses":["LicenseRef-tz"]}
+{"name":"udftools","version":"2.3-3","arch":"x86_64","licenses":["GPL"]}
+{"name":"uriparser","version":"1.0.3-1","arch":"x86_64","licenses":["custom"]}
+{"name":"usb_modeswitch","version":"2.6.3.20261111-1","arch":"x86_64","licenses":["GPL"]}
+{"name":"usbmuxd","version":"1.1.1-4","arch":"x86_64","licenses":["GPL2","GPL3"]}
+{"name":"usbutils","version":"020-1","arch":"x86_64","licenses":["GPL-2.0-only","GPL-2.0-or-later","GPL-3.0-only","LGPL-2.1-or-later","MIT"]}
+{"name":"util-linux","version":"2.42.4-1","arch":"x86_64","licenses":["BSD-2-Clause","BSD-3-Clause","BSD-4-Clause-UC","GPL-2.0-only","GPL-2.0-or-later","GPL-3.0-or-later","ISC","LGPL-2.1-or-later","LicenseRef-PublicDomain"]}
+{"name":"util-linux-libs","version":"2.42.4-1","arch":"x86_64","licenses":["BSD-2-Clause","BSD-3-Clause","BSD-4-Clause-UC","GPL-2.0-only","GPL-2.0-or-later","GPL-3.0-or-later","ISC","LGPL-2.1-or-later","LicenseRef-PublicDomain"]}
+{"name":"vim","version":"9.2.1178-1","arch":"x86_64","licenses":["custom:vim"]}
+{"name":"vim-runtime","version":"9.2.1178-1","arch":"x86_64","licenses":["custom:vim"]}
+{"name":"virtualbox-guest-utils-nox","version":"7.2.22-2","arch":"x86_64","licenses":["GPL-3.0-only AND (GPL-3.0-only OR CDDL-1.0)"]}
+{"name":"vpnc","version":"1:0.5.3.r557.r241-2","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"which","version":"2.25-1","arch":"x86_64","licenses":["GPL-3.0-or-later"]}
+{"name":"wireless-regdb","version":"2026.09.03-1","arch":"any","licenses":["LicenseRef-custom"]}
+{"name":"wireless_tools","version":"30.pre9-5","arch":"x86_64","licenses":["GPL"]}
+{"name":"wpa_supplicant","version":"2:2.12-2","arch":"x86_64","licenses":["BSD-3-Clause"]}
+{"name":"wvdial","version":"1.61-10","arch":"x86_64","licenses":["LGPL-2.0-only"]}
+{"name":"wvstreams","version":"4.6.1-22","arch":"x86_64","licenses":["LGPL-2.0-only","LGPL-2.1-or-later"]}
+{"name":"xcb-proto","version":"1.17.0-4","arch":"any","licenses":["X11-distribute-modifications-variant"]}
+{"name":"xdg-utils","version":"1.2.1-2","arch":"any","licenses":["MIT"]}
+{"name":"xfsprogs","version":"7.2.1-1","arch":"x86_64","licenses":["GPL-2.0-only","LGPL-2.1-only"]}
+{"name":"xl2tpd","version":"1.3.21-1","arch":"x86_64","licenses":["GPL"]}
+{"name":"xmlsec","version":"1.3.13-2","arch":"x86_64","licenses":["MIT"]}
+{"name":"xorg-xprop","version":"1.2.8-1","arch":"x86_64","licenses":["MIT-open-group"]}
+{"name":"xorgproto","version":"2026.1-1","arch":"any","licenses":["BSD-2-Clause","HPND","HPND-sell-variant","ICU","MIT","MIT-open-group","SGI-B-2.0","SMLNJ","X11","X11-distribute-modifications-variant"]}
+{"name":"xxhash","version":"0.8.4-1","arch":"x86_64","licenses":["GPL2","BSD"]}
+{"name":"xz","version":"5.8.4-1","arch":"x86_64","licenses":["GPL-2.0-or-later AND 0BSD AND LicenseRef-Public-Domain AND LGPL-2.1-or-later"]}
+{"name":"zlib","version":"1:1.4-1","arch":"x86_64","licenses":["Zlib"]}
+{"name":"zsh","version":"5.9.2-1","arch":"x86_64","licenses":["custom"]}
+{"name":"zstd","version":"1.6.0-1","arch":"x86_64","licenses":["BSD-3-Clause","GPL-2.0-only"]}
