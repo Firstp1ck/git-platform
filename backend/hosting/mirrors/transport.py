@@ -19,6 +19,7 @@ from .refs import Stop
 LISTING = 1024**2
 UPLOAD = "git-upload-pack"
 RECEIVE = "git-receive-pack"
+ACK_SIZE = len(b"0031ACK " + b"0" * 40 + b"\n")
 
 
 def lookup(host, deadline):
@@ -191,7 +192,7 @@ class Peer:
                 [f"Content-Type: application/x-{service}-request", f"Content-Length: {len(body)}"]
             )
             expected = f"application/x-{service}-result"
-            limit = GIT_LIMIT + 8 if service == UPLOAD else LISTING
+            limit = GIT_LIMIT + ACK_SIZE if service == UPLOAD else LISTING
         request = "\r\n".join([query + " HTTP/1.1", *headers, "", ""]).encode()
         family = socket.AF_INET6 if ":" in self.address else socket.AF_INET
         with socket.socket(family, socket.SOCK_STREAM) as raw:
@@ -224,13 +225,25 @@ class Peer:
     def listing(self, service=UPLOAD):
         return parse(self.request(service), service)
 
-    def fetch(self, selected):
+    def fetch(self, selected, bases=()):
         wants = sorted(set(selected.values()))
         body = b"".join(packet(f"want {oid}\n".encode()) for oid in wants)
-        response = self.request(UPLOAD, body + b"0000" + packet(b"done\n"))
-        if not response.startswith(b"0008NAK\nPACK"):
+        have = b"".join(packet(f"have {oid}\n".encode()) for oid in bases)
+        response = self.request(UPLOAD, body + b"0000" + have + packet(b"done\n"))
+        # Without multi_ack the peer names one common commit or reports no match.
+        if response.startswith(b"0008NAK\n"):
+            offset = 8
+        elif match := re.match(rb"0031ACK ([0-9a-f]{40})\n", response):
+            if match[1].decode() not in bases:
+                raise Stop("remote_error")
+            offset = match.end()
+        else:
             raise Stop("remote_error")
-        return response[8:]
+        if not response.startswith(b"PACK", offset):
+            raise Stop("remote_error")
+        if len(response) - offset > GIT_LIMIT:
+            raise Limit()
+        return response[offset:]
 
     def push(self, changes, pack):
         capabilities = b"report-status" + (b" atomic" if len(changes) > 1 else b"")

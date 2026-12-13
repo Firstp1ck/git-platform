@@ -188,11 +188,30 @@ def recover(link, deadline):
         resolve(link, attempt, outcome)
 
 
+def pull_bases(link, source, stage, deadline):
+    # A local edit or a different branch must never be advertised to a peer.
+    candidates = {
+        ref: oid
+        for ref, oid in (link.baseline or {}).items()
+        if oid and ref in source and ref.startswith(refs.HEADS)
+    }
+    if not candidates:
+        return []
+    with writer(link, deadline):
+        local, _ = objects.snapshot(link.repo)
+        common = {ref: oid for ref, oid in candidates.items() if local.get(ref) == oid}
+        pack = objects.snapshot_pack(repository_path(link.repo), common)
+    # Seed only previously verified history, never borrow the whole object store.
+    objects.stage(stage, common, pack)
+    return sorted(set(common.values()))
+
+
 def pull(link, peer, stage):
     listing = peer.listing()
     source = refs.selected(link, listing.tips)
     if source:
-        objects.stage(stage, source, peer.fetch(source))
+        bases = pull_bases(link, source, stage, peer.deadline)
+        objects.stage(stage, source, peer.fetch(source, bases))
     # Repack from explicit tips. A peer may include extra valid objects.
     pack = objects.snapshot_pack(stage, source)
     if refs.selected(link, peer.listing().tips) != source:
@@ -246,6 +265,16 @@ def push(link, peer, stage):
     if any(upload.tips.get(name) != receive.tips.get(name) for name in plan["before"]):
         raise Stop("conflict")
     transport.check_push(receive, changes)
+    # Only an advance proves the old destination tip is in our staged history.
+    common = {
+        change["before"]
+        for change in changes
+        if change["action"] == "advance"
+        and (link.baseline or {}).get(change["ref"]) == change["before"]
+    }
+    updated = {change["after"] for change in changes if change["after"]}
+    if updated and (common or updated != set(source.values())):
+        pack = storage.pack(stage, sorted(updated), exclude=sorted(common))
     if not changes and source:
         with storage.stage(deadline=peer.deadline) as verify:
             objects.stage(verify, source, peer.fetch(source))
@@ -258,7 +287,7 @@ def push(link, peer, stage):
     peer.admitted = True
     ack = False
     try:
-        ack = peer.push(changes, pack if any(c["after"] for c in changes) else b"")
+        ack = peer.push(changes, pack if updated else b"")
     except FAILURES:
         pass
     try:

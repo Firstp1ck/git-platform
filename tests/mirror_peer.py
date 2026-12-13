@@ -84,6 +84,11 @@ class Peer(BaseHTTPRequestHandler):
             for line in headers.decode().splitlines()
             if line.startswith("Content-Type: ")
         )
+        if self.command == "POST":
+            if path.path.endswith("/git-upload-pack"):
+                peer.fetches.append((request, len(payload)))
+            else:
+                peer.pushes.append(len(request))
         self.send_response(200)
         self.send_header("Content-Type", content)
         self.send_header("Content-Length", str(len(payload)))
@@ -125,6 +130,8 @@ def peer(folder, env, secret):
         http.folder = folder
         http.auth = "Basic " + base64.b64encode(("example:" + secret).encode()).decode()
         http.calls = []
+        http.fetches = []
+        http.pushes = []
         thread = threading.Thread(target=http.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
