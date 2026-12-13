@@ -267,7 +267,8 @@ def exercise(
 
         review_agents.check_fixtures()
         review_agents.configure_routes(env)
-    with server(env) as url:
+    launcher = ROOT / "tests/receive.py" if tooling else None
+    with server(env, launcher=launcher) as url:
         if tooling:
             from tooling import exercise_tooling
 

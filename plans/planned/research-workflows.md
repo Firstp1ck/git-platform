@@ -2256,3 +2256,17 @@ checks, private Git, package transfers and public clone. Its new
 CLI as expected. After integration the named account must check the
 Git advertisement, clone and push a new commit using SSL_CERT_FILE
 alone. Compare its URL and remote branch with an independent Git read.
+
+### Stage 7 implementation and interrupted push rehearsal
+
+All three reviewers agreed after the second pass at ee3ebc6 and
+the actor check in 22e11df. Astra scored 8 then 9, Neon 7 then 9.5
+and Opus 8 then 9. The isolated backend, CLI and web implementations
+start from 99b5e6f. The parent owns the live, cross-version and HTTPS
+checks and integrates the three branches into feat/research-workflows.
+
+For a lost push response the local test server substitutes HTTP 502
+after Git has updated the ref. A disposable real Git client reported
+the 502. A fresh ls-remote found the exact commit and the test server
+recorded one receive POST. The integrated CLI must exit 3 with
+push_unverified and no PR link in the same case.

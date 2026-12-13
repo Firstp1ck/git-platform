@@ -25,6 +25,7 @@ def observe():
     import django
 
     django.setup()
+    from django.http import HttpResponse
     from hosting import transport
 
     data = Path(os.environ["GIT_PLATFORM_DATA"])
@@ -50,6 +51,11 @@ def observe():
         (data / "timing").write_text(
             json.dumps([len(request.body), elapsed, durations.pop()])
         )
+        # Simulate a gateway losing Git's reply after the real ref update.
+        if (data / "lose-reply").exists():
+            with (data / "lost-replies").open("ab") as log:
+                log.write(b"1")
+            return HttpResponse(status=502)
         return response
 
     transport.smart_http = timed

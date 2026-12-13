@@ -168,17 +168,18 @@ def exercise_tooling(
         assert not any(
             value in result.stdout or value in result.stderr for value in secrets
         )
-        expected = 2 if error == "account_mismatch" else 1 if error else 0
+        expected = {None: 0, "account_mismatch": 2, "push_unverified": 3}.get(error, 1)
         assert result.returncode == expected, (
             args[:2],
             result.returncode,
             result.stderr[-300:],
         )
+        assert all(value in result.stderr for value in disclosure)
         if error is not None:
             assert not result.stdout
             assert json.loads(result.stderr.splitlines()[-1])["code"] == error
+            assert "/pulls/new" not in result.stderr
             return
-        assert all(value in result.stderr for value in disclosure)
         return json.loads(result.stdout)
 
     check_catalog(gp("schema", config=dict(env, GIT_PLATFORM_URL=url)))
@@ -309,6 +310,28 @@ def exercise_tooling(
                 timeout=45,
             )
         print("Sign-in kept the file link. Both old links reported the new branch tip.")
+
+    data = Path(env["GIT_PLATFORM_DATA"])
+    local("switch", "-c", "lost-reply")
+    local("commit", "--allow-empty", "-m", "Simulate a lost acknowledgement")
+    tip = local("rev-parse", "HEAD")
+    marker = data / "lose-reply"
+    marker.touch()
+    try:
+        gp(
+            *push,
+            "lost-reply",
+            "--oid",
+            tip,
+            cwd=source,
+            error="push_unverified",
+            disclosure=("alice", "lost-reply", tip),
+        )
+    finally:
+        marker.unlink()
+    assert (data / "lost-replies").read_bytes() == b"1"
+    assert git("ls-remote", repo["clone_url"], "refs/heads/lost-reply").startswith(tip)
+    print("Git accepted the update once. A lost reply left the push unverified.")
 
     endpoint = f"/repos/{rid}/issues"
     issue = folder / "issue.json"
