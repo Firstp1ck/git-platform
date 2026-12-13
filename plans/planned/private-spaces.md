@@ -177,6 +177,15 @@ The backend owns the live gates on concurrency and storage, the clients
 own isolated command and UI tests, and the parent owns cross-client,
 restore and older-version acceptance.
 
+Round three at `839d849` gave unanimous agreement at 9/10 from Astra,
+Sol and Neon. Their confidence levels were 94, 90 and 94 out of 100.
+The contract pins publisher rows and local filtering of the recent
+status window. The live scenario now includes a transient draft and a
+separate net move hold. The previous binary refused a disposable layout
+with the legacy database path reserved. The browser scenario uses
+the built app, the same live service and an excluded public writer.
+Runtime permission, recovery and compatibility checks remain outstanding.
+
 ## Problems
 
 - Both Claude Code and Antigravity refused Opus due to usage limits.

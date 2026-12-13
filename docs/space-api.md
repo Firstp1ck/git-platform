@@ -70,7 +70,7 @@ A space in a project with a different mode returns 404. Use null for
 space in project plan responses. readers lists usernames and details
 is an array of strings, including exact inputs and consequences. Show
 the people affected by a team change. Never include a secret in a plan.
-Return publishers as explicit per-target delegations. Owner authority
+Return publishers as {user,base} rows for explicit per-target delegations. Owner authority
 is implicit. A manager can see those assignments for their space.
 All active members can inspect the current audience and sharing rules.
 Use the role values owner, manager, contributor, reviewer and viewer.
@@ -170,7 +170,8 @@ id identifies the parent and name is the opaque space ID. Use Basic
 authentication with account username and dedicated token. Offer plain
 Git setup with git clone -c credential.useHttpPath=true. Verify the
 canonical origin and path before passing a credential. GET S/status
-returns the last 50 accepted updates with newest first. GET S/audit
+returns the last 50 accepted updates with newest first. It has no query
+parameters. The CLI filters that window locally for --branch. GET S/audit
 returns the 50 latest private management and publication events, newest
 first, to managers only. Status and audit fields follow the examples.
 
@@ -219,7 +220,8 @@ or bypass access checks.
 ## Clients
 
 The browser offers **Private**, **Hybrid** and **Public** during creation
-and in Access settings. Use **Spaces** in a Hybrid project. Show the
+and in Access settings. Use **Spaces** in a Hybrid project. Use /repos/{id}/spaces for the list and /repos/{id}/spaces/{name}
+for its Files view. Show the
 space name, lock, audience, publication scope and current role, including
 on phones. Keep the four destinations from the design. Offer creation
 from the file and PR workflows. Display credentials only in the one-time
