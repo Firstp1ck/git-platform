@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlencode
 
 from gp_http import MAX_JSON, Failure, invalid, strict_json
+from gp_personal import LIBRARY_PATHS, PAGE, PAGE_SIZE, library_page
 from gp_response import positive, search_cursor, slug
 from gp_transfer import UsageError, deadline, read_upload
 
@@ -225,7 +226,18 @@ def operation(args, schema):
     ):
         raise UsageError("Unsupported API operation or credential. Check gp schema.")
     page = row["paging"]
-    if page and (
+    if args.path in LIBRARY_PATHS:
+        if (
+            row["path"] != args.path
+            or row["response"] != "object"
+            or row["access"] != "member"
+            or page != dict(cursor="page", order="ascending", max=PAGE_SIZE, opt_in=False)
+            or row["fields"]
+        ):
+            raise UsageError("Unsupported library descriptor.")
+        if not PAGE.fullmatch(args.params.get("page", "1")):
+            raise UsageError("Expected a positive page number of up to nine digits.")
+    elif page and (
         page["order"] not in ("ascending", "descending", "ranked")
         or page["cursor"] not in ("before", "after")
     ):
@@ -265,6 +277,10 @@ def operation(args, schema):
 
 
 def check_result(data, row, params, *, aggregate=False):
+    if row["path"] in LIBRARY_PATHS:
+        if aggregate or not library_page(data, params):
+            raise invalid("Invalid library page or counts.")
+        return
     if row["response"] != "items":
         return
     items = data.get("items")

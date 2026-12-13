@@ -169,6 +169,13 @@ For manual paging, omit `--paginate` and pass each successful page's
 lists with `--fields` or `--query limit=N` and use `gp pr show` for
 a large individual pull.
 
+For `/library` and `/library/stars`, request one numbered page at a
+time. For example, `gp api /library/stars --query language=python --query page=2`
+returns the same page as `gp --json library stars --language python --page 2`.
+Keep the filters and use each integer `next` as the next page number.
+Stop at null. These routes reject `--paginate` and `--fields`. gp checks
+the requested page, counts, row count and next page before printing JSON.
+
 General writes cover issues, discussions, pull creation, projects,
 profile edits, stars and inbox state. Supply a UTF-8 JSON object in
 a regular file or pipe it to `--input -`. Omit `request_id` in the body.
@@ -193,11 +200,11 @@ python3.13 cli/gp.py repo show 7
 
 `repo list` shows your memberships. `explore` shows public repositories.
 Use `--anonymous` before the command to ignore the token and omit
-Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
+Authorization. It works only with `explore`, `repo show`, `branches`, `tree`, `overview`,
 `blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
 `patch`, `issues`, `threads`, `review`, `reviews` or `checks`. It also works with
 `merge list`, `merge show`, `repo resolve`, `repo social`,
-`profile show`, `profile repos`, `profile activity`, `project list`, `project show`,
+`profile show`, `profile pins`, `profile repos`, `profile activity`, `project list`, `project show`,
 `code-search` and all reads under `tag`, `release` and `package`, including
 downloads. The account and scripting sections above describe the new
 commands that support anonymous access. A bad explicit credential fails
@@ -215,6 +222,59 @@ for the owner. A write token follows your current permissions in one
 repository and cannot manage settings. Check the four `can_*` fields in
 `--json repo show ID` before scripting a change. Run the command again on
 `forbidden` to see your current access.
+
+## Search your repositories and stars
+
+```bash
+gp --account WORK library repos --ownership mine --language python --days 30
+gp library stars --q guide --ownership others --kind fork --sort changed
+gp --json library stars --owner alex --min-stars 2 --page 2
+gp recent --q relay
+gp feed
+gp --anonymous overview 10 --ref main
+```
+
+`library repos` searches your memberships, including projects you own.
+`library stars` searches every readable repository you starred. A scoped
+token limits both lists and `recent` to its repository. Combine these
+filters on either list. The host applies them before selecting 25 rows.
+
+| Flag | What it selects |
+| --- | --- |
+| `--q` | Literal part of owner/name, using the Explore rules above |
+| `--owner` | Exact lowercase username |
+| `--ownership` | `mine`, `others` or `all`, even if your token reduces your role |
+| `--role` | Effective `owner`, `writer`, `reader`, `visitor` or `all` |
+| `--visibility` | `public`, `private` or `all` |
+| `--kind` | `fork`, `original` or `all`, with Explore's parent visibility rule |
+| `--language` | One [filename language key](../docs/personal-discovery.md#language-estimates) |
+| `--min-stars` | Minimum star count, zero or a positive decimal of up to 18 digits |
+| `--days` | Repository changed within the last 7, 30 or 90 days, regardless of when you starred it |
+
+Repositories default to `--sort changed` and Stars to `--sort starred`
+(most recent star first). Both support `changed`, `name` and `stars`
+(highest count first). Start a new query on page 1. The next-page
+command preserves your filters, sort and named account. Each page is
+a fresh read. Use `--page` with up to nine digits and no leading zero.
+Beyond the last page you still get the total match count.
+
+Languages are estimates based on file extensions. An empty list means
+the scan found no recognized files. A null estimate means coverage is
+unknown. With a language filter, `unknown` counts otherwise matching
+repositories that gp cannot include in the results.
+
+`recent` shows up to 15 distinct memberships and stars by latest change.
+It reports the event and UTC time when known. Search the full set with
+`--q`. With an unrestricted account, `feed` suggests up to 25 unstarred
+public repositories by other owners. Each suggestion shows which
+languages you also use in your own public projects. Check the separate
+counts for unknown source and candidate estimates even on an empty Feed.
+
+`overview` prints the README before the root tree at the same commit.
+It escapes terminal controls, leaves markup as text and explains skipped
+previews. On older hosts, use `tree 10 --ref main` for files, `repo list`
+for memberships or `starred` for stars. A missing route exits 1. gp
+never silently drops a filter.
 
 ## Publish or restrict a repository
 
@@ -312,6 +372,42 @@ covers memberships and readable starred repositories. Reading it leaves
 Inbox untouched. Activity, starred, stargazers, profile repositories and
 pending forks take the previous page's `next` ID as `--before ID`, up to
 50 entries per page. Stop when `next` is null.
+
+### Choose public pins
+
+**Anyone may see your pins, profile and current and future biography
+once you publish a pin.** Check the biography and repository IDs first.
+Use an unrestricted account token to edit pins. Public repositories you
+own and other people's public repositories you star are eligible,
+including forks. A private project cannot appear in this list.
+
+```bash
+gp library repos --ownership mine --visibility public
+gp library stars --ownership others --visibility public
+gp pins show
+gp pins set --version 0 --ids 8,10 --confirm-public
+gp --anonymous profile pins lab
+gp pins set --version 1 --clear
+```
+
+Use the version from `pins show` for each replacement. Supply the full
+order as 1–12 distinct IDs with no spaces or use `--clear`. Confirm with
+`--confirm-public` when going from no pins to one or more. Omit it when
+clearing. Making a project private or unstarring someone else's project
+removes the pin. Publishing or starring it again leaves it unpinned.
+
+gp prints the request UUID and any confirmation warning to stderr before
+sending. If the acknowledgement is lost, retry the identical command
+with `--request-id UUID`, including the same version, order and confirmation.
+A replay returns the original receipt. Human output separately refreshes
+the current list. A failed refresh leaves the save acknowledged. With
+`--json`, stdout contains only `{"ok":true}` on success. On a conflict,
+use `gp pins show` to compare the saved order before deciding on a new
+edit. Only `pins set` can submit the replacement through gp.
+
+`profile pins USER` shows only the pins visible to you. A 404 can mean
+the person is missing or hidden, or the host lacks pins. Check
+`gp profile show USER` with the same credentials.
 
 ## Organize issues and pull requests
 
@@ -1188,7 +1284,7 @@ read fails after acknowledgement, gp keeps the receipt. With `--json`,
 stderr has one JSON object per line. This includes the visibility preview
 when applicable, the `request_id` notice and any error with `code`,
 `detail` and, when available, HTTP `status`. The notice includes a
-`warning` for stars, biography changes, renames, forks, attachments and
+`warning` for stars, confirmed public pins, biography changes, renames, forks, attachments and
 publications. Hook and contribution writes also carry a warning. File uploads
 also include `filename` and `sha256`.
 
