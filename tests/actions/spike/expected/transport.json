@@ -1,6 +1,6 @@
 {
   "fixture_id": "m0.transport",
-  "derivation": "Read from the pinned action bundles listed in the compatibility manifest (dist file, SHA-256 and line numbers below). Nothing here was captured from a running action. M0 must capture the real requests against a disposable local double and compare them with this list.",
+  "derivation": "Read from the pinned action bundles listed in the compatibility manifest (dist file, SHA-256 and line numbers below). Nothing here was captured from a running action. M0 must capture the real requests against a disposable local double and compare them with this list. Corrected in m0-freeze-2: twirp JSON bodies use protobuf field names (useProtoFieldName), download v5 makes two ListArtifacts calls and never sends latest, and the artifact and cache origin rules are stated as cases.",
   "artifact_v4_upload": {
     "pin_id": "upload-artifact-v4.6.2",
     "bundle": {
@@ -17,30 +17,46 @@
       {
         "method": "POST",
         "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact",
-        "body_fields": {
-          "workflowRunBackendId": "from token",
-          "workflowJobRunBackendId": "from token",
+        "body": {
+          "workflow_run_backend_id": "run ID from the token scope",
+          "workflow_job_run_backend_id": "job ID from the token scope",
           "name": "green",
           "version": 4
         },
-        "returns": "signed upload URL"
+        "absent_fields": [
+          "expires_at (retention-days is not set, getExpiration returns undefined, bundle lines 3446-3449 and 3542-3546)"
+        ],
+        "returns": {
+          "ok": true,
+          "signed_upload_url": "URL on the double"
+        },
+        "bundle_lines": "3537-3548"
       },
       {
-        "method": "Azure Blob BlockBlobClient.uploadStream",
-        "url": "the signed upload URL",
+        "method": "Azure BlockBlobClient.uploadStream to signed_upload_url",
+        "expected_shape": "one or more PUT <url>&comp=block&blockid=<base64> followed by PUT <url>&comp=blocklist with an XML block list (structure of @azure/storage-blob uploadStream); the exact requests are captured, not assumed",
         "body": "zip archive containing one entry named color with bytes green\\n",
-        "note": "exact HTTP shape to be captured; the double must accept it without contacting Azure"
+        "bundle_lines": "3268-3330"
       },
       {
         "method": "POST",
         "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/FinalizeArtifact",
-        "body_fields": {
+        "body": {
+          "workflow_run_backend_id": "same as CreateArtifact",
+          "workflow_job_run_backend_id": "same as CreateArtifact",
           "name": "green",
-          "size": "byte length of the uploaded zip",
-          "hash": "sha256:<hex of the uploaded zip bytes>"
+          "size": "decimal string of the uploaded zip length",
+          "hash": "sha256:<lowercase hex of the uploaded zip bytes>"
         },
-        "returns": "artifact ID"
+        "returns": {
+          "ok": true,
+          "artifact_id": "decimal string chosen by the double"
+        },
+        "bundle_lines": "3556-3568"
       }
+    ],
+    "absent_requests": [
+      "ListArtifacts and DeleteArtifact (overwrite defaults to false, bundle lines 125851-125852)"
     ]
   },
   "artifact_v5_download": {
@@ -58,22 +74,49 @@
       {
         "method": "POST",
         "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
-        "body_fields": {
-          "nameFilter": "green",
-          "latest": true
-        }
+        "purpose": "getArtifact(name): look up the named artifact",
+        "body": {
+          "workflow_run_backend_id": "from the consumer token",
+          "workflow_job_run_backend_id": "from the consumer token",
+          "name_filter": "green"
+        },
+        "absent_fields": [
+          "latest",
+          "id_filter"
+        ],
+        "response_used": "artifacts[0] or the highest database_id if several; reads database_id, name, size, created_at and digest",
+        "bundle_lines": "2454-2476 and action run() 118821-118830"
+      },
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
+        "purpose": "downloadArtifact(id): look the artifact up again by ID",
+        "body": {
+          "workflow_run_backend_id": "from the consumer token",
+          "workflow_job_run_backend_id": "from the consumer token",
+          "id_filter": "<database_id from the first response, as a string>"
+        },
+        "absent_fields": [
+          "latest",
+          "name_filter"
+        ],
+        "bundle_lines": "2299-2312"
       },
       {
         "method": "POST",
         "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/GetSignedArtifactURL",
-        "body_fields": {
+        "body": {
+          "workflow_run_backend_id": "from artifacts[0] of the second response (the producer's run)",
+          "workflow_job_run_backend_id": "from artifacts[0] of the second response (the producer's job, not the consumer's)",
           "name": "green"
-        }
+        },
+        "bundle_lines": "2318-2322"
       },
       {
         "method": "GET",
         "url": "the signed download URL",
-        "returns": "the same zip bytes the producer uploaded"
+        "returns": "the same zip bytes the producer uploaded",
+        "bundle_lines": "2324-2326 (streamExtract)"
       }
     ],
     "workspace_after": {
@@ -82,7 +125,12 @@
         "size": 6,
         "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
       }
-    }
+    },
+    "digest_rule": "the action passes the first response's digest as expectedHash and compares it with the SHA-256 of the streamed zip; a mismatch only logs a warning and the step still succeeds (bundle lines 2327-2333, 118890 and 118900), so the double and the observer must compare digests themselves; streamExtract returns sha256:<hex> (bundle lines 2226-2248), so the double must report the digest in ListArtifacts as sha256:<hex>, the same string FinalizeArtifact sent",
+    "absent_requests": [
+      "ListArtifacts with latest",
+      "any request naming red or blue"
+    ]
   },
   "artifact_independent_checks": [
     "the double's stored zip SHA-256 equals the hash sent in FinalizeArtifact",
@@ -97,29 +145,53 @@
       "dist/restore/index.js": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
       "dist/save/index.js": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07"
     },
-    "selection_rule": "v2 is used only when ACTIONS_CACHE_SERVICE_V2 is set and GITHUB_SERVER_URL is not classified as GHES; otherwise the action falls back to the legacy v1 service at ACTIONS_CACHE_URL (restore bundle lines 1648-1663)",
+    "selection_rule": "v2 only when ACTIONS_CACHE_SERVICE_V2 is set and GITHUB_SERVER_URL is not classified as GHES (restore bundle lines 1657-1663); isFeatureAvailable then requires ACTIONS_RESULTS_URL",
     "legacy_v1": "must be refused by the double with a named unsupported-protocol error; a v1 request is an M0 failure, not a cache miss",
     "lookup": {
       "method": "POST",
       "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
-      "cases": [
-        "miss on first run",
-        "hit on a second run with the same key and version",
-        "hit through a restore key"
-      ]
+      "body": {
+        "key": "m0-cache-probe-<suffix>",
+        "restore_keys": [
+          "m0-cache-probe-"
+        ],
+        "version": "sha256 of path, compression method and salt joined by | (restore bundle lines 1612-1626)"
+      },
+      "miss_response": {
+        "ok": false
+      },
+      "hit_response": {
+        "ok": true,
+        "signed_download_url": "URL on the double",
+        "matched_key": "the stored key"
+      },
+      "download": "Azure SDK path (useAzureSdk true, restore bundle line 227); exact range or whole-blob GETs are captured",
+      "bundle_lines": "224-247"
     },
     "save": [
       {
         "method": "POST",
-        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry"
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry",
+        "body": {
+          "key": "the primary key",
+          "version": "same as lookup"
+        },
+        "bundle_lines": "save bundle 455-461"
       },
       {
-        "method": "upload to the signed URL",
-        "note": "exact HTTP shape to be captured"
+        "method": "Azure BlockBlobClient.uploadFile to signed_upload_url",
+        "expected_shape": "a single PUT with x-ms-blob-type BlockBlob for an archive below the SDK single-shot limit; captured, not assumed",
+        "bundle_lines": "save bundle 3021-3037"
       },
       {
         "method": "POST",
-        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/FinalizeCacheEntryUpload"
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/FinalizeCacheEntryUpload",
+        "body": {
+          "key": "the primary key",
+          "version": "same as lookup",
+          "size_bytes": "decimal string of the archive length"
+        },
+        "bundle_lines": "save bundle 476-481"
       }
     ],
     "post_if": "the cache action's save phase runs only on success() (action.yml post-if)",
@@ -232,5 +304,34 @@
     "protocol_shape_mismatch",
     "engine_limitation",
     "policy_refusal"
-  ]
+  ],
+  "wire_encoding": {
+    "rule": "Twirp JSON with protobuf field names (snake_case). 64-bit integers and wrapper types are JSON strings; StringValue and Int64Value wrappers serialize as their bare value.",
+    "evidence": [
+      "upload dist/upload/index.js and download dist/index.js lines 1789-1831: ArtifactServiceClientJSON calls toJson with useProtoFieldName true",
+      "download dist/index.js line 2753: requests go to new URL('/twirp/<service>/<method>', ACTIONS_RESULTS_URL)"
+    ],
+    "headers": {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer ${ACTIONS_RUNTIME_TOKEN}"
+    }
+  },
+  "origin_cases": {
+    "rule_source": "isGhes(): hostname github.com, *.ghe.com or *.localhost is not GHES (upload and download bundle lines 2900-2907, cache restore bundle lines 1648-1663)",
+    "cases": [
+      {
+        "id": "local-origin",
+        "GITHUB_SERVER_URL": "https://actions.localhost",
+        "artifact": "uses ACTIONS_RESULTS_URL",
+        "cache": "v2 when ACTIONS_CACHE_SERVICE_V2 is set"
+      },
+      {
+        "id": "unsupported-origin",
+        "GITHUB_SERVER_URL": "https://git.fixture.invalid",
+        "artifact": "upload and download throw GHESNotSupportedError before any request (bundle line 1921); the step fails",
+        "cache": "selects legacy v1 at ACTIONS_CACHE_URL; with ACTIONS_CACHE_URL unset the restore step only warns and continues as a miss (restore bundle lines 66372-66384), which M0 must report as an unsupported protocol, never as a cache miss",
+        "required_verdict": "named refusal of the origin; zero requests reach the double's v2 routes"
+      }
+    ]
+  }
 }

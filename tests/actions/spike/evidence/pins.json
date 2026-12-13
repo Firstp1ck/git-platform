@@ -1,0 +1,52 @@
+{
+ "note": "Engine and guest inputs used by every M0 run. Each was re-verified before use (sha256 and, where offered, a signature); the parent cache stayed read-only.",
+ "github_runner": {
+  "version": "2.339.0",
+  "asset": "actions-runner-linux-x64-2.339.0.tar.gz",
+  "sha256": "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599",
+  "source_read_at": "actions/runner 75697f7df6b1104a47f8109b276e38f700fd921f",
+  "mode": "stock Runner.Worker spawnclient over FIFOs, one job; no Runner.Listener"
+ },
+ "act": {
+  "version": "0.2.99",
+  "asset": "act_Linux_x86_64.tar.gz",
+  "sha256": "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd",
+  "mode": "host (self-hosted) platform -P ubuntu-latest=-self-hosted, --action-offline-mode, --no-cache-server"
+ },
+ "workflow_parser": {
+  "package": "@actions/workflow-parser",
+  "version": "0.3.62",
+  "lock": "engine-pins/package-lock.json"
+ },
+ "expressions": {
+  "package": "@actions/expressions",
+  "version": "0.3.62",
+  "lock": "engine-pins/package-lock.json"
+ },
+ "node": {
+  "version": "v24.24.0",
+  "asset": "node-v24.24.0-linux-x64.tar.xz",
+  "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+  "verified": "SHASUMS256.txt with its release-key signature"
+ },
+ "guest_iso": {
+  "name": "archlinux-2026.12.01-x86_64.iso",
+  "sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+  "verified": "VALIDSIG against a copy of the host pacman keyring"
+ },
+ "guest_packages": {
+  "verified": "VALIDSIG for each against a copy of the host pacman keyring",
+  "files": {
+   "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+   "docker-1:29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+   "git-2.56.1-1-x86_64.pkg.tar.zst": "e03b17fa53ecb9af41a00b599f5304fafdaa04bd36c9fdd04eb18ad7d7f537ad",
+   "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+   "perl-error-0.17031-1-any.pkg.tar.zst": "8788bfae7b3ae6d6834dad55fec690f30a317dfc3d2b8d25039b7ede7ad04811",
+   "perl-mailtools-2.22-3-any.pkg.tar.zst": "d93f6c122fa2301c2bd02095b8aaf9c225b5f26f64bb25d2199bfa9a1d3f47ba",
+   "perl-timedate-2.36-1-any.pkg.tar.zst": "4777ca1b61ebfd30beaca16bb80100ba536aacbb8c3571664f6e055bc8f7890f",
+   "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364",
+   "zlib-ng-2.3.3-1-x86_64.pkg.tar.zst": "52971dcf5ca5e763a070518da9d615be52ea8f645fd44ee323211b6251d1cc67"
+  }
+ },
+ "actions": "the four action pins in compatibility/manifest.json action_pins, served from git archive tarballs of the pinned commits"
+}

@@ -1,0 +1,2 @@
+639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179  ./cache-dir/payload
+01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b  ./cache-hit.txt

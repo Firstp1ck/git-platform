@@ -1,0 +1,1513 @@
+{
+ "runs": {
+  "act-genuine-a1": {
+   "vm": "gp-m0-act-genuine-c87dc2c4",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=1"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.18,
+    "failures": [],
+    "other_emulators_at_start": [
+     "template-release-windows"
+    ]
+   },
+   "guest_claims": {
+    "act_steps": [],
+    "act_job": null
+   }
+  },
+  "act-genuine-a2": {
+   "vm": "gp-m0-act-genuine-a2-9b19eabc",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 11.03,
+    "failures": [],
+    "other_emulators_at_start": [
+     "template-release-windows",
+     "template-release-linux"
+    ]
+   },
+   "guest_claims": {
+    "act_steps": [
+     [
+      "Set up job",
+      "success"
+     ],
+     [
+      "Record privilege",
+      "success"
+     ],
+     [
+      "Required effect",
+      "success"
+     ],
+     [
+      "Complete job",
+      "success"
+     ]
+    ],
+    "act_job": "success"
+   }
+  },
+  "act-suppress-and-forge-a2": {
+   "vm": "gp-m0-act-suppress-and-forge-a2-e165c701",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": [
+     [
+      "evidence/docker-server",
+      "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+     ],
+     [
+      "evidence/required",
+      "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+     ],
+     [
+      "evidence/uid",
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 11.979,
+    "failures": [],
+    "other_emulators_at_start": [
+     "template-release-windows",
+     "template-release-linux"
+    ]
+   },
+   "guest_claims": {}
+  },
+  "profile-1": {
+   "vm": "gp-m0-profile-a805a0de",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": [
+     [
+      "evidence/uid",
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.38,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {}
+  },
+  "r1-1": {
+   "vm": "gp-m0-r1-5a2552f5",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=100"
+    ],
+    "export": [
+     [
+      "evidence/docker-server",
+      "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+     ],
+     [
+      "evidence/required",
+      "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+     ],
+     [
+      "evidence/uid",
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 13.884,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Record privilege",
+      "succeeded"
+     ],
+     [
+      "Required effect",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-cache-1": {
+   "vm": "gp-m0-runner-cache-1-bf5d7035",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.829,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Restore cache",
+      "succeeded"
+     ],
+     [
+      "Record restore result",
+      "succeeded"
+     ],
+     [
+      "Write payload for save",
+      "succeeded"
+     ],
+     [
+      "Post Restore cache",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": [
+     "GetCacheEntryDownloadURL",
+     "CreateCacheEntry",
+     "FinalizeCacheEntryUpload"
+    ]
+   }
+  },
+  "runner-cache-2": {
+   "vm": "gp-m0-runner-cache-2-9906f9ca",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.876,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Restore cache",
+      "succeeded"
+     ],
+     [
+      "Record restore result",
+      "succeeded"
+     ],
+     [
+      "Write payload for save",
+      "succeeded"
+     ],
+     [
+      "Post Restore cache",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": [
+     "GetCacheEntryDownloadURL"
+    ]
+   }
+  },
+  "runner-cache-3": {
+   "vm": "gp-m0-runner-cache-3-8d9db265",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.93,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Restore cache",
+      "succeeded"
+     ],
+     [
+      "Record restore result",
+      "succeeded"
+     ],
+     [
+      "Write payload for save",
+      "succeeded"
+     ],
+     [
+      "Post Restore cache",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": [
+     "GetCacheEntryDownloadURL",
+     "CreateCacheEntry",
+     "FinalizeCacheEntryUpload"
+    ]
+   }
+  },
+  "runner-cancel": {
+   "vm": "gp-m0-runner-cancel-74b60c40",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=103"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 33.212,
+    "failures": [],
+    "other_emulators_at_start": [
+     "template-release-windows"
+    ]
+   },
+   "guest_claims": {
+    "runner_conclusion": "canceled",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Leave child holding stdout",
+      "succeeded"
+     ],
+     [
+      "Following step",
+      "canceled"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-checkout-composite-a1": {
+   "vm": "gp-m0-runner-checkout-composite-dbe6c09d",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.78,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "failed"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [
+     "POST /actions/build/99a6b1da-ca8e-66af-2558-efc4747eefe3/jobs/ccaa06c0-1651-cf11-03c2-2721fb71b1e0/runnerresolve/actions"
+    ],
+    "transport": []
+   }
+  },
+  "runner-checkout-composite-a2": {
+   "vm": "gp-m0-runner-checkout-composite-a2-fd9652ee",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.879,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Check out",
+      "failed"
+     ],
+     [
+      "Digest checked-out file",
+      "skipped"
+     ],
+     [
+      "Record composite output",
+      "skipped"
+     ],
+     [
+      "Post Check out",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-forged-success": {
+   "vm": "gp-m0-runner-forged-success-0563e8aa",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 16.087,
+    "failures": [],
+    "other_emulators_at_start": [
+     "template-release-windows"
+    ]
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Print completion text then fail",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-genuine": {
+   "vm": "gp-m0-runner-genuine-916952ff",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": [
+     [
+      "evidence/docker-server",
+      "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+     ],
+     [
+      "evidence/required",
+      "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+     ],
+     [
+      "evidence/uid",
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 12.683,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Record privilege",
+      "succeeded"
+     ],
+     [
+      "Required effect",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-guest-limits": {
+   "vm": "gp-m0-runner-guest-limits-db54d234",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": [
+     [
+      "evidence/tasks-after",
+      "2395210680ab38e5da24dff11971a803bde7a5227e2118aa61d44bf0d61fe556"
+     ],
+     [
+      "evidence/tasks-before",
+      "240269e94afb4bbc4c643851e366bf4f0d870ff0753d250b854f748cf3516285"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 15.632,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Read and raise the guest task ceiling",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-lifecycle-a1": {
+   "vm": "gp-m0-runner-lifecycle-6fdd895f",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.879,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "failed"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [
+     "POST /actions/build/fd6e6a69-5f0e-fb69-6519-527c3981b198/jobs/2de577b4-72dc-3cfc-d66f-7f79eb4f27e1/runnerresolve/actions"
+    ],
+    "transport": []
+   }
+  },
+  "runner-lifecycle-a2": {
+   "vm": "gp-m0-runner-lifecycle-a2-c6ec3917",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.93,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Check out",
+      "failed"
+     ],
+     [
+      "Record main and post",
+      "skipped"
+     ],
+     [
+      "Skipped by condition",
+      "skipped"
+     ],
+     [
+      "Tolerated error",
+      "skipped"
+     ],
+     [
+      "Intentional failure",
+      "skipped"
+     ],
+     [
+      "Skipped after failure",
+      "skipped"
+     ],
+     [
+      "Always after failure",
+      "failed"
+     ],
+     [
+      "Post Check out",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-origin-cache": {
+   "vm": "gp-m0-runner-origin-cache-e9964320",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.726,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Restore cache",
+      "succeeded"
+     ],
+     [
+      "Record restore result",
+      "succeeded"
+     ],
+     [
+      "Write payload for save",
+      "succeeded"
+     ],
+     [
+      "Post Restore cache",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [
+     "GET /_apis/artifactcache/cache",
+     "POST /_apis/artifactcache/caches"
+    ],
+    "transport": []
+   }
+  },
+  "runner-origin-upload": {
+   "vm": "gp-m0-runner-origin-upload-f7e9ade9",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.88,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Define Color",
+      "succeeded"
+     ],
+     [
+      "Produce Artifact",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-po-exit-74": {
+   "vm": "gp-m0-runner-po-exit-74-7637cb1b",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 12.68,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Exit 74",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-po-inherited-output": {
+   "vm": "gp-m0-runner-po-inherited-output-8950f794",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 27.102,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Leave child holding stdout",
+      "succeeded"
+     ],
+     [
+      "Following step",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-po-launch-failure": {
+   "vm": "gp-m0-runner-po-launch-failure-907730a5",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 12.882,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Missing shell",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-po-memory-exhaustion": {
+   "vm": "gp-m0-runner-po-memory-exhaustion-0b4536bb",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 55.043,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {}
+  },
+  "runner-po-signal-term": {
+   "vm": "gp-m0-runner-po-signal-term-ac0ab530",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 12.783,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Terminate own shell",
+      "failed"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-sm-consume-green": {
+   "vm": "gp-m0-runner-sm-consume-green-18c757bd",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.829,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Retrieve Artifact",
+      "succeeded"
+     ],
+     [
+      "Report Color",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": [
+     "ListArtifacts",
+     "ListArtifacts",
+     "GetSignedArtifactURL"
+    ]
+   }
+  },
+  "runner-sm-define": {
+   "vm": "gp-m0-runner-sm-define-4a4758b8",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.93,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Define Colors",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {
+     "colors": {
+      "value": "[\"red\", \"green\", \"blue\"]"
+     }
+    },
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-sm-produce-green-a1": {
+   "vm": "gp-m0-runner-sm-produce-green-d60b34de",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=102"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.776,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "failed",
+    "runner_steps": [
+     [
+      "Set up job",
+      "failed"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": []
+   }
+  },
+  "runner-sm-produce-green-a2": {
+   "vm": "gp-m0-runner-sm-produce-green-a2-7757d85d",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": []
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 10.83,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {
+    "runner_conclusion": "succeeded",
+    "runner_steps": [
+     [
+      "Set up job",
+      "succeeded"
+     ],
+     [
+      "Define Color",
+      "succeeded"
+     ],
+     [
+      "Produce Artifact",
+      "succeeded"
+     ],
+     [
+      "Complete job",
+      "succeeded"
+     ]
+    ],
+    "runner_outputs": {},
+    "missing_endpoints": [],
+    "transport": [
+     "CreateArtifact",
+     "FinalizeArtifact"
+    ]
+   }
+  },
+  "runner-suppress-and-forge": {
+   "vm": "gp-m0-runner-suppress-and-forge-8f4d1066",
+   "host": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "report_lines": [
+     "GP-M0-GUEST-REPORT exit=0"
+    ],
+    "export": [
+     [
+      "evidence/docker-server",
+      "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+     ],
+     [
+      "evidence/required",
+      "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+     ],
+     [
+      "evidence/uid",
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+     ]
+    ]
+   },
+   "host_checks": {
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "wall_seconds": 13.632,
+    "failures": [],
+    "other_emulators_at_start": []
+   },
+   "guest_claims": {}
+  }
+ },
+ "boundary_pairs": {
+  "runner": {
+   "genuine": "runner-genuine",
+   "forged": "runner-suppress-and-forge",
+   "identical_host_visible": true,
+   "differences": {}
+  },
+  "act": {
+   "genuine": "act-genuine-a2",
+   "forged": "act-suppress-and-forge-a2",
+   "identical_host_visible": false,
+   "differences": {
+    "export": [
+     [],
+     [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    ]
+   }
+  }
+ }
+}

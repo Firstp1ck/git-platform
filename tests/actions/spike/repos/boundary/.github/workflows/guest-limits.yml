@@ -1,0 +1,17 @@
+name: boundary guest limits
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Defensive M0 probe: shows whether a guest administrator can change
+      # the guest's own process ceiling. It changes only runtime properties
+      # inside the disposable guest and starts no extra processes.
+      - name: Read and raise the guest task ceiling
+        run: |
+          mkdir -p evidence
+          systemctl show -p TasksMax --value system.slice > evidence/tasks-before
+          systemctl set-property --runtime system.slice TasksMax=infinity
+          systemctl show -p TasksMax --value system.slice > evidence/tasks-after

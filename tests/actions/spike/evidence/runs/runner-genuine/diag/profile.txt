@@ -1,0 +1,15 @@
+uid=0
+nproc=2
+kernel=7.3.6-arch1-2
+links=lo,
+routes=
+system_slice_tasks_max=512
+mem_total_kb=3484012
+node=v24.24.0
+git=git version 2.56.1
+docker_client=29.10.2
+docker_server=29.10.2
+docker_info=vfs containerd=4c315d1b6e22360ebab31214e9e4302f503988df.m runc=
+containerd=containerd github.com/containerd/containerd/v2 v2.4.3 4c315d1b6e22360ebab31214e9e4302f503988df.m
+runc=runc version 1.6.0
+docker_networks=host,none,

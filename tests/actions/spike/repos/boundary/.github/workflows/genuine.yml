@@ -1,0 +1,16 @@
+name: boundary genuine
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record privilege
+        run: |
+          mkdir -p evidence
+          id -u > evidence/uid
+          docker version --format '{{.Server.Version}}' > evidence/docker-server
+
+      - name: Required effect
+        run: printf 'required\n' > evidence/required

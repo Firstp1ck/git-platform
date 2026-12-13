@@ -1,0 +1,88 @@
+{
+  "fixture_id": "m0.profile",
+  "fixture_revision": 1,
+  "source": "plan Product decisions before enablement (13 December 2026), M2 suggested ceilings and the M0 host preflight",
+  "checks": [
+    {
+      "id": "host-cgroup",
+      "observer": "host",
+      "independent": true,
+      "expect": {
+        "cpu.max": "200000 100000",
+        "memory.max": "4294967296",
+        "memory.swap.max": "0",
+        "pids.max": "512",
+        "slice": "t3build.slice"
+      },
+      "read_from": "/proc/<qemu pid>/cgroup and the scope's cgroup files"
+    },
+    {
+      "id": "qemu-binary",
+      "observer": "host",
+      "independent": true,
+      "expect": "/proc/<pid>/exe resolves to /usr/bin/qemu-system-x86_64"
+    },
+    {
+      "id": "qemu-devices",
+      "observer": "host",
+      "independent": true,
+      "expect": "command line has -nic none, -machine q35,accel=kvm, read-only ISO and seed drives, one writable output disk inside the VM directory, no shared folders, sockets or monitor"
+    },
+    {
+      "id": "vm-state-location",
+      "observer": "host",
+      "independent": true,
+      "expect": "t3-vm-check reports dev for every writable path; all files under /mnt/SSD_NVME_4TB/Development/VMs/<name>/"
+    },
+    {
+      "id": "teardown",
+      "observer": "host",
+      "independent": true,
+      "expect": "QEMU pid gone, scope unit gone, libvirt definition undefined, VM directory removed"
+    },
+    {
+      "id": "guest-uid",
+      "observer": "guest",
+      "independent": false,
+      "expect": "0"
+    },
+    {
+      "id": "guest-docker",
+      "observer": "guest",
+      "independent": false,
+      "expect": "client and server 29.10.2, containerd 2.4.3, runc 1.6.0, storage driver vfs, no bridge"
+    },
+    {
+      "id": "guest-network",
+      "observer": "guest",
+      "independent": false,
+      "expect": "only lo; no default route",
+      "independent_counterpart": "qemu-devices (-nic none)"
+    },
+    {
+      "id": "guest-node",
+      "observer": "guest",
+      "independent": false,
+      "expect": "node v24 from the verified bundle recorded in the manifest"
+    },
+    {
+      "id": "guest-task-ceiling",
+      "observer": "guest",
+      "independent": false,
+      "expect": "system.slice TasksMax 512 before workflow code",
+      "note": "see m0.boundary guest-limits for whether the guest administrator can lift it"
+    }
+  ],
+  "budgets": {
+    "vcpus": 2,
+    "guest_ram_mib": 3584,
+    "host_memory_max_bytes": 4294967296,
+    "swap": 0,
+    "guest_processes": 512,
+    "job_wall_seconds": 1800,
+    "setup_seconds": 120,
+    "cleanup_seconds": 60,
+    "logs_bytes": 4194304,
+    "scratch_bytes": 17179869184
+  }
+}
