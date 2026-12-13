@@ -360,6 +360,18 @@ class SmartHTTPTests(unittest.TestCase):
                     child.kill()
                     child.wait(timeout=2)
 
+    def test_interrupt_wins_over_launch_error(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_git import Git
+
+        def launch(*args, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            raise FileNotFoundError
+
+        with tempfile.TemporaryDirectory() as home, patch("subprocess.Popen", launch):
+            with self.assertRaises(KeyboardInterrupt):
+                Git(home, time.monotonic() + 2).version()
+
     def test_cleanup_follows_private_stage_after_rename(self):
         with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
             from gp_git import destination, stage

@@ -66,8 +66,8 @@ def defer_interrupts():
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    if interrupted:
-        raise KeyboardInterrupt
+        if interrupted:
+            raise KeyboardInterrupt
 
 
 class Git:
