@@ -85,10 +85,21 @@ The verifier uses only Python's standard library and Git. It reads the manifest 
 
    The download is about 20 MB. Tarballs are read in memory and never extracted.
 
+   Each tarball must match every lock integrity value and its inventory SHA-256 before it is decompressed. An archive that fails a hash check is reported with "package.json and notice files not verified" and is not opened. A matching archive is then read once, front to back, with these limits from `Limits` in `verify.py`:
+
+   | Limit | Default | Largest of the 225 pinned archives |
+   | --- | --- | --- |
+   | Compressed size | 64 MiB | 9.6 MB (`typescript@3.9.10`) |
+   | Expanded size, headers included | 128 MiB | 54.3 MB |
+   | Members, directories included | 4096 | 1054 |
+   | `package.json` size | 256 KiB | 7.9 KB |
+
+   An archive over a limit is refused at the point it exceeds it. Only regular files count for the layout checks. They must sit under exactly one top-level directory, which does not have to be named `package`: `@types/node` uses `node` and `node v16.18`. The verifier reports every regular file outside a top-level directory or with an empty, `.` or `..` path segment, more or fewer than one `<root>/package.json`, a `package.json` that is not a JSON object, and a notice path that appears twice. When the layout is ambiguous, it says the notice files were not verified instead of comparing them. Symlinks and other non-regular entries are not followed or checked.
+
 4. Check that changed inputs are rejected. The tests use a synthetic lock and tarball and need neither network nor the pin cache:
 
    ```sh
    python3 -I -B -m unittest discover -s tests/actions/dependencies
    ```
 
-   They cover a changed tarball byte, a changed notice text, a changed record field, a stale aggregate, an extra package, a lock digest that differs from the manifest and a `resolved` URL outside the registry.
+   They cover a changed tarball byte, a changed notice text with and without matching hashes, a changed record field, a stale aggregate, an extra package, a lock digest that differs from the manifest and a `resolved` URL outside the registry. Synthetic archives with small limits cover each archive limit, a hash failure that must not be decompressed, a valid root not named `package` with a nested notice, and the ambiguous layouts listed above.
