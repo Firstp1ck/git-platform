@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { changeMode } from "./browser_modes.mjs";
 
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
@@ -58,13 +59,12 @@ try {
     owner.getByText("New repository", { exact: true }),
   ).toBeVisible();
   await owner.goto(repo + "/settings");
-  const confirm = label("Confirm repository name");
-  await expect(button("Make private")).toBeDisabled();
   await expect(owner.getByRole("heading", { name: "Audit log" })).toBeVisible();
   await capture(owner, "settings");
-  await confirm.fill("alice/relay");
-  await button("Make private").click();
-  await expect(button("Make public")).toBeVisible();
+  await owner
+    .getByRole("link", { name: "Manage repository mode in Access" })
+    .click();
+  await changeMode(owner, "alice/relay", "Public", "Private");
 
   await guest.getByText("Refresh comparison", { exact: true }).click();
   await expect(guest.getByLabel("Username", { exact: true })).toBeVisible();
@@ -77,9 +77,8 @@ try {
     guest.getByText("Retry rate-limited requests", { exact: true }),
   ).toHaveCount(0);
 
-  await confirm.fill("alice/relay");
-  await button("Make public").click();
-  await expect(button("Make private")).toBeVisible();
+  await changeMode(owner, "alice/relay", "Private", "Public");
+  await owner.getByRole("link", { name: "General", exact: true }).click();
   await guest.goto(discussion);
   await expect(reply).toBeVisible();
 

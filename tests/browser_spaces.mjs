@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { changeMode } from "./browser_modes.mjs";
 
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
@@ -67,9 +68,40 @@ async function legacy(owner) {
   await expect(
     owner.getByRole("link", { name: "Spaces", exact: true }),
   ).toHaveCount(0);
+  await owner.goto(url + "/repos/1/settings");
+  await expect(
+    owner.getByRole("button", { name: "Make private" }),
+  ).toBeDisabled();
+}
+
+async function modes(owner) {
+  const name = "web-hybrid";
+  await owner.goto(url + "/new");
+  await owner.getByLabel("Repository name").fill(name);
+  await owner.getByRole("radio", { name: "Hybrid" }).check();
+  await capture(
+    owner,
+    "space-creation",
+    owner.getByRole("group", { name: "Repository mode" }),
+  );
+  await owner.getByRole("button", { name: "Create repository" }).click();
+  await expect(owner).toHaveURL(/\/repos\/\d+$/);
+  await expect(
+    owner.getByRole("link", { name: "Spaces", exact: true }),
+  ).toBeVisible();
+  await owner.goto(owner.url() + "/settings?tab=access");
+  for (const [from, to] of [
+    ["Hybrid", "Private"],
+    ["Private", "Hybrid"],
+    ["Hybrid", "Public"],
+    ["Public", "Hybrid"],
+  ]) {
+    await changeMode(owner, "alice/" + name, from, to);
+  }
 }
 
 async function current(owner) {
+  await modes(owner);
   await owner.goto(root);
   await owner
     .getByRole("link", { name: /Release/ })
