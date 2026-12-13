@@ -32,6 +32,7 @@ READS = {
     "/repos/{id}/discussions/{number}": "discussion_show",
     "/repos/{id}/fork-sources": "fork_sources",
     "/repos/{id}/fork-preview": "fork_preview",
+    "/repos/{id}/pulls/{number}": "detail",
 }
 EVENTS = ("discussion", "discussion_reply", "answer", "fork_pull", "fork_update", "fork_comment")
 COMMUNITY_FLAGS = ("can_administer", "can_post", "can_propose")
@@ -323,8 +324,10 @@ def api_read(template, args, params, data, identity):
     )
     if template != "/community-inbox":
         values.id = int(parts[2])
-    if values.action == "discussion_show":
+    if values.action in ("discussion_show", "detail"):
         values.number = int(parts[-1])
+    if values.action == "detail":
+        return gp_response.validate(values, data, None)
     if values.action in ("discussion_list", "community_inbox"):
         values.category = params.get("category")
         values.state = params.get("state")
@@ -349,7 +352,10 @@ def validate(args, data):
             case "community_show":
                 return community(data, args)
             case "community_inbox":
-                return page(data, args.before, inbox=True)
+                scope = args.identity and args.identity["repo_id"]
+                return page(data, args.before, inbox=True) and (
+                    scope is None or all(event["repo_id"] == scope for event in data["items"])
+                )
             case "discussion_list":
                 return page(data, args.before, **filters(args))
             case "discussion_show":

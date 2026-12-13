@@ -337,6 +337,39 @@ class CommunityTests(LoopbackCase):
         self.invoke(
             args, catalog, calls=2, followups=[(200, dict(ROWS["inbox"], next=4))], exit_code=3
         )
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(HOME=home, TMPDIR=home, GIT_PLATFORM_TOKEN_WORK=OTHER)
+            scoped = dict(IDENTITY, scope="read", repo_id=8)
+            self.invoke(
+                ["account", "add", "WORK", "--user", scoped["user"], "--origin", self.origin],
+                scoped,
+                **env,
+            )
+            for command, replies in ((INBOX, []), (args, [(200, catalog)])):
+                self.invoke(
+                    [*WORK, *command],
+                    scoped,
+                    calls=2 + len(replies),
+                    followups=[*replies, (200, ROWS["inbox"])],
+                    exit_code=3,
+                    **env,
+                )
+        pull = dict(
+            operation,
+            path="/repos/{id}/pulls/{number}",
+            access="read",
+            query=[],
+            paging=None,
+            response="object",
+        )
+        for fork, code in ((ROWS["guest_fork"], 0), (FORK, 3)):
+            self.invoke(
+                ["--anonymous", "api", "/repos/7/pulls/42"],
+                dict(SCHEMA, operations=[pull]),
+                calls=2,
+                followups=[(200, dict(PULL, fork=fork))],
+                exit_code=code,
+            )
         for route, access, result, query in (
             ("community", "read", "guest", {}),
             ("discussions", "read", "topics", {"q": "TESTS?"}),
