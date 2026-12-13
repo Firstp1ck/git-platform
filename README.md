@@ -350,6 +350,34 @@ If the missed count increases, reconcile the receiver against the host.
 Removing a subscription stops waiting work. A transmission already in
 progress can still arrive.
 
+## Ask a review agent
+
+Review agents start disabled. To offer a signed-in tool and a direct
+API, for example, start the server with
+`GIT_PLATFORM_REVIEW_ROUTES=openai-codex,google-api`. The repository
+owner then enables the desired choices in **Settings → Integrations**.
+The [review guide](docs/review-agents.md#choosing-a-route) lists all six
+choices. Keep provider keys off the server.
+
+In **Review and merge**, open **Ask a review agent** and choose a route
+and model. Run the copied preview command from a trusted installation.
+Check the account, both commits, the exact patch and the omissions.
+Only proceed if you can share that code with the provider.
+
+- Direct API runs require the reviewer's own API key and confirmation
+  of the preview digest. Use a new output file in a private directory.
+  If the request fails, check billing before trying again. An empty
+  file means the client reserved the name without saving a full answer.
+- For Codex, Antigravity or Claude Code, confirm the handoff and paste
+  the prompt into your own signed-in session. Check the account, model
+  and billing there. The CLI leaves that step to you.
+
+Read and edit the answer locally. Only `gp advice share` publishes text
+to repository members under your name. It cannot approve a pull request
+or pass a required check. Turning a route off preserves earlier advice
+and receipts. After a restore, review the saved repository choices before
+re-enabling any route on the server.
+
 ## Verification and recovery
 
 The browser tests require Chromium for the locked Playwright version. After
