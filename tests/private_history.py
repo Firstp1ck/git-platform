@@ -49,6 +49,9 @@ def exercise(root):
     git(public, "commit", "-m", "Base")
     base = git(public, "rev-parse", "HEAD")
     initial = objects(public)
+    existing = root / "existing"
+    git(root, "clone", "--no-local", public, existing)
+    assert objects(existing) == initial
 
     git(root, "clone", "--bare", "--no-local", public, gateway)
     git(root, "clone", "--no-local", gateway, private)
@@ -149,6 +152,19 @@ fi
         {commit, selected_again, git(public, "rev-parse", ref + "^{tree}")}
     )
     excluded.update(objects(private) - initial - {selected, selected_again})
+    git(existing, "fetch", "--all", "--tags")
+    assert git(existing, "rev-parse", "origin/public-review") == commit
+    for wanted in ("refs/heads/candidate", tip, git(private, "rev-parse", "HEAD")):
+        try:
+            git(existing, "fetch", "origin", wanted)
+        except subprocess.CalledProcessError as error:
+            assert (
+                b"couldn't find remote ref" in error.stderr
+                or b"not our ref" in error.stderr
+            )
+        else:
+            raise AssertionError("The public remote supplied private history")
+    print("The original clone fetched public updates and could not fetch private tips.")
     git(root, "clone", "--no-local", public, reader)
     assert git(reader, "show", "origin/public-review:guide") == "Updated guide"
     assert git(reader, "show", "origin/public-review~1:guide") == "Reviewed"
@@ -157,10 +173,10 @@ fi
     )
     assert git(reader, "rev-parse", "origin/main") == base
     git(gateway, "fsck", "--strict")
-    for repo in (private, public, reader):
+    for repo in (private, public, reader, existing):
         assert not (repo / ".git/objects/info/alternates").exists()
         git(repo, "fsck", "--strict")
-    for repo in (public, reader):
+    for repo in (public, reader, existing):
         actual = objects(repo)
         assert actual.isdisjoint(excluded)
         assert actual == published

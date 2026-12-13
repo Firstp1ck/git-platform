@@ -30,7 +30,9 @@ that require a public parent until there is one.
 
 - **Public → Hybrid.** Show what is already public. Preserve existing
   public refs, grants and links. A newly protected path cannot retroactively
-  hide those copies. Reject conflicting public paths or branch names and
+  hide those copies. Existing clones keep fetching public changes from
+  the same URL. Even a newly invited user must select an authorized
+  private remote for private history. Reject conflicting public paths or branch names and
   help the owner choose a new private destination. Enable enforcement
   before accepting private writes. Do not auto-create rules.
 - **Private → Hybrid.** The current store may contain years of confidential
@@ -433,7 +435,9 @@ pushes produced two public commits without manual intervention. A
 private-only push in between left public objects and refs unchanged.
 The public store and a new clone contained exactly the expected objects.
 Both excluded the draft deleted earlier, the internal files and every
-private commit. All stores passed strict Git integrity checks.
+private commit. A clone created before the private store existed fetched
+both public updates. Fetching the private branch or either private tip
+by ID from the public remote failed. All stores passed strict Git integrity checks.
 
 This tests local Git with a fixed rule and a known fixture. Production
 still needs the gateway, identity checks, isolation of incoming packs,
@@ -444,7 +448,10 @@ durable rule decisions, smart HTTP, private PRs and recovery.
 0. Create each mode and exercise every mode transition with both clients.
    Test a concurrent push via an alias, an older server, an ordinary
    visibility edit, a queued merge, a lost acknowledgment and a restore
-   mid-transition. Verify that sealed content stays separate. Compare
+   mid-transition. Keep a pre-Hybrid clone, fetch and pull public changes
+   over smart HTTP, and verify the public remote cannot supply any private
+   branch, commit or blob by name or known ID. Repeat with an invited
+   identity on that same URL. Verify that sealed content stays separate. Compare
    the Git processes and timings for unchanged Public and Private modes.
 1. Compare anonymous, unrelated, uninvited reader, uninvited writer,
    manager, owner, invited reviewer, expired and scoped identities on the
