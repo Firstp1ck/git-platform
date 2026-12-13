@@ -1,0 +1,95 @@
+# Personal and shared themes
+
+Today the header switches between System, Light and Dark, but changing the
+palette means rebuilding the site. A reviewer should be able to pick a
+different palette for each mode, customize a copy while looking at a diff,
+and see the saved result on another signed-in device.
+
+Astra implements this plan on the themes and extensions task branch.
+Sol reviews the integrated changes independently. Work from 52d05fa and
+preserve the [existing appearance behavior](../../wiki/frontend.md#choose-a-theme).
+
+## What belongs where
+
+- Keep the header, mobile menu and sign-in controls. The device owns mode.
+  Keep the existing storage key, pre-paint mode, cross-tab changes and
+  blocked-storage fallback. System must follow live OS changes.
+- The server owns the signed-in user's palette choices and personal library.
+  Use one bounded document per account and an integer revision, with a unique
+  user relation and additive migration. No row means installation defaults.
+  Keep theme names and definitions out of public profiles, local storage
+  and guest views. Clear account state at logout or identity change. Ignore
+  late loads and notify other tabs to refetch after a save.
+- GET and POST /api/v1/account/appearance use the existing unrestricted
+  account boundary, CSRF and atomic write conventions. POST string fields
+  request_id, version and settings (JSON). Validate the whole document,
+  compare the revision inside the transaction and use existing receipts.
+  A lost response can be retried with the same UUID. A stale edit keeps
+  the draft and offers reload. Never let a replay replace newer client state.
+- Operators may publish a small read-only catalog and default pair through
+  an optional GIT_PLATFORM_THEMES file. Use a bounded, service-owned file
+  outside the data and web roots, with stable IDs. Return public colors
+  and names separately from private preferences. Never expose paths.
+  Missing or invalid configuration, deleted IDs and older servers must
+  leave a usable stock appearance. Distinguish explicit stock from follow
+  default. An administrator changing the default preserves explicit choices.
+  Guests use the public default. Apply the stock mode before first paint
+  and load palettes without blocking navigation or caching private data.
+
+## Build and verify in order
+
+1. Convert remaining paired color literals into roles in style.css and
+   spaces.css. Preserve the current Git Platform palette. Ship Graphite,
+   Midnight, Forest, Warm Paper and High Contrast with both appearances.
+   Preserve explicit +/- markers and private-space labels. Use separate
+   roles for interactive colors, focus, warnings, destructive actions,
+   code, additions, deletions and search matches.
+2. Define a version 1 JSON palette with a name, appearance, canvas and
+   accent in #RRGGBB, plus optional named color overrides and light/dark
+   variants. Derive unspecified colors from safe defaults. Limit personal
+   themes to 16, names to 64 characters and an import to 16 KiB. Use
+   stable IDs distinct from names and separate built-in, shared and
+   personal namespaces. Export portable colors without account identifiers.
+   Import the compatible T3 Code color subset with a preview of ignored
+   roles. Reject executable content, CSS, URLs, unknown native fields,
+   invalid values and unsupported versions. Never apply raw style text.
+   Use shared examples to check browser and server agreement.
+3. Add the account API, catalog and an Appearance link from Account to
+   /account/appearance. Keep sign-in return routing and previous clients
+   working. Preserve saved selections when an installation theme disappears.
+   Explain fallback and offer a replacement. Keep operator files separate
+   from database backups. Document upgrade, configuration and rollback.
+4. Put light and dark selections above a side-by-side editor and live
+   sample. On phones stack them. Use the existing Space Grotesk headings,
+   IBM Plex Sans controls and IBM Plex Mono diff. The stock sample uses
+   mist #e8eff4 around white #ffffff surfaces, ink #172d40, violet
+   #4734bb actions, green #006346 additions and red #a52844 deletions.
+   Show a short repository change with a warning, focusable action and
+   both diff signs. Keep edits in the preview until Save. Support create,
+   duplicate, rename, edit, import, export, confirmed delete, cancel and
+   reset selections without erasing the library. Deleting a selected theme
+   resets its slot in the same save. Guard unsaved edits. Show field errors,
+   pending writes and retry without losing the draft. Keep recovery controls
+   readable even with a bad preview. Preserve focus and reduced motion.
+5. Test stock parity, palette switching without losing a draft, keyboard,
+   320px, zoom, blocked storage, system changes, account switching, import
+   failures and round trips. Check rendered foreground/background pairs
+   including diff and buttons for 4.5 to 1 normal text and 3 to 1 focus
+   contrast. Correct unsafe derived colors or reject them before applying.
+   Exercise a real save from one browser and read from another, duplicate
+   and stale writes, lost responses, restricted credentials, catalog loss,
+   existing database upgrade and operation against an older server.
+
+Typography controls, density, custom CSS, background images and full
+editor syntax-theme conversion are separate choices. They change layout
+or require a different format from this palette contract.
+
+## Completion
+
+Run focused tests, scripts/check.sh and applicable restore checks through
+the host launcher. Inspect desktop and phone captures. Resolve verified
+Sol findings and record omissions before archiving.
+
+## Problems
+
+None recorded.
