@@ -641,8 +641,8 @@ def upgrade(
                     "The upgraded installation still accepts a revoked token"
                 )
 
-    # Django commits each reverse migration independently. Exercise both
-    # guards at their own boundary, with and without distribution data.
+    # Django commits each reverse migration independently. Exercise each
+    # guard at its own boundary before storing data for later versions.
     current = schema(data)
     manage("migrate", "hosting", "0007", "--noinput")
     refused_downgrade(data, env, "0005", "Removing landing would discard")
@@ -674,8 +674,39 @@ def upgrade(
         assert api("/activity", credential=owner_last)["items"] == [
             dict(row, repo="relay-next") for row in latest
         ]
+        workflow = {
+            "name": "verify",
+            "version": "0",
+            "definition": json.dumps(
+                {
+                    "branch": "main",
+                    "triggers": ["manual"],
+                    "interval": 0,
+                    "steps": [
+                        {"name": "check", "argv": ["/usr/bin/true"], "seconds": 5}
+                    ],
+                }
+            ),
+            "request_id": str(uuid4()),
+        }
+        path = "/automation/workflows"
+        published = api(path, workflow, credential=owner_last)
+        dispatch = {"oid": base, "request_id": str(uuid4())}
+        submit = f"{path}/{published['id']}/dispatch"
+        admitted = api(submit, dispatch, credential=owner_last)
+    manage("migrate", "hosting", "0009", "--noinput")
+    refused_downgrade(data, env, "0008", "Removing automation would discard")
+    manage("migrate", "--noinput")
+    assert schema(data) == current
+    manage("reconcile_automation", "1", "--cancel-waiting")
+    with server(env) as url:
+        assert api(path, workflow, credential=owner_last) == published
+        assert api(submit, dispatch, credential=owner_last) == admitted
+        runs = api("/automation/runs", credential=owner_last)["items"]
+        assert len(runs) == 1 and runs[0]["id"] == admitted["id"]
+        assert runs[0]["status"] == "cancelled"
     print(
-        "Downgrade guards preserved the release, review, alias and contribution history."
+        "Downgrade guards preserved workflows, cancelled runs, releases, reviews and aliases."
     )
     if discovery_backend:
         upgrade_discovery(

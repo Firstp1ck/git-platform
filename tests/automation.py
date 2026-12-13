@@ -257,7 +257,7 @@ def queue_after_revision_change(folder, repo, number, step, manage, git, cli, pr
     print("A failed replacement check blocked publication. A fresh success allowed it.")
 
 
-def exercise_automation(folder, url, passwords, manage, git, cli, process):
+def exercise_automation(folder, url, passwords, manage, git, cli, process, check_web):
     repo = cli("repo", "create", "automation")
     rid = str(repo["id"])
     number, base, head = seed(folder, repo, git, cli)
@@ -346,6 +346,15 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process):
         assert cli(*log, actor="bob")["chunks"] == [
             {"step": "unit", "text": "checked topic\n"}
         ]
+    if check_web:
+        cancelled = check_web(rid, number, run_id, owner)
+        jobs = cli("run", "list", rid, "--name", "browser")["items"]
+        assert len(jobs) == 1 and str(jobs[0]["id"]) == cancelled
+        assert jobs[0]["status"] == "cancelled"
+        print(
+            "Browser publication, dispatch replay, cancellation and CLI readback passed."
+        )
+    if process:
         assert cli("pr", "review", rid, number)["blockers"] == ["queue_only"]
         queued = cli(
             "pr", "merge", rid, number, *pin(review), "--queue", "--method", "squash"

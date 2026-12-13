@@ -274,8 +274,37 @@ def exercise(
                     timeout=200,
                 )
 
+            def check_runs(rid, number, run_id, session):
+                return run(
+                    "node",
+                    ROOT / "tests/browser_automation.mjs",
+                    env=os.environ,
+                    stdin=json.dumps(
+                        {
+                            "url": url,
+                            "rid": rid,
+                            "number": number,
+                            "run": run_id,
+                            "completed": runner,
+                            "cookies": [
+                                {"name": c.name, "value": c.value, "url": url + "/"}
+                                for c in session.cookies.cookiejar
+                            ],
+                            "screenshots": str(screenshots) if screenshots else None,
+                        }
+                    ),
+                    timeout=60,
+                )
+
             exercise_automation(
-                folder, url, passwords, manage, git, cli, process if runner else None
+                folder,
+                url,
+                passwords,
+                manage,
+                git,
+                cli,
+                process if runner else None,
+                check_runs if browser else None,
             )
             return
         if landing:

@@ -22,3 +22,4 @@ backend/.venv/bin/python -B tests/upgrade.py
 backend/.venv/bin/python -B tests/acceptance.py --browser
 backend/.venv/bin/python -B tests/acceptance.py --landing --browser
 backend/.venv/bin/python -B tests/distribution.py --browser
+backend/.venv/bin/python -B tests/acceptance.py --automation --browser
