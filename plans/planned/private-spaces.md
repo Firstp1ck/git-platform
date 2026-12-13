@@ -12,6 +12,13 @@ freezing any implementation contract that touches its routes or storage.
 
 ## Confirmed direction
 
+The user proposes three repository modes at creation and in Settings.
+Keep Private and Public behavior unchanged. Only Hybrid uses the gateway.
+Evaluate the [transition rules](../../docs/private-spaces.md#changing-an-existing-project)
+with the council, including how to retain sealed work, keep older clients
+usable, prevent older servers from bypassing policy and avoid any interval
+of uncontrolled publication during setup or recovery.
+
 The user wants maintainers to select any named account or team. Access
 applies only to the chosen work. A server-side gateway between Git push
 and the platform must check and apply permissions, including when private

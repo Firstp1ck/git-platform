@@ -1,10 +1,73 @@
-# Private spaces in public projects
+# Hybrid repositories and private spaces
 
-**Design for discussion.** A project can have several independent private
-audiences. The public project and its existing roles continue to work as
-before. A space contains only material intended for everyone on its list.
+**Design for council review.** A Hybrid repository has a public project
+and one or more independent private audiences. A space contains only
+material intended for everyone on its list.
 The [implementation plan](../plans/planned/private-spaces.md) records the
 user workflows and the questions for the council.
+
+## Choosing a repository mode
+
+Show the same three choices in **New repository**, **Settings → Access**
+and `gp repo create --mode private|hybrid|public`. Keep Private selected
+by default. Only the project owner can change mode. Keep existing public
+and private repositories in their current modes on upgrade.
+
+| Mode | What people can see | What happens on push |
+| --- | --- | --- |
+| Private | The owner and existing project members can read the repository. | Existing Git transport and permissions. |
+| Hybrid | Anyone can read the public project. Each private space has its own audience. | The gateway checks **every** destination, including the public URL. A space push can also publish matches under a confirmed rule. |
+| Public | Anyone can read the repository. | Existing Git transport and permissions. |
+
+**Hybrid is a publication decision.** An empty Hybrid project starts
+with an empty public history and no automatic sharing rules. A private
+branch starts from a chosen public base or an empty private store. To
+publish the first file from an empty base the owner must first establish
+a public branch, for example by pushing a public README. Disable actions
+that require a public parent until there is one.
+
+### Changing an existing project
+
+- **Public → Hybrid.** Show what is already public. Preserve existing
+  public refs, grants and links. A newly protected path cannot retroactively
+  hide those copies. Reject conflicting public paths or branch names and
+  help the owner choose a new private destination. Enable enforcement
+  before accepting private writes. Do not auto-create rules.
+- **Private → Hybrid.** The current store may contain years of confidential
+  history, issues and uploads. Offer the existing, explicit whole-project
+  publication confirmation with a clear list of consequences, followed
+  by gateway activation. Alternatively create a fresh Hybrid project and
+  keep the existing Private project untouched. Never automatically copy
+  the old contents into either the public view or a new audience.
+- **Hybrid → Public or Private.** Stop new private writes and pause rules.
+  Reconcile in-flight work. Require explicit resolution of every space
+  before disabling the gateway. An owner can seal spaces for retention
+  with access suspended, keeping their stores separate. Preserve audit,
+  receipts and backups. No transition publishes, folds in or deletes
+  private work. Returning to Hybrid requires a fresh audience review and
+  separate rule confirmation. A change to Private cannot recall public
+  clones. Preserve ordinary Private ↔ Public behavior for other projects.
+
+### Compatibility decision for the council
+
+Existing clients and SQLite constraints use `visibility=private|public`.
+Keep it describing the audience of the ordinary repository. Represent
+Hybrid separately with a versioned, server-owned mode record. Expose
+the mode on a new read and use a separate owner-only command to preview
+and confirm transitions. Make a new Hybrid repository atomically or leave
+it inaccessible. Never implement creation with successive public API
+calls that leave a normal write window.
+
+Recheck the mode version for each admission under the same writer lock
+as the transition. Fence queued operations, active transfers, aliases,
+legacy visibility edits and old server binaries. A missing, unreadable
+or inconsistent mode record during recovery must not select ordinary
+transport for a Hybrid project. Evaluate a separate on-disk location
+for its public store and a version marker in the installation. Refuse
+unsupported routes until they enforce the same decision. In particular
+an older client cannot turn off Hybrid by calling the visibility API.
+The compatibility tests must prove that a normal Public or Private push
+does no staging, rule evaluation or additional history traversal.
 
 ## What the lock means
 
@@ -74,7 +137,7 @@ receipt and status. A publication failure leaves the private work intact.
   entries. An inherited restriction cannot be relaxed by a child rule.
   A write must satisfy every matching rule. Require a new audience for an
   incompatible combination. A policy edit cannot undo earlier disclosures.
-- For projects opting into restrictions, cover every inbound path including
+- In Hybrid mode cover every inbound path including
   ordinary receive-pack, aliases, tags, the web editor if added, fork
   submissions and updates, merges, imports and file upload APIs. Forbid
   unsupported operations until they have equivalent checks. A private-only
@@ -171,13 +234,9 @@ remaining access paths when removing one. Offer a single **Remove all
 access to this space** action that removes all direct and team seats.
 Never add a person to a project team as a side effect of an invitation.
 
-Review two sensitive cases with the council. A maintainer removing a
-project member needs to know about independent space grants. A switch to
-a private project should suspend access for people who lose project
-readability, with no automatic restoration on republication. One option
-is to suspend all non-owner grants on any visibility change until the
-owner confirms the new list. This trades a wider interruption for a
-simpler recovery rule. Revocations and grants must cover web, CLI, Git,
+When a maintainer removes a project member, show any independent space
+grants they can manage. Suspend all grants and publication rules on exit
+from Hybrid. Revocations and grants must cover web, CLI, Git,
 downloads and outstanding retries together.
 
 Use authenticated sessions with CSRF protection or unrestricted account
@@ -382,6 +441,11 @@ durable rule decisions, smart HTTP, private PRs and recovery.
 
 ## Acceptance gates
 
+0. Create each mode and exercise every mode transition with both clients.
+   Test a concurrent push via an alias, an older server, an ordinary
+   visibility edit, a queued merge, a lost acknowledgment and a restore
+   mid-transition. Verify that sealed content stays separate. Compare
+   the Git processes and timings for unchanged Public and Private modes.
 1. Compare anonymous, unrelated, uninvited reader, uninvited writer,
    manager, owner, invited reviewer, expired and scoped identities on the
    web, CLI, database projections, Git and downloads. Include two spaces
