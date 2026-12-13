@@ -90,6 +90,43 @@ Run focused tests, scripts/check.sh and applicable restore checks through
 the host launcher. Inspect desktop and phone captures. Resolve verified
 Sol findings and record omissions before archiving.
 
+## Account and palette contract
+
+Use the [wire examples](../../wiki/fixtures/appearance.json) and
+[portable roles](../../wiki/fixtures/appearance-contract.json) as test
+inputs. Runtime assets must ship without the wiki. Anonymous GET
+/api/v1/themes returns the catalog. For absent or invalid files return
+the corresponding configuration state, stock defaults and an empty list.
+The operator file contains light, dark and themes as in the example.
+Use shared IDs with a lowercase slug of up to 48 letters, digits or
+hyphens, starting with a letter. Personal IDs use lowercase UUIDs.
+A slot accepts default, a built-in, a matching personal ID or a shared
+ID. Allow an unchanged missing shared ID to survive an unrelated edit.
+Reject newly selected missing IDs. Show a stock fallback and the saved ID.
+
+A palette covers its declared appearance and any explicitly supplied
+opposite variant. Use the declared canvas, accent and colors as the base
+only for that appearance. Apply a variant over the corresponding mode's
+defaults, with same-mode overrides last. Filter each selector accordingly.
+Scope the sample to the mode being edited. Check explicit foreground and
+background pairs on both client and server. Derive or correct remaining
+pairs in the renderer before applying any imported, stored or shared
+colors. This keeps the full CSS palette calculation in one place.
+
+Fetch the catalog and signed-in document independently of global session
+error handling. Show failures with retry on the editor. A missing route
+on an old server leaves the rest of the app usable. Include the new route
+in the sign-in return list. Clear account overrides before painting a
+changed or unknown identity, abort superseded requests and match the GET
+user to the active account. Use a separate optional git-platform-appearance
+channel for invalidation only. Keep the initial revision with the draft
+across refreshes. On 409 appearance_changed offer reload without overwriting
+edits. POST acknowledges the committed version only. Refetch after success
+or replay. Never infer current settings from that acknowledgement.
+
 ## Problems
 
-None recorded.
+The first design council used Sol for the implementation perspective.
+Opus exhausted its Claude Code and Antigravity quotas. Astra and Sol
+agreed with the initial design. Neon identified the edge cases specified
+above. The council had two distinct inference providers.

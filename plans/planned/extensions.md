@@ -89,6 +89,32 @@ families, private-network transports and MCP to separate work.
   desktop and phone captures and test failure recovery. Sol reviews this
   worker's contract after integration. Record fixes and gaps before archive.
 
+## Binding the two reads
+
+The owner catalog returns configuration, destinations and subscriptions.
+Return every configured destination with name, revision and manifest
+(null for a plain destination). Return each nonremoved subscription's ID
+and stored revision. Match installed metadata by subscription ID, name
+and exact revision. Omit the description when the binding is unavailable.
+The legacy hooks list has no installed revision and must keep its shape.
+
+Refresh both reads together on retry, rejection or a successful change.
+Only a legacy 404 not_found allows the old form without a catalog.
+Otherwise gate new subscriptions on matching configuration and destination
+revisions. Keep inspection and removal independent of catalog failures.
+Clear confirmation and prune disallowed events when the target or catalog
+changes. Preserve the exact pending request for uncertain receipt replay.
+After authorization and replay, check a valid request's audience and
+destination revision before the event subset. Return 409 destination_changed
+on stale configuration and 400 invalid_input on a fresh disallowed event.
+Open help in a separate tab with the visible HTTPS address and noopener
+noreferrer. After removal focus the next row action or the subscriptions
+heading. Test both response orders, rotation with unchanged generation,
+stale consent, removal during an outage and permission loss.
+
 ## Problems
 
-None recorded.
+The first design council used Sol for the implementation perspective.
+Opus exhausted its Claude Code and Antigravity quotas. Astra and Sol
+agreed with the initial design. Neon identified the edge cases specified
+above. The council had two distinct inference providers.
