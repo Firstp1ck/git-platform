@@ -209,7 +209,12 @@ schema_example is an excerpt. The real response includes one operation
 per method and expanded path, ordered by path then method. Represent
 dynamic repository IDs as {id}, local numbers as {number}, other IDs
 with their route name (such as {thread_id}), and slugs as {user},
-{owner} or {name}. Expand alternatives and optional suffixes into
+{owner} or {name}. Match `{id}`, `{number}` and every `{*_id}` as a
+canonical positive decimal of up to 18 digits. This includes token IDs.
+Match the three slug placeholders with `[a-z0-9][a-z0-9_-]{0,63}`.
+For each method check whether any concrete path matches two templates.
+For example, a slug can match a decimal ID, but an ID cannot match
+the literal segment validate. Expand alternatives and optional suffixes into
 separate entries, including both attachment roots, metadata and content.
 Exclude the web app and Git smart HTTP. Test both directions against the
 Django routes and valid methods, including the action-dependent session
@@ -222,17 +227,23 @@ invalid explicit credential even on an anonymous read.
 - Access is the minimum ordinary authority for this operation. Use public
   for open reads, read for a readable repository, member for signed-in
   membership lists or member-only details, collaborate, push and owner
-  for writes at those levels, account for unrestricted account actions,
-  bearer for token identity, session for browser-only operations and
+  for those capabilities on reads and writes, account for unrestricted
+  account actions, bearer for token identity, session for browser operations and
   recovery for anonymous login and recovery. Actual repository grants,
-  token ceilings and action-specific validations always apply.
+  token ceilings and action-specific validations always apply. For example,
+  advice preview needs collaborate, shared advice needs member to read,
+  administrative settings need owner, and star and profile edits need
+  account. Check these against handlers as well as decorator flags.
 - Query, body and fields are sorted distinct arrays. Include optional
   keys in query and body. Binary content uses body ["$bytes"] with its
   existing metadata header. Response is object, items for a collection
   with an items key, or bytes. A non-null paging descriptor states the
   cursor parameter, ascending or descending order, maximum row count
   and whether paging requires an explicit query. Describe paging even
-  if the generic client cannot combine that route. Fields is empty
+  if the generic client cannot combine that route. For example, grants
+  use ascending after, while code search uses descending before for the
+  scanned repositories even when the displayed results have a different
+  order. Fields is empty
   except on the three projected collections. Return exactly the selected
   keys on each row, including null and false values.
 - Replay is none, receipt, pull, comment or issuance. Mark the ordinary
@@ -253,8 +264,16 @@ GET, including with a named origin. For `gp api /schema`, perform the
 usual identity check first if a named account applies, then make one
 authenticated catalog GET. Return that catalog directly.
 Reject unknown versions, duplicate method/path pairs, overlapping
-templates and unrecognized descriptors. Report a missing route on an
-old server as an unsupported operation. Preserve commands that did not
+templates and malformed required fields. A version change is required
+when an existing meaning changes. New operations and optional attributes
+can be added within version 1. Clients ignore extra top-level and
+operation keys for validation and preserve the original schema output.
+An unfamiliar access, replay, response or paging value disables only
+that operation in the generic client. Refuse it before the target
+request. Missing required keys and wrong types still fail the catalog.
+Test an extra attribute and a future descriptor next to a known read.
+Report a missing route on an old server as an unsupported operation.
+Preserve commands that did not
 previously need the catalog. Never treat a path template as a URL.
 
 For each receipt-backed POST require --request-id, insert its canonical
@@ -446,7 +465,12 @@ For this catalog version, both the backend and the CLI use the
 [generic_writes list](fixtures/tooling.json) for general POST access.
 It covers discussions, issues, PR creation, projects, profile, stars
 and inbox changes. These all need a request ID. For every other POST
-keep client false. GET is available unless excluded above. Never use
+keep client false. For GET, mark client false exactly on the nine
+`generic_read_exclusions` in the same fixture. Apply those exclusions
+locally to concrete paths even if a server advertises client true.
+Shared advice history and file metadata are ordinary permission-checked
+reads. Advice preview, session data, all three credential lists and the
+four binary downloads stay with their dedicated clients. Never use
 the server's description to bypass local restrictions. Preserve the
 payload as data. A malformed or oversize generic response fails the
 whole operation with exit 3.
@@ -457,3 +481,7 @@ and bad command syntax return exit 2 before the target request. If an
 old host has no schema return its ordinary 404 and an upgrade hint.
 Catalog reads do not count toward the 100 data pages. Preserve plain
 single-page results up to 8 MiB and terminal-safe JSON even on a TTY.
+If a pull list exceeds that budget, suggest --fields or a smaller page.
+For a large individual pull suggest `gp pr show`. At the aggregate
+limit, explain how to page manually from the original start with
+`--query before=ID`, using each successful page's next value.

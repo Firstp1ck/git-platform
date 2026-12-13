@@ -2182,3 +2182,29 @@ and main. After a real push changed line two, the previous browser
 showed the updated file silently for an old link without a line.
 The new --tooling --browser check requires a moved-branch warning on
 both links and no stale line highlight. Run it with the integrated CLI.
+
+### Stage 7 catalog coverage and evolution
+
+Opus identified two decisions at a3b507d. The shared fixture now lists
+the nine GET exclusions alongside the 14 allowed writes. A member can
+read existing advice through the general client. Preview and share stay
+with the dedicated review commands. Preserve new optional catalog keys
+in schema output and disable individual operations with unfamiliar
+descriptors. A change of meaning requires a new version.
+
+I expanded 98 registered API patterns on the pre-tooling host, including
+optional suffixes, alternatives and both attachment roots. I resolved
+all 119 concrete paths back to their handlers, then checked declared
+methods with the session action rules. There were 80 GET and 62 POST
+operations. Identity and schema should add two GETs. Check the exact
+routes and their authority, since matching totals alone can hide a
+missing handler. All nine excluded reads and 14 allowed writes resolved
+with the right method. The fixture checks passed and rejected five
+mutated operations with incorrect access, response, replay, paging
+order or client availability.
+
+The backend worker should test legacy list ordering and body projection
+with different local numbers and table IDs. The CLI worker should use
+a disposable service for Retry-After, a future descriptor and a known
+route in one catalog, oversized responses and manual paging after
+the hundred-page cap. No real credential or provider is necessary.

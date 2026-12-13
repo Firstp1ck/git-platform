@@ -26,16 +26,35 @@ def check_catalog(document, *, excerpt=False):
     keys = [(row["path"], row["method"]) for row in rows]
     assert keys == sorted(set(keys))
     allowed = examples["generic_writes"]
+    excluded = examples["generic_read_exclusions"]
     assert allowed == sorted(set(allowed))
+    assert excluded == sorted(set(excluded))
     if not excerpt:
         assert [
             row["path"] for row in rows if row["method"] == "POST" and row["client"]
         ] == allowed
+        assert [
+            row["path"] for row in rows if row["method"] == "GET" and not row["client"]
+        ] == excluded
     for operation in expected["operations"]:
         assert operation in rows, operation["path"]
     for row in rows:
         assert set(row) == set(expected["operations"][0])
         assert row["method"] in ("GET", "POST")
+        assert row["access"] in {
+            "public",
+            "read",
+            "member",
+            "collaborate",
+            "push",
+            "owner",
+            "account",
+            "bearer",
+            "session",
+            "recovery",
+        }
+        assert row["replay"] in {"none", "receipt", "pull", "comment", "issuance"}
+        assert row["response"] in {"object", "items", "bytes"}
         assert row["path"].startswith("/") and "//" not in row["path"]
         assert not any(mark in row["path"] for mark in ("?", "#", "%", ".."))
         for key in ("query", "body", "fields"):
@@ -43,12 +62,18 @@ def check_catalog(document, *, excerpt=False):
         assert isinstance(row["client"], bool)
         if row["method"] == "GET":
             assert not row["body"] and row["replay"] == "none"
+            assert row["client"] == (row["path"] not in excluded)
         elif row["client"]:
             assert row["path"] in allowed and "request_id" in row["body"]
         if row["replay"] in ("receipt", "pull", "comment"):
             assert "request_id" in row["body"]
-        if row["paging"]:
-            assert row["paging"]["cursor"] in row["query"]
+        if row["paging"] is not None:
+            paging = row["paging"]
+            assert set(paging) == {"cursor", "order", "max", "opt_in"}
+            assert paging["cursor"] in row["query"]
+            assert paging["order"] in {"ascending", "descending"}
+            assert type(paging["max"]) is int and paging["max"] > 0
+            assert isinstance(paging["opt_in"], bool)
         if row["fields"]:
             assert row["paging"]["opt_in"] and "fields" in row["query"]
 

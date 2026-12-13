@@ -51,6 +51,17 @@
   "blob_link": {
     "url": "http://127.0.0.1:8000/repos/7?ref=fix%2Fhttp&path=notes.txt&view=blob&oid=7777777777777777777777777777777777777777&line=2"
   },
+  "generic_read_exclusions": [
+    "/account/dispatch-tokens",
+    "/account/package-tokens",
+    "/account/tokens",
+    "/repos/{id}/issues/{number}/attachments/{file_id}/content",
+    "/repos/{id}/packages/{package_id}/content",
+    "/repos/{id}/pulls/{number}/advice-preview",
+    "/repos/{id}/pulls/{number}/attachments/{file_id}/content",
+    "/repos/{id}/releases/{release_id}/assets/{file_id}/content",
+    "/session"
+  ],
   "generic_writes": [
     "/account/profile",
     "/notifications/{notice_id}/state",
