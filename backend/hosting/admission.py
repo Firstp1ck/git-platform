@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from . import landing, merges, workflows
+from . import events, landing, merges, workflows
 from .access import reauthorize
 from .collaboration import positive
 from .errors import Limit, Problem, Unavailable, invalid, missing
@@ -159,3 +159,5 @@ def cancel(run):
         raise workflows.unavailable()
     run.cancel_requested = True
     run.save(update_fields=["status", "reason", "steps", "finished_at", "cancel_requested"])
+    if run.status == "cancelled":
+        events.completed(run)

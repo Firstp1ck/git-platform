@@ -3,6 +3,7 @@
 from django.db import connection, transaction
 from django.db.models import Q
 
+from . import events
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
 from .git import GitTimeout
@@ -103,6 +104,7 @@ def resolve(work, attempt):
     with transaction.atomic():
         if outcome == "merged":
             transition(attempt, "merged")
+            events.merged(attempt)
             log(
                 work.repo,
                 attempt.actor,

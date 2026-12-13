@@ -1,5 +1,6 @@
 from django.db import connection
 
+from . import events
 from .api import endpoint, fields, items
 from .collaboration import (
     DISCUSSION_LIMIT,
@@ -38,15 +39,21 @@ def get_issue(repo, number):
         raise missing() from None
 
 
-def create(repo, user, title, body):
+def validate_issue(title, body):
     if not title.strip() or len(title) > 200:
         raise invalid("Enter a title of 1–200 characters.")
     validate_body(body, required=False)
+
+
+def create(repo, user, title, body, *, declared=False):
+    validate_issue(title, body)
     count = repo.issue_set.count()
     if count >= LIST_LIMIT:
         raise Limit()
     issue = repo.issue_set.create(author=user, number=count + 1, title=title, body=body)
     notify(repo, "issue", issue, issue)
+    if not declared:
+        events.capture(repo.pk, "issue.opened", issue.number)
     return summary(issue)
 
 

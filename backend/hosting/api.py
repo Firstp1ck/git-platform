@@ -45,15 +45,22 @@ def fields(request, *keys):
         except ValueError:
             raise invalid() from None
     else:
-        if request.content_type != "application/json":
-            raise invalid("Expected a JSON object.")
-        if len(request.body) > JSON_LIMIT:
-            raise Limit()
-        try:
-            values = json.loads(request.body.decode("utf-8"), object_pairs_hook=unique_fields)
-        except (ValueError, RecursionError):
-            raise invalid() from None
+        values = json_object(request)
     return string_fields(values, keys)
+
+
+def json_object(request):
+    if request.content_type != "application/json":
+        raise invalid("Expected a JSON object.")
+    if len(request.body) > JSON_LIMIT:
+        raise Limit()
+    try:
+        values = json.loads(request.body.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        raise invalid() from None
+    if not isinstance(values, dict):
+        raise invalid()
+    return values
 
 
 def string_fields(values, keys):
