@@ -11,6 +11,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -788,6 +789,68 @@ def upgrade(
         assert owner("deliveries")["items"] == [queued]
     print(
         "Disarming the restored copy retired subscriptions without changing the source."
+    )
+    advice_env = dict(env, GIT_PLATFORM_REVIEW_ROUTES="openai-codex")
+    policy_path = "/advice-policy"
+    advice_path = "/pulls/1/advice"
+    noop = {"version": "0", "routes": "", "request_id": str(uuid4())}
+    with server(advice_env) as url:
+        assert api(policy_path, credential=owner_last) == {
+            "enabled": [],
+            "available": ["openai-codex"],
+            "version": 0,
+        }
+        assert api(advice_path, credential=owner_last) == {"items": [], "next": None}
+        assert api(policy_path, noop, credential=owner_last) == {"ok": True}
+    # A successful no-op still leaves a receipt that must survive rollback.
+    refused_downgrade(data, advice_env, "0010", "Removing advice would discard")
+    with server(advice_env) as url:
+        change = dict(noop, routes="openai-codex", request_id=str(uuid4()))
+        api(policy_path, change, credential=owner_last)
+        api(
+            "/pulls/1/state",
+            {"request_id": str(uuid4()), "generation": "1", "state": "open"},
+            credential=owner_last,
+        )
+        pins = {
+            "version": "1",
+            "generation": "2",
+            "route": "openai-codex",
+            "model": "example-model",
+            "base_oid": base,
+            "head_oid": head,
+        }
+        preview = api(
+            advice_path + "-preview?" + urlencode(pins), credential=owner_last
+        )
+        assert preview["files"][0]["path"] == "notes"
+        share = dict(
+            pins,
+            actor="alice",
+            visibility_version=str(preview["visibility_version"]),
+            request_id=str(uuid4()),
+            body="Check the notes.",
+        )
+        saved_advice = api(advice_path, share, credential=owner_last)
+        timeline = api(advice_path, credential=owner_last)
+        (entry,) = timeline["items"]
+        assert entry["id"] == saved_advice["id"] and entry["body"] == share["body"]
+        review = api("/pulls/1/review", credential=owner_last)
+    refused_downgrade(data, advice_env, "0010", "Removing advice would discard")
+    restored = dict(
+        env, GIT_PLATFORM_DATA=str(shutil.copytree(data, root / "restored-advice"))
+    )
+    run(*MANAGE, "disarm_deliveries", cwd=BACKEND, env=restored)
+    with server(restored) as url:
+        assert api(policy_path, credential=owner_last)["available"] == []
+        for payload in (noop, change):
+            assert api(policy_path, payload, credential=owner_last) == {"ok": True}
+        assert api(advice_path, share, credential=owner_last) == saved_advice
+        assert api(advice_path, credential=owner_last) == timeline
+        assert api("/pulls/1/review", credential=owner_last) == review
+        assert owner(detail_path) == pending
+    print(
+        "Restored advice and receipts survived disabled routes and disarmed delivery."
     )
     print(
         "Downgrade guards preserved workflows, cancelled runs, releases, reviews and aliases."
