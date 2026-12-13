@@ -13,6 +13,16 @@ and path query parameters for the review. Routes resolve by repository ID.
 Code follows the selected branch and shows the actual returned commit
 on every read. A saved link follows subsequent pushes to that branch.
 
+## Choose a theme
+
+Use the monitor, sun or moon in the header to choose **System**, **Light**
+or **Dark**. On a phone, open **Menu** after signing in. You can also
+choose a theme below the sign-in form.
+
+**System** follows your device and is the default. An explicit choice
+applies to all tabs for this server in the same browser. If you block
+browser storage, the choice lasts until you reload the page.
+
 ## Finding a repository
 
 Repositories opens after sign-in. Repositories and Stars keep applied

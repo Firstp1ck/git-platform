@@ -111,6 +111,7 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("theme-")) return ".theme-picker";
   if (name.startsWith("mirrors-"))
     return ".mirrors, .tabs[aria-label='Repository settings'] a[aria-current]";
   if (name.startsWith("spaces-")) return ".space-banner, .space-panel, .mode-picker";

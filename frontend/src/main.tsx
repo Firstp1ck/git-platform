@@ -21,6 +21,7 @@ import { PinEditor } from "./pins";
 import { Alias, Activity, Profile } from "./people";
 import { CodeSearch } from "./code-search";
 import { NewRepo, Repository } from "./repos";
+import { ThemePicker } from "./theme";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
@@ -32,14 +33,19 @@ function Brand() {
   return (
     <span className="brand row">
       <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-        <rect width="34" height="34" rx="9" fill="currentColor" />
-        <path d="M10 8v18m14-18v2c0 8-14 4-14 13" stroke="white" strokeWidth="2.5" fill="none" />
+        <rect width="34" height="34" rx="9" fill="var(--violet)" />
+        <path
+          d="M10 8v18m14-18v2c0 8-14 4-14 13"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          fill="none"
+        />
         {[
           [10, 9],
           [24, 9],
           [10, 25],
         ].map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r="3.3" fill="white" />
+          <circle key={i} cx={x} cy={y} r="3.3" fill="currentColor" />
         ))}
       </svg>
       Git Platform
@@ -188,6 +194,7 @@ function Login({
           </form>
         )}
       </section>
+      <ThemePicker />
     </main>
   );
 }
@@ -238,6 +245,7 @@ function Header({ user, change }: { user: string | null; change: (value: Session
                 <UserRound />
                 {user}
               </Link>
+              <ThemePicker />
               <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
                 <LogOut />
                 {logout.pending ? "Signing out…" : "Sign out"}
@@ -246,9 +254,12 @@ function Header({ user, change }: { user: string | null; change: (value: Session
             {logout.error && <Problem error={logout.error} />}
           </>
         ) : (
-          <Link className="button" to={signIn(location)}>
-            Sign in
-          </Link>
+          <>
+            <ThemePicker />
+            <Link className="button" to={signIn(location)}>
+              Sign in
+            </Link>
+          </>
         )}
       </div>
     </header>

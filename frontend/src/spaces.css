@@ -42,8 +42,8 @@
 .space-banner {
   border-radius: 12px;
   padding: 16px 20px;
-  border: 1px solid #bbcfc9;
-  background: #f4fcf9;
+  border: 1px solid light-dark(#bbcfc9, #375c56);
+  background: light-dark(#f4fcf9, #142e2b);
   box-shadow: inset 4px 0 var(--spruce);
 }
 .space-banner h1,
@@ -55,8 +55,8 @@
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 6px;
-  background: #daeee7;
-  color: #00563d;
+  background: light-dark(#daeee7, #1b443a);
+  color: light-dark(#00563d, #83e4c0);
 }
 .space-audience {
   display: flex;
@@ -146,7 +146,7 @@ a.space-record:hover strong {
 }
 .space-code {
   padding: 14px;
-  background: #f5f8fb;
+  background: var(--raised);
   border: 1px solid var(--edge);
   border-radius: 8px;
 }

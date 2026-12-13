@@ -19,7 +19,7 @@
 }
 .mirrors button.danger:enabled:hover {
   border-color: var(--red);
-  background: #fff5f6;
+  background: var(--error-bg);
 }
 .mirror-fields,
 .mirror-scope,
@@ -32,7 +32,7 @@
   grid-template-columns: 1.3fr 1.3fr 0.8fr 0.9fr;
   padding: 14px;
   border-radius: 8px;
-  background: #f5f8fb;
+  background: var(--raised);
 }
 .mirror-scope strong {
   display: block;
