@@ -5,7 +5,8 @@ two colleagues. Everyone else, including another writer on the public
 project, should see the same project they saw before. A colleague can
 review a fix without gaining the right to change the public project.
 
-Status: proposal for council review. No feature is enabled by this plan.
+Implementation is in progress after three council rounds. The gateway
+and web client still need integration and live verification.
 The integration target is `feat/research-workflows`. Preserve the work on
 Discussions and PRs from forks. Check its integrated behavior before
 freezing any implementation contract that touches its routes or storage.
@@ -186,6 +187,21 @@ with the legacy database path reserved. The browser scenario uses
 the built app, the same live service and an excluded public writer.
 Runtime permission, recovery and compatibility checks remain outstanding.
 
+## Implementation and verification
+
+The CLI at `f57d467` joined the task branch at `1e50e72`. The full CLI
+suite passed 216 tests after the review fix at `0821913`. The integrated
+client read an existing public repository and schema on the previous
+release at `8410442`. Explicit Hybrid creation failed there without
+creating a differently configured repository.
+
+The [live checks](../../tests/spaces.py) now compare the complete public
+object set with old and new clones, including authenticated fetches by the
+owner and a space contributor. They also cover co-maintainer delegation,
+mode confirmation retries, a partial sealing decision and the ordinary
+and JSON CLI output. The main check and restore scripts include these
+scenarios. Run them against the integrated gateway and browser client.
+
 ## Problems
 
 - Both Claude Code and Antigravity refused Opus due to usage limits.
@@ -193,3 +209,7 @@ Runtime permission, recovery and compatibility checks remain outstanding.
 - The community integration and two review rounds finished at `8410442`.
   The complete check script passed, including the enabled runner. Focused
   checks covered the final review fixes. Use that release for compatibility.
+- Sol found that the ordinary 8 MiB response limit rejected valid private
+  reviews. A loopback regression reproduced the failure with 550 comments
+  of 16,000 characters each. Private PR detail now uses the same bounded
+  allowance as ordinary PR detail. Sol approved the fix on recheck.
