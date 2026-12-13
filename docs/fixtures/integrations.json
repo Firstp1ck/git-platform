@@ -1,0 +1,23 @@
+{
+  "hooks": {"destinations": [{"name": "builds", "generation": 2, "origin": "https://builds.example.org", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}], "items": [{"id": 3, "name": "builds", "generation": 2, "origin": "https://builds.example.org", "events": ["issue.opened", "pull.merged"], "visibility": "private", "active": true}], "configuration": "ready"},
+  "subscribe": {"name": "builds", "generation": "2", "origin": "https://builds.example.org", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "events": "issue.opened,pull.merged", "visibility": "private", "request_id": "79c54ae4-478b-467a-9fcc-05ace980d826"},
+  "subscribed": {"id": 3},
+  "signature": {"headers": {"X-GP-Delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "X-GP-Time": "1797102001", "X-GP-Signature": "sha256=90d1c09e3cbe8e8b889f3d9315302c13e4384c0c2a88f0a7b8a90acb9153f95e"}, "body": "{\"delivery\":\"de552f54-441a-46ca-a07d-44913ba6d9f7\",\"event\":\"issue.opened\",\"occurred_at\":\"2026-12-12T19:00:00Z\",\"oid\":null,\"repo_id\":7,\"subject_id\":42}"},
+  "deliveries": {"items": [{"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "waiting", "attempt_count": 1, "last": {"number": 1, "started_at": "2026-12-12T19:00:01Z", "finished_at": "2026-12-12T19:00:11Z", "outcome": "timeout", "http_status": null, "uncertain": true}, "next_at": "2026-12-12T19:00:41Z"}], "next": null},
+  "delivery": {"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "waiting", "attempt_count": 1, "last": {"number": 1, "started_at": "2026-12-12T19:00:01Z", "finished_at": "2026-12-12T19:00:11Z", "outcome": "timeout", "http_status": null, "uncertain": true}, "next_at": "2026-12-12T19:00:41Z", "attempts": [{"number": 1, "started_at": "2026-12-12T19:00:01Z", "finished_at": "2026-12-12T19:00:11Z", "outcome": "timeout", "http_status": null, "uncertain": true}]},
+  "policy": {"version": 0, "mode": "hold"},
+  "submit": {"kind": "pull", "tool": "formatter", "title": "Format the parser", "visibility": "private", "body": "Apply the agreed formatting.", "base": "main", "head": "format", "base_oid": "3333333333333333333333333333333333333333", "head_oid": "7777777777777777777777777777777777777777", "version": "0", "request_id": "8f853b25-6a8a-481b-99be-9101c7c8b93a"},
+  "submitted": {"id": 27},
+  "contributions": {"items": [{"id": 27, "kind": "pull", "tool": "formatter", "sponsor": "river", "title": "Format the parser", "visibility": "private", "state": "pending", "number": null, "created_at": "2026-12-12T19:00:00Z"}], "next": null},
+  "pending": {"id": 27, "kind": "pull", "tool": "formatter", "sponsor": "river", "title": "Format the parser", "visibility": "private", "state": "pending", "number": null, "created_at": "2026-12-12T19:00:00Z", "body": "Apply the agreed formatting.", "base": "main", "head": "format", "base_oid": "3333333333333333333333333333333333333333", "head_oid": "7777777777777777777777777777777777777777"},
+  "accepted": {"id": 27, "kind": "pull", "tool": "formatter", "sponsor": "river", "title": "Format the parser", "visibility": "private", "state": "accepted", "number": 43, "created_at": "2026-12-12T19:00:00Z", "body": "Apply the agreed formatting.", "base": "main", "head": "format", "base_oid": "3333333333333333333333333333333333333333", "head_oid": "7777777777777777777777777777777777777777"},
+  "issue": {"id": 28, "kind": "issue", "tool": "formatter", "sponsor": "river", "title": "Add formatting checks", "visibility": "private", "state": "pending", "number": null, "created_at": "2026-12-12T19:00:00Z", "body": "Check new source files.", "base": null, "head": null, "base_oid": null, "head_oid": null},
+  "attribution": {"tool": "formatter"},
+  "ack": {"ok": true},
+  "subscription_exists": {"code": "subscription_exists", "detail": "Remove the current subscription before replacing it."},
+  "destination_changed": {"code": "destination_changed", "detail": "Check the current destination."},
+  "delivery_unavailable": {"code": "delivery_unavailable", "detail": "Refresh the delivery before retrying."},
+  "automation_declined": {"code": "automation_declined", "detail": "This repository declines automated contributions."},
+  "contribution_stale": {"code": "contribution_stale", "detail": "The proposed contribution can no longer be published."},
+  "contribution_decided": {"code": "contribution_decided", "detail": "Refresh the contribution for the saved decision."}
+}

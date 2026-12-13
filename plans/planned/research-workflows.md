@@ -1361,3 +1361,31 @@ admissions using one UUID on two dispatch tokens and an account, blocked
 revoked work, immutable dependency history, reader logs, merge eligibility,
 schedule deduplication and source recreation. Verify separately that a
 failed latest attempt also prevents landing.
+
+### Proposed delivery and moderation boundary
+
+The [integration proposal](../../docs/integrations.md) and
+[examples](../../docs/fixtures/integrations.json) specify signed events
+and declared issue and PR submissions. Review-agent access follows in
+its own contract. The operator pins recipients outside repository data.
+This requires deliberate configuration changes when an address rotates.
+It avoids resolving a second address at send time. A private installation
+can use the host without enabling any outbound sends. A separate delivery
+process owns side effects and can be stopped during restore.
+
+The existing CLI validates issue keys exactly. Preserve its shapes.
+Use separate attribution reads so older clients continue to open issues.
+Keep held proposals outside public tables until eligible. Test a withdrawn
+sponsor, changed visibility, a moved head, owner decisions racing approval
+and replay, no premature notifications, and no outgoing opening event
+for declared automation. Compare the exact published author and number
+in both clients.
+
+OpenSSL reproduced the signature from the fixture body and public test
+bytes. The example's next attempt follows the failed attempt by 30 seconds.
+Before approval, review failure behavior during queue growth, configuration
+changes and interrupted delivery. During implementation use a disposable
+local TLS receiver with an injected test transport. Verify signed bytes,
+duplicate UUID handling, response loss, disabled sending, stop on revocation,
+re-enrollment after restore, no redirect and safe failure without trust.
+No provider or external receiver participates in these tests.
