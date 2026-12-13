@@ -2236,3 +2236,13 @@ The remaining questions affect the proposed client contract.
 8. Keep the exact-origin rule at the new transfer boundary. Defer any
    broader change to the previous parser outside that boundary.
 9. For an optional link failure a clear warning and null URL suffice.
+
+### Stage 7 push actor test
+
+Astra confirmed the host and account changes at ee3ebc6 and found a
+false positive in the disclosure check. The owner name also appears in
+the destination. Keep the failed push as bob with reader access, grant
+bob writer access and repeat the same command from a checkout bound
+to alice. Require bob, alice/relay-core, the branch and the commit in
+stderr. Restore reader access before the detached checkout. The fixture
+and lint checks pass. This test needs the new CLI for live execution.

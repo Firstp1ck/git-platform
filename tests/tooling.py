@@ -228,9 +228,12 @@ def exercise_tooling(
     gp(*read, *command, cwd=source, error="forbidden")
     assert not git("ls-remote", repo["clone_url"], "refs/heads/" + topic)
     refs = local("show-ref")
+    # A destination containing the owner's name cannot prove who pushed.
+    manage("grant", "alice/relay-core", "bob", "writer")
     raw = gp(
-        *command, cwd=source, disclosure=("alice", "alice/relay-core", topic, head)
+        *read, *command, cwd=source, disclosure=("bob", "alice/relay-core", topic, head)
     )
+    manage("grant", "alice/relay-core", "bob", "reader")
     assert raw["oid"] == head and raw["branch"] == topic
     link = urlsplit(raw["new_pull"])
     assert link.path == f"/repos/{rid}/pulls/new"
