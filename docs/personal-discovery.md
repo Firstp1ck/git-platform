@@ -145,3 +145,89 @@ unknown signals and candidates. Distinguish missing coverage from a
 complete search that found no shared languages. Recheck visibility
 before counting gaps. Never expose private filenames or repository names
 in a public coverage message.
+
+## Repository and star queries
+
+Keep GET /repos and GET /starred intact. Add GET /library and
+GET /library/stars under /api/v1 for signed-in users. Apply the same
+membership and star rules as the original endpoints, including scoped
+credentials. Return the effective Repo, never an inferred role from a
+filter. Use the following optional parameters on both lists.
+
+| Parameter | Accepted values |
+| --- | --- |
+| q | Literal owner/name substring using the Explore rules |
+| owner | Exact lowercase username slug |
+| ownership | all, mine, others |
+| role | all, owner, writer, reader, visitor |
+| visibility | all, private, public |
+| kind | all, original, fork |
+| language | One language key from the filename mapping below |
+| min_stars | Canonical nonnegative decimal, up to 18 digits |
+| days | 7, 30, 90 |
+| sort | changed, name, stars, or starred on Stars only |
+| page | Canonical positive decimal, up to nine digits, default 1 |
+
+Reject duplicate, empty, unknown or invalid values with 400
+invalid_input. Omit unused parameters. Combine all supplied filters.
+Ownership uses the actual owner ID even for a scoped token. Role uses
+the effective permissions. Contradictory filters yield zero results.
+The days cutoff includes the instant exactly that many 24-hour periods
+before the server read. Exclude unknown dates from this filter.
+
+Return {items,page,next,total,unknown}. Use 25 rows per page, no
+snapshot across requests and null next on the last page. Beyond the
+last page return an empty list with the requested page and the real
+total. Count total after all filters. Count unknown estimates after
+all filters except language. Apply permission checks to both counts
+and rows in the same database snapshot. Each row contains repo, stars,
+starred, fork, languages and change. Use null languages for an unknown
+estimate and an empty array for a completed scan with no recognized
+languages. Use null change when the time is unknown.
+
+Sort by newest change first on Repositories and by newest star ID first
+on Stars. Name sorts by owner then repository name in ascending ASCII
+order. Star count sorts descending. Put unknown dates last. Break
+remaining ties by descending repository ID. Recheck filters and counts
+on every navigation. Preserve the selected query when changing pages.
+
+## Language estimates
+
+Use main when present. Otherwise use the first branch in Git ref name
+order. An empty repository has a known empty estimate. Ignore tags.
+Match the final filename suffix in ASCII case-insensitive form.
+
+| Key | Extensions |
+| --- | --- |
+| c | .c, .h |
+| cpp | .cc, .cpp, .cxx, .hpp |
+| csharp | .cs |
+| go | .go |
+| java | .java |
+| javascript | .js, .jsx, .mjs, .cjs |
+| kotlin | .kt, .kts |
+| php | .php |
+| python | .py, .pyi |
+| ruby | .rb |
+| rust | .rs |
+| shell | .sh, .bash, .zsh |
+| swift | .swift |
+| typescript | .ts, .tsx, .mts, .cts |
+
+Return an array of {language,files} with positive counts ordered by
+descending files then ascending key. Count each language once for Feed
+overlap, irrespective of project size. A file ending in .d.ts counts as
+TypeScript. Use raw filenames so an unrelated non-UTF-8 path cannot
+invalidate the estimate. Never store paths in the index.
+
+## Worked example
+
+In the [library example](fixtures/personal-discovery.json), lab owns
+guide and relay. A Python filter keeps guide, shows one match and
+reports one unknown estimate. The private relay contributes nothing to
+Feed even if its index later contains Rust. The user has starred
+alex/example, a public fork that is eligible for a profile pin. Feed
+suggests alex/parser because it shares Python and TypeScript with
+guide. Display the shared keys in alphabetical order. In this example
+the switcher starts with alex/example because the release at 18:09 UTC
+is newer than the push to guide at 18:07 UTC.

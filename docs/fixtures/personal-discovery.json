@@ -1,0 +1,169 @@
+{
+  "library": {
+    "items": [
+      {
+        "repo": {
+          "id": 10,
+          "owner": "lab",
+          "name": "guide",
+          "role": "owner",
+          "visibility": "public",
+          "can_collaborate": true,
+          "can_push": true,
+          "can_administer": true,
+          "can_request_access": false,
+          "clone_url": "http://127.0.0.1:8000/git/lab/guide.git"
+        },
+        "stars": 3,
+        "starred": false,
+        "fork": false,
+        "languages": [
+          {
+            "language": "python",
+            "files": 5
+          },
+          {
+            "language": "typescript",
+            "files": 2
+          }
+        ],
+        "change": {
+          "kind": "push",
+          "at": "2026-12-12T18:07:00Z"
+        }
+      },
+      {
+        "repo": {
+          "id": 7,
+          "owner": "lab",
+          "name": "relay",
+          "role": "owner",
+          "visibility": "private",
+          "can_collaborate": true,
+          "can_push": true,
+          "can_administer": true,
+          "can_request_access": false,
+          "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+        },
+        "stars": 0,
+        "starred": false,
+        "fork": false,
+        "languages": null,
+        "change": null
+      }
+    ],
+    "page": 1,
+    "next": null,
+    "total": 2,
+    "unknown": 1
+  },
+  "python": {
+    "items": [
+      {
+        "repo": {
+          "id": 10,
+          "owner": "lab",
+          "name": "guide",
+          "role": "owner",
+          "visibility": "public",
+          "can_collaborate": true,
+          "can_push": true,
+          "can_administer": true,
+          "can_request_access": false,
+          "clone_url": "http://127.0.0.1:8000/git/lab/guide.git"
+        },
+        "stars": 3,
+        "starred": false,
+        "fork": false,
+        "languages": [
+          {
+            "language": "python",
+            "files": 5
+          },
+          {
+            "language": "typescript",
+            "files": 2
+          }
+        ],
+        "change": {
+          "kind": "push",
+          "at": "2026-12-12T18:07:00Z"
+        }
+      }
+    ],
+    "page": 1,
+    "next": null,
+    "total": 1,
+    "unknown": 1
+  },
+  "stars": {
+    "items": [
+      {
+        "repo": {
+          "id": 8,
+          "owner": "alex",
+          "name": "example",
+          "visibility": "public",
+          "can_collaborate": false,
+          "can_push": false,
+          "can_administer": false,
+          "can_request_access": true,
+          "role": "visitor",
+          "clone_url": "http://127.0.0.1:8000/git/alex/example.git"
+        },
+        "stars": 1,
+        "starred": true,
+        "fork": true,
+        "languages": [
+          {
+            "language": "rust",
+            "files": 9
+          }
+        ],
+        "change": {
+          "kind": "release",
+          "at": "2026-12-12T18:09:00Z"
+        }
+      }
+    ],
+    "page": 1,
+    "next": null,
+    "total": 1,
+    "unknown": 0
+  },
+  "suggestion": {
+    "repo": {
+      "id": 11,
+      "owner": "alex",
+      "name": "parser",
+      "visibility": "public",
+      "can_collaborate": false,
+      "can_push": false,
+      "can_administer": false,
+      "can_request_access": true,
+      "role": "visitor",
+      "clone_url": "http://127.0.0.1:8000/git/alex/parser.git"
+    },
+    "stars": 2,
+    "starred": false,
+    "fork": false,
+    "languages": [
+      {
+        "language": "typescript",
+        "files": 4
+      },
+      {
+        "language": "python",
+        "files": 1
+      }
+    ],
+    "change": {
+      "kind": "issue",
+      "at": "2026-12-12T18:03:00Z"
+    },
+    "overlap": [
+      "python",
+      "typescript"
+    ]
+  }
+}
