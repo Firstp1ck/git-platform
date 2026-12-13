@@ -1,7 +1,7 @@
 from django.db import connection
 
 from . import events
-from .api import endpoint, fields, items
+from .api import Projection, endpoint, fields, items
 from .collaboration import (
     DISCUSSION_LIMIT,
     message_data,
@@ -15,6 +15,15 @@ from .errors import LIST_LIMIT, Limit, Problem, invalid, missing
 from .inbox import notify
 from .models import Issue, IssueBlock, IssuePull
 from .reviews import get_pull
+
+ISSUE_FIELDS = {
+    "number": "number",
+    "title": "title",
+    "author": "author__username",
+    "created_at": "created_at",
+    "state": "state",
+    "parent": "parent__number",
+}
 
 
 def summaries(repo):
@@ -60,7 +69,10 @@ def create(repo, user, title, body, *, declared=False):
 @endpoint("GET", "POST", atomic_post=True)
 def issues(request, repo):
     if request.method == "GET":
-        fields(request)
+        if request.META.get("QUERY_STRING"):
+            return Projection.parse(request, ISSUE_FIELDS).values(
+                repo.issue_set, "number", ISSUE_FIELDS
+            )
         return items(summaries(repo), summary)
     attempt, data = submission(request, "title", "body")
     return record(attempt, create, repo, request.user, **data)

@@ -13,6 +13,17 @@ from .errors import invalid, missing
 from .models import PackageToken, Token
 
 
+@endpoint("GET", atomic_read=True)
+def identity(request):
+    token = request.principal.token
+    if token is None:
+        raise forbidden()
+    fields(request)
+    if request.body:
+        raise invalid()
+    return {"user": request.user.username, "scope": token.scope, "repo_id": token.repo_id}
+
+
 @endpoint("GET", "POST", anonymous=True)
 def session(request, action):
     if action == "session" and request.method == "GET":

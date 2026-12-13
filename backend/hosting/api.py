@@ -1,6 +1,6 @@
 import json
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from functools import wraps
 from urllib.parse import parse_qsl
 
@@ -15,7 +15,36 @@ from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, mi
 from .git import initialize
 from .models import Alias, Repository
 
+ID = r"[1-9][0-9]{0,17}"
 PAGE_SIZE = 50
+PROJECTION_LIMIT = 25
+PROJECTION_QUERY = ("before", "fields", "limit")
+REPO_COLUMNS = {"id": "id", "owner": "owner__username", "name": "name", "visibility": "visibility"}
+REPO_FIELDS = (
+    *REPO_COLUMNS,
+    "role",
+    "can_collaborate",
+    "can_push",
+    "can_administer",
+    "can_request_access",
+    "clone_url",
+)
+PULL_FIELDS = {
+    "author": "author__username",
+    "base": "base",
+    "body": "body",
+    "created_at": "created_at",
+    "head": "head",
+    "number": "number",
+    "state": "lifecycle__state",
+    "title": "title",
+}
+
+
+def positive(value):
+    if not re.fullmatch(ID, value):
+        raise invalid("Expected a positive decimal number of up to 18 digits.")
+    return int(value)
 
 
 def unique_fields(pairs):
@@ -47,6 +76,10 @@ def fields(request, *keys):
     else:
         values = json_object(request)
     return string_fields(values, keys)
+
+
+def optional_fields(request, *required, optional):
+    return fields(request, *required, *(key for key in optional if key in request.GET))
 
 
 def json_object(request):
@@ -133,6 +166,7 @@ def endpoint(
                 raise auth_required()
             return protected(request, **params)
 
+        authenticate_request.methods = methods
         return authenticate_request
 
     return decorate
@@ -164,6 +198,38 @@ def newest(rows, before, serialize, *, page_size=PAGE_SIZE):
     }
 
 
+@dataclass(frozen=True)
+class Projection:
+    before: int | None
+    limit: int
+    selected: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, request, allowed):
+        data = optional_fields(request, optional=PROJECTION_QUERY)
+        before = positive(data["before"]) if "before" in data else None
+        limit = positive(data["limit"]) if "limit" in data else PROJECTION_LIMIT
+        selected = tuple(data["fields"].split(",")) if "fields" in data else tuple(allowed)
+        names = set(selected)
+        if limit > PROJECTION_LIMIT or len(names) != len(selected) or names.difference(allowed):
+            raise invalid()
+        return cls(before, limit, selected)
+
+    def values(self, rows, key, columns):
+        if self.before is not None:
+            rows = rows.filter(**{key + "__lt": self.before})
+        # Keep the cursor in the query even when omitted from the response.
+        names = {key, *(columns[field] for field in self.selected)}
+        page = list(rows.order_by("-" + key).values(*sorted(names))[: self.limit + 1])
+        return {
+            "next": page[self.limit - 1][key] if len(page) > self.limit else None,
+            "items": [
+                {field: row[columns[field]] for field in self.selected}
+                for row in page[: self.limit]
+            ],
+        }
+
+
 def available_name(owner, name, *, allow_unfinished=False):
     taken = Repository.objects.filter(owner=owner, name=name)
     if allow_unfinished:
@@ -179,8 +245,22 @@ def repo_exists():
 @endpoint("GET", "POST")
 def repos(request):
     if request.method == "GET":
-        return items(
-            repositories(request.principal).order_by("pk"), lambda repo: repo_data(request, repo)
+        rows = repositories(request.principal)
+        if not request.META.get("QUERY_STRING"):
+            return items(rows.order_by("pk"), lambda repo: repo_data(request, repo))
+        page = Projection.parse(request, REPO_FIELDS)
+        if set(page.selected) <= REPO_COLUMNS.keys():
+            return page.values(rows, "id", REPO_COLUMNS)
+
+        def project(repo):
+            data = repo_data(request, repo)
+            return {key: data[key] for key in page.selected}
+
+        return newest(
+            rows.only("owner__username", "name", "visibility"),
+            page.before,
+            project,
+            page_size=page.limit,
         )
     if request.principal.scoped:
         raise forbidden()
@@ -239,6 +319,8 @@ def pulls(request, repo):
     if request.method == "POST":
         data = fields(request, "title", "body", "base", "head", "request_id")
         return pull_data(reviews.submit(repo, request.principal, data), creation=True)
+    if request.META.get("QUERY_STRING"):
+        return Projection.parse(request, PULL_FIELDS).values(repo.pull_set, "number", PULL_FIELDS)
     return items(repo.pull_set.select_related("author", "lifecycle").order_by("-number"), pull_data)
 
 

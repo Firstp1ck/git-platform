@@ -1,21 +1,15 @@
 import json
-import re
 from uuid import UUID
 
 from . import browse, inbox
 from .access import digest, forbidden
-from .api import endpoint, fields, newest, submission_data
+from .api import ID as ID
+from .api import endpoint, fields, newest, positive, submission_data
+from .api import optional_fields as optional_fields
 from .errors import Problem, invalid, missing
 from .models import Fork, Receipt
 
-ID = r"[1-9][0-9]{0,17}"
 DISCUSSION_LIMIT = 100
-
-
-def positive(value):
-    if not re.fullmatch(ID, value):
-        raise invalid("Expected a positive decimal number of up to 18 digits.")
-    return int(value)
 
 
 def cursor(request):
@@ -60,10 +54,6 @@ def make_submission(request, data):
         endpoint=request.path_info,
         payload_digest=digest(json.dumps(data, sort_keys=True)),
     ), data
-
-
-def optional_fields(request, *required, optional):
-    return fields(request, *required, *(key for key in optional if key in request.GET))
 
 
 def conflict():

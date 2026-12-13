@@ -1,0 +1,297 @@
+"""Check the public catalog against the host's independent route declarations."""
+
+import json
+import re
+from itertools import combinations
+from pathlib import Path
+
+from django.test import SimpleTestCase
+from django.urls import resolve
+
+from hosting import accounts, urls
+from hosting.access import SLUG
+from hosting.collaboration import ID
+
+GROUP = re.compile(r"(?P<slash>\(\?:/)?\(\?P<(\w+)>([^()]+)\)\)?(\?)?")
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def expand(pattern):
+    """Expand the named alternatives and optional suffixes used in hosting.urls."""
+    match = GROUP.search(pattern)
+    if not match:
+        yield pattern.replace("<str:token_id>", "{token_id}")
+        return
+    slash, key, choices, optional = match.groups()
+    if choices in (ID, SLUG):
+        variants = ["{id}" if key == "pk" else "{" + key + "}"]
+    else:
+        variants = [("/" if slash else "") + choice for choice in choices.split("|")]
+    if optional:
+        variants.append("")
+    for variant in variants:
+        yield from expand(pattern[: match.start()] + variant + pattern[match.end() :])
+
+
+def segment(value):
+    match = PLACEHOLDER.fullmatch(value)
+    if not match:
+        return re.escape(value)
+    name = match[1]
+    if name in ("user", "owner", "name"):
+        return SLUG
+    if name in ("id", "number") or name.endswith("_id"):
+        return ID
+    raise AssertionError(value)
+
+
+def overlap(first, second):
+    left, right = first.split("/"), second.split("/")
+    if len(left) != len(right):
+        return False
+    # Both kinds of variable can match 1. With a literal, that literal must match both.
+    for a, b in zip(left, right, strict=True):
+        witness = a if "{" not in a else b if "{" not in b else "1"
+        if not (re.fullmatch(segment(a), witness) and re.fullmatch(segment(b), witness)):
+            return False
+    return True
+
+
+def handler(view):
+    return view.__module__.removeprefix("hosting.") + "." + view.__name__
+
+
+def expected_access(view, method, params):
+    if view == "accounts.session":
+        return "recovery" if params["action"] == "login" else "session"
+    if method == "GET":
+        if view == "distribution.file_detail" and "root" in params:
+            return "member"
+        groups = {
+            "public": {
+                "catalog.schema",
+                "discovery.explore",
+                "discovery.person",
+                "discovery.resolve",
+                "code_search.search",
+            },
+            "account": {"accounts.tokens", "automation.tokens", "forks.pending"},
+            "bearer": {"accounts.identity"},
+            "member": {
+                "api.repos",
+                "advice.policy",
+                "advice.entries",
+                "automation.definitions",
+                "automation.definition",
+                "automation.runs",
+                "automation.run",
+                "automation.checks",
+                "collaboration.notifications",
+                "contributions.policy",
+                "contributions.submissions",
+                "discovery.activity",
+                "discovery.starred",
+                "discovery.stargazers",
+                "distribution.attachments",
+            },
+            "collaborate": {"advice.preview", "contributions.detail"},
+            "push": {"projects.picker"},
+            "owner": {
+                "automation.requirements",
+                "integrations.hooks",
+                "integrations.deliveries",
+                "landing.policy",
+                "membership.access",
+                "membership.audit",
+            },
+        }
+        default = "read"
+    else:
+        groups = {
+            "recovery": {"accounts.recover"},
+            "session": {
+                "accounts.tokens",
+                "accounts.revoke",
+                "accounts.recovery",
+                "automation.tokens",
+                "automation.revoke",
+            },
+            "account": {
+                "api.repos",
+                "discovery.profile",
+                "discovery.star",
+                "forks.create",
+                "forks.cancel",
+                "membership.requests",
+            },
+            "push": {
+                "api.pulls",
+                "automation.dispatch",
+                "automation.pull_run",
+                "automation.rerun",
+                "automation.cancel",
+                "distribution.releases",
+                "distribution.assets",
+                "distribution.packages",
+                "issues.state",
+                "issues.links",
+                "landing.command",
+                "projects.projects",
+                "projects.change",
+            },
+            "owner": {
+                "advice.policy",
+                "automation.definitions",
+                "automation.validate",
+                "automation.disable",
+                "automation.requirements",
+                "contributions.policy",
+                "discovery.rename",
+                "integrations.hooks",
+                "integrations.remove",
+                "integrations.retry",
+                "landing.policy",
+                "landing.checks",
+                "membership.access",
+                "membership.visibility",
+                "membership.teams",
+                "membership.members",
+                "membership.decision",
+            },
+        }
+        default = "collaborate"
+    return next((access for access, views in groups.items() if view in views), default)
+
+
+def expected_replay(view, method):
+    if method == "GET" or view in {
+        "accounts.session",
+        "accounts.revoke",
+        "automation.revoke",
+        "accounts.recover",
+        "accounts.recovery",
+        "api.repos",
+        "automation.validate",
+    }:
+        return "none"
+    if view in ("accounts.tokens", "automation.tokens"):
+        return "issuance"
+    return {"api.pulls": "pull", "api.comments": "comment"}.get(view, "receipt")
+
+
+class CatalogTests(SimpleTestCase):
+    def setUp(self):
+        self.rows = self.client.get("/api/v1/schema").json()["operations"]
+
+    def test_routes_methods_and_authority(self):
+        expected = []
+        for pattern in urls.urlpatterns:
+            route = str(pattern.pattern).removeprefix("^").removesuffix(r"\Z")
+            if not route.startswith("api/v1/"):
+                continue
+            for path in expand(route.removeprefix("api/v1")):
+                concrete = PLACEHOLDER.sub("1", path)
+                match = resolve("/api/v1" + concrete)
+                self.assertIs(match.func, pattern.callback, path)
+                methods = match.func.methods
+                if match.func is accounts.session:
+                    methods = ("GET",) if match.kwargs["action"] == "session" else ("POST",)
+                expected.extend((path, method) for method in methods)
+        keys = [(row["path"], row["method"]) for row in self.rows]
+        self.assertEqual(keys, sorted(expected))
+        self.assertEqual(len(keys), len(set(keys)))
+        for row in self.rows:
+            path, method = row["path"], row["method"]
+            match = resolve("/api/v1" + PLACEHOLDER.sub("1", path))
+            view = handler(match.func)
+            self.assertEqual(row["access"], expected_access(view, method, match.kwargs), row)
+            self.assertEqual(row["replay"], expected_replay(view, method), row)
+        for (a, method), (b, other) in combinations(keys, 2):
+            if method == other:
+                self.assertFalse(overlap(a, b), (method, a, b))
+
+    def test_session_methods(self):
+        for action, statuses in (
+            ("session", (200, 404)),
+            ("login", (404, 400)),
+            ("logout", (404, 401)),
+        ):
+            path = "/api/v1/" + action
+            self.assertEqual(
+                (self.client.get(path).status_code, self.client.post(path).status_code), statuses
+            )
+
+    def test_write_fields_against_workflow_examples(self):
+        fixtures = Path(__file__).resolve().parents[3] / "docs/fixtures"
+        bodies = {row["path"]: row["body"] for row in self.rows if row["method"] == "POST"}
+        for contract, cases in (
+            (
+                "advice",
+                {
+                    "advice-policy": "set",
+                    "pulls/{number}/advice": "share",
+                },
+            ),
+            (
+                "runs",
+                {
+                    "automation/workflows": "publish",
+                    "automation/workflows/{workflow_id}/dispatch": "dispatch",
+                    "pulls/{number}/runs": "pull_dispatch",
+                },
+            ),
+            (
+                "integrations",
+                {
+                    "integrations/hooks": "subscribe",
+                    "integrations/hooks/{hook_id}/remove": "remove",
+                    "integrations/contribution-policy": "set_policy",
+                    "integrations/contributions": "submit",
+                    "integrations/contributions/{contribution_id}/decide": "decision",
+                    "integrations/deliveries/{delivery_id}/retry": "retry",
+                },
+            ),
+        ):
+            examples = json.loads((fixtures / (contract + ".json")).read_bytes())
+            for route, example in cases.items():
+                self.assertEqual(bodies["/repos/{id}/" + route], sorted(examples[example]), route)
+
+    def test_descriptors(self):
+        for row in self.rows:
+            path = row["path"]
+            for key in ("query", "body", "fields"):
+                self.assertEqual(row[key], sorted(set(row[key])))
+            self.assertEqual(bool(row["fields"]), "fields" in row["query"])
+            if row["method"] == "GET":
+                self.assertEqual(row["body"], [])
+                self.assertEqual(row["response"] == "bytes", path.endswith("/content"))
+            else:
+                self.assertFalse(row["query"])
+                self.assertEqual(row["response"], "object")
+                if path.endswith(("/attachments", "/assets", "/packages")):
+                    self.assertEqual(row["body"], ["$bytes"])
+                elif row["replay"] == "issuance":
+                    self.assertIn("issuance_id", row["body"])
+                else:
+                    self.assertEqual("request_id" in row["body"], row["replay"] != "none")
+            if "after" in row["query"]:
+                self.assertEqual(
+                    row["paging"],
+                    {"cursor": "after", "order": "ascending", "max": 1000, "opt_in": False},
+                )
+                self.assertEqual(row["response"], "object")
+            elif "before" in row["query"]:
+                ranked = path == "/search/code"
+                size = 5 if ranked else 25 if row["fields"] or path.endswith("/advice") else 50
+                self.assertEqual(
+                    row["paging"],
+                    {
+                        "cursor": "before",
+                        "order": "ranked" if ranked else "descending",
+                        "max": size,
+                        "opt_in": bool(row["fields"]),
+                    },
+                )
+                self.assertEqual(row["response"], "items")
+            else:
+                self.assertIsNone(row["paging"])
