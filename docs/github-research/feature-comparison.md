@@ -4,7 +4,7 @@ Git Platform supports the everyday work of tracking an issue, reviewing a
 change and publishing a release. The differences matter most when you
 switch between projects, accept changes from forks or run existing CI jobs.
 
-This comparison covers 53 tasks in Git Platform at `241bdd6` and GitHub.com
+This comparison covers 53 tasks in Git Platform at `8410442` and GitHub.com
 with its `gh` CLI, as of 13 December 2026. GitHub features can depend on the
 plan, repository visibility and account settings. Each rating applies only
 to the named task.
@@ -13,9 +13,9 @@ to the named task.
 | --- | ---: | --- |
 | **Same** | 6 | Both platforms let you complete this task. |
 | **Improved** | 10 | Git Platform addresses a specific need from the research. The benefit is relative to that need. |
-| **Partly** | 23 | Git Platform covers part of the workflow. The last column explains what you would lose or have to do separately. |
+| **Partly** | 25 | Git Platform covers part of the workflow. The last column explains what you would lose or have to do separately. |
 | **Different** | 9 | The platforms make different choices. Which one fits depends on your workflow. |
-| **Missing** | 5 | Git Platform has no built-in equivalent. |
+| **Missing** | 3 | Git Platform has no built-in equivalent. |
 
 GitHub links point to official documentation. Local links describe the
 implementation and the [eight firsthand requests](firstpick-feedback.md)
@@ -59,6 +59,7 @@ nothing about speed, reliability or how many people prefer either product.
 | [Audit history](../../README.md#give-a-reviewer-access) | **Partly** | [Organization audit logs][audit] record actions across the organization. | Owners review events for their repositories. There is no organization-wide audit console. |
 | [Access tokens](../identity.md#effective-permissions) | **Partly** | [Fine-grained tokens][auth] can target selected repositories and individual permissions. | Choose an account token or read/write access to one repository. Packages and workflow dispatch have their own credentials. |
 | [Issue lifecycle](../collaboration.md#issues) | **Same** | [Issues][issuescore] support discussion and open or closed state. | Open, discuss, close and reopen issues from either client. |
+| [Discussions](../community.md#discussions) | **Partly** | [GitHub Discussions][discussion] provides a forum outside issue and PR threads. | General, Ideas and Q&A support plain text, replies, moderation and accepted answers for questions. Categories are fixed. Public projects can opt in to posts and fork proposals from signed-in outsiders. |
 | [Issue planning](../collaboration.md#issues) | **Partly** | [Sub-issues][issues], [dependencies][deps] and [labels][gissues] support planning and triage. | One parent, multiple blocking links and linked pull requests within a repository. No issue labels or milestones. A blocking link does not prevent closure. |
 | [Project boards](../discovery.md#project-triage) | **Partly** | [Projects][projects] offers table, board and roadmap views. | Each repository has boards with four fixed columns. Moving a card to Done leaves its issue or pull request open. |
 | [Notification inbox](../collaboration.md#inbox) | **Partly** | Users can [triage notifications][inbox], save items and manage subscriptions. | A personal inbox links to relevant conversations. Reading leaves an item in place until you mark it done. You can restore it, but there is no equivalent subscription manager. |
@@ -68,7 +69,7 @@ nothing about speed, reliability or how many people prefer either product.
 | Feature | Rating | GitHub | Git Platform and the practical difference |
 | --- | --- | --- | --- |
 | [Pull requests between branches](../../README.md#push-a-branch) | **Same** | [Propose and discuss a change][prcore] between two branches. | Select source and target branches in one repository, inspect the diff and discuss the proposal. |
-| Pull requests from forks | **Missing** | [A fork can propose a change upstream][pull]. | A contributor needs a branch in the target repository to open a pull request. Adding an upstream Git remote only helps exchange commits. |
+| [Pull requests from forks](../community.md#proposing-a-change) | **Partly** | [A fork can propose a change upstream][pull]. | The owner of a direct fork can publish a specific commit and its full history to a public upstream, including deleted files. The fork can stay private. Each update needs explicit publication. Required runner checks block merging because workflows cannot run on fork PRs. |
 | [Line discussions](../collaboration.md#line-review) | **Same** | Reviewers can [comment on lines, reply and resolve conversations][comments]. | Anchor a thread to a side and line, reply and resolve it. The original excerpt and commit IDs remain available after a push. |
 | [Review decisions](../landing.md#lifecycle-and-permissions) | **Different** | GitHub supports [approval and change requests][buttons]. Branch rules can [dismiss stale approvals][br]. | A writer other than the author can vote. Every decision applies to both exact tips and the current opening of the PR. Moving either branch requires fresh approval. |
 | [Choice of review agent](../review-agents.md#choosing-a-route) · [F5](firstpick-feedback.md#f5-choosing-a-review-agent) | **Improved** | [Copilot reviews][review] run on GitHub. GitHub also offers [third-party coding agents][agents] for delegated tasks. | Choose an enabled OpenAI, Google or Anthropic API, then inspect the patch before sending it with your own key. You decide which advice to share. Direct requests can incur charges. |
@@ -109,7 +110,6 @@ nothing about speed, reliability or how many people prefer either product.
 
 | Feature | Rating | What you would need outside Git Platform |
 | --- | --- | --- |
-| [GitHub Discussions][discussion] | **Missing** | A community forum for open-ended questions outside issue and PR threads. |
 | [GitHub Pages][pages] | **Missing** | Static site hosting and deployment. |
 | [GitHub Codespaces][codespaces] | **Missing** | An interactive cloud development environment. The automation runner only executes jobs. |
 | [Code scanning, secret scanning and Dependabot][security] | **Missing** | Separate analysis and dependency update tools. A required check can gate a merge, but it does not supply a scanner. |

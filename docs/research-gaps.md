@@ -30,6 +30,10 @@ The web client and CLI also support [personal discovery](personal-discovery.md).
 They search the full repository and star lists, manage 12 ordered public
 pins, explain Feed suggestions and show recent changes. The browser opens
 on Repositories and places the README above the files.
+[Discussions and pull requests from forks](community.md) let people ask
+questions or propose a specific revision without upstream write access.
+Owners of public projects can enable outside participation in Settings.
+
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 

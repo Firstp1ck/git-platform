@@ -102,11 +102,19 @@ The parent owns the user and operator guides, the comparison, upgrade
 scenarios and live tests. The pre-integration suites passed for 313
 backend and 187 CLI cases, all eight existing live browser modes, the
 sandbox, HTTPS, interrupted pushes, large forks and concurrent uploads.
-The community fixture and browser syntax checks passed. Live verification
-still needs the integrated clients and service. The parent scenario also
-checks workflow exclusion, approval after a return to the original
-commit, squash after source loss and fetching a superseded revision.
+The community fixture and browser syntax checks passed.
 
-Integrate the clients and verify legacy behavior before bringing in the
-backend. Run the complete checks and `scripts/check-restore.sh --browser`
-on the integrated branch, plus independent implementation review.
+The CLI, web and backend changes are integrated. The two independent
+implementation reviews and their rechecks led to fixes through `8410442`.
+Publication now binds the reviewed upstream name, verifies the exact
+proposal ref and requires the first revision in SQL. The web client
+withdraws inaccessible source details and preserves recoverable drafts.
+
+The full check passed with runner execution enabled, 340 backend tests,
+203 CLI tests, 40 web unit tests, 212 Chromium cases, upgrade and all nine
+live modes. Focused backend and browser checks covered the final fixes.
+The restore suite passed with browser checks. Live Git and both clients
+verified moderation, answer selection, private fork publication, explicit
+updates, checkout after reopening, stale queue entries, required checks
+blocking untrusted jobs and merge after source loss. The comparison now
+records both features and their limits.
