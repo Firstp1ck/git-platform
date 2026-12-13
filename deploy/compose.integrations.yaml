@@ -2,6 +2,7 @@
 services:
   web:
     environment:
+      GIT_PLATFORM_THEMES: /etc/git-platform/themes.json
       GIT_PLATFORM_DESTINATIONS: /etc/git-platform/destinations.json
       GIT_PLATFORM_MIRRORS: /etc/git-platform/mirrors.json
       GIT_PLATFORM_MIRROR_VAULT: /var/lib/git-platform-vault

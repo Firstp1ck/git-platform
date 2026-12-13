@@ -1,12 +1,23 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Access, ack, type Failure, useRead, useWrite } from "./api";
+import { Access, ack, useRead, useWrite } from "./api";
 import { AdviceSettings } from "./advice-settings";
 import { unsupported } from "./automation";
 import { Deliveries } from "./deliveries";
 import { receipt } from "./distribution";
 import { cursor } from "./routes";
-import { events, hooks, modes, policy, type Hooks } from "./integrations";
+import {
+  events,
+  extensions,
+  installedManifest,
+  matchesCatalog,
+  hooks,
+  modes,
+  policy,
+  type Hooks,
+  type Extensions,
+  type Manifest,
+} from "./integrations";
 import { LeaveGuard, Loading, Problem, Timestamp, useConfirmation, WriteProblem } from "./ui";
 
 export function IntegrationSettings({ root }: { root: string }) {
@@ -18,6 +29,9 @@ export function IntegrationSettings({ root }: { root: string }) {
   const [retrying, setRetrying] = useState(false);
   const path = root + "/integrations";
   const list = useRead(automationDenied ? null : path + "/hooks", hooks, true, null, {
+    version: generation,
+  });
+  const catalog = useRead(automationDenied ? null : path + "/extensions", extensions, false, null, {
     version: generation,
   });
   if (automationDenied)
@@ -59,6 +73,16 @@ export function IntegrationSettings({ root }: { root: string }) {
               <Subscriptions
                 path={path + "/hooks"}
                 data={list.data}
+                catalog={catalog.data}
+                catalogState={
+                  unsupported(catalog.error)
+                    ? "legacy"
+                    : catalog.error
+                      ? "failed"
+                      : catalog.data
+                        ? "loaded"
+                        : "loading"
+                }
                 paused={!!list.error || list.refreshing || !!checking}
                 refresh={list.retry}
                 dirty={setEditing}
@@ -80,15 +104,44 @@ export function IntegrationSettings({ root }: { root: string }) {
 
 type EditorProps = { path: string; dirty: (value: boolean) => void };
 
+function ServiceDetails({ service, origin }: { service: Manifest; origin: string }) {
+  const help = service.helpPath && origin + service.helpPath;
+  return (
+    <div className="stack">
+      <div className="row">
+        <strong>{service.title}</strong>
+        <span className="subtle">Version {service.version}</span>
+      </div>
+      <span>{service.description}</span>
+      {help && (
+        <a href={help} target="_blank" rel="noopener noreferrer">
+          Help at {help} (opens in a new tab)
+        </a>
+      )}
+    </div>
+  );
+}
+
 function Subscriptions({
   path,
   data,
+  catalog,
+  catalogState,
   paused,
   refresh,
   dirty,
-}: EditorProps & { data: Hooks; paused: boolean; refresh: () => void }) {
+}: EditorProps & {
+  data: Hooks;
+  catalog?: Extensions;
+  catalogState: "legacy" | "failed" | "loading" | "loaded";
+  paused: boolean;
+  refresh: () => void;
+}) {
   const subscribe = useWrite(path, receipt, true);
   const remove = useWrite("", ack, true);
+  const { checking } = useContext(Access);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRemoval = useRef(false);
   const [name, select] = useState("");
   const [chosen, choose] = useState<string[]>([]);
   const [confirmed, confirm] = useState("");
@@ -105,17 +158,34 @@ function Subscriptions({
     if (removing && !remove.locked && !data.items.some((item) => item.id === removing))
       removal.dismiss();
   }, [removing, remove.locked, data.items, removal.dismiss]);
+  useEffect(() => {
+    // Settings are hidden during the permission check, even if the list read failed.
+    if (!checking && !removing && focusAfterRemoval.current) {
+      heading.current?.focus();
+      focusAfterRemoval.current = false;
+    }
+  }, [checking, removing]);
+  const matched = !paused && catalog && matchesCatalog(data, catalog) ? catalog : undefined;
+  const ready = !paused && (catalogState === "legacy" || !!matched);
   const available =
     data.configuration === "ready"
       ? data.destinations.filter((d) => !data.items.some((s) => s.name === d.name))
       : [];
-  const target = available.find((d) => d.name === name);
+  const target = ready ? available.find((d) => d.name === name) : undefined;
+  const manifest = matched?.destinations.find((d) => d.name === target?.name)?.manifest;
+  const allowed = manifest?.allowedEvents ?? events;
+  useEffect(() => {
+    confirm("");
+    if (target)
+      choose((current) => current.filter((value) => allowed.some((event) => event === value)));
+  }, [target, allowed, catalogState]);
+  const selected = chosen.filter((value) => allowed.some((event) => event === value));
   const fields =
-    target && chosen.length
+    target && selected.length
       ? {
           ...target,
           generation: String(target.generation),
-          events: chosen.join(","),
+          events: selected.join(","),
           visibility: data.visibility,
           visibility_version: String(data.visibility_version),
         }
@@ -127,20 +197,13 @@ function Subscriptions({
     confirm("");
     subscribe.clearError();
   }
-  function refused(error: Failure) {
-    if (
-      ["visibility_changed", "destination_changed", "subscription_exists", "not_found"].includes(
-        error.code,
-      )
-    ) {
-      confirm("");
-      removal.dismiss();
-      refresh();
-    }
+  function refused() {
+    confirm("");
+    refresh();
   }
   function add() {
     const payload = subscribe.attempt?.payload ?? (confirmed === preview ? fields : undefined);
-    if (!payload || (paused && !subscribe.attempt)) return;
+    if (!payload || (!ready && !subscribe.attempt)) return;
     notify("");
     subscribe.send(
       payload,
@@ -159,6 +222,7 @@ function Subscriptions({
     remove.send(
       remove.attempt?.payload ?? {},
       () => {
+        focusAfterRemoval.current = true;
         removal.dismiss();
         notify("Removed subscription #" + id + ". Delivery history remains available.");
         refresh();
@@ -169,7 +233,25 @@ function Subscriptions({
   }
   return (
     <section className="panel stack pad">
-      <h2>Event subscriptions</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Event subscriptions
+      </h2>
+      {catalogState === "loading" && <Loading>Loading extension catalog</Loading>}
+      {catalogState === "legacy" && (
+        <span className="hint">This server lists destinations without extension details.</span>
+      )}
+      {!paused && (catalogState === "failed" || (catalog && !matched)) && (
+        <div role="alert" className="notice stack">
+          {catalogState === "failed"
+            ? "The extension catalog is unavailable."
+            : "The destinations changed while loading the extension catalog."}{" "}
+          Refresh before subscribing.
+          <button onClick={refresh}>Retry catalog</button>
+        </div>
+      )}
+      {matched?.configuration === "ready" && !matched.destinations.some((d) => d.manifest) && (
+        <span className="hint">No extensions configured.</span>
+      )}
       {message && <span role="status">{message}</span>}
       {data.configuration !== "ready" ? (
         <span className="notice">
@@ -181,68 +263,72 @@ function Subscriptions({
       ) : (
         !available.length && <span>No more destinations available.</span>
       )}
-      {data.items.map((item) => (
-        <article className="record stack" key={item.id}>
-          <div className="row">
-            <strong>
-              #{item.id} · {item.name}
-            </strong>
-            <span className="push">{item.active ? "Active" : "Inactive"}</span>
-          </div>
-          <div>
-            {item.origin} · Generation {item.generation} · {item.visibility}
-            <br />
-            <code>{item.events.join(", ")}</code>
-          </div>
-          {item.missed > 0 && (
-            <div className="problem" role="alert">
-              {item.missed} missed events. Last missed{" "}
-              {item.last_missed_at && <Timestamp date={item.last_missed_at} />}. The receiver may
-              need to reconcile its state.
+      {data.items.map((item) => {
+        const service = installedManifest(item, matched);
+        return (
+          <article className="record stack" key={item.id}>
+            <div className="row">
+              <strong>
+                #{item.id} · {item.name}
+              </strong>
+              <span className="push">{item.active ? "Active" : "Inactive"}</span>
             </div>
-          )}
-          <div className="row">
-            <Link to={"?tab=integrations&hook=" + item.id}>Delivery history for #{item.id}</Link>
-            <button
-              hidden={removing === item.id}
-              className="danger push"
-              disabled={locked || paused}
-              aria-label={"Remove " + item.name}
-              onClick={(e) => {
-                removal.open(item.id, e.currentTarget);
-                remove.clearError();
-                notify("");
-              }}
-            >
-              Remove
-            </button>
-            {removing === item.id && (
-              <div
-                className="notice stack"
-                onKeyDown={(e) => {
-                  if (!locked && e.key === "Escape") removal.dismiss();
-                }}
-              >
-                Remove {item.name}? Waiting deliveries stop. A transmission already in progress may
-                still arrive.
-                <div className="row">
-                  <button ref={removal.cancel} disabled={locked} onClick={removal.dismiss}>
-                    Cancel
-                  </button>
-                  <button disabled={locked || paused} className="danger" onClick={discard}>
-                    Confirm removal
-                  </button>
-                </div>
+            <div>
+              {item.origin} · Generation {item.generation} · {item.visibility}
+              <br />
+              <code>{item.events.join(", ")}</code>
+            </div>
+            {service && <ServiceDetails service={service} origin={item.origin} />}
+            {item.missed > 0 && (
+              <div className="problem" role="alert">
+                {item.missed} missed events. Last missed{" "}
+                {item.last_missed_at && <Timestamp date={item.last_missed_at} />}. The receiver may
+                need to reconcile its state.
               </div>
             )}
-          </div>
-        </article>
-      ))}
+            <div className="row">
+              <Link to={"?tab=integrations&hook=" + item.id}>Delivery history for #{item.id}</Link>
+              <button
+                hidden={removing === item.id}
+                className="danger push"
+                disabled={locked || paused}
+                aria-label={"Remove " + item.name}
+                onClick={(e) => {
+                  removal.open(item.id, e.currentTarget);
+                  remove.clearError();
+                  notify("");
+                }}
+              >
+                Remove
+              </button>
+              {removing === item.id && (
+                <div
+                  className="notice stack"
+                  onKeyDown={(e) => {
+                    if (!locked && e.key === "Escape") removal.dismiss();
+                  }}
+                >
+                  Remove {item.name}? Waiting deliveries stop. A transmission already in progress
+                  may still arrive.
+                  <div className="row">
+                    <button ref={removal.cancel} disabled={locked} onClick={removal.dismiss}>
+                      Cancel
+                    </button>
+                    <button disabled={locked || paused} className="danger" onClick={discard}>
+                      Confirm removal
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </article>
+        );
+      })}
       {remove.pending && <Loading>Removing subscription</Loading>}
       <WriteProblem {...remove} />
       {remove.attempt && <button onClick={discard}>Retry removal of #{removing}</button>}
       {!data.items.length && <span>No subscriptions yet.</span>}
-      {(available.length > 0 || name || chosen.length > 0) && !subscribe.locked && (
+      {ready && (available.length > 0 || name || chosen.length > 0) && !subscribe.locked && (
         <fieldset
           className="record stack"
           disabled={locked || paused}
@@ -263,14 +349,16 @@ function Subscriptions({
               )}
               {available.map((d) => (
                 <option key={d.name} value={d.name}>
-                  {d.name} · {d.origin}
+                  {d.name}
                 </option>
               ))}
             </select>
           </label>
+          {target && <span className="hint">Recipient · {target.origin}</span>}
+          {target && manifest && <ServiceDetails service={manifest} origin={target.origin} />}
           <fieldset className="event-options">
-            <legend>Events to send</legend>
-            {events.map((event) => (
+            <legend>{manifest ? "Permitted events" : "Events to send"}</legend>
+            {allowed.map((event) => (
               <label key={event} className="check row">
                 <input
                   type="checkbox"
@@ -295,13 +383,16 @@ function Subscriptions({
             {fields.name} · Generation {fields.generation} · {fields.origin}
           </strong>
           <span>
-            Send {chosen.join(", ")} from this {fields.visibility} repository. Each event includes
-            the delivery ID, event type, time, repository ID, subject ID and commit ID when
-            applicable.
+            Send {selected.join(", ")} from this {fields.visibility} repository.
           </span>
           <span>
-            Names, messages, files, logs, account data and links stay private. Signing out won’t
-            stop delivery.
+            Each event includes <code>delivery</code>, <code>event</code>, <code>occurred_at</code>,{" "}
+            <code>repo_id</code>, <code>subject_id</code> and <code>oid</code> (commit ID or null).
+            {selected.includes("run.completed") && " A completed run does not reveal its result."}
+          </span>
+          <span>
+            Private space activity, names, messages, files, logs, account data and links stay
+            private. Signing out won’t stop delivery.
           </span>
           <label className="row check">
             <input
@@ -321,7 +412,7 @@ function Subscriptions({
           {subscribe.attempt.payload.events}
         </span>
       )}
-      {(available.length > 0 || name || chosen.length > 0 || subscribe.locked) && (
+      {((ready && available.length > 0) || name || chosen.length > 0 || subscribe.locked) && (
         <div className="row">
           <button
             className="primary"

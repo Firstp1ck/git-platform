@@ -42,6 +42,17 @@ class Recovery(models.Model):
     digest = models.CharField(max_length=64, unique=True)
 
 
+class Appearance(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True)
+    version = models.PositiveBigIntegerField()
+    settings = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(version__gt=0), name="appearance_saved_version"),
+        ]
+
+
 class Throttle(models.Model):
     bucket = models.PositiveSmallIntegerField(primary_key=True)
     started = models.DateTimeField()

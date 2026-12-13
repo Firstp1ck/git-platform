@@ -81,6 +81,7 @@ def expected_access(view, method, params):
             return "member"
         groups = {
             "public": {
+                "appearance.themes",
                 "catalog.schema",
                 "discovery.explore",
                 "discovery.person",
@@ -89,6 +90,7 @@ def expected_access(view, method, params):
             },
             "account": {
                 "library.feed",
+                "appearance.preferences",
                 "discovery.pins",
                 "accounts.tokens",
                 "automation.tokens",
@@ -119,6 +121,7 @@ def expected_access(view, method, params):
             "owner": {
                 "automation.requirements",
                 "mirrors.views.collection",
+                "integrations.extensions",
                 "integrations.hooks",
                 "integrations.deliveries",
                 "landing.policy",
@@ -140,6 +143,7 @@ def expected_access(view, method, params):
             "account": {
                 "api.repos",
                 "discovery.profile",
+                "appearance.preferences",
                 "discovery.pins",
                 "discovery.star",
                 "forks.create",

@@ -37,11 +37,11 @@ to see which operations the server supports.
 
 | Area | Reference |
 | --- | --- |
-| Hosting | [Architecture](architecture.md), [repository API](contract.md), [identity and permissions](identity.md), [web navigation](frontend.md) |
+| Hosting | [Architecture](architecture.md), [repository API](contract.md), [identity and permissions](identity.md), [web navigation](frontend.md), [themes](appearance.md) |
 | Discovery | [Search, forks and boards](discovery.md), [personal lists, pins and Feed](personal-discovery.md) |
 | Collaboration | [Issues, threads and inbox](collaboration.md), [community contributions](community.md), [merge rules and recovery](landing.md) |
 | Storage | [Hybrid storage and publication](private-spaces.md), [space API](space-api.md), [files and releases](distribution.md) |
-| Automation | [Execution model](automation.md), [workflow runs](runs.md), [events and declared contributions](integrations.md), [review agents](review-agents.md) |
+| Automation | [Execution model](automation.md), [workflow runs](runs.md), [events and declared contributions](integrations.md), [operator-managed extensions](extensions.md), [review agents](review-agents.md) |
 | Verification | [API examples](fixtures/), [performance measurements](performance.md) |
 
 ## Research

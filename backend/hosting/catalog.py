@@ -172,6 +172,9 @@ def operations():
         )
     yield get("/feed", "account")
     yield get("/recent", "member", "q")
+    yield get("/themes", "public")
+    yield get("/account/appearance", "account")
+    yield post("/account/appearance", "account", "version", "settings")
     yield get("/account/pins", "account")
     yield post("/account/pins", "account", "confirm", "ids", "version")
     yield get("/people/{user}/pins", "public", response="items")
@@ -323,6 +326,7 @@ def operations():
     yield post(path, "owner", *mirrors.CREATE)
     for action, keys in mirrors.CONTROLS.items():
         yield post(path + "/{mirror_id}/" + action, "owner", *keys)
+    yield get(INTEGRATIONS + "/extensions", "owner")
     yield get(INTEGRATIONS + "/hooks", "owner", response="items")
     yield post(
         INTEGRATIONS + "/hooks",

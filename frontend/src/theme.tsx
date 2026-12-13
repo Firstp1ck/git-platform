@@ -1,5 +1,5 @@
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 const storageKey = "git-platform-theme";
 const choices = [
@@ -13,7 +13,17 @@ function preference(value: string | null | undefined): Theme {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-export function ThemePicker() {
+export function useDeviceTheme() {
+  const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    function update() {
+      setDark(query.matches);
+    }
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const [theme, setTheme] = useState(() => preference(document.documentElement.dataset.theme));
 
   function apply(next: Theme) {
@@ -39,6 +49,14 @@ export function ThemePicker() {
     }
   }
 
+  const mode: "light" | "dark" = theme === "system" ? (dark ? "dark" : "light") : theme;
+  return { theme, choose, mode };
+}
+
+export const DeviceTheme = createContext<ReturnType<typeof useDeviceTheme> | null>(null);
+
+export function ThemePicker() {
+  const { theme, choose } = useContext(DeviceTheme)!;
   return (
     <div className="theme-picker" role="radiogroup" aria-label="Theme">
       {choices.map(([value, label, Icon]) => (

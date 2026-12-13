@@ -76,12 +76,35 @@ try {
   await expect(link(writer, "View issue #3")).toBeVisible();
   await expect(button(writer, "Withdraw contribution")).toHaveCount(0);
 
-  await owner.setViewportSize({ width: 320, height: 800 });
   await owner.goto(root + "/settings?tab=integrations");
+  await owner.getByLabel("Destination").selectOption("releases");
+  await expect(
+    owner.getByText("Release notifier", { exact: true }),
+  ).toBeVisible();
+  await expect(owner.getByLabel("issue.opened")).toHaveCount(0);
+  await owner.getByLabel("release.published").press("Space");
+  await owner.getByLabel("Confirm private event sharing").press("Space");
+  const panel = ".integrations .configuration > section:first-child";
+  await capture(owner, "extensions-desktop", panel);
+  await owner.setViewportSize({ width: 320, height: 800 });
+  await capture(owner, "extensions-phone", panel);
+  await button(owner, "Subscribe").press("Enter");
+  await expect(button(owner, "Remove releases")).toBeVisible();
+  await owner.reload();
+  await expect(
+    owner.getByText("Release notifier", { exact: true }),
+  ).toBeVisible();
+  await button(owner, "Remove releases").press("Enter");
+  await button(owner, "Confirm removal").press("Enter");
+  await expect(
+    owner.getByRole("heading", { name: "Event subscriptions" }),
+  ).toBeFocused();
+  await expect(button(owner, "Remove releases")).toHaveCount(0);
   await owner.getByLabel("Delivery status").selectOption("stopped");
   await button(owner, "Filter deliveries").press("Enter");
   const selected = link(owner, "Delivery #" + delivery + " · issue.opened");
   await expect(selected).toBeVisible();
+  await expect(selected).toHaveAttribute("href", /status=stopped/);
   await expect(owner).toHaveURL(/status=stopped/);
   const filtered = owner.url();
   await selected.press("Enter");
@@ -90,10 +113,14 @@ try {
   ).toBeFocused();
   await expect(owner.getByText("Attempts 0/4")).toBeVisible();
   await expect(button(owner, "Retry delivery now")).toHaveCount(0);
+  await expect(link(owner, "Back to deliveries")).toHaveAttribute(
+    "href",
+    /status=stopped/,
+  );
   await capture(
     owner,
     "delivery-phone",
-    "section.panel:has(a[href*='status=stopped']):has(h2)",
+    ".integrations .security > section.panel",
   );
   await owner.goBack();
   await expect(owner).toHaveURL(filtered);

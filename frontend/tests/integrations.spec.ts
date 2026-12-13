@@ -17,6 +17,7 @@ const link = (p: Page, name: string) => p.getByRole("link", { name, exact: true 
 const small = { width: 320, height: 780 };
 const uuid = expect.stringMatching(/^[0-9a-f-]{36}$/);
 const admin = {
+  [api + "/extensions"]: (r: Route) => failure(r, 404, "not_found"),
   [hooks]: mock(s.hooks),
   [policy]: mock(s.policy),
   [deliveries]: mock(s.deliveries),
@@ -419,6 +420,7 @@ test("older hosts keep general settings and ordinary issue creation usable", asy
   const missing = (r: Route) => failure(r, 404, "not_found");
   await open(page, settings, {
     [hooks]: missing,
+    [api + "/extensions"]: missing,
     [policy]: missing,
     [deliveries]: missing,
     [repo + "/access"]: mock(identity.access),

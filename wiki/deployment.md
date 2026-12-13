@@ -78,14 +78,14 @@ use `docker compose run --rm -T web` with the server stopped.
 
 ### Optional integrations in Compose
 
-To enable repository mirrors or webhooks, copy
+To enable shared themes, repository mirrors or webhooks, copy
 [the example overlay](../deploy/compose.integrations.yaml) to
 `compose.override.yaml` in the checkout root. Keep only the settings and
 mounts you need. Set the corresponding host directories in `.env`.
 
 | Variable | Contents |
 | --- | --- |
-| `GIT_PLATFORM_CONFIG_DIR` | A dedicated read-only mount containing [mirrors.json](mirrors.md#network-and-configuration) and [destinations.json](integrations.md#selecting-a-destination). Each file must be owned by the service account with mode `0600`. |
+| `GIT_PLATFORM_CONFIG_DIR` | A dedicated read-only mount containing [themes.json](appearance.md#publish-a-shared-theme), [mirrors.json](mirrors.md#network-and-configuration) and [destinations.json](integrations.md#selecting-a-destination). Each file must be owned by the service account with mode `0600`. |
 | `GIT_PLATFORM_VAULT_DIR` | A separate writable directory with mode `0700` for owner-supplied mirror credentials. Mounting this enables custom connections. |
 
 Keep both directories outside the checkout and the data backup. Recreate

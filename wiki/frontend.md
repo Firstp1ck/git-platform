@@ -23,6 +23,9 @@ choose a theme below the sign-in form.
 applies to all tabs for this server in the same browser. If you block
 browser storage, the choice lasts until you reload the page.
 
+Open [Account → Appearance](appearance.md) to choose a palette for each
+mode and manage your personal themes across devices.
+
 ## Finding a repository
 
 Repositories opens after sign-in. Repositories and Stars keep applied

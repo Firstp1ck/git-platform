@@ -11,7 +11,7 @@ import {
 } from "react-router";
 import { Inbox, LogOut, UserRound } from "lucide-react";
 import { Access, ack, type Failure, type Session, session, request, useWrite } from "./api";
-import { Loading, Missing, More, Problem } from "./ui";
+import { Loading, Missing, More, Problem, useConfirmation } from "./ui";
 import { Notifications } from "./notifications";
 import { Account } from "./account";
 import { returnTarget, signIn } from "./routes";
@@ -21,19 +21,21 @@ import { PinEditor } from "./pins";
 import { Alias, Activity, Profile } from "./people";
 import { CodeSearch } from "./code-search";
 import { NewRepo, Repository } from "./repos";
-import { ThemePicker } from "./theme";
+import { DeviceTheme, ThemePicker, useDeviceTheme } from "./theme";
+import { optionalChannel, useAppearance } from "./appearance-state";
+import { AppearancePage } from "./appearance";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./style.css";
 
-const channel = new BroadcastChannel("git-platform-session");
+const channel = optionalChannel("git-platform-session");
 function Brand() {
   return (
     <span className="brand row">
       <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-        <rect width="34" height="34" rx="9" fill="var(--violet)" />
+        <rect width="34" height="34" rx="9" fill="var(--accent)" />
         <path
           d="M10 8v18m14-18v2c0 8-14 4-14 13"
           stroke="currentColor"
@@ -114,7 +116,7 @@ function Login({
                     password,
                   },
                   () => {
-                    channel.postMessage("changed");
+                    channel?.postMessage("changed");
                     setDone(true);
                   },
                 );
@@ -199,10 +201,22 @@ function Login({
   );
 }
 
-function Header({ user, change }: { user: string | null; change: (value: Session) => void }) {
+function Header({
+  user,
+  change,
+  guardSignOut,
+}: {
+  user: string | null;
+  change: (value: Session) => void;
+  guardSignOut: boolean;
+}) {
   const location = useLocation();
   const current = (path: string) => (location.pathname === path ? "page" : undefined);
   const logout = useWrite("/logout", session);
+  const confirmation = useConfirmation<boolean>();
+  useEffect(() => {
+    if (!guardSignOut) confirmation.dismiss();
+  }, [guardSignOut, confirmation.dismiss]);
   return (
     <header>
       <div className="frame row">
@@ -246,7 +260,13 @@ function Header({ user, change }: { user: string | null; change: (value: Session
                 {user}
               </Link>
               <ThemePicker />
-              <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
+              <button
+                onClick={(e) => {
+                  if (guardSignOut) confirmation.open(true, e.currentTarget);
+                  else logout.send({}, change);
+                }}
+                disabled={logout.pending || confirmation.choice}
+              >
                 <LogOut />
                 {logout.pending ? "Signing out…" : "Sign out"}
               </button>
@@ -262,11 +282,39 @@ function Header({ user, change }: { user: string | null; change: (value: Session
           </>
         )}
       </div>
+      {guardSignOut && confirmation.choice && (
+        <div className="frame row" role="alert">
+          Signing out discards appearance edits. A submitted save may still finish.
+          <button
+            ref={confirmation.cancel}
+            onClick={confirmation.dismiss}
+            disabled={logout.pending}
+          >
+            Keep editing
+          </button>
+          <button
+            className="danger"
+            disabled={logout.pending}
+            onClick={() => logout.send({}, change)}
+          >
+            Discard and sign out
+          </button>
+        </div>
+      )}
     </header>
   );
 }
 function App() {
+  const device = useDeviceTheme();
+  return (
+    <DeviceTheme.Provider value={device}>
+      <SessionApp mode={device.mode} />
+    </DeviceTheme.Provider>
+  );
+}
+function SessionApp({ mode }: { mode: "light" | "dark" }) {
   const [account, setAccount] = useState<Session>();
+  const appearance = useAppearance(account?.user, mode);
   const [error, setError] = useState<Failure>();
   const [message, setMessage] = useState("");
   const [signedOut, setSignedOut] = useState("");
@@ -301,14 +349,14 @@ function App() {
         if (!controller.signal.aborted) setError(error);
       },
     );
-    channel.onmessage = refresh;
+    if (channel) channel.onmessage = refresh;
     function restored(e: PageTransitionEvent) {
       if (e.persisted) refresh();
     }
     window.addEventListener("pageshow", restored);
     return () => {
       controller.abort();
-      channel.onmessage = null;
+      if (channel) channel.onmessage = null;
       window.removeEventListener("pageshow", restored);
     };
   }, [epoch, refresh]);
@@ -349,7 +397,7 @@ function App() {
     setDenied("");
     setAuthDenied("");
     setSignedOut(next.user ? "" : location.key);
-    channel.postMessage("changed");
+    channel?.postMessage("changed");
   }
   if (!account)
     return (
@@ -386,7 +434,7 @@ function App() {
           <a className="skip" href="#main">
             Skip to content
           </a>
-          <Header user={user} change={change} />
+          <Header user={user} change={change} guardSignOut={appearance.guardSignOut} />
           <main className="frame" tabIndex={-1} id="main" key={user}>
             {error && (
               <Problem error={error} retry={renew}>
@@ -411,6 +459,10 @@ function App() {
                 <Route path="/explore" element={<Explore />} />
                 <Route path="/account" element={user ? <Account user={user} /> : redirect} />
                 <Route path="/feed" element={user ? <Feed key={location.key} /> : redirect} />
+                <Route
+                  path="/account/appearance"
+                  element={user ? <AppearancePage state={appearance} /> : redirect}
+                />
                 <Route path="/account/pins" element={user ? <PinEditor /> : redirect} />
                 <Route path="/activity" element={user ? <Activity /> : redirect} />
                 <Route path="/starred" element={user ? <Library key="stars" stars /> : redirect} />

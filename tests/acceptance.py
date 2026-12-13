@@ -263,7 +263,7 @@ def exercise(
         )
 
         check_fixtures()
-        configure_destination(folder, env)
+        configure_destination(folder, env, extensions=True)
     if advice:
         import advice as review_agents
 

@@ -1360,6 +1360,14 @@ Use an unrestricted owner token for all `hook` commands. Start with
 before sharing events. If configuration is absent or invalid, ask the
 operator to check it. You can still inspect history and remove subscriptions.
 
+Run `python3.13 cli/gp.py hook extensions 7` to check each service's
+version, purpose and permitted events. Match its name and full revision
+against `hook list`. Refresh both if they differ. For the
+[release notifier](../wiki/extensions.md), select only
+`--events release.published`. The server checks permissions even for
+older clients. Older servers without extension discovery still support
+ordinary hooks if `hook list` succeeds.
+
 Copy the generation, exact HTTPS origin and full revision from the selected
 destination. Set `REVISION` to that 64-character value. Confirm the repository's
 current visibility and visibility version in the same response. For example,

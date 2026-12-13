@@ -74,6 +74,38 @@ def replace(args, option, value):
 
 
 class IntegrationTests(LoopbackCase):
+    def test_discover_extensions_and_reject_untrusted_metadata(self):
+        args = ["hook", "extensions", "7"]
+        service = json.loads((FIXTURES / "extensions.json").read_text())
+        target = {"name": "builds", "revision": "a" * 64, "manifest": service}
+        catalog = {
+            "configuration": "ready",
+            "destinations": [target, dict(target, name="plain", manifest=None)],
+            "subscriptions": [{"name": "builds", "revision": "b" * 64, "id": 2}],
+        }
+        output = self.invoke(args, catalog).stdout
+        self.assertEqual(self.server.calls[0][:2], ("GET", ROOT + "/extensions"))
+        for part in (
+            "Release notifier",
+            "1.0",
+            service["description"],
+            "release.published",
+            "Plain",
+        ):
+            self.assertIn(part, output)
+        self.assertEqual(json.loads(self.invoke(args, catalog, machine=True).stdout), catalog)
+        self.invoke(["--anonymous", *args], exit_code=2)
+        for bad in (
+            dict(target, key=TOKEN),
+            dict(target, manifest=dict(service, allowedEvents=[])),
+            dict(target, manifest=dict(service, version="\n")),
+            dict(target, manifest=dict(service, helpPath="//other")),
+            dict(target, manifest=dict(service, manifestVersion=True)),
+        ):
+            result = self.invoke(args, dict(catalog, destinations=[bad]), exit_code=3)
+            self.assertFalse(result.stdout)
+            self.assertNotIn(TOKEN, result.stderr)
+
     def test_reads_match_shared_responses(self):
         for args, path, key, label in (
             (HOOK_LIST, HOOKS, "hooks", "a" * 64),

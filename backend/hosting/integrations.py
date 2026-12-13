@@ -60,6 +60,10 @@ def subscribe(repo, user, name, generation, origin, revision, events, **confirma
         name=name, generation=generation, origin=origin, revision=revision
     ):
         raise changed()
+    if not set(selected).issubset(target.allowed_events):
+        raise invalid(
+            "Select only events allowed by this destination: " + ", ".join(target.allowed_events)
+        )
     hooks = repo.subscription_set.filter(removed=False)
     if hooks.filter(name=name).exists():
         raise Problem(
@@ -111,6 +115,18 @@ def hooks(request, repo):
         destinations=[targets[key].approval for key in sorted(targets)],
         items=items,
         **audience(repo),
+    )
+
+
+@endpoint("GET", admin=True, atomic_read=True)
+def extensions(request, repo):
+    fields(request)
+    state, targets = destinations.configuration()
+    subscriptions = repo.subscription_set.filter(removed=False).order_by("pk")
+    return dict(
+        configuration=state,
+        destinations=[targets[key].metadata for key in sorted(targets)],
+        subscriptions=list(subscriptions.values("id", "name", "revision")),
     )
 
 
@@ -201,7 +217,7 @@ def advance(repo, user, pk, attempt):
         raise Problem(409, "delivery_unavailable", "Refresh the delivery before retrying.")
     _, targets = destinations.configuration()
     target = targets.get(row.hook.name)
-    if not target or not target.matches(row.hook):
+    if not target or not target.matches(row.hook, row.event):
         raise changed()
     if row.next_at > now:
         row.next_at = now

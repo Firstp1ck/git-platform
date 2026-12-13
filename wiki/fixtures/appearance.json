@@ -1,0 +1,48 @@
+{
+  "initial": {
+    "user": "lab",
+    "version": 0,
+    "settings": { "light": "default", "dark": "default", "themes": [] }
+  },
+  "catalog": {
+    "configuration": "ready",
+    "light": "builtin:stock",
+    "dark": "shared:harbor",
+    "themes": [
+      {
+        "id": "shared:harbor",
+        "palette": {
+          "version": 1,
+          "name": "Harbor",
+          "appearance": "dark",
+          "canvas": "#101E28",
+          "accent": "#88C0D0"
+        }
+      }
+    ]
+  },
+  "saved": {
+    "user": "lab",
+    "version": 1,
+    "settings": {
+      "light": "builtin:paper",
+      "dark": "personal:315462ee-e4c8-477d-b982-810f5bb7a097",
+      "themes": [
+        {
+          "id": "personal:315462ee-e4c8-477d-b982-810f5bb7a097",
+          "palette": {
+            "version": 1,
+            "name": "Fjord",
+            "appearance": "dark",
+            "canvas": "#161C26",
+            "accent": "#88C0D0",
+            "colors": { "text": "#E5E9F0", "surface": "#202938" },
+            "variants": { "light": { "canvas": "#ECEFF4", "accent": "#4C6A89" } }
+          }
+        }
+      ]
+    }
+  },
+  "ack": { "version": 1 },
+  "conflict": { "code": "appearance_changed", "detail": "Reload your saved appearance before saving again." }
+}

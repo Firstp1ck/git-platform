@@ -1,0 +1,20 @@
+{
+  "builtins": ["stock", "graphite", "midnight", "forest", "paper", "contrast"],
+  "invalidContrast": [
+    { "text": "#FFFFFF", "surfaceRaised": "#FFFFFF" },
+    { "textMuted": "#FFFFFF", "surface": "#FFFFFF" },
+    { "textMuted": "#FFFFFF", "surfaceRaised": "#FFFFFF" },
+    { "focus": "#FFFFFF", "surface": "#FFFFFF" },
+    { "focus": "#FFFFFF", "surfaceRaised": "#FFFFFF" }
+  ],
+  "roles": [
+    "canvas", "accent", "accentForeground", "surface", "surfaceRaised",
+    "text", "textMuted", "border", "focus", "codeBackground", "codeForeground",
+    "diffAdded", "diffRemoved", "diffAddedBackground", "diffRemovedBackground"
+  ],
+  "limits": {
+    "themes": 16,
+    "name": 64,
+    "paletteBytes": 16384
+  }
+}

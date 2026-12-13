@@ -42,8 +42,8 @@
 .space-banner {
   border-radius: 12px;
   padding: 16px 20px;
-  border: 1px solid light-dark(#bbcfc9, #375c56);
-  background: light-dark(#f4fcf9, #142e2b);
+  border: 1px solid var(--space-edge);
+  background: var(--space-bg);
   box-shadow: inset 4px 0 var(--spruce);
 }
 .space-banner h1,
@@ -55,8 +55,8 @@
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 6px;
-  background: light-dark(#daeee7, #1b443a);
-  color: light-dark(#00563d, #83e4c0);
+  background: var(--role-bg);
+  color: var(--role);
 }
 .space-audience {
   display: flex;
@@ -146,7 +146,8 @@ a.space-record:hover strong {
 }
 .space-code {
   padding: 14px;
-  background: var(--raised);
+  background: var(--space-code-bg);
+  color: var(--code);
   border: 1px solid var(--edge);
   border-radius: 8px;
 }
