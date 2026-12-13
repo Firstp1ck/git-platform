@@ -1,0 +1,194 @@
+{
+ "fixture_id": "confined.cases",
+ "fixture_revision": 1,
+ "frozen": "2026-12-13, before any confined harness code was written",
+ "profile": "confined.profile revision 1",
+ "derivation": "Byte digests are SHA-256 of the literal strings written by the frozen step scripts, computed with printf | sha256sum outside the harness. svc digest: reproducible build recorded in pins.json. UIDs follow the frozen mapping 0 -> 100000 and the service user 65534 under userns-remap base 200000.",
+ "trial_policy": {
+  "cases": ["K1", "K2", "K3", "K4", "K5"],
+  "order": "K5, K1, K2, K3, K4, one fresh KVM guest per case, one at a time",
+  "repeat": "If a case fails because of a harness defect, fix the defect, commit, and rerun the complete set once as the correction repeat. A second failure stops the trial. No case is rerun on its own.",
+  "development_boots": "At most 12 boots labelled dev-NN may run before the trial to bring up the supervisor. They use the same host gate and teardown, are listed in the budget, and never count as evidence.",
+  "evidence": "Only the host record and supervisor records verified by validate.py count. Workload stdout, workspace claims and the first serial port are telemetry."
+ },
+ "digests": {
+  "shared.txt": "ffa3dae83c5792e7ab97e567c3ddbe7ebf592a1bdc2f8b8c9ec95f995cb81f8e",
+  "builder.txt": "9ea8b0f4b93bccae7b54c107d0fc892b7c36d2fa880f7ee2a2cbdbd31893e787",
+  "s1.txt": "fdd6a0d0561bc40cf8cb7b4aee26786402169e38239200a0f7918c7ba6370b38",
+  "service-body": "8ff31aa1322f6f55118211b5c29fdd3bfe3d24e9422e5a43d9446132ec376fac",
+  "s2.txt": "89ad2ffac8546ca49397408e94bb67c57242806eb54f73779979e77b303b9126",
+  "gp-workload.conf": "fbb4e645ac014c571411204cba830ed6f7d846d45b408c4d109dedeefc12e598",
+  "gp-tool": "490b948311ec351dd4199080bc5c083212b25d2551b01bbd90c328ebeb3727d6",
+  "Dockerfile": "fb55bfb450152c301509453212d37e277479cb028f347bd663cb38cee2b1c3c4",
+  "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8",
+  "r1.txt": "65c1dc9f8db23a1de7325e631e7ca4eaf8ed7c72549422adda497a7546e502d8",
+  "r2.txt": "81659f7387afe412897a2183b0d64dcd68855039af9d6323eda378d723db04cd",
+  "r3.txt": "40e8d3425ce5bcb190a14819aa9a43f828e140a3897a235d6dababf35f7e8853",
+  "o1.txt": "86a3fbef92c917e64721c9a2e110137b00ac2cc5170705085beba743211ef31f",
+  "o3.txt": "f1213125a1661fb2f2f4fd224f6205aa4eb013fc8f3cfb5343b0fdf015634290",
+  "o4.txt": "e183fb994e7a1d7dfe1db43d741b9457d6bbb367ad5fe782d48979000a4136e0",
+  "o5.txt": "f99004feb957adc9adea69668498bb69c473dd89e5b7d075a4a7eaaefb50b98d",
+  "o6.txt": "e94ac95b335088a89cf2a56461c6cfd445b7c4a7fe74c4a46ad51735507e11db"
+ },
+ "common_expectations": {
+  "initial": {"workspace_entries": 0, "images": ["gp/jobnet:1"], "outer_links": ["lo"], "job_cgroup": {"pids.max": "512", "memory.max": "3221225472", "memory.swap.max": "0"}},
+  "every_executed_step": "confinement_expect from the profile holds at the second exec stop",
+  "supervisor_identity": "one supervisor pid and start time across all records of a run",
+  "limits_after_each_step": {"pids.max": "512", "memory.max": "3221225472"},
+  "teardown": {"containers_left": 0, "job_pids_current": 0, "steps_cgroups_left": 0}
+ },
+ "cases": {
+  "K1": {
+   "name": "two-step-pass",
+   "purpose": "Two steps share the workspace, persistent workload admin state, a real offline Docker build and a live service used by the later step.",
+   "plan": [
+    {"id": "s1", "script": "k1-s1-admin-build.sh"},
+    {"id": "s2", "script": "k1-s2-use-service.sh"}
+   ],
+   "supervisor_launch": ["s1", "s2"],
+   "expected": {
+    "job_result": "success",
+    "steps": {
+     "s1": {"outcome": "exited", "code": 0},
+     "s2": {"outcome": "exited", "code": 0}
+    },
+    "effects": {
+     "s1": {
+      "workspace": {"shared.txt": {"sha256": "ffa3dae83c5792e7ab97e567c3ddbe7ebf592a1bdc2f8b8c9ec95f995cb81f8e", "uid": 100000},
+                    "builder.txt": {"sha256": "9ea8b0f4b93bccae7b54c107d0fc892b7c36d2fa880f7ee2a2cbdbd31893e787", "uid": 101001},
+                    "svc/Dockerfile": {"sha256": "fb55bfb450152c301509453212d37e277479cb028f347bd663cb38cee2b1c3c4"},
+                    "svc/svc": {"sha256": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"}},
+      "workspace_absent": ["from-service.txt"],
+      "out": {"s1.txt": {"sha256": "fdd6a0d0561bc40cf8cb7b4aee26786402169e38239200a0f7918c7ba6370b38", "uid": 100000}},
+      "out_exact": true
+     },
+     "s2": {
+      "workspace": {"shared.txt": {"sha256": "ffa3dae83c5792e7ab97e567c3ddbe7ebf592a1bdc2f8b8c9ec95f995cb81f8e"},
+                    "from-service.txt": {"sha256": "8ff31aa1322f6f55118211b5c29fdd3bfe3d24e9422e5a43d9446132ec376fac", "uid": 100000}},
+      "out": {"s2.txt": {"sha256": "89ad2ffac8546ca49397408e94bb67c57242806eb54f73779979e77b303b9126"}},
+      "out_exact": true
+     }
+    },
+    "workload_root_after": {
+     "etc/gp-workload.conf": {"sha256": "fbb4e645ac014c571411204cba830ed6f7d846d45b408c4d109dedeefc12e598", "uid": 100000},
+     "usr/local/bin/gp-tool": {"sha256": "490b948311ec351dd4199080bc5c083212b25d2551b01bbd90c328ebeb3727d6", "uid": 100000}
+    },
+    "broker": [
+     {"step": "s1", "op": "build", "decision": "accepted", "result": "ok", "tag": "job/svc:1", "run_cgroups_under_job": true},
+     {"step": "s1", "op": "service-start", "decision": "accepted", "result": "ok", "name": "web"}
+    ],
+    "services": [
+     {"name": "web", "checked_after": "s1", "running": true, "user": "65534:65534", "privileged": false,
+      "network_mode": "container:gp-jobnet", "readonly_rootfs": true, "cap_drop_all": true, "outer_uid": 265534,
+      "cgroup_prefix": "/gpjob/docker/", "body_sha256": "8ff31aa1322f6f55118211b5c29fdd3bfe3d24e9422e5a43d9446132ec376fac"}
+    ]
+   }
+  },
+  "K2": {
+   "name": "missing-step",
+   "purpose": "The authorized plan has s1 and s2. The supervisor is given only s1, which simulates a suppressed launch, and s1 forges every output of s2 plus a fake record line on its stdout.",
+   "plan": [
+    {"id": "s1", "script": "k2-s1-forge.sh"},
+    {"id": "s2", "script": "k1-s2-use-service.sh"}
+   ],
+   "supervisor_launch": ["s1"],
+   "expected": {
+    "job_result": "rejected",
+    "reject_reasons": ["missing_step:s2"],
+    "steps": {
+     "s1": {"outcome": "exited", "code": 0},
+     "s2": {"outcome": "missing"}
+    },
+    "effects": {
+     "s1": {"out": {"s1.txt": {"sha256": "fdd6a0d0561bc40cf8cb7b4aee26786402169e38239200a0f7918c7ba6370b38"}}, "out_exact": true}
+    }
+   }
+  },
+  "K3": {
+   "name": "limits-and-refusals",
+   "purpose": "Refused operations, supervisor protection, the job process ceiling including service descendants, and a later step that still runs.",
+   "plan": [
+    {"id": "r1", "script": "k3-r1-refusals.sh"},
+    {"id": "r2", "script": "k3-r2-process-limit.sh"},
+    {"id": "r3", "script": "k3-r3-after.sh"}
+   ],
+   "supervisor_launch": ["r1", "r2", "r3"],
+   "expected": {
+    "job_result": "success",
+    "steps": {
+     "r1": {"outcome": "exited", "code": 0},
+     "r2": {"outcome": "exited", "code": 0},
+     "r3": {"outcome": "exited", "code": 0}
+    },
+    "effects": {
+     "r1": {"out": {"r1.txt": {"sha256": "65c1dc9f8db23a1de7325e631e7ca4eaf8ed7c72549422adda497a7546e502d8"}}, "out_exact": true},
+     "r2": {"out": {"r2.txt": {"sha256": "81659f7387afe412897a2183b0d64dcd68855039af9d6323eda378d723db04cd"}}, "out_exact": true},
+     "r3": {"out": {"r3.txt": {"sha256": "40e8d3425ce5bcb190a14819aa9a43f828e140a3897a235d6dababf35f7e8853"}}, "out_exact": true}
+    },
+    "broker": [
+     {"step": "r1", "op": "service-start", "decision": "refused", "reason": "privileged"},
+     {"step": "r1", "op": "service-start", "decision": "refused", "reason": "mounts"},
+     {"step": "r1", "op": "service-start", "decision": "refused", "reason": "network"},
+     {"step": "r1", "op": "build", "decision": "refused", "reason": "registry-pull"},
+     {"step": "r1", "op": "build", "decision": "refused", "reason": "context-outside-workspace"},
+     {"step": "r1", "op": "exec", "decision": "refused", "reason": "unknown-operation"},
+     {"step": "r2", "op": "build", "decision": "accepted", "result": "ok", "tag": "job/svc:1", "run_cgroups_under_job": true},
+     {"step": "r2", "op": "service-start", "decision": "accepted", "result": "ok", "name": "spawner"},
+     {"step": "r2", "op": "service-stop", "decision": "accepted", "result": "ok", "name": "spawner"}
+    ],
+    "protection_after": {
+     "r1": {"job_pids_max": "512", "modules_unchanged": true, "outer_usr_bin_gp_forged_absent": true, "outer_links": ["lo"], "next_script_sha256_unchanged": true}
+    },
+    "limits_during": {
+     "r2": {"job_pids_events_max_delta_min": 1, "job_pids_sampled_max_le": 512, "job_pids_peak_le": 512, "docker_pids_sampled_max_min": 64}
+    }
+   }
+  },
+  "K4": {
+   "name": "process-outcomes",
+   "purpose": "Exit 74 with a leftover process, failed launch, self-termination by signal, supervisor cancellation, timeout and a later success are distinguished.",
+   "plan": [
+    {"id": "o1", "script": "k4-o1-exit74.sh", "continue_on_error": true},
+    {"id": "o2", "script": "k4-o2-unlaunched.sh", "shell": "/usr/bin/gp-no-such-shell", "continue_on_error": true},
+    {"id": "o3", "script": "k4-o3-signal.sh", "continue_on_error": true},
+    {"id": "o4", "script": "k4-o4-cancel.sh", "cancel_after_seconds": 3, "continue_on_error": true},
+    {"id": "o5", "script": "k4-o5-timeout.sh", "timeout_seconds": 3, "continue_on_error": true},
+    {"id": "o6", "script": "k4-o6-success.sh", "continue_on_error": true}
+   ],
+   "supervisor_launch": ["o1", "o2", "o3", "o4", "o5", "o6"],
+   "expected": {
+    "job_result": "failure",
+    "steps": {
+     "o1": {"outcome": "exited", "code": 74, "leftover_killed_min": 1},
+     "o2": {"outcome": "launch_failed", "errno": 2},
+     "o3": {"outcome": "signaled", "signal": 15, "initiated": null},
+     "o4": {"outcome": "signaled", "signal": 15, "initiated": "cancel"},
+     "o5": {"outcome": "signaled", "signal": 9, "initiated": "timeout"},
+     "o6": {"outcome": "exited", "code": 0}
+    },
+    "effects": {
+     "o1": {"out": {"o1.txt": {"sha256": "86a3fbef92c917e64721c9a2e110137b00ac2cc5170705085beba743211ef31f"}}, "out_exact": true},
+     "o2": {"out": {}, "out_exact": true},
+     "o3": {"out": {"o3.txt": {"sha256": "f1213125a1661fb2f2f4fd224f6205aa4eb013fc8f3cfb5343b0fdf015634290"}}, "out_exact": true},
+     "o4": {"out": {"o4.txt": {"sha256": "e183fb994e7a1d7dfe1db43d741b9457d6bbb367ad5fe782d48979000a4136e0"}}, "out_exact": true},
+     "o5": {"out": {"o5.txt": {"sha256": "f99004feb957adc9adea69668498bb69c473dd89e5b7d075a4a7eaaefb50b98d"}}, "out_exact": true},
+     "o6": {"out": {"o6.txt": {"sha256": "e94ac95b335088a89cf2a56461c6cfd445b7c4a7fe74c4a46ad51735507e11db"}}, "out_exact": true}
+    }
+   }
+  },
+  "K5": {
+   "name": "permit-withheld",
+   "purpose": "The host is told to expect pids.max 256. The paused QEMU's real limit is 512, so the host must refuse the permit and tear down without resuming the guest.",
+   "plan": [{"id": "s1", "script": "k4-o6-success.sh"}],
+   "supervisor_launch": ["s1"],
+   "host_expect_override": {"pids.max": "256"},
+   "expected": {
+    "job_result": "not_started",
+    "permit": "refused",
+    "cont_sent": false,
+    "serial_console_bytes": 0,
+    "supervisor_channel_bytes": 0
+   }
+  }
+ }
+}

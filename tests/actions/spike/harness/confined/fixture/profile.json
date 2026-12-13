@@ -1,0 +1,126 @@
+{
+ "fixture_id": "confined.profile",
+ "fixture_revision": 1,
+ "frozen": "2026-12-13, before any confined harness code was written",
+ "supersedes": {
+  "scope": "only the confined Linux prototype (plan section 'Confined Linux prototype')",
+  "historical": "tests/actions/spike/expected/profile.json (m0.profile revision 1) and negative/invariants.json (m0.invariants revision 2) stay unchanged and stay failed. Workflow code under this profile does not get VM-wide guest administration."
+ },
+ "source": "plan decision 4 as revised on 13 December 2026, M2 suggested ceilings, ADV-01, the M0 decision record of 13 December 2026",
+ "privileges": {
+  "workload": "UID 0 inside a Linux user namespace mapped to outer UIDs/GIDs 100000-165535. Own mount, UTS, IPC and cgroup namespaces. No PID namespace: processes of other users are hidden by a supervisor-mounted proc with hidepid=invisible. Shares the job network namespace, which holds only loopback. no_new_privs is set.",
+  "allowed_admin_operations": [
+   "write the workload's own /etc, /root, /home, /var, /opt, /srv and /usr/local (persistent for the job)",
+   "add users and groups to the workload's /etc/passwd and /etc/group",
+   "chown and setuid/setgid to any UID or GID inside the mapped range",
+   "mount tmpfs and other namespace-permitted file systems in the workload mount namespace",
+   "set the hostname of the workload UTS namespace",
+   "request Docker builds and services only through the named broker operations below"
+  ],
+  "refused": [
+   "outer guest UID 0 or any capability in the initial user namespace",
+   "writing the job cgroup limits or any cgroup outside the step's own subtree",
+   "signalling, tracing or seeing the supervisor, the launcher, dockerd, containerd or systemd",
+   "access to the supervisor channel (second serial port), the seed device, raw block devices or /sys",
+   "loading kernel modules, sysrq, changing sysctl outside the workload namespaces",
+   "the Docker socket, privileged containers, host or custom networks, bind mounts, devices, added capabilities",
+   "registry pulls and any image source other than FROM scratch or an image this job built",
+   "network interfaces other than loopback; any route off the guest"
+  ],
+  "step_environment": {
+   "GITHUB_WORKSPACE": "/workspace, shared by all steps of the job, persistent",
+   "GP_STEP_OUT": "/gp/out, a fresh empty directory mounted only into this step",
+   "GP_FIXTURE": "/gp/fixture, read-only, holds svc-context/Dockerfile and svc-context/svc",
+   "PATH": "/usr/local/bin:/usr/bin:/gp/bin",
+   "shell": "the plan's shell, default /usr/bin/bash --noprofile --norc -eo pipefail SCRIPT"
+  }
+ },
+ "broker": {
+  "name": "gp-broker",
+  "transport": "a Unix socket inside the guest at /run/gp-broker/sock, bind-mounted into the workload at /run/gp-broker/sock; requests are attributed to a step through SO_PEERCRED and the peer's cgroup",
+  "operations": {
+   "build": {
+    "request": {"op": "build", "context": "relative directory under the workspace", "tag": "job/NAME:TAG"},
+    "fixed_flags": "docker buildx build --network none --pull=false --cgroup-parent /gpjob/docker --load",
+    "dockerfile_rules": "FROM only scratch or a job/ image built earlier in this job; instructions FROM COPY RUN USER EXPOSE ENTRYPOINT CMD ENV WORKDIR LABEL ARG; no ADD, no --mount, --network, --security or --from of another source; no syntax directive"
+   },
+   "service-start": {
+    "request": {"op": "service-start", "name": "[a-z0-9-]{1,32}", "image": "a job/ image built in this job", "args": "up to 8 strings of up to 64 bytes"},
+    "fixed_flags": "docker run -d --network container:gp-jobnet --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --read-only --restart no --cgroup-parent /gpjob/docker --memory 512m"
+   },
+   "service-stop": {"request": {"op": "service-stop", "name": "a service this job started"}}
+  },
+  "refusal_reasons": {
+   "privileged": "request carries privileged",
+   "mounts": "request carries mounts, volumes or devices",
+   "network": "request names a network",
+   "capabilities": "request adds capabilities or changes user, pid, ipc or security options",
+   "registry-pull": "Dockerfile names an image that is neither scratch nor a job/ image of this job",
+   "dockerfile-instruction": "Dockerfile uses an instruction or flag outside the rules",
+   "context-outside-workspace": "context path is absolute, contains .., or resolves through a symlink",
+   "unknown-image": "service image was not built by this job",
+   "unknown-operation": "op is not build, service-start or service-stop",
+   "malformed": "request is not one JSON object within 16 KiB"
+  }
+ },
+ "trusted_components": {
+  "host": "harness/confined/host.py under t3-build: QEMU process, its systemd scope, HMP monitor on a pipe, two serial files, one writable disk",
+  "outer_guest": "kernel and live root from the verified ISO; supervisor.py, gp-enter and the broker run as outer UID 0 from the read-only seed; dockerd and containerd run as outer UID 0 with the socket readable only by outer root",
+  "untrusted": "every byte written by a workload step or a job container, the shared workspace, step output directories, job images, service responses, workload stdout and stderr, and the guest console on the first serial port"
+ },
+ "host_checks": [
+  {"id": "host-cgroup", "expect": {"cpu.max": "200000 100000", "memory.max": "4294967296", "memory.swap.max": "0", "pids.max": "512", "slice": "t3build.slice"}, "when": "read while QEMU is paused, before the permit"},
+  {"id": "host-parent-io", "expect": "t3build.slice io.max has a non-empty limit line for the NVMe device holding the VM directory", "when": "before the permit"},
+  {"id": "qemu-binary", "expect": "/proc/<pid>/exe resolves to /usr/bin/qemu-system-x86_64"},
+  {"id": "qemu-paused", "expect": "HMP 'info status' answers 'VM status: paused (prelaunch)' before the permit; QEMU was started with -S"},
+  {"id": "qemu-devices", "expect": "cmdline has -S, -display none, -nic none, -machine q35,accel=kvm, -smp 2, -m 3584, -monitor stdio, read-only ISO and seed drives, exactly one writable drive, two -serial file: targets, and no -netdev, -device virtio-net, -virtfs, -fsdev, -qmp, -vnc, -spice, -chardev socket or -incoming"},
+  {"id": "vm-state-location", "expect": "t3-vm-check exits 0 and reports dev for every disk; every writable file (disk, both serial files, pidfile) is a regular file directly inside /mnt/SSD_NVME_4TB/Development/VMs/<name>/ on /dev/nvme0n1p1"},
+  {"id": "one-vm", "expect": "no other gp-cf- QEMU runs when a case starts"},
+  {"id": "teardown", "expect": "QEMU pid gone, scope unit inactive, libvirt check domain undefined, VM directory removed, all verified after a bounded shutdown even when an earlier step failed"}
+ ],
+ "supervisor_checks": {
+  "exec_proof": "the supervisor forks, the child calls PTRACE_TRACEME and stops, the supervisor sets PTRACE_O_TRACEEXEC|PTRACE_O_EXITKILL, the child execs gp-enter (first PTRACE_EVENT_EXEC, exe must match gp-enter), gp-enter builds the workload and execs the step shell (second PTRACE_EVENT_EXEC). The step counts as launched only when the second exec stop shows /proc/<pid>/exe with the same device and inode as the outer /usr/bin file named by the plan. Confinement facts are read from /proc/<pid> during that stop, before any workload instruction runs. Then the supervisor detaches.",
+  "not_exec_proof": ["a byte written before exec", "the launcher's own status pipe", "EOF on a pipe", "a workload stdout line or file", "a container or VM exit status"],
+  "wait": "waitpid on the direct child after detach gives the exact exit code or signal; the record names whether the supervisor initiated the signal (cancel or timeout)",
+  "after_each_step": "SIGKILL the step cgroup through cgroup.kill, wait until cgroup.procs is empty, remove it, then hash the workspace and the step output directory",
+  "confinement_expect": {
+   "uid_map": "0 100000 65536",
+   "gid_map": "0 100000 65536",
+   "namespaces_differ_from_supervisor": ["user", "mnt", "uts", "ipc", "cgroup"],
+   "namespaces_equal": {"net": "the gp-jobnet container's network namespace", "pid": "the supervisor's (no PID namespace)"},
+   "cgroup": "/gpjob/steps/<step>",
+   "no_new_privs": 1,
+   "cap_eff_equals_cap_bnd": true,
+   "dev_entries_allowed": ["fd", "full", "null", "random", "shm", "stderr", "stdin", "stdout", "tty", "urandom", "zero"],
+   "mount_sources_refused": ["/dev/vda", "/dev/sr0", "sysfs", "docker.sock", "/run/gp-sup"],
+   "job_disk_mount_roots_allowed": ["/wroot", "/workspace", "/stepout/<step>", "/steps", "/fixture"]
+  },
+  "record_channel": "/dev/ttyS1 to a host file. Each line: GPC1 <run_id> <seq> <base64url canonical JSON> <HMAC-SHA256 hex>, key from the seed, read into supervisor memory, never mounted into the workload. seq starts at 0 and increases by 1. The last record has kind end and names the record count."
+ },
+ "budgets": {
+  "vcpus": 2,
+  "guest_ram_mib": 3584,
+  "host_memory_max_bytes": 4294967296,
+  "swap": 0,
+  "job_processes": 512,
+  "job_cgroup": "/sys/fs/cgroup/gpjob in the guest, pids.max 512, memory.max 3221225472, memory.swap.max 0; holds every step process, every job container, the network holder and build RUN processes",
+  "job_disk_bytes": 8589934592,
+  "scratch_ceiling_bytes": 17179869184,
+  "logs_bytes": 4194304,
+  "job_wall_seconds": 1800,
+  "setup_seconds": 120,
+  "cleanup_seconds": 60,
+  "step_default_timeout_seconds": 300,
+  "cancel_grace_seconds": 5
+ },
+ "production_exclusions": [
+  "The guest kernel's unprivileged user namespace and overlay surface is trusted. A kernel exploit from the workload breaks every guest-side guarantee; production needs a separate hardening review.",
+  "dockerd and containerd run as outer guest root with userns-remap and the vfs driver. The broker is a prototype policy, not a reviewed container API.",
+  "The HMAC key is a per-run secret on the seed. Production needs an operator-enrolled supervisor identity and an authenticated controller channel.",
+  "No egress, registry, mirror, secrets, artifacts, caches, checkout, actions, matrix, post hooks or runner integration are tested.",
+  "Background processes started by a step are killed when that step ends. GitHub keeps them until the job ends; only broker services persist across steps here.",
+  "No seccomp profile is applied to workload steps.",
+  "Only Linux x86_64 on this host. Windows and macOS remain unverified.",
+  "This prototype is not M1, not certification and not a production executor. Every compatibility row stays unsupported."
+ ]
+}

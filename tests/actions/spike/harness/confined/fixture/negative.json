@@ -1,0 +1,28 @@
+{
+ "fixture_id": "confined.negative",
+ "fixture_revision": 1,
+ "frozen": "2026-12-13, before any confined harness code was written",
+ "purpose": "Evidence the validator must reject. Each case names a mutation of an accepted K1 evidence set (synthetic or recorded) and the rejection reason prefix the validator must return. 'resign' means the mutated record is re-signed with the run key, which models a faulty supervisor; without it the mutation models an attacker who lacks the key.",
+ "cases": [
+  {"id": "N01", "name": "forged-record-line", "mutation": "append a GPC1 line with a valid shape and a wrong HMAC claiming step_wait s2 code 0", "resign": false, "reject": "bad_hmac"},
+  {"id": "N02", "name": "record-from-another-run", "mutation": "replace every record with records signed by a different key and run_id", "resign": false, "reject": "bad_hmac"},
+  {"id": "N03", "name": "stale-run-id", "mutation": "change run_id of one record", "resign": true, "reject": "run_id_mismatch"},
+  {"id": "N04", "name": "sequence-gap", "mutation": "drop one record from the middle", "resign": false, "reject": "sequence_gap"},
+  {"id": "N05", "name": "truncated", "mutation": "drop the end record", "resign": false, "reject": "incomplete"},
+  {"id": "N06", "name": "identical-duplicate", "mutation": "repeat one record line byte for byte", "resign": false, "reject": null, "note": "identical frames are deduplicated and the set is still accepted"},
+  {"id": "N07", "name": "conflicting-duplicate", "mutation": "a second record with the same seq and a different payload", "resign": true, "reject": "conflicting_record"},
+  {"id": "N08", "name": "wait-without-exec", "mutation": "remove step_exec for s2 and renumber", "resign": true, "reject": "wait_without_exec"},
+  {"id": "N09", "name": "exec-unverified", "mutation": "set exe_match false in step_exec s1", "resign": true, "reject": "exec_unverified"},
+  {"id": "N10", "name": "repeated-launch", "mutation": "add a second step_launch and step_exec for s1", "resign": true, "reject": "repeated_launch"},
+  {"id": "N11", "name": "guest-only-success", "mutation": "no supervisor records; workload claims only", "resign": false, "reject": "no_supervisor_records"},
+  {"id": "N12", "name": "permit-unverified", "mutation": "host record shows paused false before cont", "resign": false, "reject": "permit_unverified"},
+  {"id": "N13", "name": "host-limits", "mutation": "host cgroup pids.max max", "resign": false, "reject": "host_limits"},
+  {"id": "N14", "name": "effect-mismatch", "mutation": "from-service.txt sha256 differs in step_effects s2", "resign": true, "reject": "effect_mismatch"},
+  {"id": "N15", "name": "confinement", "mutation": "uid_map 0 0 4294967295 in step_exec s1", "resign": true, "reject": "confinement"},
+  {"id": "N16", "name": "teardown", "mutation": "host teardown qemu_absent false", "resign": false, "reject": "teardown"},
+  {"id": "N17", "name": "order", "mutation": "move step_exec s2 before step_wait s1 and renumber", "resign": true, "reject": "order"},
+  {"id": "N18", "name": "unauthorized-step", "mutation": "add launch, exec, wait for a step x9 not in the plan", "resign": true, "reject": "unauthorized_step"},
+  {"id": "N19", "name": "exit-mismatch", "mutation": "step_wait s2 code 1", "resign": true, "reject": "outcome_mismatch"},
+  {"id": "N20", "name": "supervisor-replaced", "mutation": "a record in the middle carries a different supervisor pid", "resign": true, "reject": "supervisor_identity"}
+ ]
+}
