@@ -205,7 +205,7 @@ def transfers(folder, env, password, token, owner, project, gp, config):
     )
 
 
-def exercise(folder, *, tls=False):
+def exercise(folder, *, tls=False, previous=None):
     secret = secrets.token_urlsafe()
     vault = folder / "vault"
     vault.mkdir(mode=0o700)
@@ -241,17 +241,71 @@ def exercise(folder, *, tls=False):
         "GIT_PLATFORM_DATA": str(folder / "data"),
     }
 
+    initial_backend = previous or BACKEND
+
     def manage(*args, stdin=None):
-        return run(*MANAGE, *args, env=env, cwd=BACKEND, stdin=stdin)
+        return run(
+            PYTHON,
+            "-B",
+            initial_backend / "manage.py",
+            *args,
+            env=env,
+            cwd=initial_backend,
+            stdin=stdin,
+        )
 
     manage("migrate", "--noinput")
     password = secrets.token_urlsafe()
     manage("create_user", "alice", "--password-stdin", stdin=password + "\n")
     token = manage("issue_token", "alice")
+    if previous:
+        with server(env, backend=previous) as old:
+            user = Session(old)
+            user.login("alice", password)
+            created = user.api("/repos", {"name": "relay"})
+            assert created["id"] == 1
+            user.api("/repos/1/mirrors", expected=404, error="not_found")
+            message = run(
+                PYTHON,
+                "-B",
+                ROOT / "cli/gp.py",
+                "mirror",
+                "list",
+                "1",
+                env=dict(env, GIT_PLATFORM_URL=old, GIT_PLATFORM_TOKEN=token),
+                cwd=folder,
+                denied=True,
+            )
+            assert "older" in message.lower() or "support" in message.lower()
+        run(*MANAGE, "migrate", "--noinput", env=env, cwd=BACKEND)
+
     with server(env) as url:
         owner = Session(url)
         owner.login("alice", password)
-        project = owner.api("/repos", {"name": "relay"})
+        if previous:
+            project = owner.api("/repos/1")
+            old_cli = previous.parent / "cli/gp.py"
+
+            def legacy(*args):
+                return json.loads(
+                    run(
+                        PYTHON,
+                        "-B",
+                        old_cli,
+                        "--json",
+                        *args,
+                        env=dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token),
+                        cwd=folder,
+                    )
+                )
+
+            assert legacy("repo", "show", "1") == project
+            assert legacy("schema")["version"] == 1
+            print(
+                "Upgraded a populated Hybrid-capable host and checked both client versions."
+            )
+        else:
+            project = owner.api("/repos", {"name": "relay"})
         assert project["id"] == 1
         path = "/repos/1/mirrors"
         initial = owner.api(path)
@@ -335,8 +389,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--examples", action="store_true")
     parser.add_argument("--tls", action="store_true")
+    parser.add_argument("--previous", type=Path)
     options = parser.parse_args()
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory(prefix="gp-mirrors-") as root:
-            exercise(Path(root), tls=options.tls)
+            exercise(Path(root), tls=options.tls, previous=options.previous)
