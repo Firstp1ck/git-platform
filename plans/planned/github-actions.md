@@ -418,6 +418,18 @@ At `77c9bcb` the integration owner ran the [fixture and harness checks](../../te
 
 **Performance suggestions, deferred.** The median time outside the measured VM interval was 7.359 seconds per case, with a range of 4.072–17.115. The two Node binaries have identical hashes and each occupies 126,954,960 bytes. Caching verified boot inputs, sharing immutable runtime bytes and starting Docker on demand may reduce repeated work. No timings isolate those costs. Preserve full input checks and Docker availability. If an executor passes, compare ten alternating pairs per change on the same host, recording preparation and cleanup separately, peak memory and I/O. No speedup follows from the current data.
 
+### M0 verification after review
+
+Opus separated the VM lifecycle from guest claims in `0ed1051`, integrated at `1fcab20`. The integration owner compared each normalized record to its original, checked every recorded digest and regenerated the summary and all 101 run files. The two pair comparisons and all guest conclusions were unchanged. The revised summary omits unrelated emulator identities and records the SHA-256 of each original record. The original local commits still contain the old records. Review the publication history before any push.
+
+The additional export checks at `35a51fe` reject missing, unreadable, refused and duplicate members. All four negative cases failed at `1fcab20`. All 39 tests passed after the fix. An empty export with a valid member list is still representable, including the memory case with no reported result.
+
+Opus changed replay handling in `058ce7e`, integrated at `d84bc0d`. Repeating a case label leaves the earlier evidence intact. Each subsequent case names the earlier service snapshot and gets a new output directory. At `876517b` the integration owner verified all 21 [case recipes](../../tests/actions/spike/README.md) in preflight mode with temporary state directories. Only the README hash changed among the 50 frozen files. Seven companion commits and four pins matched. All 65 harness tests passed and the verifier matched 225 archives.
+
+Opus addressed N1 and N2 in `a23bab9` and `6245d19`, integrated at `99116d2`. A second process outcome with a different sequence now returns `repeated_outcome` and preserves the first outcome. An unissued higher claim cannot replace the active one. Both the parser and compiler reject conversion errors, unsupported triggers, unmapped runners and unreviewed actions. The test subset accepts only mapping-form triggers for push and manual dispatch. This is a limitation of the experiment. The original F6 empty-permissions case still names an unmapped checkout tag. An in-memory copy with a reviewed pin isolates the permissions refusal at line 5. No expected results were changed.
+
+On the combined branch the [harness suite](../../tests/actions/spike/README.md#offline-checks) passed 91 tests and the [dependency suite](../../tests/actions/dependencies/README.md) passed 17. These checks cover parsing, compilation and synthetic data. The revised harness has not run another guest.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
