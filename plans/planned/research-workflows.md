@@ -1642,3 +1642,13 @@ disarmed every repository.
 The shared fixture check passed. Running the new optional live test at
 70876ad stopped at the missing contribution CLI command after creating
 a disposable repository. Use it again once both clients and API exist.
+
+Neon identified a policy refusal that the shared 403 handler could
+treat as access loss. Preserve the draft and refresh the policy. Add
+both contribution links to sign-in returns. The contract now defines
+null fields, uncertainty, attempt ordering, retry errors, sponsor scope,
+older servers, subscription input, delivery focus on phones and the
+60-second delivery batch. Initial and terminal examples cover the
+client states. A missing configuration fails a new subscription with
+409 destination_changed. A worker pauses queued deliveries until it
+can read a valid file. Client confirmation never implies transmission.

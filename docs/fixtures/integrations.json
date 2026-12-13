@@ -36,5 +36,13 @@
   "limit_exceeded": {"code": "limit_exceeded", "detail": "The pending contribution limit has been reached."},
   "request_id_conflict": {"code": "request_id_conflict", "detail": "This request ID was used for a different action."},
   "initial": {"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "waiting", "attempt_count": 0, "last": null, "next_at": "2026-12-12T19:00:00Z", "attempts": []},
-  "expired": {"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "failed", "attempt_count": 0, "last": null, "next_at": null, "attempts": []}
+  "expired": {"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "failed", "attempt_count": 0, "last": null, "next_at": null, "attempts": []},
+  "issue_submit": {"kind": "issue", "tool": "formatter", "title": "Add formatting checks", "visibility": "private", "body": "Check new source files.", "version": "0", "request_id": "4b70196e-a721-494c-a106-8b45e537f2ba", "visibility_version": "2"},
+  "set_policy": {"version": "0", "mode": "allow", "request_id": "66b9a32d-dffa-48db-a4b2-bfebf78ec799"},
+  "remove": {"request_id": "ead5e6a6-6d86-47c3-b73b-54db2417dfd6"},
+  "revision_changed": {"code": "revision_changed", "detail": "Refresh the comparison."},
+  "ref_not_found": {"code": "ref_not_found", "detail": "Branch not found."},
+  "not_found": {"code": "not_found", "detail": "Not found."},
+  "invalid_input": {"code": "invalid_input", "detail": "Invalid contribution."},
+  "retryable": {"id": 26, "hook": 3, "name": "builds", "delivery": "de552f54-441a-46ca-a07d-44913ba6d9f7", "event": "issue.opened", "occurred_at": "2026-12-12T19:00:00Z", "subject_id": 42, "oid": null, "status": "waiting", "attempt_count": 2, "last": {"number": 2, "started_at": "2026-12-12T19:00:41Z", "finished_at": "2026-12-12T19:00:42Z", "outcome": "rejected", "http_status": 429, "uncertain": false}, "next_at": "2026-12-12T19:02:42Z", "attempts": [{"number": 1, "started_at": "2026-12-12T19:00:01Z", "finished_at": "2026-12-12T19:00:11Z", "outcome": "timeout", "http_status": null, "uncertain": true}, {"number": 2, "started_at": "2026-12-12T19:00:41Z", "finished_at": "2026-12-12T19:00:42Z", "outcome": "rejected", "http_status": 429, "uncertain": false}]}
 }

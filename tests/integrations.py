@@ -38,7 +38,15 @@ def check_fixtures():
     examples = json.loads(EXAMPLES.read_bytes())
     signed = examples["signature"]
     event = verify_event(signed["body"].encode(), signed["headers"], bytes(range(32)))
-    for name in ("initial", "delivery", "sending", "delivered", "stopped", "expired"):
+    for name in (
+        "initial",
+        "delivery",
+        "sending",
+        "delivered",
+        "stopped",
+        "expired",
+        "retryable",
+    ):
         row = examples[name]
         assert all(row[k] == v for k, v in event.items() if k != "repo_id")
         attempts = row["attempts"]
@@ -47,6 +55,13 @@ def check_fixtures():
         assert (row["next_at"] is not None) == (row["status"] == "waiting")
         for i, attempt in enumerate(attempts, 1):
             assert attempt["number"] == i
+            outcome = attempt["outcome"]
+            assert attempt["uncertain"] == (
+                outcome in {"timeout", "transport", "interrupted"}
+            )
+            assert (attempt["http_status"] is not None) == (
+                outcome in {"accepted", "rejected"}
+            )
             assert (attempt["outcome"] == "sending") == (attempt["finished_at"] is None)
     first = examples["delivery"]
     assert examples["deliveries"]["items"] == [

@@ -77,7 +77,9 @@ whenever they replace the recipient or key.
   in name order. Origin is https:// followed by the hostname, without
   a port or trailing slash. Items lists subscriptions
   by ascending ID with {id,name,generation,origin,events,visibility,active,missed,last_missed_at}.
-  Keep the approved origin even after removal. Active requires a matching
+  Retain the approved origin when the operator removes the destination.
+  After owner removal, hide the subscription but keep deliveries searchable
+  by the old hook ID. Active requires a matching
   configured destination, current visibility generation, active approving
   owner and no removal. Subscription authority belongs to the repository
   after approval and survives owner logout or credential rotation. Each
@@ -88,7 +90,9 @@ whenever they replace the recipient or key.
   category. Events is a comma-separated set drawn from issue.opened,
   pull.opened, pull.merged, release.published and run.completed. Require
   at least one, no duplicates, and return sorted arrays. A changed target
-  gets 409 destination_changed. A changed audience gets 409 visibility_changed.
+  gets 409 destination_changed. After access, replay and input checks,
+  check the audience (409 visibility_changed), destination, duplicate and
+  cap in that order.
   Return {id}. Permit at most one nonremoved subscription per name in a
   repository, with 409 subscription_exists for a duplicate. Keep old IDs
   reserved. Cap nonremoved subscriptions at 32 per repository, with
@@ -148,7 +152,11 @@ UUIDs before acting. A retry has the same ID and body with a fresh time
 and signature.
 
 Run manage.py deliver_events REPO_ID [--limit N] once, default 10,
-maximum 50. Require GIT_PLATFORM_DELIVERY=1 on this process. The server
+maximum 50. Count only transmissions toward this limit. Finish within
+60 seconds and never start a send with less than its full 10-second budget.
+Stop expired or revoked rows without charging a transmission. After a
+transport error or timeout skip that subscription for this invocation so
+a slow recipient cannot consume the entire batch. Require GIT_PLATFORM_DELIVERY=1 on this process. The server
 never sends. Hold a nonblocking per-repository delivery lock, separate
 from Git writers. Take due rows in next_at then ID order. Before each
 send reload configuration, recheck identity, active owner, subscription
@@ -188,6 +196,14 @@ to show the age of a delivery independently of the last transmission
 time. If the next retry falls outside the window, mark failed immediately.
 A waiting delivery alone has non-null next_at. An active attempt has
 outcome sending, null finished_at, null http_status and uncertain=false.
+At attempt count zero use last=null and attempts=[]. Otherwise last is
+the highest-numbered attempt and attempts is in ascending order.
+Use accepted for HTTP 2xx, rejected for every other complete final HTTP
+response including 408, 429 and 5xx. Both have a numeric http_status and
+uncertain=false. Transport errors, timeouts and interruptions always
+carry null http_status and uncertain=true. An uncertain result means
+there was no conclusive response. Even an HTTP error may follow a side
+effect, so all retries need the same delivery ID.
 
 - GET I/deliveries accepts optional before, hook and status filters.
   GET I/deliveries/{id} adds attempts to the summary. Use waiting,
@@ -203,7 +219,10 @@ outcome sending, null finished_at, null http_status and uncertain=false.
   next_at to now and returns {ok:true}. It never performs a send.
   Reject an initial, superseded, sending, stopped or terminal attempt
   or one outside the 24-hour window with 409 delivery_unavailable.
-  Recheck authorization and the target before scheduling. Audit changes.
+  Check the state first. Removed or stale subscriptions also get
+  409 delivery_unavailable. Absent, invalid or changed destination
+  configuration on an otherwise eligible row gets 409 destination_changed.
+  Refused retries leave the delivery unchanged. Audit actual changes.
 
 ## Declaring automated contributions
 
@@ -232,20 +251,31 @@ their existing contracts. Review advice has a separate policy.
   or token revocation prevent approval. Explain this distinction before
   submission, including how the sponsor can withdraw a pending proposal.
   Apply the same Git writer lock, visibility recheck and freshness rules as review writes.
-  Reject decline with 403 automation_declined. Hold stores a pending
+  Check current authority, receipt replay, input validity (400 invalid_input),
+  audience (409 visibility_changed), version (409 policy_changed), mode
+  (403 automation_declined), PR pins and limits, in that order. Validate
+  the envelope and request ID before replay. For a new PR use 404
+  ref_not_found on a missing branch, 409 revision_changed on a moved
+  tip, 400 invalid_input for no common ancestor or an empty comparison,
+  and 413 limit_exceeded for excess changes.
+  Hold stores a pending
   submission only. Allow creates the actual issue or pull immediately.
   Return an immutable {id} receipt. After current authorization resolve
   exact replay before policy and freshness tests. Never turn an old
   acknowledgment into a new publication.
 - GET I/contributions pages pending, accepted and rejected submissions.
   An unrestricted owner sees all. Other members see only their own
-  within current submission permissions. Support optional state and
+  within current submission permissions. A read-only scoped member
+  sees an empty list and gets 404 not_found on detail. Support optional state and
   before. GET I/contributions/{id} adds body and pins. See examples.
   Limit pending submissions to 100 per repository and 10 per sponsor.
   Exceeding either returns 413 limit_exceeded. Avoid embedding bodies
   in lists or audit rows.
 - POST I/contributions/{id}/decide takes {decision}, accept or reject.
-  Only an unrestricted owner may accept. The owner or original sponsor
+  Require can_collaborate before lookup. Acceptance also requires
+  can_administer before lookup. Return 403 forbidden if either required
+  capability is missing. A non-owner rejection outside the caller's
+  readable submission set gets 404 not_found. The owner or original sponsor
   may reject. A sponsor needs the corresponding current submission right
   to read, reject or replay. A downgraded writer who can still open issues
   loses access to their PR submissions. An unrestricted owner can reject
@@ -290,7 +320,8 @@ subscription. Keep sending disabled after restore. Provide an offline
 repositories. Acquire each delivery lock without blocking, in repository
 ID order, and fail with a nonzero exit on contention. Report counts,
 preserve interrupted attempts as uncertain, retire subscriptions and
-stop outstanding work without sending. A partial run is safe to repeat.
+stop outstanding work without sending. Record operator removals with
+null audit actor. A partial run is safe to repeat.
 Require owner re-enrollment. A restored database cannot distinguish
 itself from the original, so operators must disarm it before starting any
 delivery timer. Review
@@ -306,7 +337,9 @@ Before subscribing show the exact hostname, selected events, visibility,
 payload fields and what stays private. Confirm removal. Show event type,
 target, time, outcome, attempt count and uncertainty. Link to a selected
 delivery with delivery={id}. Filters use hook, status and before. Preserve
-context when returning from detail. Offer an early retry only when eligible.
+context when returning from detail. On phones switch to the detail and
+focus its heading. Back removes only delivery. Wrap IDs at 320px and
+use page scrolling. Offer an early retry only when eligible.
 
 Link members to /repos/{id}/contributions and /repos/{id}/contributions/{id} from
 the existing Issues and Pull requests pages. Identify the sponsor and tool.
@@ -320,6 +353,11 @@ interaction sends anything to a provider. Mark published automated
 issue and PR detail pages with the tool name beside the author.
 On older hosts a missing attribution route means unknown. Never infer
 human authorship from absence. Support keyboard and 320px layouts.
+Allow both contribution routes in the existing sign-in return validator.
+A missing integration route (404 not_found) on older hosts must leave
+ordinary creation, Settings and CLI actions usable. A 403 automation_declined
+means policy refusal. Retain the draft and renew policy without triggering
+the shared automation access-denial handler.
 
 Use the same current-authority, dirty-state, uncertain-request and token
 masking rules as [Runs](runs.md). Clear private views immediately after
@@ -329,8 +367,11 @@ Use an explicit new UUID if the inputs change.
 
 CLI R, H, D and C are positive repository, subscription, delivery and
 contribution IDs. Follow existing --json, --request-id and usage rules.
-Offer --before on paged lists and --anonymous only on attribution. Show
-the selected hostname, visibility and event list in the subscribe help.
+Offer --before on paged lists and --anonymous only on attribution. Describe
+the mandatory origin, visibility and events flags in subscribe help.
+Echo the confirmed hostname, visibility and event set on stderr before
+subscribing, preserving JSON stdout. Omitted body defaults to an empty
+string sent explicitly.
 Every write prints the request UUID on stderr before submission. Retry
 uses the same payload. Read the decision or submission again for current
 state. A successful receipt may describe an earlier acknowledgment.
@@ -346,8 +387,8 @@ contribution policy R
 contribution set-policy R MODE --version V
 contribution list R [--state STATE]
 contribution show R C
-contribution submit R issue --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V
-contribution submit R pull --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V --base BASE --head HEAD --base-oid OID --head-oid OID
+contribution submit R issue --tool TOOL --title TITLE [--body BODY] --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V
+contribution submit R pull --tool TOOL --title TITLE [--body BODY] --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V --base BASE --head HEAD --base-oid OID --head-oid OID
 contribution decide R C accept|reject
 contribution attribution R issue|pull NUMBER
 ```
