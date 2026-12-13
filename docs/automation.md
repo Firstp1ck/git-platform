@@ -204,6 +204,9 @@ undisclosed automation. Keep review-agent permission a separate setting.
 
 ### Requesting advice
 
+The [review-agent contract](review-agents.md) specifies the six routes,
+preview, confirmation and sharing steps.
+
 The web review tab offers a local command for the selected revision.
 The user chooses Google, OpenAI or Anthropic and either direct API use
 or their own signed-in provider tool. The web server never receives an
@@ -225,12 +228,11 @@ off until a user explicitly confirms one specific request.
    rights and freshness before accepting a new share. A shared advisory
    can never cast a vote, modify a branch or satisfy a required check.
 
-For a local provider tool, invoke the user's installed client from an
-empty working directory. Pass review data on stdin. Keep secrets out
-of arguments and diagnostics. Exclude project instructions, arbitrary
-tools and repository credentials. If a client cannot enforce the selected
-mode, explain the limitation and offer an explicit user-operated handoff.
-Do not extract login tokens or emulate a subscription endpoint.
+For a signed-in tool, let the user open their own session. Give them
+the verified prompt only after explicit confirmation. Explain how to
+exclude project instructions, tools and unrelated credentials. Leave
+authentication inside the provider's application. Do not extract login
+tokens or emulate a subscription endpoint.
 
 The first-party references describe [Codex noninteractive execution](https://developers.openai.com/codex/noninteractive/),
 [Antigravity headless mode](https://antigravity.google/docs/cli/headless/)

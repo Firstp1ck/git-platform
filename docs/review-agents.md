@@ -1,0 +1,308 @@
+# Asking for a review on a specific change
+
+This proposal addresses [Firstpick’s review-agent request](github-research/firstpick-feedback.md#f5-choosing-a-review-agent).
+A reviewer can use a direct API or a provider's own signed-in tool.
+An owner decides which routes the repository offers. A reviewer decides
+which change to send and which advice to share with members. No provider
+request originates on the Git host.
+
+## What the reviewer sees
+
+Open **Review and merge** and expand **Ask a review agent**. A member
+can read shared advice without configuring an account with a provider.
+Show the provider, route, model, sponsor, time, base, head and whether
+the advice still applies. A pull request that was closed and reopened
+has a new generation, even if neither branch moved. Label earlier advice
+as historical and keep it available if a branch disappears.
+
+A member with collaboration rights can select an enabled provider and
+route, enter a model identifier and copy a local preview command. Include
+the host, repository ID, PR number and versioned inputs. Show where
+charges may apply and what the command reads. Never put credentials,
+diff text or provider responses into a command argument or URL. On a
+phone wrap long names and present the copy action before older results.
+With no enabled routes, explain who can enable them. With an older host,
+preserve the existing review and merge flow.
+
+The preview runs on the reviewer's machine. Show the exact instructions,
+paths and patch text, every omitted file and reason, destination,
+provider, model and access method. Treat path names and patch text as
+untrusted data. Use JSON string escaping for terminal control characters.
+No default provider, automated retry, cross-provider fallback, or implicit
+share. A user who confirms a stale preview must see what changed and
+generate a new one.
+
+## Choosing a route
+
+| Provider | Direct API | Signed-in tool |
+| --- | --- | --- |
+| OpenAI | [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create/) | [Codex](https://developers.openai.com/codex/noninteractive/) |
+| Google | [Gemini text generation](https://ai.google.dev/gemini-api/docs/text-generation) | [Antigravity](https://antigravity.google/docs/cli/headless/) |
+| Anthropic | [Messages](https://platform.claude.com/docs/en/api/messages/create) | [Claude Code](https://code.claude.com/docs/en/headless) |
+
+Use the API route only with the user's provider-specific API key supplied
+locally for that invocation. Pin each HTTPS service and endpoint in the
+client. No configurable URL, proxy, redirect, cookies, tool definitions,
+remote file fetch, shell execution or credentials borrowed from a provider
+application. Reject malformed, truncated, refused or non-text results.
+Bound the request duration and response bytes. Report a timeout after
+transmission as an unknown billing outcome. Keep provider response bodies
+and authorization fields out of diagnostics.
+
+The subscription route uses the provider's unmodified tool and personal
+sign-in. Never read or cache a login token. The user's provider account
+determines access and billing. Review [Anthropic’s credential rules](https://code.claude.com/docs/en/legal-and-compliance)
+before changing the Claude Code route. A mode that requires an API key
+cannot serve as a subscription route. The presence of a client on PATH
+does not demonstrate subscription eligibility.
+
+Keep repository configuration, Git credentials and unrelated API keys
+away from the provider tool. Never invoke an executable selected by
+repository data. Use the explicit handoff described below. Give the
+reviewer the verified request to paste into their own provider session,
+explain what to disable and offer an explicit import of the resulting
+text. Label a handoff as user-operated and never claim the client verified
+the provider, the user's entitlement or the model that generated the text.
+
+## Authority and revision checks
+
+Use the same member read and collaboration checks as discussion files.
+Make all routes disabled initially. Operator limits and the repository
+owner's versioned settings both apply. Keep authorization separate from
+the declared-contribution policy and from the runner. Treat each reviewer
+as the author of their shared advice. Keep it out of merge requirements,
+approval counts, checks, events, public summaries, feeds and notifications.
+
+Resolve the comparison under the current review generation. Use existing
+Git patch rules and the exact base and head OIDs. Never pass the bare
+repository, host paths, URLs, credentials, PR discussion, unrelated
+metadata or a working directory to the model. Bound the number and total
+size of files. Skip binary, unsupported and oversized patches explicitly.
+An empty selection cannot be submitted. Preserve the order of included
+and omitted paths. Pin the exact byte representation with SHA-256.
+
+Bind the confirmation to the host, acting account, repository, audience
+generation, policy, PR number, generation, both tips, provider, route,
+model and complete request bytes. Recompute and reauthorize immediately
+before contact. Recheck the original action after any explicit retry.
+Authorization at dispatch cannot recall data the provider already received.
+
+Advice remains private until the user shares a reviewed text body.
+Sharing rechecks access, policy and pins and uses the ordinary write
+receipt rules. A lost acknowledgment is retried with the same UUID on
+the host. It must never trigger another model invocation. Display
+plain text, advisory status and the reviewer's declared provenance.
+Preserve the entered text across transient failures and clear private
+data on loss of access.
+
+## Verification boundary
+
+Exercise all six choices with synthetic changes, local API stand-ins
+and disposable input collectors in place of provider sessions. Assert
+exact request bytes, one confirmed attempt, deadlines, bounded diagnostics,
+inert text, receipt replay and suppression after policy, permission or
+revision changes. Verify that sharing advice makes no change to the
+existing review decision, check results or branch. Do not use live
+credentials, public receivers or paid requests in acceptance tests.
+
+## Proposed service contract
+
+Use R = /api/v1/repos/{id}, P = R/pulls/{number}. Preserve existing
+responses. Routes are openai-api, openai-codex, google-api,
+google-antigravity, anthropic-api and anthropic-claude-code.
+GIT_PLATFORM_REVIEW_ROUTES is an operator allowlist of comma-separated
+route names. Unset or empty allows none. Reject duplicate or unknown names at startup. This setting
+controls the host's review workflow. It cannot prevent a person who can
+already read a repository from sharing their own copy independently.
+
+- GET R/advice-policy returns {version,available,enabled}. All members
+  may read. Version starts at zero. Return sorted distinct arrays of
+  operator choices and saved owner choices. Only their intersection may
+  be used. Never silently switch a previously selected route.
+- POST R/advice-policy takes {version,routes,request_id}. Require an
+  unrestricted owner. Use string fields. The empty string disables all
+  routes. Otherwise accept a comma-separated subset of current choices.
+  Check the version before no-op. Return 409 policy_changed on stale
+  versions. Increment and audit actual changes, return {ok:true}.
+- GET P/advice-preview requires collaboration rights. It takes route,
+  model, version, generation, base_oid and head_oid. Model must match
+  [A-Za-z0-9][A-Za-z0-9._-]{0,99}. Use a fixed instruction with the
+  exact wording in the [fixture](fixtures/advice.json). No arbitrary
+  instructions, endpoint, file selection or local context. Return
+  {repo_id,number,actor,visibility,visibility_version,version,generation,
+  base_oid,head_oid,route,model,instruction,files,omitted}. IDs and
+  versions are integers in responses. Files contains {path,patch} for
+  each selected patch. Omitted contains {path,reason} for every other
+  path. Never send the omitted entries to a provider.
+- GET P/advice lists shared entries for members. Use the existing
+  exclusive before cursor, 25 items newest first, {items,next}. Use
+null for next on the final page. A smaller page keeps fully escaped
+16,000-character answers under the CLI's 8 MiB limit. Each item
+  contains {id,author,route,model,generation,base_oid,head_oid,body,created_at}.
+  Entries remain readable as historical records when policy changes.
+- POST P/advice takes the preview query fields plus visibility_version,
+  body and request_id, all strings. Require current collaboration rights,
+  a nonblank body of at most 16,000 characters and an enabled route.
+  Bind the declared route and model to the sponsor and immutable
+  revision. No claim that a model authenticated or authored the text.
+  Return {id}. Exact authorized replay precedes policy and tip checks.
+  Never store the underlying prompt, API credentials or private response.
+
+Follow [Run permissions and parameter syntax](runs.md#authority-and-lifetime)
+including scoped token ceilings, membership, canonical UUIDs and timestamps.
+Accept version and visibility_version as nonnegative decimal strings up to
+18 digits, generation as positive, without leading zeroes. Reject repeated
+keys, route names, unknown fields and whitespace in CSV. All successful
+responses use 200. Audit a changed policy with action "Update advice policy"
+and the new decimal version as subject. No event or shared advice body goes
+in the audit log.
+
+Check permissions before private lookups and again after Git reads.
+Apply existing denial and receipt errors. Reject invalid fields with
+400 invalid_input. After authorization, replay and validation check
+policy version, enabled route (403 advice_disabled), audience on share
+(409 visibility_changed), then open PR, generation and tips (409
+revision_changed, or comparison_unavailable for missing refs or ancestry).
+Reject transient visibility changes in a preview with 503 service_unavailable.
+Recheck under the writer lock on first share. No Git I/O inside SQL.
+Protect immutable entries and ownership in the additive migration. Guard
+reversal after policy or advice writes. Preserve all earlier triggers.
+
+Resolve the changed paths once in the existing Git order. Examine up
+to 20 patches against immutable commits using the same literal paths and
+file kinds as the review UI. Apply a 10-second shared Git deadline.
+The initial budget is 64 KiB of UTF-8 for the compact sorted-key JSON files array,
+including brackets. Skip entire patches when necessary. Use binary,
+unsupported, too_large, budget or file_limit as the omission reason.
+The file_limit reason applies to every path after the first 20. Return
+413 limit_exceeded if the whole comparison exceeds the current 500-path
+bound. A valid preview can be entirely omitted. In that case show the
+omissions and disable sending and handoff. Sharing records a member's
+own declaration and requires no evidence of provider contact. Allow
+manual review as usual. Reject non-UTF-8 paths as in Files. Use 413
+limit_exceeded if an encoded preview including omitted paths exceeds
+8 MiB. A timeout fails the entire preview with 503 service_unavailable.
+
+## Proposed CLI flow
+
+Use `gp advice policy R` and `gp advice set-policy R --version V --routes CSV`.
+Use `gp advice list R N [--before ID]` to read advice. The three remaining
+commands share the same positional R N and required flags `--route ROUTE
+--model MODEL --version V --generation G --base-oid BASE --head-oid HEAD`.
+
+- `gp advice preview` reads the authorized preview and displays it with
+  the trusted host origin, route destination, warning and confirmation
+  digest. Copying this command is the only web-to-terminal handoff.
+- `gp advice run --confirm SHA256` fetches a fresh preview and refuses a
+  mismatch before using a credential, executing a tool or printing
+  handoff content. For a user-operated tool require an additional
+  `--handoff` and clearly identify the output as input for that tool.
+  No result is published. Never fall back from an API or tool failure
+  to a different provider, payment method or handoff.
+- `gp advice share --visibility-version V --body-file FILE [--request-id UUID]`
+  reads reviewed UTF-8 text from a file or stdin with a byte cap of
+  64,000. Preserve exact text including final newline. Report the digest
+  of those bytes and require a matching `--sha256` on explicit retries.
+  Share cannot contact a provider.
+
+Use lowercase SHA-256 of compact recursively sorted JSON encoded as UTF-8,
+with non-ASCII characters unescaped and no trailing newline. Hash the
+object {origin,preview}, where preview is the entire validated response.
+The route selects one immutable adapter. Any change to its outbound
+format requires a new preview protocol version. Send only the instruction
+and compact files array, separated by one newline, as the user prompt.
+Use the specified model. Keep the provider's additional system prompts,
+billing and storage choices distinct from the bytes the client supplies.
+
+## What leaves the reviewer's machine
+
+For the three direct APIs gp makes one HTTPS POST on port 443. Use
+the operating system trust store, hostname verification and a fixed
+service host independent of the Git host. Read only the named API
+variable after validating the fresh preview. Keys are opaque printable
+ASCII without spaces, one through 4096 bytes. Never put a key in a URL.
+Use application/json, the compact encoding above and a 4096-token output
+budget. The [test requests](fixtures/advice.json) specify the body
+construction and representative successful responses. Replace PROMPT
+with the single prompt string and MODEL with the selected model.
+
+| Route | Request | Authentication | Required result |
+| --- | --- | --- | --- |
+| openai-api | [POST api.openai.com/v1/responses](https://developers.openai.com/api/reference/resources/responses/methods/create/) | OPENAI_API_KEY as a Bearer token | completed response with one completed assistant message containing output_text |
+| google-api | [POST generativelanguage.googleapis.com/v1beta/models/MODEL:generateContent](https://ai.google.dev/api/generate-content) | GEMINI_API_KEY in x-goog-api-key | exactly one STOP candidate with model content and text parts |
+| anthropic-api | [POST api.anthropic.com/v1/messages](https://platform.claude.com/docs/en/api/messages/create) | ANTHROPIC_API_KEY in x-api-key and anthropic-version 2023-06-01 | assistant message with end_turn and text blocks |
+
+Accept HTTP 200 JSON only. Enforce a 60-second wall clock limit including
+DNS, connection, TLS and read. Give the Git host its own existing CLI
+deadline. Bound provider responses to 1 MiB, refuse compressed content
+and ignore extra metadata. Reject duplicate keys, tool calls, partial
+results, blocked prompts and empty answers. Ignore separate OpenAI
+reasoning items, Google thought parts and Anthropic thinking blocks.
+Concatenate visible text in order without intermediate separators.
+Apply the same 16,000-character, nonblank and no-NUL rules as sharing.
+Provider failure after dispatch must warn that the request may have
+incurred charges. Never retry automatically, including on 429 or 5xx.
+Do not imply that a provider discards the request after processing.
+
+For subscription access, let the reviewer start their own signed-in
+Codex, Antigravity or Claude Code session. Give them the exact prompt
+after confirmation with the selected tool, model and privacy instructions
+on stderr. In this version all three tools use this explicit handoff.
+The reviewer chooses an empty workspace, checks the account and model,
+turns off tools, extensions and unrelated context, and supplies the prompt
+as data. Stop if the selected session cannot meet those restrictions.
+Do not run a shell, discover an executable from PATH, change accounts
+or claim the model ran when preparing that input. Provide a separate
+recipe per tool for using the request and bringing the response back.
+The user can save or edit the answer, then share the resulting text
+through --body-file. No subscription data is read by gp. A user-operated
+handoff has no automatic completion, timeout or cost guarantee.
+
+## CLI results and failures
+
+Print a disclosure warning on stderr before showing the preview and
+before sending or exporting. Keep JSON stdout usable. With --json,
+preview returns {origin,preview,sha256}, run returns {route,model,sha256,
+kind,text} with kind answer or handoff. The handoff text is exactly the
+prompt. The other commands preserve API responses. In human mode,
+print escaped provider answers and show the raw handoff prompt only
+when redirected, with no added newline. In a terminal show a safe
+representation and explain how to retrieve the exact text. Preserve
+JSON escapes when rendering untrusted control characters. Include the
+confirmation digest and full share inputs in preview instructions.
+
+Use --handoff exactly for subscription routes. Reject a missing or
+unexpected flag, an invalid digest, invalid file, absent API credential
+or changed confirmation with exit 2 before disclosure. Use local codes
+usage for invalid input and confirmation_changed for digest mismatch.
+For an entirely omitted preview run returns exit 2 with nothing_to_review.
+Provider errors get exit 3 and provider_unavailable or invalid_response.
+Handle host errors as usual. Never send a request to a provider from
+preview, list, policy, set-policy or share. On run there is only one fresh
+host preview. Check every returned field, including instruction, echoed
+pins, model, route, file kinds, unique paths, size limits and format,
+before computing the digest or sending. Reject unknown preview fields.
+
+## UI and compatibility
+
+Add owner controls to Settings → Integrations. Show operator availability
+and saved choices separately. Allow a user to clear obsolete choices.
+Group route choices by provider. Explain who pays and which steps are
+manual. Confirm changes, refresh on stale policy, and preserve unsaved
+edits across transient failures. Members use Review and merge to read
+advice and prepare a command. Show a member-only advisory label, the
+declaring author and reviewed tips. Use an independent cursor for older
+advice. Do not expose a member request or a copied command to a visitor.
+Hide preparation on closed, merged or unreadable comparisons, including
+while refreshing. A disabled route, missing API or empty comparison must
+leave human review available. A read-only member may view earlier entries.
+Keep provider output and credentials out of web forms, URLs and storage.
+
+Generate a copyable Linux shell command using the configured web origin
+and the CLI invocation in the user guide. Unset the other origin variable
+for that command. Validate every interpolated value and quote it as one
+argument. Never copy an executable command supplied by an API response.
+Offer a selectable fallback on clipboard failure. Clear the command on
+access, policy, model, route, tips or generation changes. Never transfer
+an account secret between the browser and CLI. The CLI preview identifies
+its own signed-in user and binds that identity to confirmation.

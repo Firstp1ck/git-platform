@@ -1724,3 +1724,31 @@ parent's existing moderation test.
    override or change the HTTP error envelope.
 9. Keep the error detail examples, branch only on codes, and require the
    backend worker to test a subscribed publication with actual local TLS.
+
+### Review agent proposal for F5
+
+A reviewer who wants advice on two commits currently has to assemble
+a patch by hand. The [proposal](../../docs/review-agents.md) lets that
+reviewer inspect the exact input before sending it to a provider or
+bringing it to an existing signed-in tool. The host only sees advice
+the reviewer chooses to share. No advice can approve or merge a change.
+
+I inspected help for codex-cli 0.177.4, Claude Code 2.1.346 and agy
+1.5.30. They expose different controls for user settings, tools and
+session storage. Read-only file access alone would still give a model
+unrelated context. Claude Code bare mode would also lose subscription
+login. The proposed subscription workflow gives the user a verified
+prompt for their own Codex, Antigravity or Claude Code session. It never
+starts a provider process from repository content or borrows a session
+token. API routes each have a fixed endpoint and a separate explicit
+confirmation. No provider received a prompt during design.
+
+Keep migration 0010 intact. The backend worker owns policy, preview,
+historical advice, immutable receipts, authorization and migration 0011.
+The CLI worker owns the six commands, provider requests, bounded failure
+handling, three subscription handoffs, sharing, tests and examples.
+The web worker owns settings and review UX, copy fallback and browser
+tests. The parent owns fixtures, combined tests, upgrade and restore,
+operator docs and independent review. Check exact synthetic bytes and
+human-only authority even when advice claims an approval. Exercise
+every route without real credentials, external sends or provider costs.
