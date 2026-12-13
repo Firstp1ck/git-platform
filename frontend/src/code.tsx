@@ -11,6 +11,8 @@ import {
   type Preview,
   type Failure,
 } from "./api";
+import { Readme, overview } from "./readme";
+import { unsupported } from "./library";
 import { Checkout, gitRemote } from "./checkout";
 import { CopyValue, Loading, Problem } from "./ui";
 import { readQuery, searchLink } from "./code-query";
@@ -211,54 +213,65 @@ function SourceError({
 const movedMessage = "The branch moved. You’re viewing the latest revision.";
 export function Directory(location: Location) {
   const { id, branch, path, tagOid } = location;
-  const { data, error, retry } = useRead(sourcePath(location, "tree"), tree);
+  const root = !path && !tagOid;
+  const summary = useRead(
+    root ? "/repos/" + id + "/overview?" + new URLSearchParams({ ref: branch }) : null,
+    overview,
+  );
+  const legacy = !root || unsupported(summary.error);
+  const listing = useRead(legacy ? sourcePath(location, "tree") : null, tree);
+  const { data, error, retry } = legacy ? listing : summary;
   const [query] = useSearchParams();
   const oid = tagOid ? null : query.get("oid");
   if (error) return <SourceError location={location} error={error} retry={retry} />;
   if (!data) return <Loading>Loading directory</Loading>;
   return (
     <>
-      <Tip oid={data.oid} retry={retry} />
+      <Tip oid={data.oid} retry={retry} jump={root} />
       {oid && oid !== data.oid && (
         <p role="status" className="notice">
           {movedMessage}
         </p>
       )}
-      {!data.items.length && <p className="notice">This directory is empty.</p>}
-      {data.items.map((item) =>
-        item.kind === "unsupported" ? (
-          <div className="entry row" key={item.name}>
-            <File />
-            {item.name} · Unsupported entry
-          </div>
-        ) : (
-          <Link
-            key={item.name}
-            className="entry row"
-            to={
-              tagOid
-                ? tagLink(
-                    "/repos/" + id,
-                    branch,
-                    tagOid,
-                    [path, item.name].filter(Boolean).join("/"),
-                    item.kind,
-                  )
-                : codeLink(id, branch, [path, item.name].filter(Boolean).join("/"), item.kind)
-            }
-          >
-            {item.kind === "tree" ? <Folder /> : <File />}
-            <bdi>{item.name}</bdi>
-          </Link>
-        ),
-      )}
+      {summary.data?.readme && <Readme file={summary.data.readme} />}
+      <div id={root ? "files" : undefined} tabIndex={root ? -1 : undefined} className="directory">
+        {!data.items.length && <p className="notice">This directory is empty.</p>}
+        {data.items.map((item) =>
+          item.kind === "unsupported" ? (
+            <div className="entry row" key={item.name}>
+              <File />
+              {item.name} · Unsupported entry
+            </div>
+          ) : (
+            <Link
+              key={item.name}
+              className="entry row"
+              to={
+                tagOid
+                  ? tagLink(
+                      "/repos/" + id,
+                      branch,
+                      tagOid,
+                      [path, item.name].filter(Boolean).join("/"),
+                      item.kind,
+                    )
+                  : codeLink(id, branch, [path, item.name].filter(Boolean).join("/"), item.kind)
+              }
+            >
+              {item.kind === "tree" ? <Folder /> : <File />}
+              <bdi>{item.name}</bdi>
+            </Link>
+          ),
+        )}
+      </div>
     </>
   );
 }
-function Tip({ oid, retry }: { oid: string; retry: () => void }) {
+function Tip({ oid, retry, jump = false }: { oid: string; retry: () => void; jump?: boolean }) {
   return (
     <div className="row tip">
       Commit <CopyValue label="commit ID" value={oid} />
+      {jump && <a href="#files">Jump to files</a>}
       <button className="push" onClick={retry}>
         <RefreshCw />
         Refresh

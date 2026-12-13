@@ -20,9 +20,10 @@ export function Biography({ user, dirty }: { user: string; dirty: (value: boolea
     <section className="panel pad stack">
       <div className="row">
         <h2>Public profile</h2>
-        <Link className="push" to={"/people/" + user}>
-          View profile
+        <Link className="push" to="/account/pins">
+          Edit pins
         </Link>
+        <Link to={"/people/" + user}>View profile</Link>
       </div>
       {error ? (
         <Problem error={error} retry={retry} />
@@ -57,7 +58,8 @@ export function Biography({ user, dirty }: { user: string; dirty: (value: boolea
             }}
           />
           <span className="hint" id="bio-limit" role={!valid ? "alert" : undefined}>
-            Anyone who can view your profile can read this. {Array.from(bio).length} / 500
+            Anyone who can view your profile can read this. Public pins can make your profile, your
+            current biography and future edits visible to anyone. {Array.from(bio).length} / 500
             characters. Leave blank to clear.
           </span>
           <WriteProblem {...save} />

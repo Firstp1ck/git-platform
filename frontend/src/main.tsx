@@ -15,7 +15,9 @@ import { Loading, Missing, More, Problem } from "./ui";
 import { Notifications } from "./notifications";
 import { Account } from "./account";
 import { returnTarget, signIn } from "./routes";
-import { Repositories } from "./repo-list";
+import { Explore } from "./repo-list";
+import { Library, Feed } from "./library-pages";
+import { PinEditor } from "./pins";
 import { Alias, Activity, Profile } from "./people";
 import { CodeSearch } from "./code-search";
 import { NewRepo, Repository } from "./repos";
@@ -394,13 +396,15 @@ function App() {
               </section>
             ) : (
               <Routes>
-                <Route path="/" element={<Repositories />} />
-                <Route path="/explore" element={<Repositories view="Explore" />} />
+                <Route path="/" element={<Library key={location.key} />} />
+                <Route path="/explore" element={<Explore />} />
                 <Route path="/account" element={user ? <Account user={user} /> : redirect} />
+                <Route path="/feed" element={user ? <Feed key={location.key} /> : redirect} />
+                <Route path="/account/pins" element={user ? <PinEditor /> : redirect} />
                 <Route path="/activity" element={user ? <Activity /> : redirect} />
                 <Route
                   path="/starred"
-                  element={user ? <Repositories view="Starred" /> : redirect}
+                  element={user ? <Library key={location.key} stars /> : redirect}
                 />
                 <Route path="/people/:user" element={<Profile />} />
                 <Route path="/r/:owner/:name" element={<Alias />} />
