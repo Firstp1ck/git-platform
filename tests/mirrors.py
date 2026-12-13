@@ -205,7 +205,7 @@ def transfers(folder, env, password, token, owner, project, gp, config):
     )
 
 
-def exercise(folder, *, tls=False, previous=None):
+def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=None):
     secret = secrets.token_urlsafe()
     vault = folder / "vault"
     vault.mkdir(mode=0o700)
@@ -258,6 +258,23 @@ def exercise(folder, *, tls=False, previous=None):
     password = secrets.token_urlsafe()
     manage("create_user", "alice", "--password-stdin", stdin=password + "\n")
     token = manage("issue_token", "alice")
+
+    def web(origin, *, legacy=False):
+        run(
+            "node",
+            ROOT / "tests/browser_mirrors.mjs",
+            env=os.environ,
+            stdin=json.dumps(
+                {
+                    "url": origin,
+                    "password": password,
+                    "legacy": legacy,
+                    "screenshots": str(screenshots) if screenshots else None,
+                }
+            ),
+            timeout=60,
+        )
+
     if previous:
         with server(env, backend=previous) as old:
             user = Session(old)
@@ -277,6 +294,8 @@ def exercise(folder, *, tls=False, previous=None):
                 denied=True,
             )
             assert "older" in message.lower() or "support" in message.lower()
+            if browser:
+                web(old, legacy=True)
         run(*MANAGE, "migrate", "--noinput", env=env, cwd=BACKEND)
 
     with server(env) as url:
@@ -363,7 +382,12 @@ def exercise(folder, *, tls=False, previous=None):
         assert row["branches"] == ["main", "release"] and row["policy"] == "exact"
         assert row["digest"] is None
         link = str(row["id"])
-        assert gp("pause", "1", link, "--version", str(row["version"])) == {"ok": True}
+        if browser:
+            web(url)
+        else:
+            assert gp("pause", "1", link, "--version", str(row["version"])) == {
+                "ok": True
+            }
         owner.api(
             path + "/" + link + "/remove",
             {"request_id": str(uuid4()), "version": str(row["version"])},
@@ -390,8 +414,16 @@ if __name__ == "__main__":
     parser.add_argument("--examples", action="store_true")
     parser.add_argument("--tls", action="store_true")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--screenshots", type=Path)
     options = parser.parse_args()
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory(prefix="gp-mirrors-") as root:
-            exercise(Path(root), tls=options.tls, previous=options.previous)
+            exercise(
+                Path(root),
+                tls=options.tls,
+                previous=options.previous,
+                browser=options.browser,
+                screenshots=options.screenshots,
+            )
