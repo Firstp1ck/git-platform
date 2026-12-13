@@ -361,7 +361,7 @@ confirmation digest and full share inputs in preview instructions.
 Use --handoff exactly for subscription routes. Reject a missing or
 unexpected flag, an invalid digest, invalid file, absent API credential
 or changed confirmation with exit 2 before disclosure. Use local codes
-usage for invalid input and confirmation_changed for digest mismatch.
+usage for invalid input and confirmation_changed for a digest or origin mismatch.
 For an entirely omitted preview run returns exit 2 with nothing_to_review.
 Use exit 3 with provider_unavailable for transport, timeout and
 non-200 responses, provider_incomplete for the output limits above,

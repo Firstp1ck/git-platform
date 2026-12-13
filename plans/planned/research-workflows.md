@@ -1983,3 +1983,19 @@ failure cases through disposable TLS receivers. The receivers checked
 that the private file existed before responding. The test also checked
 request counts, disclosure text, saved bytes and diagnostic suppression.
 This verifies the test setup. Repeat with the real CLI after integration.
+
+### Stage 6c council decision
+
+At fad170b Astra approved at 9/10 and Neon approved at 9/10. Opus
+scored 8/10 and agreed once the billing and failure cases were explicit.
+Commit 555bd7c meets both conditions. The CLI must match the fixture
+warnings verbatim and reject a changed digest or origin locally.
+Against the previous CLI, the live test reached the first policy
+read and failed because the advice command did not exist.
+
+Start the three isolated implementations from the commit recording
+this decision. The backend downgrade guard should explain that
+"Removing advice would discard" saved data, including a receipt-only
+no-op. The parent will check the restored copy with every route disabled,
+the copied web command against the live CLI, and the absence of any
+provider traffic outside disposable local tests.
