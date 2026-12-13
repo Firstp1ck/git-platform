@@ -27,9 +27,154 @@ path, query, fragment or credentials. IP addresses and all-numeric hosts
 are invalid. Ports range from 1 to 65535 without leading zeroes. The
 client lowercases the host and omits port 443. It verifies the certificate
 and hostname, ignores proxy settings and refuses redirects. For a private
-CA set `SSL_CERT_FILE` to its trusted PEM file. Git uses `GIT_SSL_CAINFO`.
+CA set `SSL_CERT_FILE` to its trusted PEM file. The Git commands below
+use that same setting. Standalone Git uses `GIT_SSL_CAINFO`.
 Unset `GIT_PLATFORM_HTTPS_ORIGIN` to return to the loopback default.
 Run `unset GIT_PLATFORM_TOKEN` when finished. Keep tokens out of clone URLs.
+
+## Pick an account
+
+For the short examples below, define a Bash function with absolute paths
+so you can run it inside another checkout.
+
+```bash
+gp_python=$(command -v python3.13)
+gp_script=$PWD/cli/gp.py
+gp() { "$gp_python" "$gp_script" "$@"; }
+
+read -rs -p 'Work token: ' GIT_PLATFORM_TOKEN_WORK
+echo
+export GIT_PLATFORM_TOKEN_WORK
+gp account add WORK --user alice --origin https://git.example.org
+gp account list
+unset GIT_PLATFORM_URL GIT_PLATFORM_HTTPS_ORIGIN
+gp --account WORK auth status
+gp --account WORK doctor alice/relay
+```
+
+Use an account or repository token. The selector matches
+`[A-Z][A-Z0-9_]{0,31}` and determines the exact variable name.
+Adding an account verifies the token and username at the explicit
+origin. Each authenticated invocation with a named account rechecks
+the username before accessing repository data. A mismatch stops the
+command. Older hosts can still run existing commands with the original
+environment settings.
+
+An explicit `--account` wins over a binding to the current worktree.
+Otherwise gp uses `GIT_PLATFORM_TOKEN` and your configured origin.
+If either origin variable is set alongside a named account, it must
+match that account after normalization. Use an unbound checkout or
+another directory for dedicated dispatch or package credentials.
+`--anonymous` keeps the chosen origin and omits all credentials.
+
+```bash
+gp --account WORK repo clone alice/relay ./relay
+cd relay
+gp account bind WORK
+gp auth status
+gp doctor 7
+```
+
+`auth status` shows the selector, selection source, origin, verified
+user and scope. `doctor` checks the installed Git version. With a
+repository it also reports the canonical name, effective permissions,
+whether the supplied name is an alias and whether the selected token
+can read Git's upload-pack advertisement. It never pushes. Browser
+sessions and standalone Git helpers may select different accounts.
+
+Each linked or nested worktree has its own binding. Use
+`gp account bind OTHER --replace` to change it or `gp account unbind`
+to return to the environment. From outside a deleted checkout use
+`gp account unbind --path /absolute/saved/root`. Listing, binding,
+unbinding and removing are offline operations. Unbind every checkout
+before `gp account remove WORK`, then `unset GIT_PLATFORM_TOKEN_WORK`.
+
+gp stores only selectors, expected usernames, origins and root paths in
+`~/.config/git-platform/accounts.json` (0600, at most 256 KiB). Its
+directory must be 0700. You must own each location from HOME downwards.
+Avoid symlinks and group or other write access on HOME and `.config`.
+Concurrent edits can fail. Check `gp account list` before trying again.
+
+## Check out, link and push an exact commit
+
+Use a numeric repository ID or an owner/name, including a permanent
+alias. The checkout directory must be new. gp stages the result beside
+it and publishes it only on success. A clone checks out main when
+available. Otherwise run `git branch -r` and select a branch with
+`git switch BRANCH`. A PR checkout is detached at the verified head,
+even when the base branch has been deleted.
+
+```bash
+gp pr checkout 7 42 ../review-42
+gp browse 7
+gp browse 7 --pr 42 --tab files
+gp browse 7 --pr 42 --thread 9
+gp browse 7 --ref fix/http --path 'notes α.txt' --line 2
+gp --anonymous repo clone lab/public ../public-copy
+```
+
+`browse` prints a URL. Pull tabs are `files`, `discussion` and `merge`.
+A thread selects discussion. A file link records the observed commit
+even when you omit the line. Lines start at one and require a text
+preview. Public browse, clone and PR checkout support `--anonymous`.
+These commands never change account bindings.
+
+From the branch you intend to publish, review `git status` and
+`git rev-parse HEAD`. Supply its full 40-character lowercase commit ID.
+
+```bash
+gp repo push 7 --branch fix/http --oid "$REVIEWED_OID"
+```
+
+gp requires the current branch and commit, push permission, one ordinary
+origin URL on this host and no push URL. It resolves old names and prints
+the actor, canonical destination, branch and commit on stderr before
+transmission. The isolated sender leaves local tracking refs and
+remotes unchanged. It skips hooks, helpers, submodules and URL rewrites.
+Git shortcuts have a 120-second deadline and a 1 MiB limit on each Git
+output stream.
+
+`push_rejected` means Git refused the update. `push_unverified` means
+gp lost confirmation or could not verify the acknowledged update.
+Compare the remote branch with the disclosed commit before trying again.
+Only a verified topic with an available main gets a new pull request link.
+
+## Script API requests
+
+```bash
+gp schema
+gp api /repos --fields id,name --paginate
+gp api /repos/7/issues --query limit=10 --query before=30
+gp --anonymous api /repos/7/pulls --fields number,title --paginate
+gp api /repos/7/issues --method POST --input issue.json --request-id "$REQUEST_ID"
+```
+
+Both commands print JSON. `schema` always reads the public catalog without
+a credential. `api` checks the catalog once and uses the selected token
+unless you specify `--anonymous` for a public or readable GET. Supply a
+relative path under `/api/v1`, with a single leading slash. Pass distinct
+query keys separately. gp encodes each value once.
+
+Repository, issue and pull lists support comma-separated fields and
+pages of 1–25 rows. `--paginate` combines strictly descending `before`
+pages and returns `{"items":[...],"next":null}` only on complete success.
+Use one GET per page for ranked code search and access grants. Permissions
+can change between pages. On failure start again at the original cursor.
+For manual paging, omit `--paginate` and pass each successful page's
+`next` as `--query before=ID`. Aggregation stops at 100 pages, 8 MiB or
+120 seconds. A single response can use up to 8 MiB. Narrow large pull
+lists with `--fields` or `--query limit=N` and use `gp pr show` for
+a large individual pull.
+
+General writes cover issues, discussions, pull creation, projects,
+profile edits, stars and inbox state. Supply a UTF-8 JSON object in
+a regular file or pipe it to `--input -`. Omit `request_id` in the body.
+gp inserts the canonical lowercase UUID from `--request-id`. Keep the
+input and encoded request within 1 MiB. gp never automatically resubmits
+a write. If the outcome is uncertain, keep the same host, account,
+operation, body and UUID. On throttling, `retry_after` gives a validated
+delay in seconds when available. Keep using the dedicated commands for
+credentials, binary transfers, workflow control and review advice.
 
 ## Find a public repository
 
@@ -51,8 +196,9 @@ Authorization. It works only with `explore`, `repo show`, `branches`, `tree`,
 `merge list`, `merge show`, `repo resolve`, `repo social`,
 `profile show`, `profile repos`, `profile activity`, `project list`, `project show`,
 `code-search` and all reads under `tag`, `release` and `package`, including
-downloads. Other commands reject the flag. Without it,
-every command requires a token. A bad credential fails even for public reads.
+downloads. The account and scripting sections above describe the new
+commands that support anonymous access. A bad explicit credential fails
+even for public reads.
 
 Explore matches a literal part of owner/name ignoring ASCII case. Keep spaces
 and punctuation inside quotes. Supply 1–129 printable ASCII characters with
@@ -383,7 +529,10 @@ Copy the preview command from **Review and merge** or use the `pin` array
 above with the current policy version, route and model. Keep the same
 trusted Git host configured throughout. The follow-up commands printed
 by preview set the same origin for each invocation and use the absolute
-paths of the interpreter and script that ran the preview.
+paths of the interpreter and script that ran the preview. A preview with
+a named account pins `--account NAME` in both printed commands, including
+when the current checkout supplied the binding. Keep the matching
+`GIT_PLATFORM_TOKEN_NAME` available when switching directories.
 
 ```bash
 review=(7 42 "${pin[@]}" --version "$VERSION" --route "$ROUTE" --model "$MODEL")
@@ -1046,7 +1195,7 @@ also include `filename` and `sha256`.
 | 1 | HTTP rejection, redirect or withdrawn file |
 | 2 | Invalid arguments or configuration |
 | 3 | Transport failure, invalid success response or failure to save a verified file |
-| 130 | Interrupted during the HTTP request or while saving a download |
+| 130 | Interrupted during a request, Git operation or download |
 
 Binary uploads and content downloads have a 60-second deadline. Ordinary
 JSON requests allow 15 seconds per socket operation and 30 seconds for the
