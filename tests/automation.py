@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from identity import Session
@@ -150,6 +151,66 @@ def observations(folder, repo, manage, git, cli, step, head):
     print("Duplicate scans skipped unchanged tips and observed a recreated source.")
 
 
+def runner_limits(folder, rid, base, owner, cli, process):
+    def command(name, code, seconds):
+        return {
+            "name": name,
+            "argv": ["/usr/bin/python3", "-I", "-c", code],
+            "seconds": seconds,
+        }
+
+    def submit(name, steps):
+        revision = publish(folder, cli, rid, name, ["manual"], steps)
+        receipt = cli("workflow", "dispatch", rid, str(revision["id"]), "--oid", base)
+        return str(receipt["id"])
+
+    for reason, code, seconds in (
+        ("timeout", "import time; time.sleep(10)", 1),
+        ("output_limit", "print('x' * 262145)", 10),
+        ("exit", "raise SystemExit(7)", 10),
+    ):
+        job = submit(reason, [command("probe", code, seconds)])
+        process(rid)
+        row = cli("run", "show", rid, job)
+        assert (row["status"], row["reason"]) == ("failed", reason), row
+        log = cli("run", "logs", rid, job)
+        assert log["truncated"] == (reason == "output_limit")
+        if reason == "output_limit":
+            assert log["chunks"] == [{"step": "probe", "text": "x" * 262144}]
+        elif reason == "exit":
+            assert row["steps"][0]["exit_code"] == 7
+
+    job = submit(
+        "cancel",
+        [
+            command("first", "print('not yet published')", 10),
+            command("second", "import time; time.sleep(25)", 30),
+        ],
+    )
+    path = f"/repos/{rid}/automation/runs/{job}"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(process, rid)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            state = owner.api(path)
+            if state["steps"][1]["status"] == "running":
+                break
+            if worker.done():
+                worker.result()
+                raise AssertionError(state)
+            time.sleep(0.1)
+        else:
+            raise AssertionError("The second step never started")
+        assert state["steps"][0]["status"] == "success"
+        assert owner.api(path + "/log")["chunks"] == []
+        cli("run", "cancel", rid, job)
+        worker.result(timeout=12)
+    assert cli("run", "show", rid, job)["status"] == "cancelled"
+    print(
+        "Timeout, output cap, exit failure, withheld logs and active cancellation passed."
+    )
+
+
 def exercise_automation(folder, url, passwords, manage, git, cli, process):
     repo = cli("repo", "create", "automation")
     rid = str(repo["id"])
@@ -268,3 +329,5 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process):
         "Shared policy versions, hidden logs, transitive disabling and revocation passed."
     )
     observations(folder, repo, manage, git, cli, step, head)
+    if process:
+        runner_limits(folder, rid, base, owner, cli, process)

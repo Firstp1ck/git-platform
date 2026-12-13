@@ -1389,3 +1389,12 @@ local TLS receiver with an injected test transport. Verify signed bytes,
 duplicate UUID handling, response loss, disabled sending, stop on revocation,
 re-enrollment after restore, no redirect and safe failure without trust.
 No provider or external receiver participates in these tests.
+
+### Automation integration in progress
+
+Merged the CLI at 7bc0fcd. The original and landing acceptance suites
+passed without the browser against the previous server. The automation
+scenario reached workflow validation and received the expected 404 from
+that server. Added opt-in checks for timeout, output overflow, exit code
+and cancellation in a second step while the first step's log is withheld.
+Ruff passed. Execution of these new assertions needs the Stage 6a backend.
