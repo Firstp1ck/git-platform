@@ -436,7 +436,9 @@ def run_benchmark(scale: str, samples: int) -> dict:
         meta = seed_dataset(data_dir, scale)
 
         # Benchmark languages.rebuild before starting server (exclusive writer lock).
-        lang_result = bench_languages_rebuild(data_dir, meta["main_repo_id"], samples=max(4, samples // 2))
+        lang_result = bench_languages_rebuild(
+            data_dir, meta["main_repo_id"], samples=max(4, samples // 2)
+        )
 
         port = free_port()
         origin = f"http://127.0.0.1:{port}"
@@ -641,7 +643,11 @@ def run_benchmark(scale: str, samples: int) -> dict:
                 ("cli_library_repos", [str(PYTHON), str(CLI), "--json", "library", "repos"], True),
                 ("cli_feed", [str(PYTHON), str(CLI), "--json", "feed"], True),
                 ("cli_recent", [str(PYTHON), str(CLI), "--json", "recent"], True),
-                ("cli_pr_review", [str(PYTHON), str(CLI), "--json", "pr", "review", str(main_id), "1"], True),
+                (
+                    "cli_pr_review",
+                    [str(PYTHON), str(CLI), "--json", "pr", "review", str(main_id), "1"],
+                    True,
+                ),
                 (
                     "cli_code_search",
                     [
@@ -738,7 +744,9 @@ def run_benchmark(scale: str, samples: int) -> dict:
 
 
 def print_report(result: dict, baseline: dict | None = None):
-    print(f"\n=== Git Platform Performance Benchmark ({result['scale']}, samples={result['samples']}) ===")
+    print(
+        f"\n=== Git Platform Performance Benchmark ({result['scale']}, samples={result['samples']}) ==="
+    )
     print(f"Workload: {result['counts']}")
     res = result["resources"]
     print(
@@ -773,7 +781,9 @@ def print_report(result: dict, baseline: dict | None = None):
             print(f"\nERROR: Response digest mismatch on: {mismatches}", file=sys.stderr)
             raise SystemExit(1)
     else:
-        print(f"{'Metric':<25} {'Cold(ms)':>10} {'WarmMed':>10} {'WarmMin':>10} {'Bytes':>9} {'Digest':>17}")
+        print(
+            f"{'Metric':<25} {'Cold(ms)':>10} {'WarmMed':>10} {'WarmMin':>10} {'Bytes':>9} {'Digest':>17}"
+        )
         for name, m in result["metrics"].items():
             b = str(m.get("bytes", "-"))
             d = m.get("digest", "-")
