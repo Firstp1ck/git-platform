@@ -253,14 +253,19 @@ def transfers(folder, env, password, token, owner, project, gp, config):
             *approved_flags(gp("list", rid)),
             "--branches",
             "main,notes",
+            "--interval",
+            "3600",
             "--confirm-preview",
         )
         preview = tick(rid)
         assert preview["policy"] == "preserve" and preview["total"] == 1
         approve(rid, exact=False)
-        assert tick(rid)["state"] == "active"
+        active = tick(rid)
+        assert active["state"] == "active" and active["next_at"] is not None
         third = commit("another change")
         git("push", str(remote), "main", ":refs/heads/notes")
+        calls = len(http.calls)
+        assert tick(rid) == active and len(http.calls) == calls
         control("sync", rid)
         stopped = tick(rid)
         assert stopped["state"] == "paused" and stopped["result"] == "conflict"
@@ -355,6 +360,19 @@ def check_restore(folder, env, password, pending_id):
     print("Repeated offline disarm left the restored preview paused.")
 
 
+def check_owner_access(url, owner, path, password):
+    other = Session(url)
+    other.api(path, expected=401, error="auth_required")
+    other.login("bob", password)
+    other.api(path, expected=404, error="repository_not_found")
+    owner.api(
+        "/repos/1/access",
+        {"user": "bob", "role": "writer", "request_id": str(uuid4())},
+    )
+    other.api(path, expected=403, error="forbidden")
+    other.api(path, fixture("mirrors")["custom"], expected=403, error="forbidden")
+
+
 def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=None):
     secret = secrets.token_urlsafe()
     vault = folder / "vault"
@@ -407,6 +425,8 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
     manage("migrate", "--noinput")
     password = secrets.token_urlsafe()
     manage("create_user", "alice", "--password-stdin", stdin=password + "\n")
+    other_password = secrets.token_urlsafe()
+    manage("create_user", "bob", "--password-stdin", stdin=other_password + "\n")
     token = manage("issue_token", "alice")
 
     def web(origin, *, legacy=False):
@@ -482,7 +502,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
         assert initial["configuration"] == "ready" and initial["custom"]
         assert initial["repository"] == "alice/relay" and initial["mode"] == "private"
         assert initial["items"] == [] and len(initial["remotes"]) == 1
-        Session(url).api(path, expected=404, error="repository_not_found")
+        check_owner_access(url, owner, path, other_password)
 
         for direction in ("pull", "push"):
             reserved = dict(
