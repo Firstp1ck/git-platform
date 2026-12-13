@@ -314,7 +314,7 @@ class Broker(threading.Thread):
             reply["result"] = entry["result"]
         except policy.Refusal as refusal:
             entry.update(decision="refused", reason=refusal.reason, detail=refusal.detail[:200])
-            reply.update(reason=refusal.reason)
+            reply = {"decision": "refused", "reason": refusal.reason}
         self.sup.rec.emit("broker", **entry)
         conn.sendall((json.dumps(reply) + "\n").encode())
 
