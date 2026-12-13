@@ -354,3 +354,207 @@ at least headings and fenced blocks. Display unsupported markup as
 literal text. Keep images and embedded HTML inert. Give the tree a
 focus target and preserve keyboard access to Jump to files, even with
 a long README.
+
+## Recording changes and recovering after a restart
+
+Keep one latest change per repository. Compare UTC timestamps first.
+For equal timestamps prefer the later kind in this order, from lowest
+to highest priority.
+
+    push merge release issue issue_comment pull comment thread reply
+
+Use the six Activity sources' creation times and the release creation
+time. Update the summary in the same transaction as each new row.
+Record a verified merge only when publication changes to merged. Store
+the time the writer entered publishing with the intent, so a later
+reconciliation cannot put it ahead of a newer discussion. Never use
+the time a merge entered the queue. Make the comparison and update
+atomic. No new entries go into Activity, Inbox or webhook deliveries.
+
+### Git writes
+
+Only the service writes refs in a running installation. Use the existing
+repository lock and keep its descriptor open in Git writers. Take no
+Git snapshot inside a SQL transaction. Ignore HEAD, private merge
+evidence and all refs outside refs/heads/ and refs/tags/.
+
+1. Under the lock, resolve any earlier interrupted receive before the
+   next ref mutation, including publication of a merge. Keep the existing
+   merge recovery and branch protection checks. An unresolved merge must
+   still prevent a push.
+2. Before receive-pack, hash the raw bytes of the ref list ordered by
+   full ref name. Use SHA-256 over rows containing the raw object ID,
+   a space, the full ref name and LF. An empty list is valid. Use the
+   supervised Git adapter with a fresh two-second deadline and a 64 MiB
+   output limit per snapshot. Do not reuse a deadline from before the
+   potentially 60-second receive.
+3. After the snapshot recheck push authority and save a pending record
+   containing the digest and server time in one transaction. Hide the
+   language estimate while a receive or merge publication is pending.
+   If saving fails, do not launch the writer. Never log ref names.
+4. Once Git stops, compare a second snapshot under the lock, including
+   on a transport error. In one transaction apply a push change at the
+   saved start time only if the digests differ, invalidate any out-of-date
+   estimate and clear the pending record. Keep the Git response intact
+   even when later bookkeeping fails. A successful push with no changed
+   branch or tag has no effect on recency.
+5. After interruption use the same comparison under the lock. Never run
+   receive-pack again. If the final read or SQL write fails, keep the
+   pending record, report the repository ID to the operator and leave the
+   language estimate unknown. Refuse a subsequent ref write with 503
+   service_unavailable until recovery can resolve the record.
+
+If the initial ref list is too large or unavailable, keep Git usable.
+Store an explicit unknown baseline before launching Git. In this case
+invalidate the estimate, preserve the previous last known change and
+report the gap to the operator. No comparison can establish a new time
+for that push. If a pending final snapshot exceeds the fixed byte limit,
+finish it as the same documented gap so even a deletion that brings the
+repository back under the limit can proceed. Never treat a failed read
+as an empty list.
+
+### Refreshing estimates
+
+Use the writer lock to serialize scans against ref changes. On publish
+of a new empty repository store a known empty estimate. Attempt a bounded
+refresh after a changed push, verified merge, completed fork and change
+of visibility. Run it after the write commits. Reuse a held lock or
+acquire it after leaving the transaction. Never acquire the lock while
+holding SQLite. Do not turn a committed operation into a reported
+failure because its estimate is missing.
+
+Read the selected branch tip under the lock, then scan that commit.
+In a short transaction publish counts only for the same ready repository
+and visibility version with no unresolved writer. Discard previous counts
+on a changed tip, version mismatch or failed scan. Limit the index to
+one current estimate per repository and one positive count per language.
+Allow zero rows for a known empty estimate. Never reuse a private
+estimate after publication. Library and Feed reads use SQL only.
+
+Provide `manage.py refresh_discovery REPO_ID` and an explicit `--all`
+alternative for an upgrade. Visit ready repositories in ID order, one
+lock at a time. Reconcile pending receives, respect unresolved merge
+recovery and rebuild estimates. Report IDs and counts for refreshed,
+incomplete and failed repositories. Continue past a busy repository,
+exit nonzero on unresolved writes or operational failures and distinguish
+a scan that exceeded its coverage limit. Repeating the command leaves
+recency unchanged except for the first recovery of an actual ref change.
+
+### Upgrade and rollback
+
+Migration 0012 follows 0011. Keep the existing tables and triggers
+intact. Backfill the latest known changes from Activity source rows,
+releases and the existing verified “Merge pull request” audit events.
+Leave all other change times unknown. Never read Git from the migration.
+Run the refresh command after upgrade. Include this step on an offline
+restore after checking merge recovery.
+
+Enforce one pin per repository and slot for each user with slots 1–12.
+Reject ineligible pin inserts and updates. Guard against replacements
+that bypass eligibility or version advances. Enforce automatic removals
+when a repository goes private or a required star disappears, including
+direct SQL changes. Advance each affected editor version once per such
+removal. Gaps in position after automatic removal have no public meaning.
+Keep pin versions nonnegative and monotonic. Bound submitted versions
+to 18 decimal digits and repository IDs to the existing positive ID
+grammar. Reject duplicate IDs and embedded spaces.
+
+A clean reverse and reapply must preserve the older guards. Refuse
+reversal with any saved pin order or version, pin receipt including a
+no-op, pending receive, unresolved publication time or recorded push
+time that cannot be backfilled. Disposable language counts can be
+rebuilt. Restore the matching offline database and repositories together
+to roll back an installation with new state.
+
+## CLI
+
+Keep the existing `repo list`, `starred`, `profile show`, `tree` and
+`activity` commands unchanged. The new commands below also support
+named accounts and JSON output. ID means a numeric repository ID.
+
+```sh
+gp library repos --ownership mine --language python --days 30
+gp library stars --ownership others --kind fork --sort changed --page 2
+gp recent --q relay
+gp feed
+gp profile pins alex
+gp pins show
+gp pins set --version 0 --ids 8,10 --confirm-public
+gp pins set --version 1 --clear
+gp overview 10 --ref main
+```
+
+Accept each library query key as a flag, using --min-stars for
+min_stars. Use --q on both collections and recent. Print total matches,
+current page, next page if any and missing estimates separately in
+human output. Explain what each change time means. Show the language
+overlap for each suggestion and unknown coverage even on an empty Feed.
+Show the README before listing the files in overview and retain the
+usual escaping for untrusted terminal text. Allow --anonymous on
+profile pins and overview. Require ordinary authentication elsewhere.
+
+Pins show returns the editor. Pins set requires --version and exactly
+one of --ids or --clear. Send the empty string for clear, public for
+--confirm-public and empty confirm otherwise. Accept --request-id for
+an exact retry. Print the public biography warning before a confirmed
+save. Human success refreshes the editor separately. A failed refresh
+does not imply a failed save. JSON success is always the original
+receipt. On a conflict direct the user to pins show. On 404 not_found
+for an unavailable new route, keep the normal exit 1 and point to the
+existing commands where applicable. Never drop a requested filter to
+produce a successful result on an older host.
+
+### Catalog entries
+
+Use version 1 with the existing descriptor names. All seven reads allow
+the general client. Only the two library pages have paging descriptors.
+Keep fields empty. Pin replacement has account access, response object,
+receipt replay, client false and body confirm, ids, request_id, version.
+
+| GET | Access | Response |
+| --- | --- | --- |
+| /library | member | object |
+| /library/stars | member | object |
+| /recent | member | object |
+| /feed | account | object |
+| /account/pins | account | object |
+| /people/{user}/pins | public | items |
+| /repos/{id}/overview | read | object |
+
+## Web routes and recovery
+
+Keep / for signed-in Repositories and /starred for Stars. Use the
+library query parameters directly in the address, including page.
+Preserve a nonempty query on / through the login redirect. The public
+Explore search keeps its own controls. Keep old /starred?before= links
+on the original list until the user starts a new search. Provide a
+visible link back to the first page. Reject invalid query parameters
+with an explanation and a way to clear them.
+
+Add /feed and /account/pins to authenticated routes and the sign-in
+return list. Link the pin editor from Account and the user's profile.
+Show pins above the repository and activity tabs on /people/{user}.
+Fetch the profile and pins independently. A profile with zero owned
+repositories and zero contributions can still have public pins. Keep
+the ability to read a profile when an older host lacks the pins route.
+
+Keep unsaved pin order in memory across picker searches and temporary
+failures. On a conflict show the current order separately, remove names
+and links for inaccessible entries and require an explicit choice to
+start again. Protect the edit on navigation. A lost acknowledgement
+offers the same UUID and payload. Recheck eligibility after a star
+or visibility change. Clear account data on confirmed access loss or
+sign-out, including cached search suggestions and open menus.
+
+Show Switch repository in a signed-in repository workspace. Open it
+with the keyboard, load recent on each open and provide a labelled
+search. Keep the trigger, search and results reachable on a narrow
+screen. Ignore a late result for a different query, account or workspace.
+Never offer a stale destination as the current selection.
+
+On 404 not_found for a new route, isolate the unavailable feature.
+On the home and Stars pages offer an explicit link to an unfiltered
+legacy list if filters were requested. Ordinary unfiltered visits can
+load the old list directly with a notice. Keep existing sign-in and
+repository denial handling for 401, 403 and 404 repository_not_found.
+Do not treat a missing person as a missing host feature.

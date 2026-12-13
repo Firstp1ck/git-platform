@@ -2270,3 +2270,20 @@ after Git has updated the ref. A disposable real Git client reported
 the 502. A fresh ls-remote found the exact commit and the test server
 recorded one receive POST. The integrated CLI must exit 3 with
 push_unverified and no PR link in the same case.
+
+### Personal discovery storage and client choices
+
+A lost push acknowledgement must not hide a change from the repository
+switcher. Delayed recovery must not make that change newer than a later
+comment. The [draft](../../docs/personal-discovery.md) records a digest
+and time before each receive under the repository writer lock. It also
+covers merge intent times, language coverage, versioned public pins,
+0012 rollback and exact web and CLI routes.
+
+I exercised the supervised Git adapter with an empty repository, a
+private evidence ref and 100,000 synthetic packed tags. The evidence ref
+left the empty digest unchanged. Listing and hashing 5,900,000 bytes
+took 47.83 ms on this host. After deleting one tag, the list contained
+99,999 entries and the digest changed. The tags all pointed to one
+object. This measures ref enumeration and hashing on a warm filesystem,
+not an upper bound for large pushes or loose refs.
