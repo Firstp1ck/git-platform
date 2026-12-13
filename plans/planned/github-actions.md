@@ -1,6 +1,6 @@
 # GitHub Actions compatibility for Git Platform
 
-**M0 failed, 13 December 2026.** Neither tested engine independently verified steps under guest administrator and Docker access. [The executor decision](#m0-executor-decision) blocks M1. Production execution is unchanged.
+**M0 remains open, 13 December 2026.** Both initial engine trials failed under unrestricted guest administration. The owner approved a [confined Linux prototype](#confined-linux-prototype) that preserves independent step checks and the process limit. M1 remains blocked. Production execution is unchanged.
 
 A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
 
@@ -254,7 +254,7 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 
 | Open dependency | Owner and recommended resolution | Blocks |
 | --- | --- | --- |
-| The GitHub worker and act both observe steps inside the job-controlled guest. Each adapter used its correction repeat. | Decide how to protect launch, wait, limits and workspace observations before any new adapter trial. Preserve the approved privilege model until the owner changes it. | M1 |
+| The GitHub worker and act both observe steps inside the job-controlled guest. Each adapter used its correction repeat. | The owner approved a separate Linux supervisor experiment. Prove launch, wait, limits and workspace observations at the revised maximum privilege. Keep both original results. | M1 |
 | The [profile](../../tests/actions/spike/expected/profile.json) specifies one writable disk. The experiment used two. The matrix run also included an excluded defining job and a producer retry. The service origins used HTTP on loopback. | Keep the original expected results. Test the exact selected jobs and origin contract on an approved executor. Record boot, permit and cleanup separately. | M0 checks 7–11 |
 | The action inventory establishes package identity. It does not establish bundled contents, complete notices or redistribution permission. | Keep action, runtime and image redistribution disabled pending review. See [dependency evidence](#m0-action-dependencies). | M1 |
 | Private artifact code was uncommitted at inspection; resolved by `e43a479` before plan delivery. | Integration owner uses the committed implementation, rechecks storage and SQL assumptions and records the current base before implementation. Do not copy drafts or reserve a future migration number. | Baseline recheck before M1 and M6 |
@@ -267,7 +267,7 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 
 ### Product decisions before enablement
 
-The product owner approved the following policies and verification limits on 13 December 2026. The first Linux pool must provide guest administrator privileges and access to Docker inside the guest. M0 must demonstrate the observation boundary with both available. The host Docker socket stays inaccessible. Production activation, purchases, real deployments and migration of user data remain outside this approval.
+The product owner approved the following policies and verification limits on 13 December 2026. After the original engine trials, the owner revised decision 4 for the [confined Linux prototype](#confined-linux-prototype). Workflows may administer their isolated workload and use Docker builds and services. They cannot administer the whole VM or run privileged containers. Independent step verification and the 512-task ceiling remain required. The host Docker socket stays inaccessible. Production activation, purchases, real deployments and migration of user data remain outside this approval.
 
 | Decision owner | Policy | Applies at |
 | --- | --- | --- |
@@ -444,12 +444,21 @@ The integration owner checked the proposed runner change against version 2.339.0
 
 If the owner keeps unrestricted VM control, any experiment based only on host-observed VM lifecycles would require revising the process limit and treating results as self-reported. Those runs cannot meet the current merge or deployment contract. No reviewer demonstrated a protected backend for unrestricted administration. None of these reviews establishes that every possible future backend is infeasible.
 
+### Confined Linux prototype
+
+On 13 December 2026 the owner selected the confined workload option after the three design reviews. This supersedes the unrestricted Linux privilege requirement for the new experiment. Preserve the original profiles, expected outcomes and recordings as historical evidence. Use one Opus worker, at most five engineering days and one correction repeat for the new prototype. A failed trial consumes the repeat only when the corrected prototype runs again. The previous adapters receive no additional attempts.
+
+1. [ ] Freeze a new versioned profile, expected outcomes, exact inputs and trust diagram before implementation. Use synthetic data and a fresh offline KVM guest for each run under the existing [host and job ceilings](#m2-dispatch-one-linux-job-and-recover-it). Separate the protected Linux supervisor and its reporting path from the workload's administrator and Docker access.
+2. [ ] Verify host limits before granting the execution permit. Observe the exact process launch and wait independently for each step. Distinguish successful execution, failed launch, exit 74, signal, cancellation and absent result. Reject missing required phases, stale or conflicting evidence and guest-only success. Keep the 512-task ceiling outside workload control, including service and build descendants. Check cleanup independently.
+3. [ ] Demonstrate administrator operations within the workload, a real Docker image build without external access and a running service used by a later step in the same job. Check the shared workspace and per-step files separately. Refuse VM-wide administration, privileged containers, host networking and unrestricted mounts. Preserve job isolation between fresh guests.
+4. [ ] Return commands, provenance, measurements, failure cases, observed evidence and an independent review. A successful supervisor prototype would still need the full M0 adapter, matrix, protocol, lifecycle and licensing checks. No self-reported result may satisfy a required check or deployment gate. Native Windows and macOS remain unverified.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
 2. [x] Owner approval covers YAML and dependency changes. Keep rerun pins immutable, run details private, mirrors reviewed and repositories isolated. No implicit internet access or secret sharing.
 3. [x] Require independent approval and approved deployment targets. Keep only approved diagnostics after failure. Fork checks are opt-in and isolated. Every required job must pass. Test one change per queue candidate.
-4. [x] Require guest administrator and guest Docker access from the first Linux job. Verify under the [approved KVM conditions](#product-decisions-before-enablement). Treat unavailable native pools as blockers.
+4. [x] The owner initially required VM-wide guest administration and Docker. After the failed trials the owner approved [workload-scoped administration and Docker](#confined-linux-prototype), while retaining independent step checks and the process cap. Treat unavailable native pools as blockers.
 5. [x] Verify the plan edge cases. The [review decisions](#review-decisions) below extend the numbered checks. Before each wave, freeze its upstream examples, substitutions, companion repositories, payloads, dependencies, licenses, images and independent expected outcomes. Keep separate negative cases.
 
 ### M0. One authorized job
