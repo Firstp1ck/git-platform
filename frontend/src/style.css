@@ -435,6 +435,10 @@ time {
   max-width: 100%;
   font: 400 14px/21px var(--mono);
 }
+.copy [aria-busy="true"] {
+  opacity: 0.65;
+  cursor: progress;
+}
 .copy code {
   white-space: pre-wrap;
   user-select: all;
@@ -1681,7 +1685,8 @@ textarea#bio {
 .automation .stack > .hint {
   margin: -6px 0 0;
 }
-.automation summary {
+.automation summary,
+.checkout summary {
   cursor: pointer;
   padding: 6px 0;
   color: var(--violet);
@@ -1852,6 +1857,24 @@ textarea#bio {
 .review-agents .event-options {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 295px), 1fr));
 }
+.checkout {
+  margin-block: 8px 14px;
+}
+.checkout summary {
+  width: fit-content;
+  padding-block: 9px;
+}
+.checkout .copy {
+  margin-block: 14px;
+}
+:is(.checkout, .clone, .clone-command, .tip) .copy {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+:is(.checkout, .clone, .clone-command, .tip) .manual {
+  grid-column: 1/-1;
+}
 .advice-command .copy {
   align-items: start;
   flex-wrap: nowrap;
@@ -1866,6 +1889,7 @@ textarea#bio {
 .advice-settings .subtle {
   font-weight: 400;
 }
+.checkout .icon,
 .advice-command .icon {
   background: white;
   border-color: var(--edge);

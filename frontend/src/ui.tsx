@@ -102,8 +102,15 @@ function Clipboard({ value, label, short }: { value: string; label: string; shor
     return () => clearTimeout(timer);
   }, [status]);
   const manual = status === "manual";
+  const text = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (manual && document.activeElement === button.current) text.current?.focus();
+  }, [manual]);
   const [pending, setPending] = useState(false);
   async function copy() {
+    if (pending) return;
+    setStatus("");
     setPending(true);
     try {
       await navigator.clipboard.writeText(value);
@@ -116,19 +123,34 @@ function Clipboard({ value, label, short }: { value: string; label: string; shor
   }
   return (
     <span className="copy">
-      <code title={short ? value : undefined}>{short && !manual ? value.slice(0, 8) : value}</code>
+      <code
+        ref={text}
+        title={short ? value : undefined}
+        tabIndex={manual ? 0 : undefined}
+        onFocus={(e) => window.getSelection()?.selectAllChildren(e.currentTarget)}
+      >
+        {short && !manual ? value.slice(0, 8) : value}
+      </code>
       <button
         type="button"
         className="icon"
         title={"Copy " + label}
         aria-label={"Copy " + label}
-        disabled={pending}
+        ref={button}
+        aria-disabled={pending}
+        aria-busy={pending}
         onClick={copy}
       >
         {status === "copied" ? <Check /> : <Copy />}
       </button>
       <span role="status" className={manual ? "manual" : "sr"}>
-        {manual ? "Select the text and copy it manually." : status ? "Copied" : ""}
+        {pending
+          ? "Copying…"
+          : manual
+            ? "Select the text and copy it manually."
+            : status
+              ? "Copied"
+              : ""}
       </span>
     </span>
   );

@@ -109,11 +109,13 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
   const defaultBase = names.includes("main") ? "main" : (names[0] ?? "");
   const base = target ?? defaultBase;
   const head = source ?? names.find((name) => name !== defaultBase) ?? defaultBase;
+  const missing = data && [head, base].find((name) => name && !names.includes(name));
+  const available = names.length >= 2 && names.includes(head) && names.includes(base);
   const [validation, setValidation] = useState("");
   const list = root + "/pulls";
   const declaration = useDeclaration(
     root,
-    { title, body, base, head },
+    { title, body, base, head: available ? head : "" },
     create.locked,
     canCreate || checking,
   );
@@ -156,6 +158,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
           event.preventDefault();
           if (!canCreate) return;
           if (!create.attempt) {
+            if (!available) return;
             if (head === base) return setValidation("Choose two different branches.");
             if (!title.trim() || !validLength(title, 200))
               return setValidation("Enter a title of up to 200 characters.");
@@ -179,6 +182,12 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
           names.length < 2 && (
             <p className="notice">Push at least two branches before opening a pull request.</p>
           )
+        )}
+        {missing && (
+          <p role="alert" className="problem">
+            Branch <code>{missing}</code> no longer exists. Refresh branches or choose another
+            branch.
+          </p>
         )}
         <div className="pair">
           {picker("From", head, setSource)}
@@ -238,7 +247,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
             ) : (
               <button
                 className="primary"
-                disabled={create.pending || (!create.attempt && names.length < 2)}
+                disabled={create.pending || (!create.attempt && !available)}
               >
                 {create.pending
                   ? "Creating…"
