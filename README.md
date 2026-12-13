@@ -301,6 +301,55 @@ Recheck credentials, workflow definitions and requirements before
 reenabling the worker. Migration 0009 blocks reversal that would lose
 automation history or credentials.
 
+## Review automated submissions
+
+Owners choose **Hold**, **Allow** or **Decline** in **Settings → Integrations**.
+Hold is the default. Declare the tool when opening an automated issue or
+pull request. Follow the contribution from **Issues** or **Pull requests**
+to see its status or withdraw it. An owner can inspect a held submission
+and approve or reject it. Changing the policy to Allow leaves earlier
+submissions on hold.
+
+Approval publishes the proposal under the original sponsor's name with
+the declared tool visible to readers. Logging out after filing in the
+browser leaves the proposal usable. Losing permission, resetting the
+password for a browser submission or revoking the submitting token
+prevents approval. If a branch moves, inspect the new comparison and
+submit it separately. The old proposal can still be rejected.
+
+## Send events to an approved receiver
+
+Delivery is optional. A repository owner can subscribe to issue and PR
+openings, verified merges, release publication and completed runs.
+Declared automated openings are excluded. A completed run can mean
+cancellation before execution. The receiver gets IDs, event time and
+a revision when applicable. Even these fields can disclose activity
+in a private repository.
+
+1. As operator, prepare the [destination file](docs/integrations.md#selecting-a-destination)
+   outside the data directory, web build and backups. Use mode 0600,
+   a pinned address, a verified TLS hostname and a separate signing key
+   per receiver. Set `GIT_PLATFORM_DESTINATIONS` to its absolute path
+   for both the web service and delivery process.
+2. As owner, confirm the hostname, audience and events in **Settings →
+   Integrations**. Check the first waiting event after a matching change.
+   A visibility change or destination rotation requires removing the
+   old subscription and confirming a new one.
+3. Verify [signatures, timestamp freshness and duplicate IDs](docs/integrations.md#delivering-an-event)
+   at the receiver. Only when ready to transmit, run one batch from
+   `backend/` for the chosen repository. For example, repository 7 uses
+   `GIT_PLATFORM_DELIVERY=1 uv run --locked python manage.py deliver_events 7 --limit 10`.
+   Repeat on an operator-managed timer. Starting the web service alone
+   sends nothing.
+
+Inspect delivery history before retrying. An uncertain attempt may have
+reached the receiver. A manual retry advances the next attempt and
+retains the same delivery UUID. Each delivery gets at most four attempts
+within 24 hours. The queue holds 1,000 outstanding events per repository.
+If the missed count increases, reconcile the receiver against the host.
+Removing a subscription stops waiting work. A transmission already in
+progress can still arrive.
+
 ## Verification and recovery
 
 The browser tests require Chromium for the locked Playwright version. After
@@ -330,8 +379,9 @@ On a configured Linux worker, run
 to exercise real isolated jobs and merge checks against a disposable host.
 
 Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
-backing up, upgrading or restoring. Stop workflow scans, execution and
-merge processing too. Allow up to 75 seconds for in-flight Git work.
+backing up, upgrading or restoring. Stop workflow scans, execution,
+delivery timers, active delivery workers and merge processing too.
+Allow up to 75 seconds for in-flight Git work.
 After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
@@ -339,6 +389,15 @@ Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Keep the server offline. A backup can bring back revoked tokens, previous
 passwords and grants. Reconcile visibility, grants, teams and requests before
 reopening the installation. Use the pre-upgrade backup for a rollback.
+
+On versions with integrations, keep delivery disabled after restore.
+From `backend/`, run `uv run --locked python manage.py disarm_deliveries`
+before starting any timer. This retires restored subscriptions across
+all repositories. If a worker holds a lock, stop it and repeat the
+command. Check uncertain deliveries with each receiver, review held
+contributions and have owners subscribe again. Migration 0010 refuses
+reversal while integration history exists.
+
 Migration 0007 reserves `refs/git-platform` for merge evidence. If the
 preflight reports a collision, preserve the old repository and inspect
 the conflicting refs offline before retrying. Reversal is blocked once

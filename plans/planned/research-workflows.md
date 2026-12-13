@@ -15,6 +15,11 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The first integration rollback check tried to remove the admission
+audience of a run created on the new server. Migration 0010 correctly
+refused. Dispatch on the archived workflow server instead, back up its
+data and replay on the upgraded copy. All six restore baselines passed.
+
 The first local push experiment reached its six-second subprocess
 deadline during high disk pressure. Cleanup overlapped a Git writer.
 Confirmed the writer had stopped before removing the disposable data.
@@ -1826,3 +1831,44 @@ Assess the small changes before applying them.
    limits independently and retain the original Git lock.
 9. Disable the expired action and check time again on click. An error
    message alone cannot make a valid branch usable. Cover both with tests.
+
+### Stage 6b delivery and moderation review
+
+1. An owner can retry a moderation decision from a script with a changed
+   value. Another writer can hold SQLite while a receiver replies.
+2. A misleading input error hides UUID reuse. A lost result can cause
+   an extra transmission and leaves uncertainty in the history.
+3. Repeating an external action may be irreversible.
+4. The error is visible, but the operator cannot recover the original
+   HTTP response by inspecting the queue.
+5. Move one validation and bound the wait for the existing final write
+   by the remaining batch time. Use the existing SQLite connection.
+6. Contention is plausible with uploads, even if bad retries are rare.
+7. Receivers should deduplicate, but this cannot repair local history.
+8. Keep current authorization before replay and network I/O outside SQL.
+9. Test a changed decision and real contention after a simulated 2xx.
+   Never retry the transmission to save a known result.
+
+### Stage 6b verification
+
+Merged 2107148 at d94f01c. Removed the clean merged backend checkout and
+branch. All 241 Django tests passed with real sandbox execution enabled
+on the development host. Migration drift checks and Ruff passed. The worker used
+disposable local TLS for signed delivery. No external receiver was used.
+
+Reproduced an incorrect 400 on a changed moderation decision, an
+inconsistent parent after a fourth attempt with UPDATE OR IGNORE, and
+a lost 204 when another SQLite writer held the lock for 600 ms.
+88bf4d0 and 898dd15 fix all three. A separate same-number overwrite
+test confirmed the authorship guard in 0006 already protects attribution.
+Both Sol rechecks cleared their findings. The client fixes in 3ba05ed
+passed eight source tests, three unit tests and 16 Chromium scenarios.
+
+Live headless acceptance passed for moderation, automation with real
+isolated jobs, verified merges, distribution and the original hosting,
+collaboration, identity and discovery workflows. Inspected the desktop
+confirmation and phone delivery history. The restore check exercised
+all six previous releases, verified refusal to drop integration history
+and disarmed the restored subscriptions twice without changing the
+source queue. A receiver must still handle duplicate deliveries when
+a crash or prolonged storage outage prevents recording the outcome.

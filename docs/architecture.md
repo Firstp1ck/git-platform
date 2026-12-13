@@ -165,3 +165,28 @@ Discussion attachments need current membership even on public issues
 and pull requests. Package tokens work only on the named repository's
 package routes and cannot outlive the issuer's access. Account recovery
 revokes them together with ordinary access tokens.
+
+## Running checks and delivering events
+
+A [workflow run](runs.md) records its source revision, workflow version
+and authority at admission. A separate operator process checks them
+again before execution. Each step needs a one-use permit after the
+worker records the sandbox identity. Recovery checks that identity
+before removing a workspace. Logs and results become readable together
+after cleanup and a final permission check. A required check follows
+the latest eligible run for that revision.
+
+[Event subscriptions](integrations.md) link an owner's approval to a
+specific destination and repository visibility version. The same SQL
+transaction that records an event queues its deliveries. A run or merge
+admitted under an earlier visibility version cannot publish a completion
+to a new audience. A separate worker commits each attempt before sending
+and saves its result afterward. If the worker dies between those writes,
+the receiver can recognize a retry by its unchanged delivery UUID.
+
+Declared automated issues and pull requests start on hold by default.
+Approval checks the sponsor's authority and any proposed branch tips
+again. Publication creates the issue or pull request, links its tool
+attribution and saves the moderation receipt together. These openings
+do not trigger outbound deliveries, which prevents a receiver from
+starting a loop by submitting another declared contribution.

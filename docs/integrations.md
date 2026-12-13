@@ -6,8 +6,7 @@ contributor can see what happened to a submission without creating a
 second one. The [automation design](automation.md) keeps delivery,
 [workflow execution](runs.md) and user-initiated review advice separate.
 
-This proposal covers the first two integration workflows. Use the
-[examples](fixtures/integrations.json) for the web, CLI and API. R means
+Use the [examples](fixtures/integrations.json) for the web, CLI and API. R means
 /api/v1/repos/{id} and I means R/integrations. Follow the existing
 [account permissions](identity.md) and [receipt rules](collaboration.md).
 All POSTs require a UUID request_id and string fields. Unknown or repeated
@@ -188,8 +187,11 @@ the same sending row and attempt number. A 2xx stays delivered. On any
 other outcome after confirmed revocation, including an interruption,
 stop without retry. Never replace an attempt underneath the worker.
 On takeover resolve abandoned sending attempts before admitting new
-ones. A configuration outage cannot erase an interruption. Record the
-uncertain attempt and leave any eligible retry paused until configuration
+ones. After a response, use the remaining batch time to wait for SQLite
+to record the result. If the database stays unavailable, recovery still
+treats the unrecorded result as uncertain. A configuration outage cannot
+erase an interruption. Record the uncertain attempt and leave any
+eligible retry paused until configuration
 is valid again.
 
 Never start a transmission at or after 24 hours from occurred_at. Mark

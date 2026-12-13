@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from acceptance import BACKEND, MANAGE, ROOT, run, server
 from identity import legacy_access
+from integrations import configure_destination
 
 
 def seed_large_access_lists(db):
@@ -694,20 +695,69 @@ def upgrade(
         published = api(path, workflow, credential=owner_last)
         dispatch = {"oid": base, "request_id": str(uuid4())}
         submit = f"{path}/{published['id']}/dispatch"
-        admitted = api(submit, dispatch, credential=owner_last)
     manage("migrate", "hosting", "0009", "--noinput")
     if automation_backend:
+        # New dispatches record an audience that 0009 cannot preserve.
+        with server(env, backend=automation_backend) as url:
+            legacy_run = api(submit, dispatch, credential=owner_last)
         backup = shutil.copytree(data, root / "before-integrations")
     refused_downgrade(data, env, "0008", "Removing automation would discard")
     manage("migrate", "--noinput")
     assert schema(data) == current
+    with server(env) as url:
+        admitted = api(submit, dispatch, credential=owner_last)
+        if automation_backend:
+            assert admitted == legacy_run
     manage("reconcile_automation", "1", "--cancel-waiting")
+    configure_destination(root, env)
     with server(env) as url:
         assert api(path, workflow, credential=owner_last) == published
         assert api(submit, dispatch, credential=owner_last) == admitted
         runs = api("/automation/runs", credential=owner_last)["items"]
         assert len(runs) == 1 and runs[0]["id"] == admitted["id"]
         assert runs[0]["status"] == "cancelled"
+
+        def owner(path, payload=None):
+            return api("/integrations/" + path, payload, credential=owner_last)
+
+        settings = owner("hooks")
+        assert settings["items"] == [] and settings["configuration"] == "ready"
+        assert owner("deliveries") == {"items": [], "next": None}
+        (target,) = settings["destinations"]
+        subscription = {
+            **target,
+            "generation": str(target["generation"]),
+            "events": "issue.opened",
+            "visibility": settings["visibility"],
+            "visibility_version": str(settings["visibility_version"]),
+            "request_id": str(uuid4()),
+        }
+        subscribed = owner("hooks", subscription)
+        issue = {"title": "Restore check", "body": "", "request_id": str(uuid4())}
+        created = api("/issues", issue, credential=owner_last)
+        (queued,) = owner("deliveries")["items"]
+        assert queued["hook"] == subscribed["id"] and queued["status"] == "waiting"
+        assert queued["subject_id"] == created["number"]
+    refused_downgrade(data, env, "0009", "Removing integrations would discard")
+    copy = shutil.copytree(data, root / "restore-integrations")
+    isolated = dict(env, GIT_PLATFORM_DATA=str(copy))
+    for _ in range(2):
+        run(*MANAGE, "disarm_deliveries", cwd=BACKEND, env=isolated)
+    assert schema(copy) == current
+    with server(isolated) as url:
+        assert owner("hooks", subscription) == subscribed
+        assert api("/issues", issue, credential=owner_last) == created
+        assert owner("hooks")["items"] == []
+        (stopped,) = owner("deliveries")["items"]
+        assert stopped["delivery"] == queued["delivery"]
+        assert stopped["status"] == "stopped" and stopped["attempt_count"] == 0
+        api("/issues", dict(issue, request_id=str(uuid4())), credential=owner_last)
+        assert owner("deliveries")["items"] == [stopped]
+    with server(env) as url:
+        assert owner("deliveries")["items"] == [queued]
+    print(
+        "Disarming the restored copy retired subscriptions without changing the source."
+    )
     print(
         "Downgrade guards preserved workflows, cancelled runs, releases, reviews and aliases."
     )
@@ -730,7 +780,9 @@ def upgrade(
             assert len(restored_runs) == 1
             assert restored_runs[0]["id"] == admitted["id"]
             assert restored_runs[0]["status"] == "cancelled"
-        print("The automation server restored its workflow and cancelled the pending job once.")
+        print(
+            "The automation server restored its workflow and cancelled the pending job once."
+        )
     if discovery_backend:
         upgrade_discovery(
             root, before_landing, discovery_backend, env, git, owner_last, head
