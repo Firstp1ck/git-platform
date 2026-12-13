@@ -26,21 +26,22 @@ The host now supports [issues, inline reviews and a personal inbox](collaboratio
 and API scripts. The web client and CLI use the same repository
 permissions and revision checks.
 
-[Personal discovery](personal-discovery.md) follows in the [delivery plan](../plans/planned/research-workflows.md).
+The [personal discovery contract](personal-discovery.md) covers the
+additional requests for repository lists, profiles and navigation.
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 
 ## Firstpick’s additional requests
 
 [Firsthand feedback F1–F8](github-research/firstpick-feedback.md) expands
-the original inventory. The table tracks implementation and open questions.
+the original inventory. The last column records the design choices.
 
-| Area | Requested change | Decision or open question |
+| Area | Requested change | Decision |
 | --- | --- | --- |
-| Repository lists and profiles (F1, F2) | Improve search and filters on both Repositories and Stars. Allow more than six pins and make starred public projects from other owners easy to pin. | Which filters matter most and how many pins to show at once. |
-| Home and Feed (F3, F4) | Keep chat out of the lead position. Recommend projects based on the user’s own repositories. | How to explain a recommendation without disclosing private work. |
+| Repository lists and profiles (F1, F2) | Narrow down Repositories and Stars. Feature more than six projects, including other people's work. | Filter the full collection by name, owner, role, visibility, fork status, language, stars and recent changes. Allow 12 ordered public pins from owned or starred projects, including forks. |
+| Home and Feed (F3, F4) | Open on repositories and recommend projects based on the user's own work. | Keep Feed separate. Show the languages each suggestion shares with the user's public projects. Exclude private projects, existing stars and the user's own projects from suggestions. |
 | Review agents (F5) | Offer API access and subscription access through Antigravity, Codex and Claude Code. | The CLI can contact three APIs directly. For a subscription, it prepares a prompt that the reviewer takes to their signed-in tool. The reviewer checks the account and billing plan there. |
-| Repository navigation (F6, F7) | List up to 15 accessible repositories by most recent change. Show the README above the root file tree. | Which changes count beyond a push, such as an issue update or review. |
+| Repository navigation (F6, F7) | Switch between the 15 most recently changed projects. Show the README first. | Count changed branches and tags, verified merges, releases, new issues and pull requests, comments, threads and replies. Search beyond the first 15. Read the README and tree from the same commit. |
 | Distribution (F8) | Give Tags and Releases independent navigation. | Implemented. A tag links to a release only when both the name and raw Git object ID match. |
 
 ## Product gaps at the start

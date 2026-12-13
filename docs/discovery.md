@@ -55,7 +55,8 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   ordering too. Filter before paging.
 - GET /starred lists one's own currently readable stars, a page of Repo
   ordered by descending Repo ID. Require authentication. Scoped tokens
-  see only their allowed repository.
+  see only their allowed repository. The [filtered Stars list](personal-discovery.md)
+  uses /library/stars and defaults to the most recently starred project.
 - GET R/social gives {stars,starred,source,can_star,can_fork}. Count unique
   stars. Starred is false for guests. Source is null or a readable Repo.
   A hidden original looks the same as an absent one. No public list of
@@ -71,10 +72,13 @@ conflict and overflow. Preserve all Stage 2 commands and responses.
   can see the username. Removing a star removes that entry.
 - GET /people/{user} returns {user,bio,repositories,contributions}. Count
   readable repositories owned by the account and visible contributions
-  authored by that person as defined below. Show a profile only to
-  self or when at least one of these counts is positive. Otherwise return
-  404 not_found, including unknown accounts. A scoped credential gets no
-  self exception outside its scope. Bio defaults to an empty string.
+  authored by that person as defined below. Show a profile to the
+  account holder, or when the viewer can see an owned repository,
+  a contribution or a [public pin](personal-discovery.md#pin-editor-and-profile-reads).
+  For all other viewers and for unknown accounts return 404 not_found.
+  A scoped credential gets no self exception outside its scope.
+  A pin can make the biography public while both counts remain zero.
+  Bio defaults to an empty string.
   POST /account/profile {bio} replaces one's public biography, at most
   500 code points, empty to clear. Require an unrestricted account and
   explain visibility before submission.

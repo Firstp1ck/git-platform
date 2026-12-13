@@ -1,11 +1,11 @@
 # Finding and returning to repositories
 
-This proposal follows [Firstpick’s GitHub feedback](github-research/firstpick-feedback.md).
+This design follows [Firstpick’s GitHub feedback](github-research/firstpick-feedback.md).
 It extends the existing [discovery](discovery.md) and [account](identity.md)
 rules. Firstpick requested better filters, more than six pins, a useful
 Feed, a switcher with up to 15 recently changed repositories and the
 README above the file tree. The exact filters, 12-pin limit and ranking
-rules below are design choices to test.
+rules below are project decisions.
 
 ## Repositories and Stars
 
