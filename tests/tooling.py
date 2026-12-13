@@ -1,6 +1,7 @@
 """Cross-check the scripting catalog against existing public row shapes."""
 
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -89,7 +90,9 @@ def check_fixtures():
     )
 
 
-def exercise_tooling(folder, url, env, tokens, manage, cli, git):
+def exercise_tooling(
+    folder, url, env, tokens, manage, cli, git, *, password, screenshots
+):
     from acceptance import ROOT, run
 
     client = (sys.executable, ROOT / "cli/gp.py", "--json")
@@ -204,6 +207,36 @@ def exercise_tooling(folder, url, env, tokens, manage, cli, git):
     print(
         "Two accounts, a renamed origin, an unchanged checkout and a detached PR agreed."
     )
+    if password:
+        file = gp(*read, "browse", rid, "--ref", topic, "--path", name)
+        query = parse_qs(urlsplit(blob["url"]).query)
+        del query["line"]
+        assert parse_qs(urlsplit(file["url"]).query) == query
+        for address in (file["url"], blob["url"], raw["new_pull"]):
+            assert address.startswith(url + f"/repos/{rid}")
+        for moved in (False, True):
+            if moved:
+                (source / name).write_text("first\nchanged\n")
+                local("commit", "-am", "Move the topic")
+                gp(*push, topic, "--oid", local("rev-parse", "HEAD"), cwd=source)
+            run(
+                "node",
+                ROOT / "tests/browser_tooling.mjs",
+                env=os.environ,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "blob": blob["url"],
+                        "file": file["url"],
+                        "newPull": raw["new_pull"],
+                        "moved": moved,
+                        "password": password,
+                        "screenshots": str(screenshots) if screenshots else None,
+                    }
+                ),
+                timeout=45,
+            )
+        print("Sign-in kept the file link. Both old links reported the new branch tip.")
 
     endpoint = f"/repos/{rid}/issues"
     issue = folder / "issue.json"

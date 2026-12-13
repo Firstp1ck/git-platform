@@ -271,7 +271,17 @@ def exercise(
         if tooling:
             from tooling import exercise_tooling
 
-            exercise_tooling(folder, url, env, tokens, manage, cli, git)
+            exercise_tooling(
+                folder,
+                url,
+                env,
+                tokens,
+                manage,
+                cli,
+                git,
+                password=passwords["alice"] if browser else None,
+                screenshots=screenshots,
+            )
             return
         if advice:
             review_agents.exercise_advice(
