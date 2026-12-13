@@ -1,0 +1,25 @@
+{
+ "fixture_id": "confined.pins",
+ "fixture_revision": 1,
+ "frozen": "2026-12-13, before any confined harness code was written",
+ "note": "Every input below was checked by the worker on 13 December 2026 with sha256sum and, for Arch packages, gpg --verify against a temporary copy of the host pacman keyring. The cache stays read-only; the harness re-checks every digest before building a seed.",
+ "cache": "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions",
+ "guest_iso": {"path": "archlinux-2026.12.01-x86_64.iso", "sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468", "source": "tests/actions/spike/evidence/pins.json"},
+ "guest_packages": {
+  "packages/containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+  "packages/docker-1:29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+  "packages/runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364",
+  "packages/libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+  "confined/docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388"
+ },
+ "buildx_signature": {"validsig": "F00B96D15228013FFC9C9D0393B11DAA4C197E3D", "checked": "GOODSIG and VALIDSIG on 2026-12-13 by the worker, independently of the parent's check"},
+ "svc": {
+  "source": ["svc/main.go", "svc/go.mod"],
+  "toolchain": "Arch go 2:1.27.5-1 (go1.27.5), GOTOOLCHAIN=local, no modules downloaded",
+  "command": "CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o svc .",
+  "sha256": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8",
+  "reproducible": "two builds with separate GOCACHE directories gave the same digest"
+ },
+ "host_tools": {"qemu": "qemu-system-x86 11.1.4-1", "gcc": "16.2.1+r23+gd564253eb6c8-1", "glibc": "2.44+r95+ga19add984c22-1", "python": "3.14.10-1"},
+ "guest_tools_from_iso": {"python": "3.14.10-1", "util-linux": "2.42.4-1", "e2fsprogs": "1.47.4-1", "curl": "8.23.0-2", "kernel": "linux 7.3.6.arch1-2"}
+}

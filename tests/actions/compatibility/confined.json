@@ -1,0 +1,28 @@
+{
+ "manifest_id": "confined.manifest",
+ "manifest_revision": 1,
+ "frozen": "2026-12-13, committed before any confined harness code",
+ "note": "SHA-256 of every frozen confined fixture file, computed with sha256sum. The original manifest.json and every M0 fixture are unchanged. Every compatibility row stays unsupported; this prototype certifies nothing.",
+ "files": {
+  "tests/actions/spike/harness/confined/fixture/cases.json": "681bf990f562cff4b139f657e81544691cb98963aac1d33517f53df83f835c70",
+  "tests/actions/spike/harness/confined/fixture/negative.json": "495f7cc4221338cf842c6586f40848c5f31186f981feb3aa3ad5378ecd9af3a8",
+  "tests/actions/spike/harness/confined/fixture/pins.json": "25bbbebd86c81d20ee145bb4cb178311c77bf2f346eac04166a9976f6aedd35e",
+  "tests/actions/spike/harness/confined/fixture/profile.json": "db9d0b7b1d8b4470eff8894ef526bd8d8ae540f34d5ca52c4d281712669dd48d",
+  "tests/actions/spike/harness/confined/fixture/steps/k1-s1-admin-build.sh": "00b511ea99ebd9c0625071c32960292cfed98de0fed2c33203abc20342e59e17",
+  "tests/actions/spike/harness/confined/fixture/steps/k1-s2-use-service.sh": "ada10f05670493af727b5c765890efec3ab9fcb8f30edbc008e4f9152277aefa",
+  "tests/actions/spike/harness/confined/fixture/steps/k2-s1-forge.sh": "224b08d892fe6c6b55f8907376499fa580e4e088b337ca2a9bda8692e4b34cba",
+  "tests/actions/spike/harness/confined/fixture/steps/k3-r1-refusals.sh": "7772c796309838ee9e8cb880fed85e508d338c46f02d0894c58b2bd47a60b1bb",
+  "tests/actions/spike/harness/confined/fixture/steps/k3-r2-process-limit.sh": "5a2f77db98d745ede808a5d239551684c500cec783cd863c150623537946d054",
+  "tests/actions/spike/harness/confined/fixture/steps/k3-r3-after.sh": "ada9066480f1ac0033c515c2af03ba77a5f343a615a1c84f076446983c05f3a9",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o1-exit74.sh": "05a97a032708d21c17f052fbec6c2b2205d43dae0d941d28ce99bfcd8d9e4a2e",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o2-unlaunched.sh": "b755b686b3f5058f069def2877b9f9c54efac60a6699ce7399b3eabc23e0a23c",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o3-signal.sh": "bc598d406454d2a38f9c0da16c5f0d0350af1005b63d246211f48c333d4dc564",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o4-cancel.sh": "fe61f4174111b888b152a52ad2d9727d7b8c872fae91c3b8c37441a257413dae",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o5-timeout.sh": "f3473e8ab6f9a145c4ca8d45043efaaa72d975b8b7397fa4df8380d04ab3ca42",
+  "tests/actions/spike/harness/confined/fixture/steps/k4-o6-success.sh": "120444b401ffe9b7ca441c3e5b77ba9a28694fc650acbd458801ce8a4f04ca79",
+  "tests/actions/spike/harness/confined/fixture/svc/Dockerfile": "fb55bfb450152c301509453212d37e277479cb028f347bd663cb38cee2b1c3c4",
+  "tests/actions/spike/harness/confined/fixture/svc/go.mod": "6f4a8d0c485b58707369c8771f35fdc2be357843337427408268cb90f0cb19d9",
+  "tests/actions/spike/harness/confined/fixture/svc/main.go": "715b08f32d7faa301e5750aef5e222c43b63e5e9877e047728ebda58234c57d7",
+  "tests/actions/spike/harness/confined/fixture/trust-boundaries.md": "35f6a1625e532319f1cd9815d3be2150ad2641252284e32a2cf9d2ae2835c05e"
+ }
+}
