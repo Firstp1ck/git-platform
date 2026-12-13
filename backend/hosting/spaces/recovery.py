@@ -5,6 +5,7 @@ from contextlib import ExitStack
 
 from django.db import transaction
 
+from .. import merges
 from ..errors import Unavailable
 from ..git import HTTP_TIMEOUT, budget, repository_path
 from ..models import GatewayUpdate, Repository
@@ -49,3 +50,11 @@ def reconcile(repo, *, disarm=False):
         delivery.deliver(GatewayUpdate(pk=pk))
     if jobs.exists():
         raise Unavailable("Outstanding work, run reconciliation again")
+    # Public merge recovery uses the usual publication evidence. Install any
+    # prior authorized exports first so that the public journal is clear.
+    with locked(repo) as project:
+        repo.refresh_from_db()
+        if repo.mode_record.mode == "hybrid":
+            for attempt in merges.reconcile(project, operator=True):
+                if attempt.status in ("publishing", "recovery_required"):
+                    raise Unavailable(f"Unresolved public merge {attempt.pk}")

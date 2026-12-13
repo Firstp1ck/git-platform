@@ -6,6 +6,7 @@ import sqlite3
 import unittest
 from contextlib import closing
 from http.cookiejar import CookieJar
+from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -251,6 +252,38 @@ class GatewayTests(unittest.TestCase):
     def database(self, sql):
         with closing(sqlite3.connect(self.root / "format-2/platform.sqlite3", timeout=4)) as db, db:
             return db.execute(sql).fetchall()
+
+    def test_reconcile_interrupted_managed_merge(self):
+        self.rule()
+        self.commit("guide", "Published")
+        self.push()
+        status = self.status()
+        public = next((self.root / "hybrid").glob("*.git"))
+        pull = self.project + "/pulls/" + str(status["pull"])
+        self.database("""CREATE TRIGGER stop_merge BEFORE UPDATE ON hosting_mergeattempt
+            WHEN NEW.status='merged' BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+        with self.assertRaises(HTTPError) as failure:
+            self.api(
+                pull + "/merge",
+                "lab",
+                dict(
+                    generation="1",
+                    base_oid=git(public, "rev-parse", "main"),
+                    head_oid=status["public_oid"],
+                    method="merge",
+                    request_id=str(uuid4()),
+                ),
+            )
+        self.assertEqual(failure.exception.code, 503)
+        candidate = git(public, "rev-parse", "main")
+        attempts = "SELECT status, candidate_oid FROM hosting_mergeattempt"
+        self.assertEqual(self.database(attempts), [("publishing", candidate)])
+        self.database("DROP TRIGGER stop_merge")
+        self.restart()
+        self.assertEqual(self.database(attempts), [("merged", candidate)])
+        self.assertFalse(self.database("SELECT 1 FROM hosting_hybridmerge"))
+        self.assertEqual(git(public, "rev-parse", "main"), candidate)
+        self.assertEqual(git(public, "show", "main:guide"), "Published")
 
     def restart(self):
         self.stop()
