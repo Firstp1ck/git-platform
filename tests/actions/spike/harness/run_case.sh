@@ -4,23 +4,34 @@
 # Usage (repository root, under t3-build):
 #   t3-build bash tests/actions/spike/harness/run_case.sh LABEL REPO WORKFLOW JOB EVENT [KEY=VALUE ...]
 # Options: git=REPO (serve the rebuilt companion over smart HTTP) inputs=JSON matrix=JSON needs=JSON workspace=DIR cancel=MS
-#          runid=N (shared by every job of one run) deadline=S runtime=S state=DIR (double state carried between guests
-#          through the host; written back after the run) origin=URL
-# Writes evidence to $GP_M0_RUN/ev-LABEL (default scratch beneath Development).
+#          runid=N (shared by every job of one run) deadline=S runtime=S origin=URL
+#          state=LABEL (the double state recorded by the earlier case LABEL in the same run root, passed in read-only)
+# case_args.py validates everything first. Each label is used once per run root ($GP_M0_RUN, default
+# Development/Build/tmp/gp-m0-run): an existing case-LABEL or ev-LABEL is refused, never replaced.
+# Writes evidence to $GP_M0_RUN/ev-LABEL. GP_M0_PREFLIGHT_ONLY=1 prints the validated plan and stops before
+# creating anything.
 set -euo pipefail
-label=$1 repo=$2 workflow=$3 job=$4 event=$5
-shift 5
-inputs='{}' matrix=null needs='{}' workspace='' cancel='' deadline=180 runtime=240 state='' git='' runid='' origin='http://actions.localhost:8080/'
-for kv in "$@"; do declare "${kv%%=*}=${kv#*=}"; done
-here=$(cd "$(dirname "$0")" && pwd)
-spike=$(dirname "$here")
-run=${GP_M0_RUN:-/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-run}
+here=$(cd "$(dirname "$0")" && pwd -P)
+plan=$(python3 -I "$here/case_args.py" runner "$@")
+while IFS= read -r line; do
+  key=${line%%=*}
+  case $key in
+    run|label|repo|workflow_path|job|event_path|git|inputs|matrix|needs|workspace|cancel|runid|deadline|runtime|origin|state_dir|work|evidence)
+      printf -v "$key" '%s' "${line#*=}" ;;
+    *) echo "unexpected preflight key: $key" >&2; exit 2 ;;
+  esac
+done <<< "$plan"
+if [ "${GP_M0_PREFLIGHT_ONLY:-}" = 1 ]; then
+  printf '%s\n' "$plan"
+  exit 0
+fi
 deps=/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps
 node=$deps/node/node-v24.24.0-linux-x64/bin/node
-work=$run/case-$label
-rm -rf "$work"
-mkdir -p "$work"
-python3 -I - "$spike/events/$event" "$spike/repos/$repo/.github/workflows/$workflow" "$job" "$repo" \
+mkdir -p -- "$run"
+# Exclusive: fails if another invocation claimed the label after preflight. Only this directory is ours to clean.
+mkdir -- "$work"
+trap 'rm -rf -- "$work/seed"' EXIT
+python3 -I - "$event_path" "$workflow_path" "$job" "$repo" \
   "$inputs" "$matrix" "$needs" "$origin" "$runid" > "$work/spec.json" <<'EOF'
 import json, sys
 event_path, workflow, job, repo, inputs, matrix, needs, origin, run_id = sys.argv[1:]
@@ -44,16 +55,12 @@ if [ -n "$git" ]; then
   python3 -I "$here/verify_fixtures.py" --build "$git" "$work/git/fixture-owner/$git.git" > /dev/null
   extra+=(--file "$work/git=git")
 fi
-[ -n "$state" ] && [ -d "$state" ] && extra+=(--file "$state=double-state")
+# Append-only state: the earlier case's evidence is read, never rewritten; this case's own state lands in its ev-LABEL.
+[ -n "$state_dir" ] && extra+=(--file "$state_dir=double-state")
 python3 -I "$here/seed.py" --scenario "$here/scenarios/runner" --out "$work/seed" --runner --actions \
-  --deadline "$deadline" "${extra[@]}" > /dev/null
+  --deadline "$deadline" --allow-root "$run" --allow-root "$(dirname "$here")/repos" "${extra[@]}" > /dev/null
 set +e
-python3 -I "$here/vm.py" --seed "$work/seed" --evidence "$run/ev-$label" --runtime "$runtime" --label "$label"
+python3 -I "$here/vm.py" --seed "$work/seed" --evidence "$evidence" --runtime "$runtime" --label "$label"
 status=$?
 set -e
-if [ -n "$state" ] && [ -d "$run/ev-$label/diagnostics/diag/double-state" ]; then
-  rm -rf "$state"
-  cp -a "$run/ev-$label/diagnostics/diag/double-state" "$state"
-fi
-rm -rf "$work/seed"
 exit $status
