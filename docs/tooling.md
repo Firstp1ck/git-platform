@@ -200,3 +200,120 @@ returns the original JSON. Aggregated reads return {items,next:null} only
 on complete success. Treat a malformed success or unsupported older host
 as an explicit failure. Make credential checks and fallback behavior
 visible. Preserve existing command exit codes and human output.
+
+## Catalog format and script compatibility
+
+The [examples](fixtures/tooling.json) fix the JSON field names.
+schema_example is an excerpt. The real response includes one operation
+per method and expanded path, ordered by path then method. Represent
+dynamic repository IDs as {id}, local numbers as {number}, other IDs
+with their route name (such as {thread_id}), and slugs as {user},
+{owner} or {name}. Expand alternatives and optional suffixes into
+separate entries, including both attachment roots, metadata and content.
+Exclude the web app and Git smart HTTP. Test both directions against the
+Django routes and valid methods, including the action-dependent session
+handler. The endpoint requires no credentials, query or body. Reject an
+invalid explicit credential even on an anonymous read.
+
+- Version 1 declares /api/v1 as base. Limits cover the default JSON
+  request, binary upload, Git input and unpaged list ceilings. Keep
+  narrower per-operation bounds in the linked workflow contracts.
+- Access is the minimum ordinary authority for this operation. Use public
+  for open reads, read for a readable repository, member for signed-in
+  membership lists or member-only details, collaborate, push and owner
+  for writes at those levels, account for unrestricted account actions,
+  bearer for token identity, session for browser-only operations and
+  recovery for anonymous login and recovery. Actual repository grants,
+  token ceilings and action-specific validations always apply.
+- Query, body and fields are sorted distinct arrays. Include optional
+  keys in query and body. Binary content uses body ["$bytes"] with its
+  existing metadata header. Response is object, items for a collection
+  with an items key, or bytes. A non-null paging descriptor states the
+  cursor parameter, ascending or descending order, maximum row count
+  and whether paging requires an explicit query. Describe paging even
+  if the generic client cannot combine that route. Fields is empty
+  except on the three projected collections. Return exactly the selected
+  keys on each row, including null and false values.
+- Replay is none, receipt, pull, comment or issuance. Mark the ordinary
+  account receipt for dual-purpose dispatch. Dedicated dispatch tokens
+  have their own receipt namespace. An issuance identifier identifies
+  a lost result and can never disclose a secret twice.
+- Client is a boolean. Mark false for browser authentication and
+  recovery, credential management, byte transfers, workflow dispatch
+  and control, advice preview and sharing, and delivery retries. These
+  actions use their existing confirmations and dedicated clients. A
+  general request never supplies credentials other than the selected
+  ordinary token. Local restrictions still apply if a malformed catalog
+  claims a sensitive operation is available.
+
+Fetch and validate the catalog once per generic invocation. The schema
+command and an explicit request for /schema require just the catalog
+GET. Reject unknown versions, duplicate method/path pairs, overlapping
+templates and unrecognized descriptors. Report a missing route on an
+old server as an unsupported operation. Preserve commands that did not
+previously need the catalog. Never treat a path template as a URL.
+
+For each receipt-backed POST require --request-id, insert its canonical
+UUID into a copy of the body and reject a request_id in the input file.
+Refuse the flag for an operation without a receipt. Require a UTF-8 JSON
+object with distinct keys, using the ordinary body limit both before and
+after encoding. Check parameters against the catalog and preserve the
+server's validation errors. Use the existing exit codes. When present,
+include Retry-After as retry_after in JSON diagnostics only for an
+unsigned decimal value of 1 to 86,400 seconds. Never sleep or resubmit.
+
+Automatic pagination requires an envelope with exactly items and next
+and a single descending integer before cursor. Preserve every query
+except the cursor. For opt-in collections send limit=25 when the user
+omits it. Require a nonempty page for any non-null next. Reject a cursor
+that fails to decrease, extra envelope fields and inconsistent projected
+keys. Buffer until success. On failure discard the aggregate and identify
+the original starting cursor for a complete restart. A later cursor on
+its own would skip the discarded items. Other paged operations, including
+ranked search and grants with additional response fields, remain usable
+one page at a time through their dedicated commands or a single GET.
+
+## Account and checkout results
+
+Identity accepts only ordinary account or repository bearer tokens.
+Use 401 auth_required without authentication, 403 forbidden for a
+browser session and 401 invalid_credentials for an invalid explicit
+credential. A scoped token retains the recorded repository ID even
+after grant loss. Identity proves who holds the credential. Every
+repository request independently checks whether it still works there.
+
+Keep the account file and list output distinct as in the examples.
+Order accounts by selector and bindings by canonical absolute path.
+Return {ok:true} for account edits. Bind reads the local account name
+and root only. Do not change a binding on an ordinary command or clone.
+An existing identical binding is a no-op. Unbind accepts no selector
+and is idempotent. Allow removing a stale path from outside a deleted
+worktree with `gp account unbind --path ABSOLUTE_ROOT`. Require the
+exact saved path, with no filesystem lookup or recursive prefix match.
+Never use a saved path to delete a checkout. Use a three-second lock
+deadline and recheck the current document under lock before replacing it.
+After a successful replacement sync the containing directory.
+
+Use name null for the environment. The other status sources are flag
+and binding. A successful doctor result includes {status,git,repo,alias,
+upload_pack}. Status is the same as auth status. Git is the installed
+version string. With no repository argument return null for the final
+three fields. With an argument, require the current Repo, a boolean
+alias indicator and upload_pack true following a valid authenticated
+advertisement. Print the canonical name on an alias. On failure return
+a nonzero exit with the failed check and a safe next action. Include
+no secret, raw Git error or arbitrary response bytes.
+
+Return absolute destination paths for clone and checkout. An unborn
+checkout has branch main and null oid. Detached PR checkouts have null
+branch. Push returns the verified remote oid, branch, numeric repository
+id and a new_pull URL or null. Browse returns {url}. Support --anonymous
+for browse, clone and PR checkout on readable public repositories.
+Use no account checks or authentication header for those reads. A push,
+auth status or doctor always requires a verified token. These Git
+shortcuts use the selected account and a 120-second total deadline,
+including post-transfer verification. Capture at most 1 MiB each of
+Git diagnostics and machine output. Transfer packs directly through
+Git within the host's existing limits. A lost push response, a partial
+update or an inability to verify is an error. Give the user the branch
+and oid to verify before attempting another push.

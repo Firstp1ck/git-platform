@@ -1913,3 +1913,16 @@ and bind it to the confirmation. The fixture now specifies URLs, headers,
 warnings, tool recipes and failure cases. The local TLS probe passed for
 each route with exact headers, answer bytes, output permissions and
 stderr checks using a synthetic sender. The eventual CLI must repeat it.
+
+### Developer tooling catalog examples
+
+The proposed [catalog](../../docs/tooling.md#catalog-format-and-script-compatibility)
+distinguishes route discovery from permission to invoke an operation.
+A general client may project repository, issue and pull lists. Compare
+its advertised fields to the existing client fixtures before branching
+workers. The local check in tests/tooling.py passed on all three lists.
+The future backend must test full route coverage, including alternatives
+and optional content suffixes. Keep confirmation-sensitive actions in
+their dedicated commands. Account selection, local binding removal,
+diagnostics and Git return values have examples in the same proposal.
+This is design input for the later council. No tooling route is live yet.

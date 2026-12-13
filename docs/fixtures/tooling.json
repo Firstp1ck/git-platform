@@ -1,0 +1,38 @@
+{
+  "identity": {"user":"lab","scope":"account","repo_id":null},
+  "read_identity": {"user":"alex","scope":"read","repo_id":7},
+  "config": {
+    "version":1,
+    "accounts":{"WORK":{"origin":"http://127.0.0.1:8000","user":"lab"}},
+    "bindings":{"/work/relay":"WORK"}
+  },
+  "list": {
+    "items":[{"name":"WORK","origin":"http://127.0.0.1:8000","user":"lab","bindings":["/work/relay"]}]
+  },
+  "status": {
+    "name":"WORK","source":"binding","origin":"http://127.0.0.1:8000",
+    "identity":{"user":"lab","scope":"account","repo_id":null}
+  },
+  "ack":{"ok":true},
+  "repos":{"items":[{"id":7,"name":"relay"}],"next":7},
+  "issues":{"items":[{"title":"Try the new parser","parent":null}],"next":12},
+  "pulls":{"items":[{"number":42,"state":"merged","head":"fix/http"}],"next":null},
+  "browse":{"url":"http://127.0.0.1:8000/repos/7/pulls/42?tab=discussion&thread=9"},
+  "checkout":{"id":7,"directory":"/work/check","branch":null,"oid":"7777777777777777777777777777777777777777"},
+  "clone":{"id":7,"directory":"/work/relay","branch":"main","oid":"3333333333333333333333333333333333333333"},
+  "push":{"id":7,"branch":"fix/http","oid":"7777777777777777777777777777777777777777","new_pull":"http://127.0.0.1:8000/repos/7/pulls/new?ref=fix%2Fhttp"},
+  "schema_example":{
+    "version":1,
+    "base":"/api/v1",
+    "limits":{"json_bytes":1048576,"upload_bytes":16777216,"git_bytes":67108864,"list":1000},
+    "operations":[
+      {"method":"GET","path":"/account/identity","access":"bearer","query":[],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true},
+      {"method":"GET","path":"/repos","access":"member","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["can_administer","can_collaborate","can_push","can_request_access","clone_url","id","name","owner","role","visibility"],"replay":"none","client":true},
+      {"method":"GET","path":"/repos/{id}/issues","access":"read","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["author","created_at","number","parent","state","title"],"replay":"none","client":true},
+      {"method":"POST","path":"/repos/{id}/issues","access":"collaborate","query":[],"body":["body","request_id","title"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":true},
+      {"method":"GET","path":"/repos/{id}/pulls","access":"read","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["author","base","body","created_at","head","number","state","title"],"replay":"none","client":true},
+      {"method":"GET","path":"/schema","access":"public","query":[],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true}
+    ]
+  },
+  "throttled":{"code":"rate_limited","detail":"Try again later.","status":429,"retry_after":35}
+}
