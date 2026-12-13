@@ -356,6 +356,10 @@ def review(args, origin, preview):
 
 def instructions(args, data):
     preview = data["preview"]
+    origin = data["origin"]
+    local, remote = "GIT_PLATFORM_URL", "GIT_PLATFORM_HTTPS_ORIGIN"
+    use, unset = (remote, local) if origin.startswith("https://") else (local, remote)
+    command = f"env -u {unset} {use}='{origin}' python3.13 cli/gp.py advice"
     pins = (
         f"{args.id} {args.number} --route {args.route} --model {args.model} "
         f"--version {args.version} --generation {args.generation} "
@@ -368,11 +372,11 @@ def instructions(args, data):
     ]
     if preview["files"]:
         flag = "--handoff" if args.route in TOOLS else "--output FILE"
-        lines.append(f"gp advice run {pins} --confirm {data['sha256']} {flag}")
+        lines.append(f"{command} run {pins} --confirm {data['sha256']} {flag}")
     else:
         lines.append("No selected files. Sending and handoff are unavailable.")
     lines.append(
-        f"gp advice share {pins} --origin {data['origin']} --actor {preview['actor']} "
+        f"{command} share {pins} --origin {origin} --actor {preview['actor']} "
         f"--visibility-version {preview['visibility_version']} --body-file FILE"
     )
     return "\n".join(lines)

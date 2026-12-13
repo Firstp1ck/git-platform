@@ -1,14 +1,16 @@
 import hashlib
 import json
 import os
+import shlex
 import signal
+import subprocess
 import sys
 import tempfile
 import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from test_gp import FIXTURES, PR, REPOS, TIPS, LoopbackCase
+from test_gp import FIXTURES, PR, REPOS, ROOT, TIPS, TOKEN, LoopbackCase
 
 CASES = json.loads((FIXTURES / "advice.json").read_bytes())
 PREVIEW = CASES["preview"]
@@ -137,6 +139,47 @@ class AdviceTests(LoopbackCase):
             )
             self.assertEqual(json.loads(changed.stderr)["code"], "confirmation_changed")
 
+    def test_preview_continuations_override_the_ambient_host(self):
+        route = "openai-codex"
+        out = self.invoke(command("preview", route), dict(PREVIEW, route=route))
+        lines = [line for line in out.stdout.splitlines() if line.startswith("env ")]
+        self.assertEqual(len(lines), 2)
+        file = self.folder / "review"
+        file.write_text("Check the wording.")
+        for line, action in zip(lines, ("run", "share"), strict=True):
+            words = shlex.split(line)
+            self.assertEqual(
+                words[:8],
+                [
+                    "env",
+                    "-u",
+                    "GIT_PLATFORM_HTTPS_ORIGIN",
+                    "GIT_PLATFORM_URL=" + self.origin,
+                    "python3.13",
+                    "cli/gp.py",
+                    "advice",
+                    action,
+                ],
+            )
+            if action == "share":
+                self.server.body = json.dumps(CASES["shared"]).encode()
+                self.assertEqual(words[-1], "FILE")
+                words[-1] = str(file)
+            result = subprocess.run(
+                words,
+                cwd=ROOT,
+                capture_output=True,
+                timeout=6,
+                env={
+                    "PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
+                    "GIT_PLATFORM_TOKEN": TOKEN,
+                    "GIT_PLATFORM_HTTPS_ORIGIN": "https://other.invalid",
+                    "GIT_PLATFORM_URL": "http://127.0.0.1:1",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[0] for row in self.server.calls], ["GET", "GET", "POST"])
+
     def test_terminal_and_exact_unicode_prompt(self):
         route = "openai-codex"
         item = dict(path="雪\x1b[0m", patch="diff --git a/a b/a\n+雪\u202e\x1b[2J\n")
@@ -181,7 +224,7 @@ class AdviceTests(LoopbackCase):
             [*args, digest(self.origin, empty)], empty, exit_code=2, machine=True, calls=1
         )
         self.assertEqual(json.loads(out.stderr)["code"], "nothing_to_review")
-        self.assertNotIn("gp advice run", self.invoke(command("preview"), empty).stdout)
+        self.assertNotIn("advice run", self.invoke(command("preview"), empty).stdout)
         self.assertFalse((self.folder / "answer").exists())
 
     def test_invalid_commands_stay_local(self):
