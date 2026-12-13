@@ -1,5 +1,6 @@
 handoffs/
 plans/archive/
+/demo/
 
 # Local deployment and worker settings
 .env

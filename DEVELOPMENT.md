@@ -6,6 +6,18 @@ The website and the `gp` command both use the versioned HTTP API. When
 changing a workflow, check what both clients send, what Git records and
 what a retry will do if the response goes missing.
 
+## Try the website locally
+
+Run `./start.sh` from the checkout root on Linux. It uses the tools listed
+below plus `rsync`, `flock` and `timeout`. Open <http://127.0.0.1:8000/>
+and sign in with username `demo` and password `demo`. For another port,
+run `./start.sh 8080`. Stop the server with Ctrl+C.
+
+Use test content only. Anyone on the machine can use the demo login.
+The launcher rebuilds a private copy in `demo/app/` and keeps the SQLite
+database, repositories and installation key together in `demo/data/`.
+Restarting preserves your changes. Git ignores the entire `demo/` directory.
+
 ## Set up a checkout
 
 Use Linux, Bash, Git with `git-http-backend`, uv, Python 3.13, Bun and
