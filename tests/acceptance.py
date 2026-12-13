@@ -191,6 +191,7 @@ def exercise(
     integrations=False,
     advice=False,
     tooling=False,
+    personal=False,
     runner=False,
 ):
     env = {
@@ -269,6 +270,11 @@ def exercise(
         review_agents.configure_routes(env)
     launcher = ROOT / "tests/receive.py" if tooling else None
     with server(env, launcher=launcher) as url:
+        if personal:
+            from personal_discovery import exercise_personal
+
+            exercise_personal(folder, url, passwords, cli, git, manage)
+            return
         if tooling:
             from tooling import exercise_tooling
 
@@ -794,6 +800,9 @@ if __name__ == "__main__":
         action="store_true",
         help="exercise accounts, scripting and Git shortcuts",
     )
+    mode.add_argument(
+        "--personal", action="store_true", help="exercise personal repository discovery"
+    )
     parser.add_argument(
         "--runner",
         action="store_true",
@@ -819,5 +828,6 @@ if __name__ == "__main__":
             integrations=args.integrations,
             advice=args.advice,
             tooling=args.tooling,
+            personal=args.personal,
             runner=args.runner,
         )

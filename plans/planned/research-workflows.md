@@ -2287,3 +2287,22 @@ took 47.83 ms on this host. After deleting one tag, the list contained
 99,999 entries and the digest changed. The tags all pointed to one
 object. This measures ref enumeration and hashing on a warm filesystem,
 not an upper bound for large pushes or loose refs.
+
+### Cross-version tooling and personal discovery rehearsals
+
+The new restore check migrated a disposable copy using the archived
+a3b507d host. Both unbound clients read identical repositories, issues
+and pulls. The pre-implementation client returned local usage for
+schema, as expected. After integration the new client must reach the
+old server, report 404 for schema and named account setup, save no
+profile and retain the unbound path. Test projections after upgrade.
+
+The opt-in --personal scenario created 26 public repositories using a
+browser session and starred them from a second account. It reached the
+first library command, which the older CLI rejected as expected. The
+fixture checks passed. Once implemented, run the case through paging,
+the 15-row switcher, case-insensitive language detection, README choice,
+12 external pins, receipt replay and public biography withdrawal.
+Check that a private source yields no Feed signals, publishing it adds
+the expected suggestion, starring it removes the suggestion and a tag
+deletion updates the switcher.

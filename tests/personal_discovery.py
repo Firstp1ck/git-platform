@@ -1,8 +1,9 @@
 """Cross-check the library, Feed and public profile examples."""
 
 import json
+from datetime import datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 
@@ -70,6 +71,196 @@ def check_fixtures():
         "text": None,
     }
     print("Library filters, language overlap, public pins and README examples agree.")
+
+
+def exercise_personal(folder, url, passwords, cli, git, manage):
+    from identity import Session
+
+    check_fixtures()
+    alice, bob, guest = Session(url), Session(url), Session(url)
+    alice.login("alice", passwords["alice"])
+    bob.login("bob", passwords["bob"])
+
+    def write(session, route, **body):
+        return session.api(route, dict(body, request_id=str(uuid4())))
+
+    def visibility(repo, audience):
+        write(
+            alice,
+            f"/repos/{repo['id']}/visibility",
+            visibility=audience,
+            confirm="alice/" + repo["name"],
+        )
+
+    def ids(page):
+        return [item["repo"]["id"] for item in page["items"]]
+
+    # The first item alphabetically is also the oldest repository and star.
+    repos = []
+    for i in range(26):
+        repo = alice.api("/repos", {"name": f"guide-{i:02}"})
+        visibility(repo, "public")
+        write(bob, f"/repos/{repo['id']}/star", state="starred")
+        repos.append(repo)
+    all_ids = [r["id"] for r in repos]
+    first = cli("library", "stars", actor="bob")
+    second = cli("library", "stars", "--page", "2", actor="bob")
+    assert first["total"] == 26 and first["next"] == 2 and second["next"] is None
+    assert ids(first) + ids(second) == all_ids[::-1]
+    assert ids(cli("library", "repos", "--sort", "name", "--page", "2")) == all_ids[-1:]
+    assert ids(cli("recent", actor="bob")) == all_ids[::-1][:15]
+    assert bob.api("/recent")["more"] is True
+    assert ids(cli("recent", "--q", "GUIDE-00", actor="bob")) == all_ids[:1]
+    print(
+        "Search found a star beyond the first 25 results and the 15 switcher entries."
+    )
+
+    guide = repos[0]
+    rid = str(guide["id"])
+    checkout = folder / "source"
+    git("init", "-b", "main", checkout)
+
+    def local(*args, actor="alice"):
+        return git(
+            "-C",
+            checkout,
+            "-c",
+            "user.name=Alice",
+            "-c",
+            "user.email=alice@example.invalid",
+            *args,
+            actor=actor,
+        )
+
+    readme = (
+        "# Guide\n\n"
+        + "    code\n" * 45
+        + "\n![external](https://example.invalid/badge)\n"
+    )
+    (checkout / "README.md").write_text(readme)
+    (checkout / "README").write_text("Fallback")
+    (checkout / "index.PY").write_text("print(42)\n")
+    (checkout / "index.ts").write_text("export const answer = 42\n")
+    (checkout / "link.js").symlink_to("index.ts")
+    local("add", ".")
+    local("commit", "-m", "Write the guide")
+    local("push", guide["clone_url"], "main")
+    overview = cli("--anonymous", "overview", rid, "--ref", "main")
+    assert overview["oid"] == local("rev-parse", "HEAD")
+    assert overview["readme"] == {"kind": "text", "name": "README.md", "text": readme}
+    assert any(item["name"] == "link.js" for item in overview["items"])
+    filtered = cli(
+        "library",
+        "stars",
+        "--q",
+        "guide",
+        "--owner",
+        "alice",
+        "--ownership",
+        "others",
+        "--role",
+        "visitor",
+        "--visibility",
+        "public",
+        "--min-stars",
+        "1",
+        "--days",
+        "7",
+        "--language",
+        "python",
+        actor="bob",
+    )
+    assert ids(filtered) == [int(rid)] and filtered["unknown"] == 0
+    assert languages(filtered["items"][0]) == {"python", "typescript"}
+    current = cli("recent", actor="bob")["items"][0]
+    assert current == filtered["items"][0] and current["change"]["kind"] == "push"
+    manage("refresh_discovery", rid)
+    assert bob.api("/recent")["items"][0] == current
+
+    cli("profile", "edit", "--bio", "I collect guides.", actor="bob")
+    guest.api("/people/bob", expected=404, error="not_found")
+    keys = list(map(str, all_ids[:12]))
+    pins = ",".join(keys)
+    attempt = (
+        "pins",
+        "set",
+        "--version",
+        "0",
+        "--ids",
+        pins,
+        "--confirm-public",
+        "--request-id",
+        str(uuid4()),
+    )
+    assert cli(*attempt, actor="bob") == {"ok": True}
+    assert guest.api("/people/bob") == {
+        "user": "bob",
+        "bio": "I collect guides.",
+        "repositories": 0,
+        "contributions": 0,
+    }
+    public = cli("--anonymous", "profile", "pins", "bob")
+    assert [r["id"] for r in public["items"]] == all_ids[:12]
+    bob.api(
+        "/account/pins",
+        {
+            "request_id": str(uuid4()),
+            "version": "1",
+            "ids": pins + "," + str(all_ids[12]),
+            "confirm": "public",
+        },
+        expected=413,
+        error="limit_exceeded",
+    )
+    cli("pins", "set", "--version", "1", "--ids", ",".join(reversed(keys)), actor="bob")
+    cli(*attempt, actor="bob")
+    cli("pins", "set", "--version", "1", "--clear", actor="bob", error="pins_changed")
+    assert [r["id"] for r in bob.api("/account/pins")["items"]] == all_ids[:12][::-1]
+    visibility(guide, "private")
+    guest.api(f"/repos/{rid}/overview?ref=main", expected=401, error="auth_required")
+    assert not ids(bob.api("/recent?q=guide-00"))
+    visibility(guide, "public")
+    cli("repo", "unstar", str(all_ids[1]), actor="bob")
+    cli("repo", "star", str(all_ids[1]), actor="bob")
+    editor = cli("pins", "show", actor="bob")
+    assert editor["version"] == 4
+    assert [r["id"] for r in editor["items"]] == all_ids[2:12][::-1]
+    cli("pins", "set", "--version", "4", "--clear", actor="bob")
+    guest.api("/people/bob/pins", expected=404, error="not_found")
+    guest.api("/people/bob", expected=404, error="not_found")
+    print("Twelve external pins, stale saves, replay, unpublishing and unstar passed.")
+
+    cli("repo", "unstar", rid, actor="bob")
+    source = cli("repo", "create", "manual", actor="bob")
+    local("push", source["clone_url"], "main", actor="bob")
+    assert bob.api("/feed")["signals"] == []
+    cli(
+        "repo",
+        "visibility",
+        str(source["id"]),
+        "public",
+        "--confirm",
+        "bob/manual",
+        actor="bob",
+    )
+    feed = cli("feed", actor="bob")
+    assert feed["signals"] == ["python", "typescript"]
+    assert ids(feed) == [int(rid)] and feed["items"][0]["overlap"] == feed["signals"]
+    cli("repo", "star", rid, actor="bob")
+    assert not bob.api("/feed")["items"]
+    write(alice, f"/repos/{rid}/issues", title="Improve the guide", body="")
+    assert bob.api("/recent")["items"][0]["change"]["kind"] == "issue"
+    local("tag", "v1")
+    local("push", guide["clone_url"], "refs/tags/v1")
+    tagged = bob.api("/recent")["items"][0]["change"]
+    assert tagged["kind"] == "push"
+    local("push", guide["clone_url"], ":refs/tags/v1")
+    removed = bob.api("/recent")["items"][0]["change"]
+    assert removed["kind"] == "push"
+    assert datetime.fromisoformat(removed["at"]) > datetime.fromisoformat(tagged["at"])
+    print(
+        "README selection, language estimates, public suggestions and tag deletion passed."
+    )
 
 
 if __name__ == "__main__":
