@@ -245,6 +245,23 @@
   "failures": [
     {
       "route": "openai-api",
+      "status": 429,
+      "response": {"error": {"message": "private diagnostic"}},
+      "code": "provider_unavailable"
+    },
+    {
+      "route": "google-api",
+      "status": 500,
+      "response": {"error": {"message": "private diagnostic"}},
+      "code": "provider_unavailable"
+    },
+    {
+      "route": "anthropic-api",
+      "raw": "{\"type\":\"message\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"private diagnostic\"}],\"usage\":{\"input_tokens\":1,\"input_tokens\":2}}",
+      "code": "invalid_response"
+    },
+    {
+      "route": "openai-api",
       "response": {
         "status": "incomplete",
         "incomplete_details": {
@@ -348,7 +365,8 @@
     }
   ],
   "warnings": {
-    "api": "This sends the selected patch to an external API. Each run may incur a new charge. Check the provider’s data terms before sending private code.",
+    "api": "This sends the selected patch to an external API. Each run may incur a new charge. The limits are 8192 output tokens and 300 seconds. Failed or incomplete requests may still cost money. Partial responses are discarded. Check the provider’s data terms before sending private code.",
+    "charged": "The provider may have charged for this request. Check your usage before trying again.",
     "google-api": "Check your Google service tier and region. Unpaid use may allow Google to use your input to improve its products.",
     "handoff": "Manual handoff only. Start a fresh session outside the checkout without API keys or Git credentials. Check billing and model, disable tools and extensions, and stop if you cannot isolate the review.",
     "share": "Review the answer before sharing. Save only the text you want members to read and pass that file to advice share --body-file."

@@ -51,6 +51,11 @@ def check_fixtures():
     assert preview["protocol"] == 1
     assert set(cases["recipes"]) == set(cases["handoff"])
     assert {case["route"] for case in cases["failures"]} == set(cases["providers"])
+    assert {429, 500} <= {case.get("status") for case in cases["failures"]}
+    assert any("raw" in case for case in cases["failures"])
+    assert (
+        "8192" in cases["warnings"]["api"] and "300 seconds" in cases["warnings"]["api"]
+    )
     prompt = preview["instruction"] + "\n" + compact(preview["files"])
     for entry in cases["providers"].values():
         encoded = compact(entry["request"])
@@ -145,7 +150,7 @@ def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_toke
             exercise_provider(
                 context,
                 local,
-                cases["providers"][route],
+                cases,
                 preview,
                 digest,
                 args,

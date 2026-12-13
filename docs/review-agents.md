@@ -102,12 +102,15 @@ data on loss of access.
 
 Exercise all six choices with synthetic changes. The root test uses
 temporary loopback TLS receivers and captures handoffs on stdout.
-Only test code may substitute local resolution and a temporary trust
-root. Never provide an endpoint override in the product. Assert exact
+Only test code substitutes local resolution and supplies a temporary CA
+through SSL_CERT_FILE. Never provide an endpoint override in the product. Assert exact
 request bytes, headers, one confirmed attempt, private output, receipt
 replay and suppression after account, policy or revision changes.
-CLI tests inject local connections and exercise the fixture failures,
-deadlines, bounded diagnostics, inert text and output errors.
+Each failure fixture supplies an HTTP status (default 200), optional
+headers and either a JSON response or raw UTF-8 text. For each case
+verify one request, an empty reserved file, the charge warning and
+the expected error code. CLI tests also exercise deadlines, bounded
+diagnostics, inert text and output errors.
 Verify that sharing advice makes no change to the
 existing review decision, check results or branch. Do not use live
 credentials, public receivers or paid requests in acceptance tests.
@@ -262,7 +265,7 @@ billing and storage choices distinct from the bytes the client supplies.
 ## What leaves the reviewer's machine
 
 For the three direct APIs gp makes one HTTPS POST on port 443. Use
-the operating system trust store, hostname verification and a fixed
+OpenSSL's default trust paths, hostname verification and a fixed
 service host independent of the Git host. Read only the named API
 variable after validating the fresh preview. Keys are opaque printable
 ASCII without spaces, one through 4096 bytes. Never put a key in a URL.
@@ -294,8 +297,9 @@ or [Anthropic max_tokens](https://platform.claude.com/docs/en/build-with-claude/
 Keep complete nonblank UTF-8 answers without NULs up to the response
 bound. Warn when text exceeds 16,000 characters. Apply that limit only
 when sharing, so the reviewer can shorten the answer locally.
-Provider failure after dispatch must warn that the request may have
-incurred charges. Never retry automatically, including on 429 or 5xx.
+On any failure after possible dispatch, print warnings.charged on
+stderr before the final error, including in JSON mode. Never retry
+automatically, including on 429 or 5xx.
 Do not imply that a provider discards the request after processing.
 
 Show the API warning and output budget before confirmation, including
@@ -317,7 +321,7 @@ recipe per tool for using the request and bringing the response back.
 The user can save or edit the answer, then share the resulting text
 through --body-file. No subscription data is read by gp. A user-operated
 handoff has no automatic completion, timeout or cost guarantee.
-Start without OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY,
+Start without OPENAI_API_KEY, CODEX_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY,
 ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, Git host credentials or
 provider overrides in that session. An [approved API key in Claude Code](https://code.claude.com/docs/en/authentication)
 can change how the session is billed. Use the fixture recipes per tool.
@@ -329,10 +333,13 @@ Show the same choices and risks in the browser without exposing keys.
 
 ## CLI results and failures
 
-For direct APIs, after a fresh match and local validation, reserve the
-output path before sending. Use a new regular file in a trusted private
-directory, exclusive creation at mode 0600, no symlink traversal, no
-overwrite, no stdout destination. Keep the descriptor open. Save the
+For direct APIs, validate the fresh preview and local arguments, check
+the API credential, reserve the output path, print the disclosure and
+then send. Open the parent directory without traversing symlinks and
+check its descriptor. The caller must own it and neither group nor others
+may write to it. Create a regular file relative to that descriptor with
+O_CREAT, O_EXCL and O_NOFOLLOW at mode 0600. Reject stdout destinations
+and existing files. Keep the output descriptor open. Save the
 complete UTF-8 answer without adding a newline, flush and fsync before
 printing success. Keep the reservation on an uncertain or failed send.
 An empty file is not proof of success. On a local write failure report

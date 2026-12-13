@@ -1959,3 +1959,27 @@ activity separate from personalized suggestions. The switcher limit
 of 15 and the README position come directly from Firstpick. These
 choices precede the discovery council. Settle the wire examples,
 observation recovery, upgrade and scan budgets before implementation.
+
+### Provider failure cases
+
+Opus's recheck at fad170b requested explicit billing text plus tests of
+rate limiting, server failure, malformed results and single dispatch.
+Include the related proxy and file-mode checks in the local TLS exercise.
+
+1. Developers may work behind a proxy, save to a shared checkout or
+   keep an API key in a shell used to launch a subscribed tool.
+2. A surprise charge or disclosure can be permanent.
+3. Retain the reserved path even when no usable answer arrives.
+4. A user may notice a bill or wrong route only after sending.
+5. Extend the existing contract, examples and local transport tests.
+   No additional production endpoint or dependency is needed.
+6. Provider failures and reused shells are ordinary operating conditions.
+7. Excluding proxies and checking parent ownership need independent tests.
+8. Use operating system TLS verification and local-only test resolution.
+9. Verify 429, 500 and invalid JSON with one request and no saved answer.
+
+The synthetic sender passed the three successful responses and ten
+failure cases through disposable TLS receivers. The receivers checked
+that the private file existed before responding. The test also checked
+request counts, disclosure text, saved bytes and diagnostic suppression.
+This verifies the test setup. Repeat with the real CLI after integration.
