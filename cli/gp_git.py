@@ -10,11 +10,12 @@ import secrets
 import selectors
 import shutil
 import signal
+import ssl
 import stat
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from gp_http import Failure, exchange, remaining
@@ -46,6 +47,27 @@ def output(process, end):
                 else:
                     key.data.extend(chunk)
     return process.wait(timeout=remaining(end)), bytes(stdout)
+
+
+@contextmanager
+def defer_interrupts():
+    # Popen may already have forked while the parent still has no process handle.
+    interrupted = False
+
+    def defer(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    previous = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[sig] = signal.signal(sig, defer)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if interrupted:
+        raise KeyboardInterrupt
 
 
 class Git:
@@ -82,8 +104,16 @@ class Git:
                     GIT_CONFIG_KEY_0="http.extraHeader",
                     GIT_CONFIG_VALUE_0="Authorization: " + basic(client),
                 )
-            if client.origin.startswith("https://") and os.environ.get("SSL_CERT_FILE"):
-                env["GIT_SSL_CAINFO"] = os.path.abspath(os.environ["SSL_CERT_FILE"])
+            if client.origin.startswith("https://"):
+                roots = ssl.get_default_verify_paths()
+                if roots.cafile:
+                    env["GIT_SSL_CAINFO"] = os.path.abspath(roots.cafile)
+                # OpenSSL accepts a list of directories. Resolve them before Git changes cwd.
+                paths = os.environ.get(roots.openssl_capath_env, roots.capath or "")
+                if paths:
+                    env["GIT_SSL_CAPATH"] = os.pathsep.join(
+                        os.path.abspath(path) for path in paths.split(os.pathsep) if path
+                    )
         command = [
             self.executable,
             "-c",
@@ -108,23 +138,27 @@ class Git:
         ]
         try:
             remaining(self.end)
-            with subprocess.Popen(
-                command,
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-            ) as process:
+            with ExitStack() as stack:
+                process = None
                 try:
+                    with defer_interrupts():
+                        process = stack.enter_context(
+                            subprocess.Popen(
+                                command,
+                                cwd=cwd,
+                                env=env,
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,
+                                start_new_session=True,
+                            )
+                        )
                     status, data = output(process, self.end)
                 except BaseException:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
+                    if process is not None:
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
                     raise
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Failure(
@@ -318,16 +352,22 @@ def stage(parent):
     os.mkdir(temporary, 0o700, dir_fd=parent)
     fd = os.open(temporary, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
+        original = os.fstat(fd)
+        if original.st_uid != os.geteuid() or original.st_mode & 0o077:
+            raise UsageError("Checkout staging directory is not private.")
         os.mkdir("checkout", 0o700, dir_fd=fd)
-        yield fd, f"/proc/self/fd/{fd}/checkout"
-    finally:
         try:
-            if os.path.samestat(
-                os.fstat(fd), os.stat(temporary, dir_fd=parent, follow_symlinks=False)
-            ):
-                shutil.rmtree(temporary, dir_fd=parent)
+            yield fd, f"/proc/self/fd/{fd}/checkout"
         finally:
-            os.close(fd)
+            # Publication moves checkout out. Never recurse through the shared parent.
+            with suppress(FileNotFoundError):
+                shutil.rmtree("checkout", dir_fd=fd)
+            with suppress(FileNotFoundError):
+                current = os.stat(temporary, dir_fd=parent, follow_symlinks=False)
+                if os.path.samestat(original, current):
+                    os.rmdir(temporary, dir_fd=parent)
+    finally:
+        os.close(fd)
 
 
 def publish(fd, parent, name, path):
@@ -387,9 +427,9 @@ def transmit(git, client, repo, branch, oid, objects):
     )
     rows = [line.split(b"\t") for line in data.split(b"\n") if b"\t" in line]
     if len(rows) == 1 and len(rows[0]) == 3:
-        flag, pair, _ = rows[0]
+        flag, pair, summary = rows[0]
         if pair == f"{oid}:{ref}".encode():
-            if flag == b"!":
+            if flag == b"!" and summary.startswith((b"[rejected]", b"[remote rejected]")):
                 raise Failure("push_rejected", "Git rejected the requested branch update.")
             if not status and flag in (b" ", b"*", b"="):
                 return

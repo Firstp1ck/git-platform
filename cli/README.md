@@ -27,8 +27,9 @@ path, query, fragment or credentials. IP addresses and all-numeric hosts
 are invalid. Ports range from 1 to 65535 without leading zeroes. The
 client lowercases the host and omits port 443. It verifies the certificate
 and hostname, ignores proxy settings and refuses redirects. For a private
-CA set `SSL_CERT_FILE` to its trusted PEM file. The Git commands below
-use that same setting. Standalone Git uses `GIT_SSL_CAINFO`.
+CA set `SSL_CERT_FILE` to its trusted PEM file or `SSL_CERT_DIR` to an
+OpenSSL hashed certificate directory. The Git commands run by gp use the
+same paths. Standalone Git uses `GIT_SSL_CAINFO` and `GIT_SSL_CAPATH`.
 Unset `GIT_PLATFORM_HTTPS_ORIGIN` to return to the loopback default.
 Run `unset GIT_PLATFORM_TOKEN` when finished. Keep tokens out of clone URLs.
 

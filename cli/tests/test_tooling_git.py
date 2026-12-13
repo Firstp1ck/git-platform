@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -261,6 +262,16 @@ class SmartHTTPTests(unittest.TestCase):
         self.push(linked, "fix/http", code=2)
         self.assertFalse(self.host.calls)
 
+    def test_private_ca_directory_for_api_and_git(self):
+        self.start(tls=True)
+        roots = self.root / "roots"
+        roots.mkdir()
+        Path(self.gp_env.pop("SSL_CERT_FILE")).rename(roots / "localhost.pem")
+        subprocess.run(["openssl", "rehash", roots], timeout=5, check=True)
+        self.gp_env["SSL_CERT_DIR"] = str(roots)
+        self.assertTrue(self.gp("doctor", "7")["upload_pack"])
+        self.push(self.clone())
+
     def test_https_clone_push_and_anonymous_read(self):
         self.start(tls=True)
         self.assertTrue(self.gp("doctor", "7")["upload_pack"])
@@ -279,6 +290,24 @@ class SmartHTTPTests(unittest.TestCase):
         self.assertTrue(all(auth is None for _, _, auth in self.host.calls))
         self.assertEqual((copy / "notes α.txt").read_text(), "one\n")
         self.assertNotIn(TOKEN, (copy / ".git/config").read_text())
+
+    def test_remote_failure_is_not_a_rejection(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_git import Failure, transmit
+
+        oid = "f" * 40
+        git = unittest.mock.Mock()
+        prefix = f"!\t{oid}:refs/heads/main\t".encode()
+        for summary, code in (
+            (b"[rejected] (non-fast-forward)", "push_rejected"),
+            (b"[remote rejected] (protected branch)", "push_rejected"),
+            (b"[remote failure] (remote failed to report status)", "push_unverified"),
+            (b"unknown", "push_unverified"),
+        ):
+            git.run.return_value = (1, prefix + summary + b"\n")
+            with self.assertRaises(Failure) as caught:
+                transmit(git, None, {"clone_url": "unused"}, "main", oid, None)
+            self.assertEqual(caught.exception.code, code)
 
     def test_rejection_lost_result_and_failed_verification(self):
         self.start()
@@ -307,6 +336,44 @@ class SmartHTTPTests(unittest.TestCase):
         self.git(other, "commit", "--allow-empty", "-m", "Advance")
         self.push(other)
         self.assertEqual(self.push(source, code=3)["code"], "push_rejected")
+
+    def test_interrupt_before_process_handle_returns(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_git import Git
+
+        popen = subprocess.Popen
+        children = []
+
+        def launch(command, **kwargs):
+            child = popen(["/bin/sleep", "10"], **kwargs)
+            children.append(child)
+            signal.raise_signal(signal.SIGINT)
+            return child
+
+        with tempfile.TemporaryDirectory() as home, patch("subprocess.Popen", launch):
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    Git(home, time.monotonic() + 2).version()
+                self.assertEqual(children[0].returncode, -signal.SIGKILL)
+            finally:
+                for child in children:
+                    child.kill()
+                    child.wait(timeout=2)
+
+    def test_cleanup_follows_private_stage_after_rename(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            from gp_git import destination, stage
+
+        with tempfile.TemporaryDirectory() as root:
+            with destination(str(Path(root) / "copy")) as (parent, _):
+                with stage(parent) as (_, cwd):
+                    (Path(cwd) / "partial").touch()
+                    original = next(Path(root).glob(".gp-*"))
+                    moved = original.rename(Path(root) / "moved")
+                    original.mkdir()
+                    (original / "unrelated").touch()
+                self.assertTrue((original / "unrelated").exists())
+                self.assertEqual(list(moved.iterdir()), [])
 
     def test_cancel_in_flight_git_and_preserve_destination(self):
         self.start()
