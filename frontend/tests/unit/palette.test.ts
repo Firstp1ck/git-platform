@@ -26,6 +26,14 @@ const saved = appearance.parse(fixtures.saved);
 const shared = catalog.parse(fixtures.catalog);
 const fjord = saved.settings.themes[0]!.palette;
 const harbor = shared.themes[0]!.palette;
+test("both libraries reject explicit text and focus colors that disappear on surfaces", () => {
+  for (const colors of contract.invalidContrast) {
+    expect(palette.safeParse({ ...fjord, colors }).success).toBe(false);
+    const themes = [{ id: "shared:harbor", palette: { ...harbor, colors } }];
+    expect(catalog.safeParse({ ...shared, themes }).success).toBe(false);
+  }
+});
+
 test("portable roles, limits, identifiers, revisions and login return match the wire examples", () => {
   expect(contract.roles).toEqual([...roles]);
   expect(limits).toEqual(contract.limits);
@@ -116,7 +124,7 @@ test("contrast is corrected for derived pairs on light, dark and mixed canvases"
       diffRemovedBackground: "#992233",
       codeBackground: "#777777",
     },
-    { canvas: "#000000", text: "#ffffff", surfaceRaised: "#eeeeee", surface: "#111111" },
+    { canvas: "#000000", surfaceRaised: "#eeeeee", surface: "#111111" },
   ];
   for (const p of [
     ...builtins.map((t) => t.palette),

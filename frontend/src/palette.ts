@@ -57,12 +57,17 @@ export function explicit(p: Palette, mode: Mode): Colors {
 const pairs: [Role, Role, number][] = [
   ["text", "canvas", 4.5],
   ["text", "surface", 4.5],
+  ["text", "surfaceRaised", 4.5],
   ["textMuted", "canvas", 4.5],
+  ["textMuted", "surface", 4.5],
+  ["textMuted", "surfaceRaised", 4.5],
   ["accentForeground", "accent", 4.5],
   ["codeForeground", "codeBackground", 4.5],
   ["diffAdded", "diffAddedBackground", 4.5],
   ["diffRemoved", "diffRemovedBackground", 4.5],
   ["focus", "canvas", 3],
+  ["focus", "surface", 3],
+  ["focus", "surfaceRaised", 3],
 ];
 
 export function colorError(values: Colors) {
