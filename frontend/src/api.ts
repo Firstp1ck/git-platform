@@ -60,7 +60,13 @@ export const packageTokens = z.object({ items: z.array(packageToken), next: id.n
 export const issuedPackage = packageToken.extend({
   token: z.string().regex(/^pkg_[a-zA-Z0-9_-]{43}$/),
 });
-export type CreatedToken = z.infer<typeof issued> | z.infer<typeof issuedPackage>;
+const dispatchToken = z.object({ id, repo_id: id, workflow_id: id, issuance_id: uuid });
+export const dispatchTokens = z.object({ items: z.array(dispatchToken), next: id.nullable() });
+export const issuedDispatch = dispatchToken.extend({
+  token: z.string().regex(/^run_[a-zA-Z0-9_-]{43}$/),
+});
+export type CreatedToken =
+  z.infer<typeof issued> | z.infer<typeof issuedPackage> | z.infer<typeof issuedDispatch>;
 export const recovery = z.object({ code: name });
 export const branches = z.object({ items: z.array(z.object({ name, oid })) });
 export const tree = z.object({
@@ -173,6 +179,9 @@ function credentialError(path: string, code: string, fallback: string) {
       return path === "/recover"
         ? "Check your username and recovery code."
         : "Check your username and password.";
+    case "workflow_changed":
+    case "workflow_disabled":
+      return "Refresh workflows and select an enabled revision with external dispatch.";
     case "invalid_password":
       return "Check your current password.";
     case "invalid_input":
@@ -237,6 +246,7 @@ export const Access = createContext<{
   fail: (error: Failure) => void;
   checkPermissions?: () => void;
   checking?: boolean;
+  automationDenied?: boolean;
   generation?: number;
 }>({
   user: null,
@@ -314,7 +324,14 @@ export function useRead<T>(
           legacy: previous?.legacy,
           error,
           data:
-            retain && previous?.path === path && previous.page === page ? previous.data : undefined,
+            retain &&
+            error.status !== 401 &&
+            error.status !== 403 &&
+            error.code !== "repository_not_found" &&
+            previous?.path === path &&
+            previous.page === page
+              ? previous.data
+              : undefined,
         }));
       },
     );
@@ -400,9 +417,11 @@ export function useWrite<T>(
       if (!(problem instanceof Failure)) throw problem;
       fail(problem);
       setError(problem);
-      // A rejected CSRF check happens before the server can look up a replay.
+      // CSRF and throttle checks can reject a retry before looking up its receipt.
       setAttempt(
-        problem.uncertain || (attempt && problem.code === "csrf_failed") ? submission : undefined,
+        problem.uncertain || (attempt && (problem.code === "csrf_failed" || problem.status === 429))
+          ? submission
+          : undefined,
       );
       rejected?.(problem);
     } finally {
@@ -445,7 +464,7 @@ export function responseFailure(path: string, response: Response, data: unknown,
     path === "/login" ||
     path === "/recover" ||
     path === "/account/recovery" ||
-    /^\/account\/(?:package-)?tokens(?:[/?]|$)/.test(path);
+    /^\/account\/(?:(?:package|dispatch)-)?tokens(?:[/?]|$)/.test(path);
   return new Failure(
     code,
     response.status === 429

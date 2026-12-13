@@ -27,7 +27,7 @@ export function returnTarget(search: string) {
   if (parts[1] === "r" && parts.length === 4 && slug.test(parts[2]!) && slug.test(parts[3]!))
     return target;
   const match =
-    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|projects(?:\/([0-9]+))?|(?:issues|pulls|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
+    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|(?:projects|runs)(?:\/([0-9]+))?|(?:issues|pulls|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,
     );
   return match &&

@@ -12,6 +12,7 @@ import {
   Tag,
   Package,
   Rocket,
+  Play,
   CircleDot,
   CodeXml,
   GitPullRequest,
@@ -33,6 +34,7 @@ import { SearchPage, useSearchHistory } from "./search";
 import { Tags } from "./tags";
 import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
+import { Runs, RunPage } from "./runs";
 import { Review } from "./review";
 
 export function NewRepo({ user }: { user: string }) {
@@ -110,9 +112,23 @@ function RepoRoutes({ root }: { root: string }) {
     }
   }, [checkedPath, pathname, retry]);
 
+  const [automationDenied, denyAutomation] = useState(false);
+  const [restoreRequested, requestRestore] = useState(false);
+  useEffect(() => {
+    if (restoreRequested && !refreshing) {
+      if (!error) denyAutomation(false);
+      requestRestore(false);
+    }
+  }, [restoreRequested, refreshing, error]);
   const fail = useCallback(
     (problem: Failure) => {
-      if (problem.code === "forbidden") retry();
+      if (
+        problem.code === "forbidden" ||
+        (problem.status === 403 && problem.code !== "csrf_failed")
+      ) {
+        denyAutomation(true);
+        retry();
+      }
       access.fail(problem);
     },
     [access.fail, retry],
@@ -127,6 +143,7 @@ function RepoRoutes({ root }: { root: string }) {
         fail,
         checkPermissions: retry,
         generation,
+        automationDenied,
         checking,
       }}
     >
@@ -141,6 +158,7 @@ function RepoRoutes({ root }: { root: string }) {
       <Workspace
         key={String(current.can_collaborate)}
         root={root}
+        restore={() => requestRestore(true)}
         current={current}
         social={
           <Social current={current} root={root} denied={forkDenied} setDenied={setForkDenied} />
@@ -186,8 +204,25 @@ const destinations = [
   ["packages", "Packages", Package],
 ] as const;
 
-function Workspace({ root, current, social }: { root: string; current: Repo; social: ReactNode }) {
-  const { checking, checkPermissions, user } = useContext(Access);
+function Workspace({
+  root,
+  current,
+  social,
+  restore,
+}: {
+  restore: () => void;
+  root: string;
+  current: Repo;
+  social: ReactNode;
+}) {
+  const { checking, checkPermissions, user, automationDenied } = useContext(Access);
+  const member = !!user && current.role !== "visitor";
+  const privateAccess = member && !automationDenied;
+  const unavailable = (
+    <p role="alert">
+      Only repository members can view runs. {automationDenied && "Refresh access to try again."}
+    </p>
+  );
   const history = useSearchHistory(current.role + "/" + current.visibility);
   const data = checking
     ? {
@@ -218,7 +253,10 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
           disabled={checking}
           aria-label="Refresh access"
           title="Refresh access"
-          onClick={checkPermissions}
+          onClick={() => {
+            restore();
+            checkPermissions?.();
+          }}
         >
           <RefreshCw />
         </button>
@@ -247,14 +285,16 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
         <More
           label="More"
           active={
-            destinations.find(([slug]) => section === slug)?.[1] ??
-            (pathname.startsWith(root + "/projects")
-              ? "Projects"
-              : pathname === root + "/search"
-                ? "Search"
-                : pathname === root + "/settings"
-                  ? "Settings"
-                  : undefined)
+            section === "runs" && member
+              ? "Runs"
+              : (destinations.find(([slug]) => section === slug)?.[1] ??
+                (pathname.startsWith(root + "/projects")
+                  ? "Projects"
+                  : pathname === root + "/search"
+                    ? "Search"
+                    : pathname === root + "/settings"
+                      ? "Settings"
+                      : undefined))
           }
         >
           <Link
@@ -270,6 +310,12 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
           >
             Projects
           </Link>
+          {privateAccess && (
+            <Link to={root + "/runs"} aria-current={section === "runs" ? "page" : undefined}>
+              <Play />
+              Runs
+            </Link>
+          )}
           {destinations.map(([slug, label, Icon]) => (
             <Link
               key={slug}
@@ -326,6 +372,11 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
           }
         />
         <Route path="issues/:number" element={<IssuePage repo={current} />} />
+        <Route path="runs" element={privateAccess ? <Runs repo={current} /> : unavailable} />
+        <Route
+          path="runs/:runId"
+          element={privateAccess ? <RunPage repo={current} /> : unavailable}
+        />
         <Route path="tags" element={<Tags id={current.id} />} />
         {(["releases", "packages"] as const).map((kind) => (
           <Route key={kind} path={kind}>
@@ -340,7 +391,7 @@ function Workspace({ root, current, social }: { root: string; current: Repo; soc
         <Route
           path="settings"
           element={
-            current.can_administer ? (
+            user && current.role !== "visitor" && current.can_administer ? (
               <div hidden={checking}>
                 <Settings repo={current} />
               </div>

@@ -23,6 +23,12 @@ const replies: Record<string, unknown> = {
   [repo + "/search"]: collab.search,
   "/notifications": collab.notifications,
   [pull]: fixtures.detail,
+  [pull + "/runner-checks"]: {
+    generation: landing.review.generation,
+    revision: landing.review.revision,
+    items: [],
+  },
+  [repo + "/automation/workflows"]: { items: [] },
   [pull + "/review"]: landing.review,
   [repo + "/merge-policy"]: landing.policies,
   [pull + "/files"]: fixtures.files,
@@ -91,6 +97,10 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("runs-")) return ".automation, .tabs[aria-label=Workspace]";
+  if (name.startsWith("automation-")) return ".automation, .tabs[aria-label='Repository settings']";
+  if (name.startsWith("runner-")) return ".runner-checks, .review-status, .readiness";
+  if (name.startsWith("dispatch-")) return ".dispatch-credentials, .token-kind";
   if (name.startsWith("distribution-"))
     return ".distribution:not(.distribution .distribution), .tabs[aria-label=Workspace]";
   if (name.startsWith("package-credentials")) return ".token-kind, .package-credentials";

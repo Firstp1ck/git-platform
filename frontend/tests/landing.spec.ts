@@ -208,6 +208,8 @@ test("lookup, attempt history, verified parents and reachability remain separate
   await open(page, tab, {
     [pull + "/files"]: (r) => failure(r, 409, "comparison_unavailable"),
     [review]: (r) => r.fulfill({ json: s.missing_source }),
+    [pull + "/runner-checks"]: (r) =>
+      r.fulfill({ json: { generation: s.missing_source.generation, revision: null, items: [] } }),
     [merges]: (r, q) =>
       r.fulfill({
         json: q.has("before") ? { items: [], next: null } : { ...s.attempts, next: 23 },

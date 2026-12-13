@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { ack, branches, useRead, useWrite } from "./api";
 import { checkPattern, policies, policy, type Policy } from "./landing";
 import { CopyValue, Loading, Problem, WriteProblem } from "./ui";
@@ -163,6 +164,11 @@ export function MergePolicy({
       )}
       <div ref={feedback} tabIndex={-1}>
         <WriteProblem {...save} />
+        {save.error?.code === "requirements_present" && (
+          <Link to={root + "/settings?" + new URLSearchParams({ tab: "automation", branch })}>
+            Clear runner requirements in Automation
+          </Link>
+        )}
         {save.error?.code === "recovery_required" && (
           <p role="alert">
             Ask the operator to reconcile the repository before changing protection.
@@ -198,7 +204,7 @@ export function MergePolicy({
             {rule.protected && (
               <span>
                 {rule.approvals} required {rule.approvals === 1 ? "approval" : "approvals"} ·{" "}
-                {rule.checks.join(", ") || "No checks"} ·{" "}
+                {rule.checks.join(", ") || "No manual checks"} ·{" "}
                 {rule.queue_only ? "Queue only" : "Immediate or queued"}
               </span>
             )}
