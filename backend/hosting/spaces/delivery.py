@@ -67,7 +67,7 @@ def inspect(update, private, rule):
 
 def project(private, public, parent, old, new):
     with storage.stage() as scratch:
-        storage.seed(public, scratch, {"refs/heads/parent": parent})
+        storage.stage_refs(public, scratch, {"refs/heads/parent": parent})
         storage.run(scratch, "read-tree", parent)
         edits = bytearray()
         for key in sorted(old.keys() - new.keys()):

@@ -1,6 +1,7 @@
 """Real Git, Waitress and SQLite, with no dependency on the gp client."""
 
 import json
+import os
 import sqlite3
 import unittest
 from contextlib import closing
@@ -137,9 +138,10 @@ class GatewayTests(unittest.TestCase):
         self.rule()
         draft = self.commit("draft", "Never public")
         self.commit("draft", None)
+        (self.checkout / "attachment").write_bytes(os.urandom(128 * 1024))
         self.commit("budget", "Do not publish")
         tip = self.commit("guide", "Public edit")
-        self.push()
+        git(self.checkout, "-c", "http.postBuffer=65536", "push", env=self.credential)
         status = self.status()
         self.assertEqual(status["state"], "published", status)
         self.assertEqual(status["oid"], tip)

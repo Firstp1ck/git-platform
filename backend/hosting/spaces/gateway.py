@@ -164,7 +164,7 @@ def receive(request, actor, repo, args, options, *, token=None):
             journal.public_clear(repo)
             merges.ensure_resolved(work)
         with storage.stage(work.fd) as stage:
-            before = storage.seed(path, stage)
+            before = storage.stage_refs(path, stage)
             if before.get("refs/heads/" + branch) != old:
                 raise forbidden()
             env = dict(

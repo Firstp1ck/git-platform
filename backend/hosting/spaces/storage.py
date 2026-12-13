@@ -118,7 +118,14 @@ def unpack(path, body):
     )
 
 
-def seed(source, path, selected=None):
+def stage_refs(source, path, selected=None):
+    # Only a disposable scratch repository can borrow its own destination's
+    # objects. The reverse link would expose unadmitted input to readers.
+    if path.parent.parent != settings.DATA / "staging":
+        raise Unavailable("Expected a temporary Git store")
+    objects = path / "objects"
+    relative = os.path.relpath(source / "objects", objects)
+    (objects / "info/alternates").write_text(relative + "\n", encoding="ascii")
     selected = (
         selected
         if selected is not None
@@ -128,8 +135,17 @@ def seed(source, path, selected=None):
             if key.startswith(("refs/heads/", "refs/tags/"))
         }
     )
+    return install_refs(path, selected)
+
+
+def seed(source, path, selected):
+    # A new space keeps an independent copy of the selected public ancestry.
+    unpack(path, pack(source, selected.values()))
+    return install_refs(path, selected)
+
+
+def install_refs(path, selected):
     if selected:
-        unpack(path, pack(source, selected.values()))
         run(
             path,
             "update-ref",

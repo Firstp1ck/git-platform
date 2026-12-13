@@ -112,6 +112,10 @@ def smart_http(request, owner, name, endpoint, *, pk=None):
     if not capability:
         args.extend(["-c", "uploadpack.hideRefs=!refs/git-platform/proposals"])
     if capability and not discovery and repo.mode_record.mode == "hybrid":
+        # Before streaming a large pack Git probes authentication with a
+        # flush packet. It carries no ref command and needs no journal entry.
+        if body == b"0000" and not request.headers.get("Content-Encoding"):
+            return HttpResponse(content_type="application/x-git-receive-pack-result")
         result = gateway.receive(request, actor, repo, args, options, token=token)
     elif capability and not discovery:
         with locked(repo) as work:

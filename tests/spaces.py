@@ -39,7 +39,13 @@ def examples():
 
 
 def exercise(
-    folder, previous=None, browser=False, screenshots=None, *, legacy_only=False
+    folder,
+    previous=None,
+    browser=False,
+    screenshots=None,
+    *,
+    legacy_only=False,
+    large_history=False,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -445,6 +451,27 @@ def exercise(
             GIT_PLATFORM_SPACE_TOKEN=token,
         )
         assert git(clone, "rev-parse", "origin/candidate") == tip
+        if large_history:
+            # Every individual transfer fits, but the accumulated pack exceeds
+            # the gateway's 64 MiB transfer budget before the final tiny push.
+            git(clone, "switch", "-c", "accumulated", "origin/candidate")
+            for index, size in enumerate([23 * 1024 * 1024] * 3 + [1]):
+                (clone / f"private-{index}").write_bytes(os.urandom(size))
+                git(clone, "add", "-A")
+                git(clone, "commit", "-m", "Internal data")
+                git(clone, "push", "origin", "accumulated", actor="ben", token=token)
+            expected = git(clone, "rev-parse", "HEAD")
+            actual = git(
+                clone,
+                "ls-remote",
+                "origin",
+                "refs/heads/accumulated",
+                actor="ben",
+                token=token,
+            )
+            assert actual.split() == [expected, "refs/heads/accumulated"]
+            assert objects(store) == allowed
+            print("A one-byte addition succeeded after 69 MiB of private history.")
         (path / "guide").write_text("Second public edit\n")
         (path / "budget").write_text("Internal revision\n")
         git(path, "commit", "-am", "Internal revisions")
@@ -754,6 +781,7 @@ if __name__ == "__main__":
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--screenshots")
     parser.add_argument("--legacy-only", action="store_true")
+    parser.add_argument("--large-history", action="store_true")
     options = parser.parse_args()
     if options.legacy_only and not options.previous:
         parser.error("--legacy-only requires --previous")
@@ -766,4 +794,5 @@ if __name__ == "__main__":
                 options.browser,
                 options.screenshots,
                 legacy_only=options.legacy_only,
+                large_history=options.large_history,
             )

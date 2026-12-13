@@ -28,7 +28,7 @@ class Preparation(Publication):
 
 def merge_pack(work, attempt, revision, *, rule=None):
     with storage.stage(work.fd) as stage:
-        storage.seed(
+        storage.stage_refs(
             repository_path(work.repo),
             stage,
             {"refs/heads/base": attempt.base_oid, "refs/heads/head": attempt.head_oid},
