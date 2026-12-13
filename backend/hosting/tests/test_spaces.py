@@ -200,6 +200,32 @@ class SpaceTests(BackendCase):
                 "hybrid_disabled",
             )
 
+    def test_creation_after_interrupted_rename_requires_pristine_store(self):
+        from unittest.mock import patch
+
+        from hosting.spaces import storage
+
+        rename = storage.rename
+
+        def interrupted(source, target):
+            rename(source, target)
+            raise OSError("interrupted")
+
+        endpoint = "/api/v1/repositories"
+        for index, mode in enumerate(("public", "hybrid"), start=2):
+            data = dict(name="retry-" + mode, mode="private", request_id=key())
+            with patch.object(storage, "rename", interrupted):
+                self.error(self.post(self.owner, endpoint, **data), 503, "service_unavailable")
+            path = self.root / "repos" / f"{index}.git"
+            extra = path / "objects" / "extra"
+            extra.write_bytes(b"unrecognized")
+            data["mode"] = mode
+            self.error(self.post(self.owner, endpoint, **data), 503, "service_unavailable")
+            self.assertEqual(extra.read_bytes(), b"unrecognized")
+            extra.unlink()
+            self.assertEqual(self.post(self.owner, endpoint, **data).json(), {"id": index})
+            self.assertEqual(path.exists(), mode == "public")
+
     def test_resume_transition_after_rename(self):
         from unittest.mock import patch
 

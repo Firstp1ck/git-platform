@@ -44,6 +44,28 @@ def rename(source, target):
     sync(target.parent)
 
 
+def verify_empty(template, existing):
+    """Only reuse an exact empty Git store left by a rolled-back creation."""
+    if existing.is_symlink() or not existing.is_dir():
+        raise Unavailable("Repository storage")
+    remaining = {item.name: item for item in template.iterdir()}
+    for item in existing.iterdir():
+        expected = remaining.pop(item.name, None)
+        if expected is None or item.is_symlink():
+            raise Unavailable("Unexpected repository content")
+        if expected.is_dir():
+            verify_empty(expected, item)
+        elif (
+            not item.is_file()
+            or item.stat().st_nlink != 1
+            or item.stat().st_size != expected.stat().st_size
+            or item.read_bytes() != expected.read_bytes()
+        ):
+            raise Unavailable("Unexpected repository content")
+    if remaining:
+        raise Unavailable("Incomplete repository storage")
+
+
 def empty(path, branch="main"):
     git(
         "init",

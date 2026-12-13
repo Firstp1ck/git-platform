@@ -67,11 +67,23 @@ def create(request):
             repo = Repository.objects.create(
                 owner=actor.user, name=name, visibility=visibility(mode), ready=True
             )
-            storage.rename(stage, root / f"{store or repo.pk}.git")
             if store:
                 RepositoryMode.objects.filter(repo=repo).update(mode=mode, store=store, version=2)
             Estimate.objects.create(repo=repo, visibility_version=0, tip="")
-            return access.receipt(attempt, {"id": repo.pk})
+            response = access.receipt(attempt, {"id": repo.pk})
+            ordinary = settings.DATA / "repos" / f"{repo.pk}.git"
+            if ordinary.parent.is_symlink():
+                raise Unavailable("Repository storage")
+            if os.path.lexists(ordinary):
+                # SQLite can reuse the ID after a crash between rename and commit.
+                storage.verify_empty(stage, ordinary)
+                if store:
+                    storage.rename(ordinary, root / f"{store}.git")
+                else:
+                    storage.sync(ordinary.parent)
+            else:
+                storage.rename(stage, root / f"{store or repo.pk}.git")
+            return response
 
 
 def clear(repo):
