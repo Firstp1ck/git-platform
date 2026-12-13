@@ -348,7 +348,8 @@ of all history reachable from those tips. An annotated tag can bring in
 commits from outside the selected branches. Issues, pull requests, release
 assets and Git LFS payloads stay on their original server.
 
-Use `gp mirror list ID` to check progress. A queued preview or sync needs
+Use [`gp mirror list ID`](cli/README.md#mirror-a-repository) to check
+progress and copy the flags for the reviewed connection. A queued preview or sync needs
 an operator to run `uv run --locked python manage.py sync_mirrors ID` from
 `backend/`. Schedule that command even for sync after push. Each scan
 checks for local changes. See the [mirror guide](docs/mirrors.md) for

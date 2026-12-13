@@ -153,3 +153,18 @@ three earlier summaries in the contract.
 7. The live scenario checks actual link availability on both transitions.
 8. Duplicating the requirement risks drift between the summaries.
 9. The single storage rule and explicit regression are sufficient.
+
+## Client integration
+
+Integrated the CLI commit `395447e` at `ec068cd`. All four changed paths
+were under cli/. The worker reported 227 passing CLI tests and a final
+11-test mirror rerun. On the integration branch, a disposable host with
+the unchanged `3635c5a` backend returned 404. The new CLI explained missing
+mirror support and returned the ordinary repository details unchanged.
+The CLI worktree and its merged local branch were removed.
+
+The previous host also confirmed the access expectations for owner
+settings. Anonymous requests return 401, signed-in outsiders get 404 on
+a private repository, and a writer gets 403 on both reads and writes.
+The live mirror check now covers all three cases and verifies that an
+hourly link does not contact its peer before the interval elapses.
