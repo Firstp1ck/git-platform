@@ -1,6 +1,7 @@
 """Live Hybrid release checks on a disposable platform installation."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -81,7 +82,7 @@ def exercise(
         accounts[user] = run(*setup, "issue_token", user, env=env, cwd=initial)
     ask = git_askpass(folder)
 
-    def git(cwd, *args, actor=None, token=None, denied=False):
+    def git(cwd, *args, actor=None, token=None, denied=False, authenticated=False):
         config = env
         if actor:
             config = dict(
@@ -90,6 +91,14 @@ def exercise(
                 GIT_ASKPASS=ask,
                 GIT_PLATFORM_TOKEN=token or accounts[actor],
             )
+            if authenticated:
+                # A public remote serves anonymous fetches without challenging Git.
+                basic = base64.b64encode(f"{actor}:{accounts[actor]}".encode()).decode()
+                config.update(
+                    GIT_CONFIG_COUNT="1",
+                    GIT_CONFIG_KEY_0="http.extraHeader",
+                    GIT_CONFIG_VALUE_0="Authorization: Basic " + basic,
+                )
         return run(
             "git",
             "-c",
@@ -218,24 +227,30 @@ def exercise(
         public = alice.api(r)["clone_url"]
         git(original, "remote", "set-url", "origin", public)
 
-        def change(action, space="", **values):
-            plan = alice.api(
+        def change(action, space="", *, actor="alice", **values):
+            session = {"alice": alice, "dan": dan}[actor]
+            plan = session.api(
                 r + "/space-preview",
                 {"action": action, "space": space, "input": json.dumps(values)},
             )
-            assert plan["actor"] == "alice" and plan["project"] == "alice/garden"
+            assert plan["actor"] == actor and plan["project"] == "alice/garden"
             payload = {
                 "plan": plan["plan"],
                 "sha256": plan["sha256"],
                 "request_id": str(uuid4()),
             }
-            result = alice.api(r + "/space-confirm", payload)
-            assert result == alice.api(r + "/space-confirm", payload)
+            result = session.api(r + "/space-confirm", payload)
+            assert result == session.api(r + "/space-confirm", payload)
             return result["space"]
 
         assert alice.api(r + "/mode")["mode"] == "public"
         change("mode", mode="hybrid", name="alice/garden", seal="")
         assert gp("repo", "mode", "1")["mode"] == "hybrid"
+        if previous:
+            legacy = run(
+                sys.executable, "-B", old, "--json", "repo", "show", "1", env=old_env
+            )
+            assert json.loads(legacy)["clone_url"] == public
         git(original, "fetch")
         assert objects(original) == baseline
         # Direct pushes are independent of space names and file selection.
@@ -390,6 +405,12 @@ def exercise(
 
         allowed = baseline | public_objects(released)
         assert objects(original) == objects(store) == allowed
+        for actor in ("alice", "ben"):
+            git(original, "fetch", actor=actor, authenticated=True)
+            assert objects(original) == allowed
+        fresh = folder / "fresh-public"
+        git(folder, "clone", public, fresh)
+        assert objects(fresh) == allowed
         for remote_ref in ("refs/heads/candidate", tip, draft):
             git(original, "fetch", "origin", remote_ref, denied=True)
         clone = folder / "second-private"
@@ -494,6 +515,20 @@ def exercise(
         pr = s + "/pulls/" + str(number)
         review = alice.api(pr)
         assert "budget" in review["files"] and review["head_oid"] == tip
+        rendered = run(
+            sys.executable,
+            "-B",
+            ROOT / "cli/gp.py",
+            "space",
+            "pr",
+            "show",
+            "1",
+            sid,
+            str(number),
+            cwd=folder,
+            env=dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=accounts["ben"]),
+        )
+        assert all(value in rendered for value in ("Private review", "budget", tip))
         dan.api(pr, expected=404, error="not_found")
         if browser:
             run(
@@ -600,6 +635,19 @@ def exercise(
         dan.api(handouts, expected=404, error="not_found")
         membership("add")
         dan.api(handouts, expected=404, error="not_found")
+        alice.api(
+            r + "/space-preview",
+            {
+                "action": "mode",
+                "space": "",
+                "input": json.dumps(
+                    {"mode": "public", "name": "alice/garden", "seal": sid}
+                ),
+            },
+            expected=409,
+        )
+        assert alice.api(r + "/mode")["mode"] == "hybrid"
+        assert len(alice.api(r + "/spaces")["items"]) == 2
         print(
             "A team saw just its approved copy. Rejoining did not restore a withdrawn seat."
         )
@@ -630,6 +678,25 @@ def exercise(
         assert not any(rule["active"] for rule in alice.api(s)["rules"])
         ben.api(s, expected=404, error="not_found")
         print("New repositories kept the chosen mode. Re-entry required fresh sharing.")
+
+        change("delegate", user="dan", enabled=True)
+        dan.api(s, expected=404, error="not_found")
+        managed = change("create", actor="dan", name="Design review", base="")
+        resource = r + "/spaces/" + managed
+        assert dan.api(resource)["role"] == "manager"
+        change("invite", managed, actor="dan", user="ben", team="", role="viewer")
+        version = str(dan.api(resource)["version"])
+        shared = gp(
+            "space", "upload", "1", managed, payload, "--version", version, actor="dan"
+        )
+        assert ben.api(resource + "/files")["items"][0]["id"] == shared["id"]
+        ben.api(s, expected=404, error="not_found")
+        change("delegate", user="dan", enabled=False)
+        dan.api(resource, expected=404, error="not_found")
+        assert alice.api(resource)["role"] == "owner"
+        print(
+            "A co-maintainer shared an upload without gaining access to the owner's other space."
+        )
 
 
 if __name__ == "__main__":

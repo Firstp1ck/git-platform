@@ -18,7 +18,8 @@ git archive 1b96dd931768ec89e29527cd52d09e97989db782 backend cli | tar -xC "$tem
 git archive e0387cbf2985dbaf316f846ddf19de4f0ff803f8 backend cli | tar -xC "$temp/distribution"
 git archive 5b8497edec33588199bc18d0063acbcd832f5d09 backend cli | tar -xC "$temp/automation"
 git archive 5734086dd807dbe0118dffe73c1ac821147fb3f0 backend | tar -xC "$temp/integrations"
-mkdir "$temp/advice" "$temp/tooling" "$temp/personal"
+mkdir "$temp/advice" "$temp/tooling" "$temp/personal" "$temp/community"
+git archive 8410442992797c975a409b27af6e5041fc108024 backend cli | tar -xC "$temp/community"
 git archive 241bdd698332c089b5a8be58e05768f15e53356a backend cli | tar -xC "$temp/personal"
 git archive a3b507df3f9f9fad570559f16e158b5699e44b16 backend cli | tar -xC "$temp/advice"
 git archive 28b018c8b5684e771971a308b43f5d353fc941a4 backend cli | tar -xC "$temp/tooling"
@@ -31,3 +32,4 @@ backend/.venv/bin/python -B tests/upgrade.py "$@" "$temp/review/backend" \
     "$temp/identity/backend" "$temp/discovery/backend" "$temp/landing/backend" \
     "$temp/distribution/backend" "$temp/automation/backend" "$temp/integrations/backend" \
     "$temp/advice/backend" "$temp/tooling/backend" "$temp/personal/backend"
+backend/.venv/bin/python -B tests/spaces.py --previous "$temp/community/backend" "$@"
