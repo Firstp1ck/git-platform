@@ -1,6 +1,6 @@
 """Public API v1 descriptors. No installation or caller data belongs here."""
 
-from . import advice, code_search, issues, landing
+from . import advice, code_search, issues, landing, library
 from .api import (
     PAGE_SIZE,
     PROJECTION_LIMIT,
@@ -92,6 +92,24 @@ def operations():
     yield page("/activity", "member")
     yield page("/explore", "public", "q", "kind")
     yield page("/starred", "member")
+    for path in ("/library", "/library/stars"):
+        yield get(
+            path,
+            "member",
+            *library.QUERY,
+            paging={
+                "cursor": "page",
+                "order": "ascending",
+                "max": library.PAGE_SIZE,
+                "opt_in": False,
+            },
+        )
+    yield get("/feed", "account")
+    yield get("/recent", "member", "q")
+    yield get("/account/pins", "account")
+    yield post("/account/pins", "account", "confirm", "ids", "version")
+    yield get("/people/{user}/pins", "public", response="items")
+    yield get(REPO + "/overview", "read", "ref")
     yield page("/notifications", "member", "state")
     yield post("/notifications/{notice_id}/state", "collaborate", "state", client=True)
     yield get("/people/{user}", "public")

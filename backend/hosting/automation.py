@@ -115,9 +115,9 @@ def write(request, repo, keys, prepare, *, owner=False, validate=False, dispatch
             snapshot = reauthorize(actor, repo, capability)
             saved = replay(receipt)
         if saved:
-            if merges.reconcile(work):
-                with transaction.atomic():
-                    reauthorize(actor, repo, capability)
+            merges.reconcile(work)
+            with transaction.atomic():
+                reauthorize(actor, repo, capability)
             return saved
         failure = None
         try:

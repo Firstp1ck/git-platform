@@ -3,12 +3,12 @@
 from django.db import connection, transaction
 from django.db.models import Q
 
-from . import events
+from . import events, languages, receives
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
 from .git import GitTimeout
 from .membership import log
-from .models import ACTIVE, MergeAttempt, PullLifecycle, Token
+from .models import ACTIVE, MergeAttempt, PublicationStart, PullLifecycle, Token
 from .publication import Conflict
 from .review_rules import effective, immediate_blockers, pinned, policy, requirements
 
@@ -103,6 +103,8 @@ def resolve(work, attempt):
         outcome = "recovery_required"
     with transaction.atomic():
         if outcome == "merged":
+            receives.observe(work.repo, "merge", attempt.publicationstart.started)
+            languages.invalidate(work.repo)
             transition(attempt, "merged")
             events.merged(attempt)
             log(
@@ -115,9 +117,14 @@ def resolve(work, attempt):
             transition(attempt, "failed", INTERRUPTED)
         else:
             transition(attempt, "recovery_required", RECOVERY)
+        if outcome in ("merged", "failed"):
+            PublicationStart.objects.filter(attempt=attempt).delete()
+    if outcome == "merged":
+        languages.refresh(work.repo, work=work)
 
 
 def reconcile(work, *, operator=False):
+    receives.reconcile(work)
     rows = (
         MergeAttempt.objects.filter(pull__repo=work.repo)
         .filter(
@@ -198,6 +205,7 @@ def dispatch(work, attempt):
     with transaction.atomic():
         if not authorize(work, attempt, revision):
             return
+        PublicationStart.objects.create(attempt=attempt)
         attempt.status = "publishing"
         attempt.save(update_fields=["status", "candidate_oid", "tree_oid"])
     try:

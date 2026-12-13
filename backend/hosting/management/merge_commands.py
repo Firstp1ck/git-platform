@@ -5,6 +5,7 @@ from hosting.errors import Problem
 from hosting.merges import dispatch, reconcile
 from hosting.models import MergeAttempt, Repository
 from hosting.publication import Busy, locked
+from hosting.receives import UnresolvedReceive
 
 
 class MergeCommand(BaseCommand):
@@ -21,6 +22,8 @@ class MergeCommand(BaseCommand):
             self.process(repo, limit)
         except Repository.DoesNotExist:
             raise CommandError("Unknown repository.") from None
+        except UnresolvedReceive as error:
+            raise CommandError(error.repair) from None
         except Busy:
             raise CommandError(f"Repository {repo_id} writer lock is busy. Try again.") from None
         except (DatabaseError, OSError, Problem):

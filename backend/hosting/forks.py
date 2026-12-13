@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Prefetch
 
+from . import languages
 from .access import authorized, forbidden, unrestricted
 from .api import available_name, endpoint, newest, repo_data
 from .collaboration import conflict, cursor, replay, submission
@@ -253,7 +254,8 @@ def create(request, repo):
                 fork.target.save(update_fields=["ready"])
                 attempt.response = {"id": target_id}
                 attempt.save(force_insert=True)
-                return attempt.response
+            languages.refresh(fork.target)
+            return attempt.response
 
 
 def pending_data(request, fork):

@@ -5,10 +5,12 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
+from . import receives
 from .access import authorized, named, principal, reauthorize
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .git import HTTP_TIMEOUT, git, repository_path
 from .merges import ensure_resolved
+from .models import PendingReceive
 from .publication import locked
 
 SERVICES = ("git-upload-pack", "git-receive-pack")
@@ -105,7 +107,20 @@ def smart_http(request, owner, name, endpoint):
             # Discovery must advertise protected tips so senders omit shared history.
             args.extend(["-c", "receive.hideRefs=HEAD"])
             protect_branches(work, protected, args, env)
-            result = git(*args, "http-backend", pass_fds=(work.fd,), **options)
+            baseline = receives.baseline(repo)
+            with transaction.atomic():
+                reauthorize(actor, repo, capability)
+                PendingReceive.objects.create(repo=repo, baseline=baseline)
+            try:
+                result = git(*args, "http-backend", pass_fds=(work.fd,), **options)
+            except (Problem, OSError) as error:
+                failure = error
+            else:
+                failure = None
+                receives.finish(work)
+        if failure is not None:
+            receives.after_transport_failure(repo)
+            raise failure
     else:
         result = git(*args, "http-backend", **options)
     headers, delimiter, payload = result.partition(b"\r\n\r\n")

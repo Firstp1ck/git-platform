@@ -375,7 +375,8 @@ class UpgradeTests(unittest.TestCase):
             self.assertLess(before, guards())
             self.migrate("hosting", "0010")
             self.assertEqual(guards(), before)
-            self.migrate()
+            # Each migration commits independently. Check the refusal at 0011.
+            self.migrate("hosting", "0011")
             db.executescript("""
             PRAGMA foreign_keys=ON;
             INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
@@ -391,4 +392,115 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"Removing advice would discard", result.stderr)
             self.assertEqual(list(db.iterdump()), snapshot)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_personal_preflight_backfill_and_reversal(self):
+        self.migrate("hosting", "0011")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+              VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+              VALUES(1,1,'legacy',1,'public',7),(2,1,'empty',1,'private',0),(3,1,'release',1,'public',0);
+            INSERT INTO hosting_pull(id,repo_id,number,title,author_id,body,base,head,created_at,request_id)
+              VALUES(1,1,1,'PR',1,'','main','topic','2026-10-10 10:11:12',hex(randomblob(16)));
+            INSERT INTO hosting_mergeattempt(id,generation,base_oid,head_oid,created_at,method,queued,
+              status,target_ref,source_ref,session_digest,actor_id,pull_id)
+              VALUES(1,1,lower(hex(randomblob(20))),lower(hex(randomblob(20))),CURRENT_TIMESTAMP,
+              'merge',0,'waiting','refs/heads/main','refs/heads/topic',lower(hex(randomblob(32))),1,1);
+            UPDATE hosting_mergeattempt SET status='publishing',candidate_oid=lower(hex(randomblob(20))),
+              tree_oid=lower(hex(randomblob(20)));
+            """)
+            for status in ("publishing", "recovery_required"):
+                with self.subTest(status=status):
+                    snapshot = list(db.iterdump())
+                    result = self.migrate(check=False)
+                    self.assertIn(b"repository IDs [1]", result.stderr)
+                    self.assertIn(b"reconcile_merges", result.stderr)
+                    self.assertEqual(snapshot, list(db.iterdump()))
+                    if status == "publishing":
+                        db.execute(
+                            "UPDATE hosting_mergeattempt SET status='recovery_required',reason='Interrupted'"
+                        )
+                        db.commit()
+            db.executescript("""
+            UPDATE hosting_mergeattempt SET status='merged',reason=NULL;
+            INSERT INTO hosting_audit(repo_id,actor_id,action,subject,created_at)
+              VALUES(1,1,'Merge pull request','verified','2026-10-11 10:11:12.123456');
+            INSERT INTO hosting_release(repo_id,author_id,ref,oid,"commit",title,notes,created_at)
+              VALUES(3,1,'v1',lower(hex(randomblob(20))),lower(hex(randomblob(20))),'First','','2026-10-10 10:11:12');
+            """)
+
+            def schema():
+                return set(
+                    db.execute(
+                        "SELECT name,sql FROM sqlite_master WHERE type IN ('table','trigger','index')"
+                    )
+                )
+
+            old = schema()
+            self.migrate()
+            self.assertEqual(
+                db.execute(
+                    "SELECT repo_id,at,kind FROM hosting_latestchange ORDER BY repo_id"
+                ).fetchall(),
+                [(1, "2026-10-11 10:11:12.123456", "merge"), (3, "2026-10-10 10:11:12", "release")],
+            )
+            self.migrate("hosting", "0011")
+            self.assertEqual(old, schema())
+            self.migrate()
+
+            def refused():
+                snapshot = list(db.iterdump())
+                result = self.migrate("hosting", "0011", check=False)
+                self.assertIn(b"Removing personal discovery would discard", result.stderr)
+                self.assertEqual(snapshot, list(db.iterdump()))
+
+            clean = self.enterContext(closing(sqlite3.connect(":memory:")))
+            db.backup(clean)
+            for table, sql in (
+                (
+                    "pendingreceive",
+                    "INSERT INTO hosting_pendingreceive(repo_id,started) VALUES(1,CURRENT_TIMESTAMP)",
+                ),
+                (
+                    "publicationstart",
+                    "INSERT INTO hosting_publicationstart(attempt_id,started) VALUES(1,CURRENT_TIMESTAMP)",
+                ),
+                (
+                    "receipt",
+                    """INSERT INTO hosting_receipt(author_id,request_id,endpoint,payload_digest,response)
+                    VALUES(1,lower(hex(randomblob(16))),'/api/v1/account/pins',
+                    lower(hex(randomblob(32))),'{"ok":true}')""",
+                ),
+                (
+                    "latestchange",
+                    "INSERT INTO hosting_latestchange(repo_id,at,kind) VALUES(2,CURRENT_TIMESTAMP,'push')",
+                ),
+            ):
+                with self.subTest(table=table):
+                    db.execute(sql)
+                    db.commit()
+                    refused()
+                    clean.backup(db)
+            # Publication began before this discussion, but verification
+            # happened later. Rebuilding from the audit would reorder them.
+            db.executescript("""
+            INSERT INTO hosting_issue(repo_id,number,title,author_id,body,created_at,state)
+              VALUES(1,1,'Later',1,'','2026-10-12 10:11:12','open');
+            INSERT INTO hosting_audit(repo_id,actor_id,action,subject,created_at)
+              VALUES(1,1,'Merge pull request','verified late','2026-10-13 10:11:12');
+            """)
+            self.assertEqual(
+                db.execute("SELECT kind FROM hosting_latestchange WHERE repo_id=1").fetchone(),
+                ("issue",),
+            )
+            refused()
+            db.execute(
+                "UPDATE hosting_latestchange SET kind='merge', at='2026-10-13 10:11:12' WHERE repo_id=1"
+            )
+            db.execute("INSERT INTO hosting_pinversion(user_id,version) VALUES(1,2)")
+            db.commit()
+            refused()
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

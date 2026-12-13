@@ -7,9 +7,9 @@ from django.db.models.functions import Concat
 from .access import auth_required, authorized, named, permissions, repositories, unrestricted
 from .api import available_name, endpoint, fields, newest, repo_data
 from .collaboration import cursor, optional_fields, positive, record, submission
-from .errors import Problem, invalid, missing
+from .errors import Limit, Problem, invalid, missing
 from .membership import log, slug
-from .models import SOURCES, Activity, Alias, Fork, Profile, Star
+from .models import SOURCES, Activity, Alias, Fork, Pin, PinVersion, Profile, Repository, Star
 
 
 def readable(actor):
@@ -24,18 +24,21 @@ def repo_page(request, rows, before):
     return newest(rows, before, lambda repo: repo_data(request, repo))
 
 
+def matching(rows, q):
+    if not re.fullmatch(r"[ -~]{1,129}", q) or not q.strip():
+        raise invalid()
+    return rows.alias(full_name=Concat("owner__username", Value("/"), "name")).filter(
+        full_name__icontains=q
+    )
+
+
 @endpoint("GET", anonymous=True, atomic_read=True)
 def explore(request):
     data = optional_fields(request, optional=("q", "kind", "before"))
     actor = request.principal
     public = readable(actor).filter(visibility="public")
     if "q" in data:
-        q = data["q"]
-        if not re.fullmatch(r"[ -~]{1,129}", q) or not q.strip():
-            raise invalid()
-        public = public.alias(full_name=Concat("owner__username", Value("/"), "name")).filter(
-            full_name__icontains=q
-        )
+        public = matching(public, data["q"])
     kind = data.get("kind", "all")
     if kind == "fork":
         public = public.filter(pk__in=visible_forks(actor))
@@ -185,13 +188,18 @@ def person(request, user, view=None):
     owned = repos.filter(owner=account)
     events = Activity.objects.filter(actor=account, repo__in=repos)
     count, contributions = owned.count(), events.count()
-    if not (count or contributions or (actor.user == account and not actor.scoped)):
+    pins = public_pins(repos, account)
+    if not (
+        count or contributions or (actor.user == account and not actor.scoped) or pins.exists()
+    ):
         raise missing()
     if view == "repos":
         return repo_page(request, owned, cursor(request))
     if view == "activity":
         return activity_page(request, events)
     fields(request)
+    if view == "pins":
+        return {"items": [repo_data(request, repo) for repo in pins]}
     return {
         "user": user,
         "bio": getattr(getattr(account, "profile", None), "bio", ""),
@@ -205,3 +213,57 @@ def activity(request):
     actor = request.principal
     repos = readable(actor).filter(Q(pk__in=repositories(actor)) | Q(star__user=actor.user))
     return activity_page(request, Activity.objects.filter(repo__in=repos))
+
+
+def public_pins(repos, account):
+    return repos.filter(visibility="public", pin__editor_id=account.pk).order_by("pin__slot")
+
+
+def pin_version(user):
+    return PinVersion.objects.filter(user=user).values_list("version", flat=True).first() or 0
+
+
+def replace_pins(user, version, ids, confirm):
+    if not re.fullmatch(r"0|[1-9][0-9]{0,17}", version) or confirm not in ("", "public"):
+        raise invalid()
+    if ids.count(",") >= 12:
+        raise Limit()
+    selected = [positive(key) for key in ids.split(",")] if ids else []
+    if len(selected) != len(set(selected)):
+        raise invalid()
+    if pin_version(user) != int(version):
+        raise Problem(
+            409, "pins_changed", "Your pins changed. Compare the saved order before trying again."
+        )
+    pins = Pin.objects.filter(editor_id=user.pk)
+    current = list(pins.order_by("slot").values_list("repo_id", flat=True))
+    if not current and selected and not confirm:
+        raise invalid()
+    eligible = Repository.objects.filter(pk__in=selected, ready=True, visibility="public").filter(
+        Q(owner=user) | Q(pk__in=Star.objects.filter(user=user).values("repo_id"))
+    )
+    if eligible.count() != len(selected):
+        raise Problem(
+            409, "pin_unavailable", "Refresh the list of public repositories you can pin."
+        )
+    if current != selected:
+        PinVersion.objects.update_or_create(user=user, defaults={"version": int(version) + 1})
+        pins.delete()
+        Pin.objects.bulk_create(
+            [Pin(editor_id=user.pk, repo_id=key, slot=slot) for slot, key in enumerate(selected, 1)]
+        )
+    return {"ok": True}
+
+
+@endpoint("GET", "POST", atomic_read=True, atomic_post=True)
+def pins(request):
+    unrestricted(request.principal)
+    if request.method == "POST":
+        attempt, data = submission(request, "version", "ids", "confirm")
+        return record(attempt, replace_pins, request.user, **data)
+    fields(request)
+    rows = public_pins(readable(request.principal), request.user)
+    return {
+        "version": pin_version(request.user),
+        "items": [repo_data(request, repo) for repo in rows],
+    }
