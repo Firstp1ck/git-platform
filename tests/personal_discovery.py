@@ -107,6 +107,8 @@ def exercise_personal(folder, url, passwords, cli, git, manage):
     second = cli("library", "stars", "--page", "2", actor="bob")
     assert first["total"] == 26 and first["next"] == 2 and second["next"] is None
     assert ids(first) + ids(second) == all_ids[::-1]
+    assert cli("api", "/library/stars", "--query", "page=2", actor="bob") == second
+    assert cli("api", "/library") == alice.api("/library")
     assert ids(cli("library", "repos", "--sort", "name", "--page", "2")) == all_ids[-1:]
     assert ids(cli("recent", actor="bob")) == all_ids[::-1][:15]
     assert bob.api("/recent")["more"] is True

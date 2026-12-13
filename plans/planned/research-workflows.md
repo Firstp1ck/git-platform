@@ -2414,3 +2414,44 @@ After the final corrections, 24 tooling tests and 20 discovery tests
 passed. Formatting, lint, integrated headless Chromium, Git, named
 account HTTPS, package transfer and session checks passed again.
 Added the tooling browser scenario to the standard check script.
+
+## Personal discovery and repository navigation
+
+The [contract](../../docs/personal-discovery.md) covers F1–F4, F6 and F7.
+The last verified application is 28b018c. Use the later council-approved
+commit with the agreed contract and [examples](../../docs/fixtures/personal-discovery.json)
+for all three isolated implementations. Preserve old routes and formats.
+The first release of Tags, Releases and review advice covers F8 and F5.
+
+- Backend owns backend/ including migration 0012, catalog, settings,
+  transaction guards, pins, library queries, recent changes, Feed,
+  overview and refresh_discovery. Test the six discussion sources,
+  permissions and suppression of hidden details, version and retry
+  races, publication, interrupted push recovery, timing of a reconciled
+  merge and snapshot and scan limits against Git. Include mixed pushes,
+  tag-only and forced changes, deletes, rejected and unchanged pushes,
+  failed observations, missing branches and simultaneous visibility edits.
+- CLI owns cli/ including its guide and tests. Support ordinary named
+  credentials and scoped reads, exact pin retries, coverage reporting,
+  verified order, terminal-safe output, old-host diagnostics and general
+  single-page reads with the new catalog descriptor.
+- Web owns frontend/ and its tests. Use the frontend design pass above.
+  Keep filters and page on sign-in and return. Keep the pin selection
+  across searches and conflicts, explain the biography change and verify
+  focus and dismissal of the switcher. Test desktop and phone layouts,
+  keyboard use, lost acknowledgements and access changes. Keep existing
+  branch, tag, file and review links usable. Test the unfiltered fallback
+  and errors on an older server.
+- Parent owns documentation, scripts and root tests including the
+  [live scenario](../../tests/personal_discovery.py). Run old and new
+  clients against the appropriate hosts. Verify a populated 28b018c
+  upgrade, refresh, guarded reversal and offline restore in disposable
+  copies. Verify push interruption and recovery using a real writer.
+  Repeat the protected long-history measurement. Check sign-in with
+  saved filters, profile publication and withdrawal, language overlap,
+  keyboard switching and README placement through the live web client.
+  Confirm untrusted README content makes no external requests.
+
+Use the existing two independent Sol reviews of the integrated work,
+one for storage, access and recovery and one for both clients, followed
+by a focused check of accepted corrections.

@@ -384,7 +384,9 @@ evidence and all refs outside refs/heads/ and refs/tags/.
    still prevent a push.
 2. Before receive-pack, hash the raw bytes of the ref list ordered by
    full ref name. Use SHA-256 over rows containing the raw object ID,
-   a space, the full ref name and LF. An empty list is valid. Use the
+   a space, the full ref name and LF. Use the raw output of
+   `git for-each-ref --sort=refname --format='%(objectname) %(refname)' refs/heads/ refs/tags/`
+   without decoding names. An empty list is valid. Use the
    supervised Git adapter with a fresh two-second deadline and a 64 MiB
    output limit per snapshot. Do not reuse a deadline from before the
    potentially 60-second receive.
@@ -508,6 +510,13 @@ produce a successful result on an older host.
 
 Use version 1 with the existing descriptor names. All seven reads allow
 the general client. Only the two library pages have paging descriptors.
+For /library and /library/stars only, teach gp api to accept the
+ascending page descriptor with response object, max 25 and opt_in false.
+Allow a single GET including --query page=2. Reject --paginate, which
+requires a descending before cursor. An older gp can still consume
+the catalog and use familiar operations. Keep the nine excluded reads
+and 14 permitted general writes unchanged.
+
 Keep fields empty. Pin replacement has account access, response object,
 receipt replay, client false and body confirm, ids, request_id, version.
 
