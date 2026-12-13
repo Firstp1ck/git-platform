@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+const { chromium, expect } = createRequire(
+  new URL("../frontend/package.json", import.meta.url),
+)("@playwright/test");
+const { url, passwords, space, screenshots } = JSON.parse(
+  readFileSync(0, "utf8"),
+);
+const browser = await chromium.launch({ headless: true });
+const errors = [];
+const root = url + "/repos/1/spaces";
+const privateUrl = root + "/" + space;
+
+async function signedIn(user) {
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (error) => errors.push(error.name));
+  await page.route("**/*", (route) => {
+    if (new URL(route.request().url()).origin === url) return route.continue();
+    errors.push("Unexpected external request");
+    return route.abort();
+  });
+  await page.goto(url + "/login");
+  await page.getByLabel("Username").fill(user);
+  await page.getByLabel("Password").fill(passwords[user]);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(url + "/");
+  return page;
+}
+
+async function capture(page, name, focus) {
+  await page.evaluate(() => document.fonts.ready);
+  await focus.scrollIntoViewIfNeeded();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  if (!screenshots) return;
+  await page.screenshot({ path: join(screenshots, name + ".png") });
+  await focus.evaluate((node) => node.setAttribute("data-frame", ""));
+  await page.screenshot({
+    path: join(screenshots, name + "-framed.png"),
+    style: "[data-frame] { outline: 2px solid #ce5500; outline-offset: 2px; }",
+  });
+  await focus.evaluate((node) => node.removeAttribute("data-frame"));
+}
+
+try {
+  const owner = await signedIn("alice");
+  await owner.goto(root);
+  await owner
+    .getByRole("link", { name: /Release/ })
+    .first()
+    .click();
+  const file = owner.getByText("notes.txt", { exact: true }).first();
+  await expect(file).toBeVisible();
+  await capture(owner, "space-upload", file);
+  await owner.setViewportSize({ width: 320, height: 820 });
+  await capture(owner, "space-upload-phone", file);
+  await owner
+    .getByRole("link", { name: "Pull requests", exact: true })
+    .last()
+    .click();
+  await owner.getByText("Private review", { exact: true }).first().click();
+  const comment = owner.getByRole("textbox", { name: "Comment", exact: true });
+  await comment.fill("Checked in the private review.");
+  await owner
+    .getByRole("button", { name: "Post comment", exact: true })
+    .click();
+  const posted = owner.getByText("Checked in the private review.", {
+    exact: true,
+  });
+  await expect(posted).toBeVisible();
+  await capture(owner, "space-review-phone", posted);
+  assert(!new URL(owner.url()).search.includes("Private"));
+  const storage = await owner.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage]),
+  );
+  assert(
+    !/notes\.txt|Private review|Checked in the private review/.test(storage),
+  );
+
+  const outsider = await signedIn("dan");
+  const unavailable = outsider.waitForResponse(
+    (response) => response.url() === url + "/api/v1/repos/1/spaces/" + space,
+  );
+  await outsider.goto(privateUrl);
+  assert.equal((await unavailable).status(), 404);
+  await expect(
+    outsider.getByText(
+      /notes\.txt|Private review|Checked in the private review/,
+    ),
+  ).toHaveCount(0);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

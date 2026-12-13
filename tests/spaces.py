@@ -37,7 +37,7 @@ def examples():
     )
 
 
-def exercise(folder, previous=None):
+def exercise(folder, previous=None, browser=False, screenshots=None):
     env = {
         "PATH": os.environ["PATH"],
         "LC_ALL": "C",
@@ -370,6 +370,26 @@ def exercise(folder, previous=None):
         review = alice.api(pr)
         assert "budget" in review["files"] and review["head_oid"] == tip
         dan.api(pr, expected=404, error="not_found")
+        if browser:
+            run(
+                "node",
+                ROOT / "tests/browser_spaces.mjs",
+                env=os.environ,
+                timeout=65,
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "passwords": {
+                            name: passwords[name] for name in ("alice", "dan")
+                        },
+                        "space": sid,
+                        "screenshots": screenshots,
+                    }
+                ),
+            )
+            assert (
+                ben.api(pr)["comments"][-1]["body"] == "Checked in the private review."
+            )
         for action in ("approve", "merge"):
             alice.api(
                 pr + "/actions",
@@ -476,8 +496,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--examples", action="store_true")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--screenshots")
     options = parser.parse_args()
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory() as root:
-            exercise(Path(root), options.previous)
+            exercise(Path(root), options.previous, options.browser, options.screenshots)
