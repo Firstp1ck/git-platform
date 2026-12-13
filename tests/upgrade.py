@@ -483,6 +483,97 @@ def tooling_compatibility(root, data, env, previous, token):
     print("Both clients read all three lists before and after the catalog upgrade.")
 
 
+def personal_upgrade(root, data, env, previous, token, base):
+    copy = shutil.copytree(data, root / "before-personal")
+    old = previous.parent / "cli/gp.py"
+    new = ROOT / "cli/gp.py"
+    isolated = dict(env, GIT_PLATFORM_DATA=str(copy), GIT_PLATFORM_TOKEN=token)
+
+    def cli(program, *args, missing=False):
+        result = run(
+            sys.executable,
+            program,
+            "--json",
+            *args,
+            cwd=root,
+            env=dict(isolated, GIT_PLATFORM_URL=url),
+            denied=missing,
+        )
+        if missing:
+            error = json.loads(result.splitlines()[-1])
+            assert error.get("status") == 404 and error["code"] == "not_found"
+            return
+        return json.loads(result)
+
+    def manage(*args):
+        return run(*MANAGE, *args, cwd=BACKEND, env=isolated)
+
+    run(
+        sys.executable,
+        previous / "manage.py",
+        "migrate",
+        "--noinput",
+        env=isolated,
+        cwd=previous,
+    )
+    with server(isolated, backend=previous) as url:
+        cli(old, "repo", "visibility", "1", "public", "--confirm", "alice/relay")
+        cli(old, "repo", "star", "1")
+        for args in (("repo", "list"), ("starred",), ("profile", "show", "alice")):
+            assert cli(old, *args) == cli(new, *args)
+        cli(new, "library", "stars", "--q", "relay", missing=True)
+        cli(new, "overview", "1", "--ref", "main", missing=True)
+        cli(new, "pins", "show", missing=True)
+
+    # The six legacy contributions share one instant. Reply wins the tie.
+    original = schema(copy)
+    manage("migrate", "--noinput")
+    manage("migrate", "hosting", "0011", "--noinput")
+    assert schema(copy) == original
+    manage("migrate", "--noinput")
+    with server(isolated) as url:
+        assert cli(old, "api", "/repos", "--fields", "name")["items"] == [
+            {"name": "relay"}
+        ]
+        assert cli(old, "starred") == cli(new, "starred")
+        (row,) = cli(new, "library", "stars")["items"]
+        assert row["change"]["kind"] == "reply" and row["languages"] is None
+        assert cli(new, "overview", "1", "--ref", "main")["oid"] == base
+
+    manage("refresh_discovery", "--all")
+    attempt = (
+        "pins",
+        "set",
+        "--version",
+        "0",
+        "--ids",
+        "1",
+        "--confirm-public",
+        "--request-id",
+        str(uuid4()),
+    )
+    with server(isolated) as url:
+        (indexed,) = cli(new, "recent")["items"]
+        assert indexed["languages"] == [] and indexed["change"] == row["change"]
+        assert cli(new, *attempt) == {"ok": True}
+    backup = shutil.copytree(copy, root / "restored-personal")
+    refused_downgrade(
+        copy, isolated, "0011", "Removing personal discovery would discard"
+    )
+    isolated["GIT_PLATFORM_DATA"] = str(backup)
+    manage("refresh_discovery", "1")
+    with server(isolated) as url:
+        assert cli(new, *attempt) == {"ok": True}
+        assert cli(new, "pins", "show")["version"] == 1
+        (pin,) = cli(new, "--anonymous", "profile", "pins", "alice")["items"]
+        assert pin["id"] == 1 and pin["role"] == "visitor"
+        assert cli(new, "recent")["items"][0]["change"] == row["change"]
+    assert schema(backup) == schema(copy)
+    print(
+        "Library, last change and public pins survived upgrade, refresh and offline restore."
+    )
+
+
 def upgrade(
     root,
     previous_backend=None,
@@ -493,6 +584,7 @@ def upgrade(
     automation_backend=None,
     integrations_backend=None,
     advice_backend=None,
+    tooling_backend=None,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -597,6 +689,8 @@ def upgrade(
         distribution_upgrade(root, data, distribution_backend, env, owner_last, base)
     if advice_backend:
         tooling_compatibility(root, data, env, advice_backend, owner_last)
+    if tooling_backend:
+        personal_upgrade(root, data, env, tooling_backend, owner_last, base)
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
