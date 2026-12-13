@@ -255,9 +255,10 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 | No proven one-job engine or stable internal worker interface. Context7 was unavailable. | Opus records pinned source and traces. Sol independently checks negative cases, notices and upgrade impact. Integration owner accepts a passing adapter or returns the failed experiment. | M1 |
 | Private artifact code was uncommitted at inspection; resolved by `e43a479` before plan delivery. | Integration owner uses the committed implementation, rechecks storage and SQL assumptions and records the current base before implementation. Do not copy drafts or reserve a future migration number. | Baseline recheck before M1 and M6 |
 | Current discovery records only a ref digest. The queue command can repeatedly choose the same waiting entry. | M3 worker proves interruption-safe capture. M8 worker updates [merge command selection](../../backend/hosting/management/merge_commands.py) to yield on pending checks, preserve target order and give other eligible targets a turn. | Reliable triggers and queue checks |
-| Actual machine isolation, native OS capacity and trust configuration have no evidence yet. | Operator supplies approved disposable hosts and enforced budgets, later licensed OS images and a local issuer. Record unavailable combinations as unverified. | M0 execution, M2 admission, M7 federation and M9 platform certification |
+| Local Linux boots and guest Docker are verified. Independent step evidence, enforceable guest limits, native Windows and macOS capacity and trust configuration are still open. | Prove effective limits on fresh workers. Require licensed native images and a local issuer before enabling the corresponding capabilities. | M0 execution, M2 admission, M7 federation and M9 platform certification |
 | The host has KVM and QEMU, but `dotnet --list-sdks` reported no installed SDK. No Windows or macOS host was linked at preflight. | Use verified, isolated tooling for the experiment. Record actual runtime and image versions. Require evidence from each native pool before certification. | M0 tooling and M9 certification |
-| The first ISO signature check failed with `invalid packet` because the local Arch keyring was ASCII-armored. | Resolved. Converted a temporary copy with `gpg --dearmor` and verified the detached signature with `gpgv`. The installed keyring was unchanged. | M0 installation media verified, guest execution still pending |
+| The first ISO signature check failed with `invalid packet` because the local Arch keyring was ASCII-armored. | Resolved. Converted a temporary copy with `gpg --dearmor` and verified the detached signature with `gpgv`. The installed keyring was unchanged. | M0 installation media verified |
+| The Arch live image reported a busy loop device during the first power-off. A second guest ran out of writable space unpacking `runc`. | All three guests powered off and their resources were removed. The ISO's `hooks/archiso` defaults to 256 MiB. A fresh guest with `cow_spacesize=1G` used 258 MiB and completed the offline Docker check under the same memory ceiling. | Resolved for host preparation |
 
 ### Product decisions before enablement
 
@@ -309,6 +310,16 @@ Only native JSON workflows run at `8e19250`. The following checks passed on 13 D
 | From the root, `backend/.venv/bin/python -B -m unittest discover -s cli/tests -p test_runs.py` | 22 passed |
 
 The [Arch release](https://archlinux.org/download/) selected for the disposable Linux guests is `archlinux-2026.12.01-x86_64.iso`. The downloaded ISO matched SHA-256 `f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468` and the signature validated under `3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C`. Each guest must still report its actual image and enforced limits.
+
+### M0 host preflight
+
+On 13 December 2026, QEMU 11.1.4 booted fresh Arch guests with KVM, two vCPUs, 3584 MiB guest RAM, read-only media, serial output and no network device. The emulator's own cgroup reported `cpu.max=200000 100000`, `memory.max=4294967296`, `memory.swap.max=0` and `pids.max=512`. The parent limited NVMe reads to 100 MB/s and writes to 50 MB/s. The host task count measures emulator threads. It cannot establish a guest process limit.
+
+The final guest used the verified ISO and a separate read-only disk of signed Arch packages checked against repository SHA-256 digests. The kernel command line set `cow_spacesize=1G` and used `systemd.run` for unattended setup and power-off. The guest reported UID 0, two CPUs and only loopback. Git 2.56.1 ran. The local Docker 29.10.2 client queried its own 29.10.2 daemon with containerd 2.4.3 and runc 1.6.0. The daemon used VFS, no bridge and no host socket. `docker ps --all` returned an empty list. No workflow or container ran. The guest system slice reported a 512-task ceiling. Its independence from a guest administrator remains unproved. All three emulator processes, temporary domains and VM directories were absent after teardown.
+
+### M0 observations to verify
+
+The [GitHub worker](https://github.com/actions/runner/blob/75697f7df6b1104a47f8109b276e38f700fd921f/src/Runner.Worker/JobRunner.cs#L75-L87) opens its reporting queue and the [default step host](https://github.com/actions/runner/blob/75697f7df6b1104a47f8109b276e38f700fd921f/src/Runner.Worker/Handlers/StepHost.cs#L73-L90) waits on a local process. The [act Docker executor](https://github.com/nektos/act/blob/9ae6f10002ba61c3af7112d2a2df1458e22d872a/pkg/container/docker_run.go#L553-L590) obtains the exit code from the daemon. Placing either observation inside the administrator-controlled guest leaves the per-step result unverified. The spike must distinguish a host-observed VM lifecycle from the launch and exit of each required step. These source readings establish the question for the adapters. No candidate has passed.
 
 ### Decisions and evidence
 
