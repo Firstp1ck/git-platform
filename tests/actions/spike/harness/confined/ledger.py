@@ -78,12 +78,17 @@ def _write_exclusive(directory, name, doc):
         handle.write((json.dumps(doc, indent=1, sort_keys=True) + "\n").encode())
         handle.flush()
         os.fsync(handle.fileno())
+    sync_dir(directory)
+    return path
+
+
+def sync_dir(directory):
+    """fsync a directory so entries created in it survive a crash."""
     dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
-    return path
 
 
 def _check_root(root):
@@ -127,7 +132,10 @@ def read_state(root, spec, spec_sha256):
         doc = _read_json(root / name)
         if doc.get("authorization") != spec["authorization"] or doc.get("index") != index or doc.get("case") != case:
             raise LedgerRefusal("invalid_entry", name)
-        (reserved if suffix == ".reserved" else outcomes)[index] = doc
+        target = reserved if suffix == ".reserved" else outcomes
+        if index in target:
+            raise LedgerRefusal("conflicting_entry", f"two {suffix[1:]} entries for start {index:02d}")
+        target[index] = doc
     if (reserved or outcomes or run_dirs) and not has_auth:
         raise LedgerRefusal("authorization_mismatch", "entries without authorization.json")
     order = spec["order"]
@@ -136,9 +144,12 @@ def read_state(root, spec, spec_sha256):
     for index, doc in reserved.items():
         if index >= len(order) or doc["case"] != order[index]:
             raise LedgerRefusal("conflicting_entry", f"reservation {index:02d} names {doc['case']}")
-    for index in outcomes:
+    for index, doc in outcomes.items():
         if index not in reserved:
             raise LedgerRefusal("conflicting_entry", f"outcome {index:02d} without reservation")
+        if doc["case"] != reserved[index]["case"]:
+            raise LedgerRefusal("conflicting_entry", f"outcome {index:02d} names {doc['case']}, "
+                                                     f"reservation names {reserved[index]['case']}")
     for index, case in run_dirs:
         if reserved.get(index, {}).get("case") != case:
             raise LedgerRefusal("conflicting_entry", f"run directory {index:02d}-{case} without reservation")
@@ -191,6 +202,7 @@ class Reservation:
     def make_run_dir(self):
         os.mkdir(self.run_dir, 0o700)
         os.chmod(self.run_dir, 0o700)
+        sync_dir(self.root)
         return self.run_dir
 
     def record_outcome(self, spec, outcome):
@@ -223,7 +235,9 @@ def reserve(root, spec, spec_sha256, case):
     """Durably reserve the next start for case before QEMU is invoked.
 
     Creates the root (mode 0700, parent must exist) only for the first
-    reservation. Returns a Reservation that holds the ledger lock.
+    reservation and syncs the parent, so the root itself is durable before
+    the first reservation is written into it. Returns a Reservation that
+    holds the ledger lock.
     """
     check_spec(spec)
     if not os.path.lexists(root):
@@ -231,13 +245,17 @@ def reserve(root, spec, spec_sha256, case):
             raise LedgerRefusal("out_of_order", f"next start must be {spec['order'][0]}")
         os.mkdir(root, 0o700)
         os.chmod(root, 0o700)
+        sync_dir(Path(root).parent)
     _check_root(root)
     lock_fd = _lock(root)
     try:
         state = read_state(root, spec, spec_sha256)
         index = next_start(state, spec, case)
-        if index == 0 and not os.path.exists(root / AUTH_FILE):
-            _write_exclusive(root, AUTH_FILE, authorization_doc(spec, spec_sha256))
+        if index == 0:
+            # Also covers a root left by an earlier attempt that failed before reserving.
+            sync_dir(Path(root).parent)
+            if not os.path.exists(root / AUTH_FILE):
+                _write_exclusive(root, AUTH_FILE, authorization_doc(spec, spec_sha256))
         _write_exclusive(root, f"{index:02d}-{case}.reserved",
                          {"authorization": spec["authorization"], "index": index, "case": case,
                           "reserved_at": _now(), "host_pid": os.getpid()})

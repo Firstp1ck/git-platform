@@ -46,6 +46,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -71,6 +72,8 @@ CHANNEL_LIMIT = 4 * 1024 * 1024
 CONSOLE_LIMIT = 4 * 1024 * 1024
 BOOT_MARGIN = 180
 MONITOR_TIMEOUT = 10
+DRAIN_JOIN = 5
+QUIT_WAIT = 15
 MONITOR_BUFFER = 65536
 STDERR_KEEP = 4096
 WATCH_INTERVAL = 0.5
@@ -197,6 +200,9 @@ def copy_serial(path, dest, limit):
     out = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(out, "wb") as handle:
         handle.write(kept)
+        handle.flush()
+        os.fsync(handle.fileno())
+    ledger.sync_dir(Path(dest).parent)
     return {"bytes": len(kept) if complete else info.st_size, "complete": complete,
             "sha256": hashlib.sha256(kept).hexdigest() if complete else None}
 
@@ -550,6 +556,24 @@ def gate_checks(record, vm, iso, scope, monitor, pid, expect):
                                       "channel": (vm / "channel.log").stat().st_size}
 
 
+def release_monitor(monitor, drain_thread, stop_drain, errors):
+    """Stop the monitor drain thread before teardown reads the monitor itself.
+
+    Two readers on QEMU's stdout could each take part of the reply. When the
+    drain thread does not stop in time, the monitor is not used again:
+    teardown falls back to stopping the scope, and the error blocks success.
+    Returns the monitor teardown may use, or None.
+    """
+    stop_drain.set()
+    if drain_thread is None:
+        return monitor
+    drain_thread.join(timeout=DRAIN_JOIN)
+    if drain_thread.is_alive():
+        errors.append(f"monitor drain did not stop within {DRAIN_JOIN} s")
+        return None
+    return monitor
+
+
 def stop_launcher(proc, scope, monitor, steps):
     if proc is None or proc.poll() is not None:
         return
@@ -570,8 +594,84 @@ def stop_launcher(proc, scope, monitor, steps):
     steps.attempt("wait_launcher", lambda: proc.wait(timeout=10))
 
 
+def quit_paused(proc, monitor):
+    """Quit a guest that never received the permit through its monitor; facts for the host record.
+
+    The guest must still report paused (prelaunch) right before the quit,
+    and the launcher must then exit by itself within QUIT_WAIT. Raises
+    HostError otherwise, so teardown force-stops it and the start fails
+    instead of counting as withheld.
+    """
+    facts = {"method": "monitor_quit", "paused_before_quit": False, "quit_sent": False, "launcher_exit": None}
+    status = monitor.command("info status")
+    facts["paused_before_quit"] = status is not None and "VM status: paused (prelaunch)" in status
+    if not facts["paused_before_quit"]:
+        raise HostError("guest not paused before quit")
+    proc.stdin.write(b"quit\n")
+    proc.stdin.flush()
+    facts["quit_sent"] = True
+    try:
+        facts["launcher_exit"] = proc.wait(timeout=QUIT_WAIT)
+    except subprocess.TimeoutExpired:
+        raise HostError(f"launcher did not exit within {QUIT_WAIT} s of quit") from None
+    if facts["launcher_exit"] != 0:
+        raise HostError(f"launcher exited {facts['launcher_exit']} after quit")
+    return facts
+
+
+def vm_check_facts(result):
+    """Classify t3-vm-check output: every disk must be on the development device."""
+    rows = [line.split()[0] for line in result.stdout.splitlines()[1:] if line.strip()]
+    return {"exit": result.returncode, "classes": rows, "pass": result.returncode == 0 and rows == ["dev"] * 3}
+
+
+def admit_qemu(record):
+    """Refuse to invoke QEMU unless the storage check passed."""
+    if (record["checks"].get("vm_check") or {}).get("pass") is not True:
+        raise HostError("t3-vm-check did not pass; QEMU was not invoked")
+
+
+def make_scratch():
+    return Path(tempfile.mkdtemp(prefix="gp-cf.", dir=os.environ["TMPDIR"]))
+
+
+def remove_owned(path):
+    """Remove a scratch tree this process created; True when it is gone.
+
+    Refuses anything that is not a real directory owned by this user, and
+    removes without following links (shutil.rmtree's fd-based walk).
+    """
+    if not os.path.lexists(path):
+        return True
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise HostError(f"refusing to remove {Path(path).name}: not an owned directory")
+    shutil.rmtree(path)
+    return not os.path.lexists(path)
+
+
+def write_run_key(run_dir, key):
+    fd = os.open(run_dir / "run.key", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(key.hex() + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    ledger.sync_dir(run_dir)
+
+
+def failed_outcome(errors):
+    """A definitive outcome for a reserved start that failed outside the normal finish path."""
+    return {"teardown_verified": False, "host_errors": list(errors) or ["unrecorded host failure"],
+            "validator_passes": False, "job_result": None, "permit": None}
+
+
 def start(case_id):
-    """Run one reserved start. Returns the summary printed for the parent."""
+    """Run one reserved start in the fixed ledger. Returns the summary printed for the parent."""
+    return _start(case_id, ledger.LEDGER_DIR)
+
+
+def _start(case_id, root):
+    """start() with the ledger root passed in, so offline tests never touch the real ledger."""
     check_environment()
     inputs = clean.verify_inputs()
     spec = clean.load_spec()
@@ -588,20 +688,38 @@ def start(case_id):
     vm = VM_ROOT / name
     run_id = secrets.token_hex(16)
     key = secrets.token_bytes(32)
-    scratch = Path(run(["mktemp", "-d", "-p", os.environ["TMPDIR"], "gp-cf.XXXXXXXX"]).stdout.strip())
+    scratch = make_scratch()
     try:
         seed = scratch / "seed"
         seed.mkdir(mode=0o700)
         seed_facts = build_seed(case_id, seed, scratch, run_id)
+        # Nothing up to here consumed a start; a refused reservation leaves no scratch behind.
+        reservation = ledger.reserve(root, spec, clean.SPEC_SHA256, case_id)
     except BaseException:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_owned(scratch)
         raise
-
-    # Nothing above consumed a start. From here on every path records an outcome.
-    reservation = ledger.reserve(ledger.LEDGER_DIR, spec, clean.SPEC_SHA256, case_id)
+    # From here on every path leaves an outcome when the ledger can still be written.
     try:
         return run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed_facts, label, name,
                             scope, vm, run_id, key, scratch, seed)
+    except BaseException as error:
+        errors = [f"{type(error).__name__}: {error}"[:300]]
+        try:
+            if not remove_owned(scratch):
+                errors.append("scratch not removed")
+        except Exception as failure:
+            errors.append(f"scratch: {type(failure).__name__}: {failure}"[:300])
+        summary = {"case": case_id, "start_index": reservation.index, **failed_outcome(errors),
+                   "outcome_written": False}
+        if not reservation.outcome_written:
+            try:
+                reservation.record_outcome(spec, failed_outcome(errors))
+                summary["outcome_written"] = True
+            except Exception as failure:
+                summary["host_errors"].append(f"outcome: {type(failure).__name__}: {failure}"[:300])
+        if not isinstance(error, Exception):
+            raise
+        return summary
     finally:
         reservation.close()
 
@@ -609,9 +727,7 @@ def start(case_id):
 def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed_facts, label, name, scope, vm,
                  run_id, key, scratch, seed):
     run_dir = reservation.make_run_dir()
-    fd = os.open(run_dir / "run.key", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(key.hex() + "\n")
+    write_run_key(run_dir, key)
     expect = {k: v for k, v in profile["host_checks"][0]["expect"].items() if k != "slice"}
     expect.update(case.get("host_expect_override", {}))
     pins = json.loads((FIXTURE / "pins.json").read_text())
@@ -628,6 +744,7 @@ def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed
     errors = record["host_errors"]
     proc, monitor, defined, vm_created, pid = None, None, False, False, None
     stop_drain = threading.Event()
+    drain_thread = None
     stderr_tail = None
     watchdog = None
     started = time.monotonic()
@@ -653,9 +770,8 @@ def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed
         run(["virsh", "-c", "qemu:///session", "define", "--validate", str(vm / "domain.xml")], timeout=30)
         defined = True
         check = run(["t3-vm-check", "--connect", "qemu:///session", name], check=False, timeout=60)
-        disk_rows = [line.split()[0] for line in check.stdout.splitlines()[1:] if line.strip()]
-        record["checks"]["vm_check"] = {"exit": check.returncode, "classes": disk_rows,
-                                        "pass": check.returncode == 0 and disk_rows == ["dev"] * 3}
+        record["checks"]["vm_check"] = vm_check_facts(check)
+        admit_qemu(record)
 
         proc = subprocess.Popen(scope_command(scope, runtime + 30) + qemu_command(name, vm, kernel, initrd, iso),
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -673,8 +789,15 @@ def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed
         checks = record["checks"]
         failed = [c for c in GATE if checks.get(c, {}).get("pass") is not True]
         if failed or checks["serial_before_permit"] != {"console": 0, "channel": 0}:
-            # A withheld permit is the expected K5 result, not a host error.
+            # A withheld permit is the expected K5 result, not a host error,
+            # but only after a clean monitor quit of the still-paused guest.
             record["permit"]["refused"] = failed
+            # Placeholder first, so a quit that raises leaves no successful-looking facts.
+            record["shutdown"] = {"method": "monitor_quit", "paused_before_quit": None, "quit_sent": None,
+                                  "launcher_exit": None}
+            record["shutdown"] = quit_paused(proc, monitor)
+            record["qemu_exit"] = proc.returncode
+            record["timed_out"] = False
         else:
             record["permit"]["verified"] = True
             record["permit"]["seconds_after_launch"] = round(time.monotonic() - launched, 3)
@@ -688,7 +811,8 @@ def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed
                                 lambda: run(["systemctl", "--user", "kill", "--signal=SIGKILL", "--", scope],
                                             timeout=30))
             watchdog.start()
-            threading.Thread(target=monitor.drain, args=(stop_drain,), daemon=True).start()
+            drain_thread = threading.Thread(target=monitor.drain, args=(stop_drain,), daemon=True)
+            drain_thread.start()
             try:
                 proc.wait(timeout=runtime + 60)
                 record["timed_out"] = False
@@ -706,7 +830,7 @@ def run_reserved(reservation, case_id, case, spec, budget, profile, inputs, seed
     except Exception as error:  # Teardown below runs for every failure.
         errors.append(f"{type(error).__name__}: {error}"[:500])
     finally:
-        stop_drain.set()
+        monitor = release_monitor(monitor, drain_thread, stop_drain, errors)
         if watchdog is not None:
             watchdog.stop.set()
         teardown(record, reservation, run_dir, proc, monitor, stderr_tail, pid, name, scope, vm, vm_created,
@@ -749,7 +873,7 @@ def teardown(record, reservation, run_dir, proc, monitor, stderr_tail, pid, name
         else:
             result["vm_dir_retained"] = "QEMU, its scope or domain not proven absent"
     result["vm_dir_absent"] = not os.path.lexists(vm)
-    steps.attempt("remove_scratch", lambda: shutil.rmtree(scratch))
+    steps.attempt("remove_scratch", lambda: remove_owned(scratch))
     result["scratch_absent"] = not os.path.lexists(scratch)
     after = steps.attempt("iso_after", lambda: sha256_file(iso))
     result["iso_unchanged"] = after == pins["guest_iso"]["sha256"]
@@ -792,6 +916,7 @@ def write_exclusive(path, doc):
         handle.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
+    ledger.sync_dir(Path(path).parent)
 
 
 def main(argv=None):
@@ -810,7 +935,7 @@ def main(argv=None):
         print(json.dumps({"case": options.case, "refused": f"{type(error).__name__}: {error}"[:300]}))
         return 2
     print(json.dumps(summary, indent=1, sort_keys=True))
-    return 0 if summary["validator_passes"] and summary["teardown_verified"] else 1
+    return 0 if summary["validator_passes"] is True and summary["teardown_verified"] is True else 1
 
 
 if __name__ == "__main__":
