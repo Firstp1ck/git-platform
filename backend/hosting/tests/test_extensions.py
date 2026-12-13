@@ -152,6 +152,20 @@ class ExtensionTests(IntegrationCase):
         self.assertEqual(Delivery.objects.get().status, "stopped")
         self.write(f"{self.hooks}/{result['id']}/remove")
 
+    def test_manifest_rollback_with_a_fresh_generation_keeps_old_work_inactive(self):
+        broad = dict(MANIFEST, allowedEvents=["issue.opened", "release.published"])
+        self.configure(dict(self.target, generation=7, manifest=broad))
+        self.subscribe()
+        self.open_issue()
+        self.configure(dict(self.service, generation=8))
+        self.assertFalse(self.owner.get(self.hooks).json()["items"][0]["active"])
+        self.configure(dict(self.target, generation=9, manifest=broad))
+        self.assertFalse(self.owner.get(self.hooks).json()["items"][0]["active"])
+        with patch.object(receiver, "send") as send:
+            self.operate("deliver_events")
+            send.assert_not_called()
+        self.assertEqual(Delivery.objects.get().status, "stopped")
+
     def test_retry_and_worker_recheck_permissions_even_with_matching_binding(self):
         self.configure(dict(self.target, manifest=dict(MANIFEST, allowedEvents=["issue.opened"])))
         self.subscribe()

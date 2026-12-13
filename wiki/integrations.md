@@ -72,8 +72,10 @@ UTF-8 JSON prefixed by the ASCII bytes of `gp-destination-v1.`. Use
 HMAC-SHA256 keyed by the UTF-8 installation SECRET_KEY (DATA/secret_key).
 Return that opaque 64-character lowercase hex binding as revision. Require the exact revision at creation. Any change,
 including rotation, requires new owner confirmation. Never redirect a
-queued delivery to a replacement target. Operators change generation
-whenever they replace the recipient or key.
+queued delivery to a replacement target. Operators increase generation
+when replacing the recipient or key, changing permissions, rolling back
+or re-enabling a service. See [extension rollback](extensions.md#change-disable-or-restore-a-service)
+before restoring an earlier configuration.
 
 - GET I/hooks returns {destinations,items,configuration,visibility,visibility_version}. Configuration
   is ready, absent or invalid. Destinations lists {name,generation,origin,revision}

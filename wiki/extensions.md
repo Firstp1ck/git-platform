@@ -98,10 +98,16 @@ grants no right to submit contributions, report checks or approve merges.
 ## Change, disable or restore a service
 
 Any change to the destination or manifest changes the revision, even a
-description edit. Increment the generation when replacing a recipient or
-key. The owner must remove the inactive subscription and review a new
-one. Expanding permissions always requires fresh approval. Waiting events
-cannot transfer to the replacement.
+description edit. Use a fresh, increasing generation when replacing a
+recipient or key, changing permissions, rolling back a manifest or
+re-enabling a service. The owner must remove the inactive subscription
+and review a new one. Waiting events cannot transfer to the replacement.
+
+For example, if generation 8 narrows the events from generation 7, use
+generation 9 to bring back the older event list. **Copying the exact
+generation 7 record back can reactivate its unremoved approvals and
+waiting deliveries.** The revision identifies the configuration content.
+The server has no record of intermediate file edits.
 
 To disable one service, remove its entire destination from a validated
 file. Removing just the manifest makes a plain destination available for
@@ -109,7 +115,6 @@ new subscriptions. To pause all sends, stop delivery workers. Before
 downgrading, stop workers, retire affected subscriptions and restore a
 compatible file without manifests. If owners cannot retire them
 individually, the offline disarm command retires **all** subscriptions.
-Avoid restoring an old revision while a matching approval still exists.
 
 Stop delivery before backup. Protect the private destination file and
 keys separately from application data. Restore offline with delivery
