@@ -1,10 +1,14 @@
+import gzip
+import mimetypes
 import re
+from collections import OrderedDict
+from threading import Lock
 
 from django.conf import settings
 from django.core.exceptions import DisallowedHost, RequestDataTooBig
 from django.db import DatabaseError
-from django.http import FileResponse
-from django.utils.cache import add_never_cache_headers
+from django.http import FileResponse, HttpResponse
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
 from .errors import GIT_LIMIT, JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .files import UPLOAD_LIMIT, binary_post
@@ -93,6 +97,52 @@ def failure(request):
     return Unavailable("Request").response()
 
 
+_GZIP_ACCEPT = re.compile(r"(?:^|,)\s*gzip(?:\s*;\s*q=([0-9.]+))?(?:\s*,|\s*$)", re.IGNORECASE)
+_GZIP_CACHE: OrderedDict[tuple[str, int, int], tuple[bytes, str]] = OrderedDict()
+_GZIP_LOCK = Lock()
+_GZIP_CACHE_MAX = 64
+_GZIP_MIN_BYTES = 1024
+
+
+def _accepts_gzip(request):
+    header = request.headers.get("Accept-Encoding", "")
+    if "gzip" not in header.lower():
+        return False
+    match = _GZIP_ACCEPT.search(header)
+    if not match:
+        return False
+    if match.group(1) is not None:
+        try:
+            return float(match.group(1)) > 0
+        except ValueError:
+            return False
+    return True
+
+
+def _gzipped_asset(file):
+    info = file.stat()
+    if info.st_size < _GZIP_MIN_BYTES:
+        return None
+    key = (str(file), info.st_mtime_ns, info.st_size)
+    with _GZIP_LOCK:
+        cached = _GZIP_CACHE.get(key)
+        if cached is not None:
+            _GZIP_CACHE.move_to_end(key)
+            return cached
+    raw = file.read_bytes()
+    compressed = gzip.compress(raw, compresslevel=6)
+    if len(compressed) >= len(raw):
+        return None
+    content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+    entry = (compressed, content_type)
+    with _GZIP_LOCK:
+        _GZIP_CACHE[key] = entry
+        _GZIP_CACHE.move_to_end(key)
+        while len(_GZIP_CACHE) > _GZIP_CACHE_MAX:
+            _GZIP_CACHE.popitem(last=False)
+    return entry
+
+
 def web(request, asset=None):
     if request.method not in ("GET", "HEAD"):
         raise missing()
@@ -107,4 +157,15 @@ def web(request, asset=None):
         file = (root / asset).resolve()
         if not file.is_relative_to(root) or not file.is_file():
             raise missing()
+        if file.suffix in (".js", ".css") and _accepts_gzip(request):
+            if entry := _gzipped_asset(file):
+                compressed, content_type = entry
+                response = HttpResponse(
+                    b"" if request.method == "HEAD" else compressed,
+                    content_type=content_type,
+                )
+                response["Content-Encoding"] = "gzip"
+                response["Content-Length"] = str(len(compressed))
+                patch_vary_headers(response, ("Accept-Encoding",))
+                return response
     return FileResponse(file.open("rb"))

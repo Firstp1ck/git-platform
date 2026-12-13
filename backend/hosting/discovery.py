@@ -4,8 +4,19 @@ from django.contrib.auth.models import User
 from django.db.models import Q, Value
 from django.db.models.functions import Concat
 
-from .access import auth_required, authorized, named, permissions, repositories, unrestricted
-from .api import available_name, endpoint, fields, newest, repo_data
+from .access import (
+    accessible,
+    annotate_access,
+    auth_required,
+    authorized,
+    followed,
+    named,
+    permissions,
+    public_repositories,
+    repositories,
+    unrestricted,
+)
+from .api import PAGE_SIZE, available_name, endpoint, fields, newest, repo_data
 from .collaboration import cursor, optional_fields, positive, record, submission
 from .errors import Limit, Problem, invalid, missing
 from .membership import log, slug
@@ -17,11 +28,30 @@ def readable(actor):
 
 
 def visible_forks(actor):
-    return Fork.objects.filter(source__in=readable(actor)).values("target_id")
+    return Fork.objects.filter(source__in=accessible(actor, include_public=True)).values("target_id")
 
 
 def repo_page(request, rows, before):
-    return newest(rows, before, lambda repo: repo_data(request, repo))
+    git_base = request.build_absolute_uri("/git/")
+    return newest(rows, before, lambda repo: repo_data(request, repo, git_base=git_base))
+
+
+def lean_repo_page(request, actor, rows, before):
+    if before is not None:
+        rows = rows.filter(pk__lt=before)
+    ids = list(rows.order_by("-pk").values_list("pk", flat=True)[: PAGE_SIZE + 1])
+    page_ids = ids[:PAGE_SIZE]
+    if not page_ids:
+        return {"next": None, "items": []}
+    by_id = {
+        repo.pk: repo
+        for repo in annotate_access(actor, Repository.objects.filter(pk__in=page_ids))
+    }
+    git_base = request.build_absolute_uri("/git/")
+    return {
+        "next": ids[PAGE_SIZE - 1] if len(ids) > PAGE_SIZE else None,
+        "items": [repo_data(request, by_id[pk], git_base=git_base) for pk in page_ids],
+    }
 
 
 def matching(rows, q):
@@ -36,7 +66,7 @@ def matching(rows, q):
 def explore(request):
     data = optional_fields(request, optional=("q", "kind", "before"))
     actor = request.principal
-    public = readable(actor).filter(visibility="public")
+    public = public_repositories(actor)
     if "q" in data:
         public = matching(public, data["q"])
     kind = data.get("kind", "all")
@@ -46,7 +76,9 @@ def explore(request):
         public = public.exclude(pk__in=visible_forks(actor))
     elif kind != "all":
         raise invalid()
-    return repo_page(request, public, positive(data["before"]) if "before" in data else None)
+    return lean_repo_page(
+        request, actor, public, positive(data["before"]) if "before" in data else None
+    )
 
 
 @endpoint("GET", anonymous=True, atomic_read=True)
@@ -165,17 +197,31 @@ def activity_data(row):
 
 
 def activity_page(request, rows):
-    rows = rows.select_related(
-        "actor",
-        "repo__owner",
-        "issue",
-        "issue_comment__issue",
-        "pull",
-        "comment__pull",
-        "thread__pull",
-        "reply__thread__pull",
+    before = cursor(request)
+    if before is not None:
+        rows = rows.filter(pk__lt=before)
+    ids = list(rows.order_by("-pk").values_list("pk", flat=True)[: PAGE_SIZE + 1])
+    page_ids = ids[:PAGE_SIZE]
+    if not page_ids:
+        return {"next": None, "items": []}
+    hydrated = (
+        Activity.objects.filter(pk__in=page_ids)
+        .select_related(
+            "actor",
+            "repo__owner",
+            "issue",
+            "issue_comment__issue",
+            "pull",
+            "comment__pull",
+            "thread__pull",
+            "reply__thread__pull",
+        )
+        .order_by("-pk")
     )
-    return newest(rows, cursor(request), activity_data)
+    return {
+        "next": ids[PAGE_SIZE - 1] if len(ids) > PAGE_SIZE else None,
+        "items": [activity_data(row) for row in hydrated],
+    }
 
 
 @endpoint("GET", anonymous=True, atomic_read=True)
@@ -184,7 +230,7 @@ def person(request, user, view=None):
     account = User.objects.filter(username=user).first()
     if account is None:
         raise missing()
-    repos = readable(actor)
+    repos = accessible(actor, include_public=True)
     owned = repos.filter(owner=account)
     events = Activity.objects.filter(actor=account, repo__in=repos)
     count, contributions = owned.count(), events.count()
@@ -194,12 +240,18 @@ def person(request, user, view=None):
     ):
         raise missing()
     if view == "repos":
-        return repo_page(request, owned, cursor(request))
+        return lean_repo_page(request, actor, owned, cursor(request))
     if view == "activity":
         return activity_page(request, events)
     fields(request)
     if view == "pins":
-        return {"items": [repo_data(request, repo) for repo in pins]}
+        git_base = request.build_absolute_uri("/git/")
+        return {
+            "items": [
+                repo_data(request, repo, git_base=git_base)
+                for repo in annotate_access(actor, pins)
+            ]
+        }
     return {
         "user": user,
         "bio": getattr(getattr(account, "profile", None), "bio", ""),
@@ -210,9 +262,7 @@ def person(request, user, view=None):
 
 @endpoint("GET", atomic_read=True)
 def activity(request):
-    actor = request.principal
-    repos = readable(actor).filter(Q(pk__in=repositories(actor)) | Q(star__user=actor.user))
-    return activity_page(request, Activity.objects.filter(repo__in=repos))
+    return activity_page(request, Activity.objects.filter(repo__in=followed(request.principal)))
 
 
 def public_pins(repos, account):

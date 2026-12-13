@@ -1,15 +1,15 @@
 import re
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from django.conf import settings
-from django.db import transaction
 from django.http import JsonResponse
 
 from .access import authorized
-from .api import endpoint, repo_data
-from .browse import matches, validate_query
+from .api import endpoint, read_snapshot, repo_data
+from .browse import is_safe_branch, matches, validate_query
 from .collaboration import optional_fields, positive
 from .discovery import readable, visible_forks
 from .errors import Limit, Problem, Unavailable, invalid
@@ -164,7 +164,7 @@ def search(request):
     ref = data.get("ref")
     if (ref is not None and not repo_id) or (repo_id and before):
         raise invalid()
-    with transaction.atomic():
+    with read_snapshot():
         initial = window(actor, repo_id, before)
     q, mode = data["q"], data["mode"]
     validate_query(q)
@@ -176,7 +176,7 @@ def search(request):
             raise invalid()
     elif mode != "literal":
         raise invalid()
-    if ref is not None and (
+    if ref is not None and not is_safe_branch(ref) and (
         not ref
         or len(ref.encode()) > 4096
         or git("check-ref-format", "refs/heads/" + ref, missing_ok=True, deadline=deadline) is None
@@ -184,12 +184,25 @@ def search(request):
         raise invalid("Expected a branch name.")
     results = {}
     failure = None
-    try:
-        for repo in initial[:PAGE_SIZE]:
-            results[repo.pk] = scan(repo, ref, q, mode, deadline)
-    except Problem as error:
-        failure = error
-    with transaction.atomic():
+    batch = initial[:PAGE_SIZE]
+    if len(batch) <= 1:
+        try:
+            for repo in batch:
+                results[repo.pk] = scan(repo, ref, q, mode, deadline)
+        except Problem as error:
+            failure = error
+    else:
+        with ThreadPoolExecutor(max_workers=min(len(batch), 4)) as pool:
+            futures = [
+                (repo.pk, pool.submit(scan, repo, ref, q, mode, deadline)) for repo in batch
+            ]
+            for pk, future in futures:
+                try:
+                    results[pk] = future.result()
+                except Problem as error:
+                    if failure is None:
+                        failure = error
+    with read_snapshot():
         current = window(actor, repo_id, before)
         if [r.pk for r in current] != [r.pk for r in initial] or any(
             old.visibility_version != new.visibility_version

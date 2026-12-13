@@ -1,15 +1,25 @@
 import json
 import re
-from dataclasses import asdict, dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import wraps
 from urllib.parse import parse_qsl
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 
 from . import reviews
-from .access import SLUG, auth_required, authorized, forbidden, permissions, principal, repositories
+from .access import (
+    SLUG,
+    auth_required,
+    authorized,
+    forbidden,
+    permissions,
+    permissions_from_fields,
+    principal,
+    repositories,
+)
 from .browse import branches, browse
 from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, missing
 from .git import initialize
@@ -105,6 +115,22 @@ def string_fields(values, keys):
     return values
 
 
+@contextmanager
+def read_snapshot():
+    """Consistent read-only SQLite snapshot without acquiring the writer lock."""
+    if connection.vendor != "sqlite" or connection.in_atomic_block:
+        with transaction.atomic():
+            yield
+        return
+    previous = connection.transaction_mode
+    connection.transaction_mode = "DEFERRED"
+    try:
+        with transaction.atomic():
+            yield
+    finally:
+        connection.transaction_mode = previous
+
+
 def endpoint(
     *methods,
     post="can_collaborate",
@@ -121,10 +147,13 @@ def endpoint(
         def dispatch(request, **params):
             if request.method not in methods:
                 raise missing()
-            if (atomic_post and request.method == "POST") or (
-                atomic_read and request.method == "GET"
-            ):
+            if atomic_post and request.method == "POST":
                 with transaction.atomic():
+                    if request.principal.user is not None:
+                        request.principal.revalidate()
+                    result = respond(request, params)
+            elif atomic_read and request.method == "GET":
+                with read_snapshot():
                     if request.principal.user is not None:
                         request.principal.revalidate()
                     result = respond(request, params)
@@ -172,15 +201,41 @@ def endpoint(
     return decorate
 
 
-def repo_data(request, repo):
+def repo_row_data(actor, git_base, pk, owner_id, owner, name, visibility, direct, team_member, team_writer):
+    access = permissions_from_fields(actor, owner_id, direct, team_member, team_writer)
+    return {
+        "id": pk,
+        "owner": owner,
+        "name": name,
+        "visibility": visibility,
+        "role": access.role,
+        "can_collaborate": access.can_collaborate,
+        "can_push": access.can_push,
+        "can_administer": access.can_administer,
+        "can_request_access": access.can_request_access,
+        "clone_url": f"{git_base}{owner}/{name}.git",
+    }
+
+
+def repo_data(request, repo, *, git_base=None):
     owner = repo.owner.username
+    access = permissions(request.principal, repo)
+    clone_url = (
+        f"{git_base}{owner}/{repo.name}.git"
+        if git_base is not None
+        else request.build_absolute_uri(f"/git/{owner}/{repo.name}.git")
+    )
     return {
         "id": repo.pk,
         "owner": owner,
         "name": repo.name,
         "visibility": repo.visibility,
-        **asdict(permissions(request.principal, repo)),
-        "clone_url": request.build_absolute_uri(f"/git/{owner}/{repo.name}.git"),
+        "role": access.role,
+        "can_collaborate": access.can_collaborate,
+        "can_push": access.can_push,
+        "can_administer": access.can_administer,
+        "can_request_access": access.can_request_access,
+        "clone_url": clone_url,
     }
 
 
@@ -245,15 +300,33 @@ def repo_exists():
 @endpoint("GET", "POST")
 def repos(request):
     if request.method == "GET":
-        rows = repositories(request.principal)
+        actor = request.principal
+        rows = repositories(actor)
         if not request.META.get("QUERY_STRING"):
-            return items(rows.order_by("pk"), lambda repo: repo_data(request, repo))
+            git_base = request.build_absolute_uri("/git/")
+            tuples = bounded(
+                list(
+                    rows.order_by("pk").values_list(
+                        "pk",
+                        "owner_id",
+                        "owner__username",
+                        "name",
+                        "visibility",
+                        "direct",
+                        "team_member",
+                        "team_writer",
+                    )[: LIST_LIMIT + 1]
+                )
+            )
+            return {"items": [repo_row_data(actor, git_base, *row) for row in tuples]}
         page = Projection.parse(request, REPO_FIELDS)
         if set(page.selected) <= REPO_COLUMNS.keys():
             return page.values(rows, "id", REPO_COLUMNS)
 
+        git_base = request.build_absolute_uri("/git/")
+
         def project(repo):
-            data = repo_data(request, repo)
+            data = repo_data(request, repo, git_base=git_base)
             return {key: data[key] for key in page.selected}
 
         return newest(

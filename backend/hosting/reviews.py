@@ -41,7 +41,8 @@ def comparison(repo, base, head, *, creating=False, pins=None):
     }
 
 
-def changes(repo, revision, *, deadline=None):
+def changes(repo, revision, *, path=None, deadline=None):
+    pathspecs = (path,) if path is not None else ()
     data = git(
         *DIFF,
         "--raw",
@@ -49,6 +50,7 @@ def changes(repo, revision, *, deadline=None):
         revision["merge_base_oid"],
         revision["head_oid"],
         "--",
+        *pathspecs,
         repo=repo,
         deadline=deadline,
     )
@@ -56,7 +58,8 @@ def changes(repo, revision, *, deadline=None):
         raise Limit()
     fields = data.split(b"\0")[:-1]
     return {
-        decode(path): meta[1:].split() for meta, path in zip(fields[::2], fields[1::2], strict=True)
+        decode(entry_path): meta[1:].split()
+        for meta, entry_path in zip(fields[::2], fields[1::2], strict=True)
     }
 
 
@@ -76,7 +79,13 @@ def patch(repo, pull, fields):
 
 
 def revision_patch(repo, revision, path):
-    return file_patch(repo, revision, path, changes(repo, revision))
+    if (
+        not path
+        or len(path.encode()) > 16384
+        or any(part in ("", ".", "..") for part in path.split("/"))
+    ):
+        raise missing_path()
+    return file_patch(repo, revision, path, changes(repo, revision, path=path))
 
 
 def file_patch(repo, revision, path, files, *, deadline=None):
@@ -107,7 +116,7 @@ def file_patch(repo, revision, path, files, *, deadline=None):
 
 def get_pull(repo, number):
     try:
-        return Pull.objects.select_related("author").get(repo=repo, number=number)
+        return Pull.objects.select_related("author", "lifecycle").get(repo=repo, number=number)
     except Pull.DoesNotExist:
         raise missing() from None
 

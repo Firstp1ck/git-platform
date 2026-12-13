@@ -1,7 +1,9 @@
+import gc
 import signal
 
 from django.core.management.base import BaseCommand, CommandError
 from django.core.wsgi import get_wsgi_application
+from django.db import connections
 from waitress import serve
 
 from hosting.errors import GIT_LIMIT
@@ -38,5 +40,7 @@ class Command(BaseCommand):
             try:
                 drain()
             finally:
+                gc.collect()
+                connections.close_all()
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)

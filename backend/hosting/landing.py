@@ -5,7 +5,7 @@ from django.db import transaction
 from . import merges
 from . import review_rules as rules
 from .access import authorized, forbidden, permissions, reauthorize
-from .api import endpoint, fields, newest
+from .api import endpoint, fields, newest, read_snapshot
 from .collaboration import cursor, positive, replay, submission, validate_body
 from .errors import Problem, Unavailable, invalid, missing
 from .models import MergeAttempt
@@ -91,7 +91,7 @@ def review(request, repo, number=None, attempt_id=None):
     fields(request)
     actor = request.principal
     with locked(repo) as work:
-        with transaction.atomic():
+        with read_snapshot():
             snapshot = read_access(actor, repo)
             if number:
                 pull = get_pull(repo, number)
@@ -106,7 +106,7 @@ def review(request, repo, number=None, attempt_id=None):
             result = work.evidence(attempt)
         except Problem as error:
             failure = error
-        with transaction.atomic():
+        with read_snapshot():
             current = read_access(actor, repo)
             if current.visibility_version != snapshot.visibility_version:
                 raise Unavailable("Repository visibility check")
@@ -127,7 +127,7 @@ def policy(request, repo):
     else:
         with locked(repo) as work:
             work.validate_branch(branch)
-    with transaction.atomic():
+    with read_snapshot():
         current = read_access(request.principal, repo, "can_administer")
         if branch is not None:
             return rules.policy_data(rules.policy(current, branch))

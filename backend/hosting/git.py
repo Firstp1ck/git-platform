@@ -141,16 +141,19 @@ def git(
         *args,
     ]
     try:
-        # Spool input independently so a full output pipe cannot deadlock a push.
-        with tempfile.TemporaryFile(dir=settings.DATA) as stream:
-            if body:
+        if deadline is None:
+            deadline = time.monotonic() + timeout
+        elif time.monotonic() >= deadline:
+            raise GitTimeout()
+        if body:
+            # Spool non-empty input independently so a full output pipe cannot deadlock a push.
+            with tempfile.TemporaryFile(dir=settings.DATA) as stream:
                 stream.write(body)
                 stream.seek(0)
-            if deadline is None:
-                deadline = time.monotonic() + timeout
-            elif time.monotonic() >= deadline:
-                raise GitTimeout()
-            with _running(command, environment, stream, pass_fds) as process:
+                with _running(command, environment, stream, pass_fds) as process:
+                    output = _output(process, deadline, limit)
+        else:
+            with _running(command, environment, subprocess.DEVNULL, pass_fds) as process:
                 output = _output(process, deadline, limit)
     except subprocess.TimeoutExpired:
         raise GitTimeout() from None

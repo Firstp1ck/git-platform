@@ -1,4 +1,4 @@
-from .access import Principal, repositories
+from .access import Principal, accessible
 from .models import Notice
 
 
@@ -7,7 +7,7 @@ def notify(repo, kind, subject, event, thread=None):
     if thread:
         recipients.add(thread.author)
     for user in recipients - {event.author}:
-        if user.is_active and repositories(Principal(user)).filter(pk=repo.pk).exists():
+        if user.is_active and accessible(Principal(user)).filter(pk=repo.pk).exists():
             Notice.objects.create(
                 recipient=user,
                 actor=event.author,
@@ -21,7 +21,7 @@ def notify(repo, kind, subject, event, thread=None):
 
 
 def notices(actor):
-    return Notice.objects.filter(recipient=actor.user, repo__in=repositories(actor))
+    return Notice.objects.filter(recipient=actor.user, repo__in=accessible(actor))
 
 
 def notice_data(row):

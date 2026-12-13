@@ -3,16 +3,24 @@
 import re
 from datetime import timedelta
 
-from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
+from django.db.models import Count, F, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from . import languages
-from .access import repositories, unrestricted
-from .api import endpoint, fields, optional_fields, repo_data
-from .discovery import matching, readable, visible_forks
+from .access import (
+    accessible,
+    annotate_access,
+    followed,
+    member_condition,
+    public_repositories,
+    unrestricted,
+)
+from .api import endpoint, fields, optional_fields, repo_row_data
+from .discovery import matching, visible_forks
 from .errors import invalid
 from .membership import slug
-from .models import Estimate, LanguageCount, Star
+from .models import Grant, LanguageCount, Repository, Star, Team
 
 PAGE_SIZE = 25
 RECENT_LIMIT = 15
@@ -20,7 +28,7 @@ SORTS = {
     "changed": ("-latestchange__at",),
     "name": ("owner__username", "name"),
     "stars": ("-stars",),
-    "starred": ("-star_id",),
+    "starred": ("-star__id",),
 }
 CHOICES = {
     "ownership": ("all", "mine", "others"),
@@ -34,42 +42,97 @@ CHOICES = {
 QUERY = (*CHOICES, "q", "owner", "min_stars", "page")
 
 
-def collection(actor, rows):
-    own_star = Star.objects.filter(user=actor.user, repo_id=OuterRef("pk"))
-    known = Estimate.objects.filter(
-        repo_id=OuterRef("pk"),
-        visibility_version=F("repo__visibility_version"),
-        repo__pendingreceive__isnull=True,
-    ).exclude(repo_id__in=languages.publishing().values("pull__repo_id"))
-    return rows.annotate(
-        star_id=Subquery(own_star.values("id")),
-        is_fork=Exists(visible_forks(actor).filter(target_id=OuterRef("pk"))),
-        known=Exists(known),
-        stars=Count("star", distinct=True),
-    ).select_related("latestchange")
+def estimate_filters(publishing_ids):
+    """Return (known_q, unknown_q) using explicit NULL-safe predicates."""
+    known_q = Q(estimate__visibility_version=F("visibility_version"), pendingreceive__isnull=True)
+    unknown_q = (
+        Q(estimate__isnull=True)
+        | ~Q(estimate__visibility_version=F("visibility_version"))
+        | Q(pendingreceive__isnull=False)
+    )
+    if publishing_ids:
+        known_q &= ~Q(pk__in=publishing_ids)
+        unknown_q |= Q(pk__in=publishing_ids)
+    return known_q, unknown_q
 
 
-def serialize(request, rows, signals=None):
-    rows = list(rows)
-    estimates = {repo.pk: [] for repo in rows if repo.known}
-    for count in LanguageCount.objects.filter(estimate_id__in=estimates).order_by(
-        "-files", "language"
-    ):
-        estimates[count.estimate_id].append({"language": count.language, "files": count.files})
+def star_count_subquery():
+    return Coalesce(
+        Subquery(
+            Star.objects.filter(repo_id=OuterRef("pk"))
+            .order_by()
+            .values("repo_id")
+            .annotate(c=Count("id"))
+            .values("c"),
+            output_field=IntegerField(),
+        ),
+        Value(0),
+    )
+
+
+def hydrate_and_serialize(request, actor, page_ids, *, publishing_ids, signals=None):
+    """Hydrate metadata, permissions, stars, forks, and languages for the paged rows only."""
+    if not page_ids:
+        return []
+    rows_by_id = {
+        row[0]: row
+        for row in annotate_access(actor, Repository.objects.filter(pk__in=page_ids)).values_list(
+            "pk",
+            "owner_id",
+            "owner__username",
+            "name",
+            "visibility",
+            "direct",
+            "team_member",
+            "team_writer",
+            "visibility_version",
+            "latestchange__at",
+            "latestchange__kind",
+            "estimate__visibility_version",
+            "pendingreceive__repo_id",
+        )
+    }
+    ordered = [rows_by_id[pk] for pk in page_ids if pk in rows_by_id]
+    star_stats = {
+        row["repo_id"]: (row["c"], row["mine"] > 0)
+        for row in Star.objects.filter(repo_id__in=page_ids)
+        .values("repo_id")
+        .annotate(c=Count("id"), mine=Count("id", filter=Q(user=actor.user)))
+    }
+    fork_ids = set(
+        visible_forks(actor).filter(target_id__in=page_ids).values_list("target_id", flat=True)
+    )
+    estimates = {}
+    for row in ordered:
+        pk = row[0]
+        vis_ver, est_vis_ver, pending_id = row[8], row[11], row[12]
+        if est_vis_ver == vis_ver and pending_id is None and pk not in publishing_ids:
+            estimates[pk] = []
+    if estimates:
+        for estimate_id, language, count_files in LanguageCount.objects.filter(
+            estimate_id__in=estimates
+        ).order_by("-files", "language").values_list("estimate_id", "language", "files"):
+            estimates[estimate_id].append({"language": language, "files": count_files})
+
+    git_base = request.build_absolute_uri("/git/")
     items = []
-    for repo in rows:
-        change = getattr(repo, "latestchange", None)
-        row = {
-            "repo": repo_data(request, repo),
-            "stars": repo.stars,
-            "starred": repo.star_id is not None,
-            "fork": repo.is_fork,
-            "languages": estimates.get(repo.pk),
-            "change": {"at": change.at, "kind": change.kind} if change else None,
+    for row in ordered:
+        pk = row[0]
+        stars, starred = star_stats.get(pk, (0, False))
+        change_at, change_kind = row[9], row[10]
+        entry = {
+            "repo": repo_row_data(actor, git_base, *row[:8]),
+            "stars": stars,
+            "starred": starred,
+            "fork": pk in fork_ids,
+            "languages": estimates.get(pk),
+            "change": {"at": change_at, "kind": change_kind} if change_at is not None else None,
         }
         if signals is not None:
-            row["overlap"] = sorted(signals.intersection(c["language"] for c in row["languages"]))
-        items.append(row)
+            entry["overlap"] = sorted(
+                signals.intersection(c["language"] for c in entry["languages"])
+            )
+        items.append(entry)
     return items
 
 
@@ -79,8 +142,14 @@ def with_role(rows, actor, role):
     if actor.read_only:
         return rows if role == "reader" else rows.none()
     owner = Q(owner=actor.user)
-    writer = (Q(direct__isnull=False) & Q(direct="writer")) | Q(team_writer=True)
-    member = owner | Q(direct__isnull=False) | Q(team_member=True)
+    writer = Q(
+        pk__in=Grant.objects.filter(user=actor.user, role=Grant.Role.WRITER).values("repo_id")
+    ) | Q(
+        pk__in=Team.objects.filter(
+            teammember__user=actor.user, role=Grant.Role.WRITER
+        ).values("repo_id")
+    )
+    member = member_condition(actor.user)
     if actor.scoped:
         writer |= owner
         owner = Q(pk__in=[])
@@ -94,7 +163,7 @@ def with_role(rows, actor, role):
     )
 
 
-def filtered(rows, actor, data):
+def filtered(rows, actor, data, *, sort):
     for key, choices in CHOICES.items():
         if key in data and data[key] not in choices:
             raise invalid()
@@ -109,14 +178,19 @@ def filtered(rows, actor, data):
         rows = rows.exclude(owner=actor.user)
     if data.get("visibility", "all") != "all":
         rows = rows.filter(visibility=data["visibility"])
-    if data.get("kind", "all") != "all":
-        rows = rows.filter(is_fork=data["kind"] == "fork")
+    kind = data.get("kind", "all")
+    if kind == "fork":
+        rows = rows.filter(pk__in=visible_forks(actor))
+    elif kind == "original":
+        rows = rows.exclude(pk__in=visible_forks(actor))
     if "days" in data:
         rows = rows.filter(latestchange__at__gte=timezone.now() - timedelta(days=int(data["days"])))
     if "min_stars" in data:
         if not re.fullmatch(r"0|[1-9][0-9]{0,17}", data["min_stars"]):
             raise invalid()
-        rows = rows.filter(stars__gte=int(data["min_stars"]))
+        rows = rows.annotate(stars=star_count_subquery()).filter(stars__gte=int(data["min_stars"]))
+    elif sort == "stars":
+        rows = rows.annotate(stars=star_count_subquery())
     return with_role(rows, actor, data.get("role", "all"))
 
 
@@ -130,18 +204,28 @@ def library(request, stars=False):
     sort = data.get("sort", "starred" if stars else "changed")
     if sort == "starred" and not stars:
         raise invalid()
-    rows = collection(actor, readable(actor) if stars else repositories(actor))
+    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
+    known_q, unknown_q = estimate_filters(publishing_ids)
+    rows = accessible(actor, include_public=True) if stars else accessible(actor)
     if stars:
-        rows = rows.filter(star_id__isnull=False)
-    rows = filtered(rows, actor, data)
-    unknown = rows.filter(known=False).count()
+        rows = rows.filter(star__user=actor.user)
+    rows = filtered(rows, actor, data, sort=sort)
     if "language" in data:
-        rows = rows.filter(known=True, estimate__languagecount__language=data["language"])
-    total = rows.count()
+        unknown = rows.filter(unknown_q).count()
+        rows = rows.filter(known_q, estimate__languagecount__language=data["language"])
+        total = rows.count()
+    else:
+        counts = rows.aggregate(total=Count("pk"), unknown=Count("pk", filter=unknown_q))
+        total, unknown = counts["total"], counts["unknown"]
     end = page * PAGE_SIZE
-    window = rows.order_by(*SORTS[sort], "-pk")[end - PAGE_SIZE : end]
+    start = end - PAGE_SIZE
+    page_ids = (
+        list(rows.order_by(*SORTS[sort], "-pk").values_list("pk", flat=True)[start:end])
+        if total > start
+        else []
+    )
     return {
-        "items": serialize(request, window),
+        "items": hydrate_and_serialize(request, actor, page_ids, publishing_ids=publishing_ids),
         "page": page,
         "next": page + 1 if total > end else None,
         "total": total,
@@ -153,13 +237,19 @@ def library(request, stars=False):
 def recent(request):
     actor = request.principal
     data = optional_fields(request, optional=("q",))
-    rows = collection(actor, readable(actor)).filter(
-        Q(pk__in=repositories(actor)) | Q(star_id__isnull=False)
-    )
+    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
+    rows = followed(actor)
     if "q" in data:
         rows = matching(rows, data["q"])
-    window = list(rows.order_by("-latestchange__at", "-pk")[: RECENT_LIMIT + 1])
-    return {"items": serialize(request, window[:RECENT_LIMIT]), "more": len(window) > RECENT_LIMIT}
+    page_ids = list(
+        rows.order_by("-latestchange__at", "-pk").values_list("pk", flat=True)[: RECENT_LIMIT + 1]
+    )
+    return {
+        "items": hydrate_and_serialize(
+            request, actor, page_ids[:RECENT_LIMIT], publishing_ids=publishing_ids
+        ),
+        "more": len(page_ids) > RECENT_LIMIT,
+    }
 
 
 @endpoint("GET", atomic_read=True)
@@ -167,22 +257,38 @@ def feed(request):
     actor = request.principal
     unrestricted(actor)
     fields(request)
-    public = collection(actor, readable(actor).filter(visibility="public"))
+    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
+    known_q, unknown_q = estimate_filters(publishing_ids)
+    public = public_repositories(actor)
     sources = public.filter(owner=actor.user)
-    candidates = public.exclude(owner=actor.user).filter(star_id__isnull=True)
+    starred_ids = Star.objects.filter(user=actor.user).values("repo_id")
+    candidates = public.exclude(owner=actor.user).exclude(pk__in=starred_ids)
     signals = set(
-        LanguageCount.objects.filter(estimate_id__in=sources.filter(known=True).values("pk"))
+        LanguageCount.objects.filter(estimate_id__in=sources.filter(known_q).values("pk"))
         .values_list("language", flat=True)
         .distinct()
     )
-    ranked = (
-        candidates.filter(known=True, estimate__languagecount__language__in=signals)
-        .annotate(shared=Count("estimate__languagecount", distinct=True))
-        .order_by("-shared", "-latestchange__at", "-pk")
+    ranked_ids = (
+        list(
+            candidates.filter(known_q, estimate__languagecount__language__in=signals)
+            .annotate(shared=Count("estimate__languagecount"))
+            .order_by("-shared", "-latestchange__at", "-pk")
+            .values_list("pk", flat=True)[:PAGE_SIZE]
+        )
+        if signals
+        else []
+    )
+    unknowns = public.aggregate(
+        unknown_sources=Count("pk", filter=Q(owner=actor.user) & unknown_q),
+        unknown_candidates=Count(
+            "pk", filter=~Q(owner=actor.user) & ~Q(pk__in=starred_ids) & unknown_q
+        ),
     )
     return {
-        "items": serialize(request, ranked[:PAGE_SIZE], signals),
+        "items": hydrate_and_serialize(
+            request, actor, ranked_ids, publishing_ids=publishing_ids, signals=signals
+        ),
         "signals": sorted(signals),
-        "unknown_sources": sources.filter(known=False).count(),
-        "unknown_candidates": candidates.filter(known=False).count(),
+        "unknown_sources": unknowns["unknown_sources"],
+        "unknown_candidates": unknowns["unknown_candidates"],
     }

@@ -8,7 +8,7 @@ from django.http import JsonResponse
 
 from . import events, files, sources
 from .access import auth_required, authorized, forbidden, permissions, reauthorize
-from .api import endpoint, fields, newest
+from .api import endpoint, fields, newest, read_snapshot
 from .browse import browse_commit
 from .browse import overview as root_overview
 from .collaboration import cursor, positive, record, replay, submission
@@ -52,7 +52,7 @@ def checked_read(actor, repo, *, discussion=False, file=None):
     try:
         yield
     finally:
-        with transaction.atomic():
+        with read_snapshot():
             read_access(actor, repo, discussion)
             if file is not None:
                 file.refresh_from_db(fields=["removed_at"])
@@ -116,7 +116,7 @@ def attachments(request, repo, root, number):
 @endpoint("GET")
 def file_detail(request, repo, file_id, root=None, number=None, release_id=None, content=None):
     actor = request.principal
-    with transaction.atomic():
+    with read_snapshot():
         read_access(actor, repo, discussion=bool(root))
         fields(request)
         if root:
@@ -137,7 +137,7 @@ def download(actor, repo, row, *, discussion=False):
 @endpoint("GET")
 def branch(request, repo):
     actor = request.principal
-    with transaction.atomic():
+    with read_snapshot():
         read_access(actor, repo)
     name = fields(request, "name")["name"]
     with checked_read(actor, repo), locked(repo) as work:
@@ -147,7 +147,7 @@ def branch(request, repo):
 @endpoint("GET")
 def tags(request, repo, view=None):
     actor = request.principal
-    with transaction.atomic():
+    with read_snapshot():
         read_access(actor, repo)
     if view in ("tree", "blob"):
         data = fields(request, "name", "oid", "path")
@@ -200,7 +200,7 @@ def packages_for(repo):
 
 def publication_detail(request, repo, *, release_id=None, package_id=None):
     actor = request.principal
-    with transaction.atomic():
+    with read_snapshot():
         read_access(actor, repo)
         if release_id:
             fields(request)
@@ -333,7 +333,7 @@ def packages(request, repo):
 def package_detail(request, repo, package_id=None, content=None):
     if not content:
         return publication_detail(request, repo, package_id=package_id)
-    with transaction.atomic():
+    with read_snapshot():
         read_access(request.principal, repo)
         fields(request)
         row = one(packages_for(repo), pk=package_id)

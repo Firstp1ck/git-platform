@@ -73,22 +73,32 @@ def scan(repo, tip):
         limit=TREE_BYTES,
     )
     files = 0
-    for entry in data.split(b"\0"):
+    langs_get = LANGUAGES.get
+    monotonic = time.monotonic
+    if monotonic() >= deadline:
+        raise GitTimeout()
+    for index, entry in enumerate(data.split(b"\0")):
         if not entry:
             continue
-        if time.monotonic() >= deadline:
+        if (index & 255) == 0 and monotonic() >= deadline:
             raise GitTimeout()
-        header, separator, path = entry.partition(b"\t")
-        if not separator:
+        tab = entry.find(b"\t")
+        if tab == -1:
             raise Unavailable("Filename scan")
-        if not header.startswith((b"100644 ", b"100755 ")):
+        mode = entry[:7]
+        if mode != b"100644 " and mode != b"100755 ":
             continue
         files += 1
         if files > MAX_FILES:
             raise Limit()
-        stem, _, suffix = path.rpartition(b"/")[2].rpartition(b".")
-        if stem and (language := LANGUAGES.get(suffix.lower())):
-            counts[language] += 1
+        slash = entry.rfind(b"/", tab + 1)
+        name_start = slash + 1 if slash != -1 else tab + 1
+        dot = entry.rfind(b".", name_start)
+        if dot > name_start:
+            suffix = entry[dot + 1 :]
+            language = langs_get(suffix) or langs_get(suffix.lower())
+            if language:
+                counts[language] += 1
     return counts
 
 

@@ -8,6 +8,7 @@ import stat
 import time
 from contextlib import contextmanager
 
+from .browse import is_safe_branch
 from .errors import Unavailable, invalid
 from .git import READ_TIMEOUT, GitFailure, git, repository_path
 
@@ -87,14 +88,31 @@ class Publication:
         return git(*args, repo=self.repo, deadline=self.deadline, pass_fds=(self.fd,), **options)
 
     def validate_branch(self, name):
-        if (
+        if not is_safe_branch(name) and (
             not name
             or len(name.encode()) > 255
             or self.run("check-ref-format", f"refs/heads/{name}", missing_ok=True) is None
         ):
             raise invalid("Expected a branch name of at most 255 UTF-8 bytes.")
 
-    def ref(self, name):
+    def refs_map(self, *names):
+        if not names:
+            return {}
+        # for-each-ref treats *, ?, [ as pattern wildcards; fall back to exact show-ref for those.
+        if any(any(ch in name for ch in "*?[") for name in names):
+            return {name: val for name in names if (val := self._single_ref(name)) is not None}
+        output = self.run("for-each-ref", "--format=%(refname)%00%(objectname)", "--", *names)
+        wanted = set(names)
+        found = {}
+        for row in output.splitlines():
+            if row:
+                refname, _, value = row.partition(b"\0")
+                decoded = refname.decode("utf-8", errors="surrogateescape")
+                if decoded in wanted:
+                    found[decoded] = oid(value + b"\n")
+        return found
+
+    def _single_ref(self, name):
         try:
             self.run("show-ref", "--exists", name)
         except GitFailure as error:
@@ -103,9 +121,14 @@ class Publication:
             raise
         return oid(self.run("show-ref", "--verify", "--hash", "--", name))
 
+    def ref(self, name):
+        return self._single_ref(name)
+
     def comparison(self, pull):
-        base = self.ref("refs/heads/" + pull.base)
-        head = self.ref("refs/heads/" + pull.head)
+        base_ref = "refs/heads/" + pull.base
+        head_ref = "refs/heads/" + pull.head
+        found = self.refs_map(base_ref, head_ref)
+        base, head = found.get(base_ref), found.get(head_ref)
         if not base or not head:
             return None
         common = self.run("merge-base", base, head, missing_ok=True)
@@ -117,7 +140,23 @@ class Publication:
         return oid(self.run("rev-parse", "--verify", commit + "^{tree}"))
 
     def empty(self, revision):
-        return self.tree(revision["head_oid"]) == self.tree(revision["merge_base_oid"])
+        raw = self.run(
+            "cat-file",
+            "--batch-check=%(objecttype) %(objectname)",
+            body=(
+                f"{revision['head_oid']}^{{tree}}\n{revision['merge_base_oid']}^{{tree}}\n"
+            ).encode(),
+        )
+        lines = raw.splitlines()
+        if len(lines) != 2:
+            raise Unavailable("Git object ID")
+        trees = []
+        for line in lines:
+            kind, _, value = line.partition(b" ")
+            if kind != b"tree":
+                raise Unavailable("Git object ID")
+            trees.append(oid(value + b"\n"))
+        return trees[0] == trees[1]
 
     def changes(self, ancestor, tree):
         # Keep byte paths and full modes and IDs. An apparent deletion and
@@ -220,13 +259,21 @@ class Publication:
         actual = hashlib.sha1(f"commit {len(data)}\0".encode() + data).hexdigest()
         if actual != attempt.candidate_oid or structural != [h.encode() for h in expected]:
             raise InvalidEvidence("Commit verification")
-        for obj, kind in (
+        checks = (
             (attempt.tree_oid, b"tree"),
             (attempt.base_oid, b"commit"),
             (attempt.head_oid, b"commit"),
+        )
+        types = self.run(
+            "cat-file",
+            "--batch-check=%(objecttype)",
+            body="".join(f"{obj}\n" for obj, _ in checks).encode(),
+        ).splitlines()
+        if len(types) != len(checks) or any(
+            actual != expected_kind
+            for actual, (_, expected_kind) in zip(types, checks, strict=True)
         ):
-            if self.run("cat-file", "-t", obj) != kind + b"\n":
-                raise InvalidEvidence("Missing merge object")
+            raise InvalidEvidence("Missing merge object")
 
     def publish(self, attempt):
         result, source = evidence_refs(attempt)
@@ -277,11 +324,15 @@ class Publication:
         }
         result, source = evidence_refs(attempt)
         try:
-            if self.ref(result) != attempt.candidate_oid or self.ref(source) != attempt.head_oid:
+            found = self.refs_map(result, source, attempt.target_ref)
+            if (
+                found.get(result) != attempt.candidate_oid
+                or found.get(source) != attempt.head_oid
+            ):
                 return proof
             self.verify_commit(attempt)
             proof["verified"] = True
-            target = self.ref(attempt.target_ref)
+            target = found.get(attempt.target_ref)
             if target:
                 proof["reachable"] = (
                     self.run(

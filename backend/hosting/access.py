@@ -10,7 +10,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.db.models import Exists, OuterRef, Q, Subquery
 
 from .errors import Problem
-from .models import Alias, DispatchToken, Grant, PackageToken, Repository, Team, Token
+from .models import Alias, DispatchToken, Grant, PackageToken, Repository, Star, Team, Token
 
 SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 
@@ -135,8 +135,17 @@ def principal(request, scheme="Bearer", *, packages=False, dispatch=None):
     return Principal(token.user, token=token)
 
 
-def repositories(actor, *, include_public=False):
-    repos = Repository.objects.filter(ready=True).select_related("owner")
+def member_condition(user):
+    return (
+        Q(owner=user)
+        | Q(pk__in=Grant.objects.filter(user=user).values("repo_id"))
+        | Q(pk__in=Team.objects.filter(teammember__user=user).values("repo_id"))
+    )
+
+
+def accessible(actor, *, include_public=False):
+    """Lean ready-repository queryset without role annotations or owner joins."""
+    repos = Repository.objects.filter(ready=True)
     public = Q(visibility=Repository.Visibility.PUBLIC)
     if actor.user is None:
         return repos.filter(public) if include_public else repos.none()
@@ -144,19 +153,57 @@ def repositories(actor, *, include_public=False):
         # A grant added after revocation must never combine with an earlier
         # credential lookup, even for Git discovery and read-only requests.
         repos = repos.filter(Exists(actor.current_token()))
-    direct = Grant.objects.filter(repo_id=OuterRef("pk"), user=actor.user)
-    teams = Team.objects.filter(repo_id=OuterRef("pk"), teammember__user=actor.user)
-    repos = repos.annotate(
-        direct=Subquery(direct.values("role")),
-        team_member=Exists(teams),
-        team_writer=Exists(teams.filter(role=Grant.Role.WRITER)),
-    )
-    allowed = Q(owner=actor.user) | Q(direct__isnull=False) | Q(team_member=True)
+    allowed = member_condition(actor.user)
     if actor.scoped:
         repos = repos.filter(pk=actor.token.repo_id)
     elif include_public:
         allowed |= public
     return repos.filter(allowed)
+
+
+def annotate_access(actor, rows):
+    rows = rows.select_related("owner")
+    if actor.user is None:
+        return rows
+    direct = Grant.objects.filter(repo_id=OuterRef("pk"), user=actor.user)
+    teams = Team.objects.filter(repo_id=OuterRef("pk"), teammember__user=actor.user)
+    return rows.annotate(
+        direct=Subquery(direct.values("role")),
+        team_member=Exists(teams),
+        team_writer=Exists(teams.filter(role=Grant.Role.WRITER)),
+    )
+
+
+def repositories(actor, *, include_public=False):
+    return annotate_access(actor, accessible(actor, include_public=include_public))
+
+
+def public_repositories(actor):
+    """Ready public repositories readable by actor without redundant membership ORs."""
+    repos = Repository.objects.filter(ready=True, visibility=Repository.Visibility.PUBLIC)
+    if actor.user is None:
+        return repos
+    if actor.token:
+        repos = repos.filter(Exists(actor.current_token()))
+    if actor.scoped:
+        return repos.filter(pk=actor.token.repo_id).filter(member_condition(actor.user))
+    return repos
+
+
+def followed(actor):
+    """Ready repositories that actor is a member of or has starred while readable."""
+    if actor.user is None:
+        return Repository.objects.none()
+    repos = Repository.objects.filter(ready=True)
+    if actor.token:
+        repos = repos.filter(Exists(actor.current_token()))
+    allowed = member_condition(actor.user)
+    if actor.scoped:
+        return repos.filter(pk=actor.token.repo_id).filter(allowed)
+    starred_public = Q(visibility=Repository.Visibility.PUBLIC) & Q(
+        pk__in=Star.objects.filter(user=actor.user).values("repo_id")
+    )
+    return repos.filter(allowed | starred_public)
 
 
 @dataclass(frozen=True)
@@ -168,14 +215,14 @@ class Access:
     can_request_access: bool
 
 
-def permissions(actor, repo):
+def permissions_from_fields(actor, owner_id, direct, team_member, team_writer):
     role = "visitor"
     if actor.user is not None:
-        if repo.owner_id == actor.user.pk:
+        if owner_id == actor.user.pk:
             role = "owner"
-        elif repo.direct == Grant.Role.WRITER or repo.team_writer:
+        elif direct == Grant.Role.WRITER or team_writer:
             role = "writer"
-        elif repo.direct or repo.team_member:
+        elif direct or team_member:
             role = "reader"
         if actor.read_only:
             role = "reader"
@@ -187,6 +234,16 @@ def permissions(actor, repo):
         can_push=role in ("writer", "owner"),
         can_administer=role == "owner",
         can_request_access=role == "visitor" and actor.user is not None and not actor.scoped,
+    )
+
+
+def permissions(actor, repo):
+    if actor.user is None:
+        return permissions_from_fields(actor, None, None, False, False)
+    if repo.owner_id == actor.user.pk:
+        return permissions_from_fields(actor, repo.owner_id, None, False, False)
+    return permissions_from_fields(
+        actor, repo.owner_id, repo.direct, repo.team_member, repo.team_writer
     )
 
 

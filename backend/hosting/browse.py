@@ -1,3 +1,5 @@
+import re
+
 from .errors import (
     LIST_LIMIT,
     PREVIEW_LIMIT,
@@ -17,9 +19,24 @@ def decode(value):
         raise invalid("This repository contains unsupported non-UTF-8 data.") from None
 
 
+# Strictly valid ASCII branch names that satisfy git-check-ref-format(1) without spawning git.
+_SAFE_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9_+-]+)*"
+_SAFE_BRANCH = re.compile(rf"^{_SAFE_SEGMENT}(?:/{_SAFE_SEGMENT})*\Z")
+
+
+def is_safe_branch(name):
+    return (
+        bool(name)
+        and len(name) <= 255
+        and bool(_SAFE_BRANCH.fullmatch(name))
+        and not name.endswith(".lock")
+        and ".lock/" not in name
+    )
+
+
 def refs(repo, *names):
     for name in names:
-        if (
+        if not is_safe_branch(name) and (
             not name
             or len(name.encode()) > 4096
             or git("check-ref-format", f"refs/heads/{name}", missing_ok=True) is None
