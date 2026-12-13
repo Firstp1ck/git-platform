@@ -15,6 +15,11 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The first Stage 6c compatibility run stopped before the browser checks.
+My temporary copy of 5734086 lacked the shared JSON fixtures. I included
+them and reran both checks. The current clients completed moderation,
+delivery history and a verified merge against that older service.
+
 The first integration rollback check tried to remove the admission
 audience of a run created on the new server. Migration 0010 correctly
 refused. Dispatch on the archived workflow server instead, back up its
@@ -2094,3 +2099,62 @@ before the change with 503 in place of the saved ID. After adding an
 authorized SQL lookup before locking, all 35 advice, transport and
 migration tests passed. A new UUID still waited for the lock. A changed
 actor and a revoked grant were refused. Ruff lint and formatting passed.
+
+### Stage 6c client integration and verification
+
+Merged CLI c3dd62e and web 528ffac at b30c3bf and fa61bbc. Removed
+the two clean worker checkouts and their merged branches. The workers
+reported 146 CLI tests, 31 web unit tests and 162 Chromium checks.
+The combined production build and typecheck passed. Vite still warns
+about dependency directives and chunk size. All seven prior releases
+passed the restore checks, including recovery with review routes disabled.
+
+Sol found two client defects. I reproduced both in focused tests.
+The preview now pins the Git host on the run and share commands. The
+browser accepts the same whitespace as Python, so a share containing
+a UTF-8 byte order mark and a newline leaves adjacent entries readable.
+The integrated 147 CLI tests, 31 web unit tests, 15 focused Chromium
+checks, typecheck, production build, formatting and lint checks passed.
+The live test saved both entries, opened the command on a 320px screen
+and showed both as historical after reopening on the same tips.
+I inspected the mobile and desktop captures.
+
+Sol confirmed both fixes and identified a new risk in the printed
+commands. The relative script name could select a different program
+after changing directories. I reproduced the path mismatch, pinned
+the preview interpreter and script by absolute path and reran all 12
+advice tests in test_advice.py. Both printed commands ran from a directory
+containing a decoy script with conflicting host variables. Only the
+original service received the two reads and one write.
+
+The live checks exercised three disposable HTTPS provider stand-ins
+and three local prompt exports. They covered exact payloads, failures,
+output reservation, receipt replay and a changed author. Advice left
+the review decision and branch unchanged. The default check now runs
+this scenario. No live provider, billable request or signed-in app
+was involved. A subscription handoff requires the reviewer to verify
+sign-in, submit the prompt and inspect the answer before sharing it.
+
+### Stage 7 implementation split and acceptance
+
+Use the [tooling contract](../../docs/tooling.md), its
+[fixtures](../../docs/fixtures/tooling.json) and tests/tooling.py together.
+Freeze the reviewed contract on top of 9bda8d0 before branching.
+
+- The backend worker owns backend/ including the identity read, catalog,
+  three projections and service tests. Check both directions of catalog
+  coverage, including route alternatives, method restrictions, member
+  authority and allowed fields. Keep existing list shapes for old clients.
+- The CLI worker owns cli/ including documentation, profile selection,
+  portable links, verified Git operations, doctor and script commands.
+  Exercise real Git with disposable credentials, old unbound commands
+  against a host without identity or schema, and credential isolation
+  on failures. Preserve the origin and trusted client in advice commands.
+- The frontend worker owns frontend/ including fixture and headless
+  browser tests. Cover file and PR links, missing branches, keyboard
+  copy fallback, a signed-out return and changed tips on mobile.
+- The parent owns the shared docs, scripts and root tests. Exercise
+  the cross-client cases above against the production build and live
+  loopback service, plus HTTPS Git, old-host compatibility, registration
+  coverage and a lost acknowledgment. Sol reviews the integrated
+  credential and Git paths separately from the catalog and web paths.

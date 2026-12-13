@@ -19,11 +19,12 @@ The host now supports [issues, inline reviews and a personal inbox](collaboratio
 [discovery, forks, project boards and code search](discovery.md),
 [review decisions, branch protection and verified merges](landing.md),
 [attachments, tags, releases and packages](distribution.md),
-[versioned workflows, isolated runs and required PR checks](runs.md), and
-[signed events and declared contributions](integrations.md). The web
+[versioned workflows, isolated runs and required PR checks](runs.md),
+[signed events and declared contributions](integrations.md) and
+[optional review agents](review-agents.md). The web
 client and CLI use the same repository permissions and revision checks.
 
-[Review agents](review-agents.md), [developer tooling](tooling.md) and
+[Developer tooling](tooling.md) and
 [personal discovery](personal-discovery.md) follow in the [delivery plan](../plans/planned/research-workflows.md).
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
@@ -37,7 +38,7 @@ the original inventory. The table tracks implementation and open questions.
 | --- | --- | --- |
 | Repository lists and profiles (F1, F2) | Improve search and filters on both Repositories and Stars. Allow more than six pins and make starred public projects from other owners easy to pin. | Which filters matter most and how many pins to show at once. |
 | Home and Feed (F3, F4) | Keep chat out of the lead position. Recommend projects based on the user’s own repositories. | How to explain a recommendation without disclosing private work. |
-| Review agents (F5) | Offer API access and subscription access through Antigravity, Codex and Claude Code. | Verify supported sign-in and automation for each provider before offering it. |
+| Review agents (F5) | Offer API access and subscription access through Antigravity, Codex and Claude Code. | The CLI can contact three APIs directly. For a subscription, it prepares a prompt that the reviewer takes to their signed-in tool. The reviewer checks the account and billing plan there. |
 | Repository navigation (F6, F7) | List up to 15 accessible repositories by most recent change. Show the README above the root file tree. | Which changes count beyond a push, such as an issue update or review. |
 | Distribution (F8) | Give Tags and Releases independent navigation. | Implemented. A tag links to a release only when both the name and raw Git object ID match. |
 
