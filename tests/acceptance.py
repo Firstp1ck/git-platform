@@ -269,7 +269,16 @@ def exercise(
     with server(env) as url:
         if advice:
             review_agents.exercise_advice(
-                folder, url, passwords, manage, git, cli, env, tokens["bob"]
+                folder,
+                url,
+                passwords,
+                manage,
+                git,
+                cli,
+                env,
+                tokens["bob"],
+                browser=browser,
+                screenshots=screenshots,
             )
             return
         if integrations:

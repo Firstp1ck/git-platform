@@ -715,6 +715,17 @@ def upgrade(
     manage("migrate", "hosting", "0010", "--noinput")
     prior = integrations_backend or BACKEND
     with server(env, backend=prior) as url:
+        if integrations_backend:
+            older = dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=owner_last)
+            client = (sys.executable, ROOT / "cli/gp.py", "--json")
+            for command in (("policy", "1"), ("list", "1", "1")):
+                message = run(*client, "advice", *command, env=older, denied=True)
+                failure = json.loads(message.splitlines()[-1])
+                assert failure["code"] == "not_found" and failure["status"] == 404
+            review = run(*client, "pr", "review", "1", "1", env=older)
+            assert json.loads(review)["state"] == "closed"
+            hooks = run(*client, "hook", "list", "1", env=older)
+            assert json.loads(hooks)["configuration"] == "ready"
         assert api(path, workflow, credential=owner_last) == published
         assert api(submit, dispatch, credential=owner_last) == admitted
         runs = api("/automation/runs", credential=owner_last)["items"]

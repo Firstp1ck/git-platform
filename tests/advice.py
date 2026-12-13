@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import shlex
 from pathlib import Path
 from uuid import uuid4
 
@@ -80,7 +82,67 @@ def configure_routes(env):
     )
 
 
-def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_token):
+def browser_command(reviewer, url, args, screenshots, *, historical=False):
+    from acceptance import ROOT, run
+
+    cookies = [
+        {"name": c.name, "value": c.value, "url": url + "/"}
+        for c in reviewer.cookies.cookiejar
+    ]
+    rid, number, *flags = args
+    result = run(
+        "node",
+        ROOT / "tests/browser_advice.mjs",
+        env=os.environ,
+        stdin=json.dumps(
+            {
+                "url": url,
+                "rid": rid,
+                "number": number,
+                "cookies": cookies,
+                "historical": historical,
+                "screenshots": str(screenshots) if screenshots else None,
+            }
+        ),
+        timeout=45,
+    )
+    if historical:
+        assert not result
+        return
+    # Validate the arguments independently. Never execute a page's shell text.
+    words = shlex.split(result)
+    assert words[:10] == [
+        "env",
+        "-u",
+        "GIT_PLATFORM_HTTPS_ORIGIN",
+        "GIT_PLATFORM_URL=" + url,
+        "python3.13",
+        "cli/gp.py",
+        "advice",
+        "preview",
+        rid,
+        number,
+    ]
+    assert len(words[10:]) == len(flags)
+    assert sorted(zip(words[10::2], words[11::2], strict=True)) == sorted(
+        zip(flags[::2], flags[1::2], strict=True)
+    )
+    return words[6:]
+
+
+def exercise_advice(
+    folder,
+    url,
+    passwords,
+    manage,
+    git,
+    cli,
+    env,
+    reviewer_token,
+    *,
+    browser,
+    screenshots,
+):
     from advice_provider import certificate, exercise_provider
     from automation import seed
     from identity import Session
@@ -202,6 +264,11 @@ def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_toke
     cli(*wrong_origin, actor="bob", error="confirmation_changed")
     (entry,) = reviewer.api(endpoint)["items"]
     assert (entry["id"], entry["author"], entry["body"]) == (created["id"], "bob", body)
+    if browser:
+        command = browser_command(reviewer, url, share_args, screenshots)
+        copied = cli(*command, actor="bob", warnings=[warnings["handoff"]])
+        assert copied["preview"]["actor"] == "bob"
+        assert copied["sha256"] == confirmation(url, copied["preview"])
     assert cli("pr", "review", rid, number) == before
     assert (
         git("ls-remote", repo["clone_url"], "refs/heads/main")
@@ -216,6 +283,11 @@ def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_toke
     assert cli(*share, actor="bob") == created
     cli(*share[:-1], str(uuid4()), actor="bob", error="policy_changed")
     assert cli("advice", "list", rid, number)["items"] == [entry]
+    if browser:
+        browser_command(reviewer, url, share_args, screenshots, historical=True)
+        print(
+            "The mobile review command matched the CLI. Reopened advice was historical."
+        )
     manage("revoke", "alice/advice", "bob")
     cli(*share, actor="bob", error="repository_not_found")
     reviewer.api(endpoint, expected=404, error="repository_not_found")
