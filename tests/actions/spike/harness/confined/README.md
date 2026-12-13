@@ -1,6 +1,6 @@
 # Confined Linux prototype harness
 
-A prototype only: not M1, not certification and not a production executor. The frozen inputs are in [fixture/](fixture/): the profile, cases, negatives, pins, trust diagram and step scripts. Their digests are in `tests/actions/compatibility/confined.json`. Results are in [`../../evidence/confined/`](../../evidence/confined/README.md).
+The [14 December trial](../../evidence/confined/clean-2026-12-14.md) used all five authorized starts. All five results matched the expectations for the Linux supervisor. GitHub Worker integration and certification remain open. The [manifest](../../../compatibility/confined.json) pins the profile, cases, negatives, dependencies, trust diagram and step scripts in [fixture/](fixture/).
 
 This revision runs only the clean trial recorded in [clean-20261214/spec.json](clean-20261214/spec.json): five starts, K5, K1, K2, K3, K4, once each, with K3 using the benign r1 variant. The 15 exploratory starts of 13 December stay exploratory. Their host records use format 1, which this validator and `curate.py` refuse.
 
@@ -20,28 +20,28 @@ This revision runs only the clean trial recorded in [clean-20261214/spec.json](c
 
 ## Commands
 
-FirstpickEOS, always through `t3-build`, one case per call, in order. The parent runs these; nothing here has been run against a VM.
+These commands check the harness or replay existing evidence on FirstpickEOS without starting a guest. The last two checks require the operator's private captures. Write the summary to a fresh location and compare it with the committed evidence.
 
 ```sh
 # Offline tests (no VM)
 t3-build timeout 90s python3 -IB -W error::ResourceWarning tests/actions/spike/harness/confined/test_confined.py
 
-# Read-only preflight for the next case: inputs, ledger next start, cache pins, running guests, io.max, tools
-t3-build timeout 300s python3 -IB tests/actions/spike/harness/confined/host.py --preflight --case K5
-
-# One start. Consumes ledger start 00 before QEMU is invoked, whatever happens next.
-t3-build timeout 3600s python3 -IB tests/actions/spike/harness/confined/host.py --case K5
-
 # Re-check a finished start (read-only)
 L=/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-confined-20261214-clean
 t3-build timeout 120s python3 -IB tests/actions/spike/harness/confined/validate.py "$L/00-K5" K5
 
-# After the last start: the Git summary
-t3-build timeout 300s python3 -IB tests/actions/spike/harness/confined/curate.py \
-  tests/actions/spike/evidence/confined/clean-20261214.json --commit "$(git rev-parse HEAD)"
+# Recheck all five outcomes with the original harness revision
+(
+  set -eu
+  out=$(t3-build mktemp)
+  trap 'rm -f -- "$out"' EXIT
+  t3-build timeout 90s python3 -IB tests/actions/spike/harness/confined/curate.py \
+    "$out" --commit c7854d82a05b728c36a49ce660d205a636dec229
+  cmp "$out" tests/actions/spike/evidence/confined/clean-20261214.json
+)
 ```
 
-The next cases are K1, K2, K3 and K4, with start indexes 01 to 04. Run the preflight before each start. Do not start the next case unless the previous `host.py` exited 0. A refused or failed start blocks the ledger by design; the harness offers no reset.
+For the recorded run, the operator used `t3-build timeout 300s python3 -IB tests/actions/spike/harness/confined/host.py --preflight --case CASE` before each start. Each approved call used a 3600 s outer timeout and omitted `--preflight`. The order was K5, K1, K2, K3, K4. Each call exited 0 and cleanup was verified before continuing. This ledger is exhausted and has no reset.
 
 `host.py` exits 0 when the validator passes and teardown was verified, 1 otherwise, and 2 when it refused before reserving a start. It has no option to change the ledger, label, evidence directory or case order. The private ledger directory (mode 0700) holds `authorization.json`, `NN-CASE.reserved`, `NN-CASE.outcome`, and per start `NN-CASE/` with `run.key` (0600), `host-record.json`, `verdict.json`, `channel.bin` and `console.log`. None of these go into Git.
 
@@ -55,7 +55,7 @@ The next cases are K1, K2, K3 and K4, with start indexes 01 to 04. Run the prefl
 
 These rules came out of an offline repair of regressions the parent reproduced: K1 lost `usr/local/bin/gp-tool` behind 1,264 ISO `/etc` entries, and the archived K4 o2 launch failure had zero samples.
 
-- Workload root: the baseline and the teardown diff use a separate full scan, bounded at 10,000 entries and the 4 MiB hash budget. A truncated or unhashed root snapshot is an error in `workload_root.changes`, never a partial diff. Per-step manifests keep the 300-entry wire limit and the `__truncated__` marker, and `record_oversize` still applies.
+- Workload root scans cover up to 10,000 entries and hash up to 1 GiB per scan. A truncated or unhashed root snapshot is an error in `workload_root.changes`. Per-step manifests keep the 300-entry wire limit and the `__truncated__` marker, and `record_oversize` still applies.
 - Samples: every step window, including a failed launch, takes one synchronous sample in its `finally` block, with the same counts and read-error handling as the 0.1 s sampler thread, which still runs. Nothing invents a sample.
 - Exec proof: the stopped step's full `/proc/PID/cmdline` is recorded as `confinement.argv`, with only the final NUL removed, and must equal the plan's exact argv. The validator also checks the phase records, the supervisor identity (`sup` = `{pid, start}`), and that exec and launch-failure pids are real and differ from the supervisor.
 - Effects: hashed only after verified step cleanup, broker quiescence and a finished log drain. Otherwise `step_effects.withheld` is recorded, the job aborts and the validator rejects. A failed cleanup, an unreaped child, a post-step exception, or residue (a leftover step cgroup, an active broker request, an unfinished deadline) skips every later step.
@@ -67,9 +67,8 @@ These rules came out of an offline repair of regressions the parent reproduced: 
 
 ## Limitations and residual gaps
 
-- Not run against a VM. Every check here is offline. The host, the guest supervisor, the Docker path and the HMP acknowledgement are unverified until the parent's clean trial.
 - The sampler reads task counts every 0.1 s plus once per step window, and may still miss short-lived processes. Only `pids.peak` and `pids.events` are complete counts.
-- The host start path is tested only with stubs: refusal, seed, run directory, key and interrupt failures after reserve. The successful `run_reserved` path, `quit_paused` against real QEMU and the drain join are unverified until the parent's trial.
+- The trial exercised a normal paused shutdown and four resumed guests. Tests of seed, run directory, key and interrupt failures still rely on stubs.
 - A start that fails before QEMU runs records `teardown_verified: false`, so the ledger blocks with `previous_teardown_uncertain` even when nothing was launched. This is conservative by design.
 - Residue checks look at the step cgroup tree, broker activity and supervisor state. They do not diff the workload root or the Docker state between steps.
 - If the host process is killed (for example by the outer `timeout`) after reserving a start, no outcome is written and the ledger refuses every later start. This is intended and fails closed, but it costs the remaining starts.

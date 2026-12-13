@@ -1,5 +1,7 @@
 # Confined Linux prototype: trial evidence, 13 December 2026
 
+The [14 December trial](clean-2026-12-14.md) has its own authorization, inputs and results. This page keeps the earlier observations for comparison.
+
 **Exploratory evidence only.** The worker exceeded the agreed repeat limit. The first validator also accepted incomplete records in offline tests. M0 remains open. Every compatibility row stays unsupported. The [confined profile](../../harness/confined/fixture/profile.json) applies only to this experiment. The historical full-VM profile remains failed.
 
 ## Result
