@@ -281,12 +281,8 @@ def item(link, targets):
     )
 
 
-@endpoint("GET", "POST", manual_repo=True, anonymous=True)
-def collection(request, pk):
-    actor = request.principal
-    if not actor.user and not access.public_repositories(actor).filter(pk=pk).exists():
-        raise Problem(404, "repository_not_found", "Repository not found.")
-    repo = access.authorized(actor, pk=pk, capability="can_administer")
+@endpoint("GET", "POST", admin=True)
+def collection(request, repo):
     if request.method == "POST":
         return write(request, repo)
     fields(request)

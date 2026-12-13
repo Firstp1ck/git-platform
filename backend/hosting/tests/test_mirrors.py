@@ -207,7 +207,7 @@ class ControlTests(MirrorCase):
                 transport.parse(bad, transport.UPLOAD)
 
     def test_owner_scope_receipt_rotation_and_cleanup(self):
-        self.error(Client().get(self.path), 404, "repository_not_found")
+        self.error(Client().get(self.path), 401, "auth_required")
         self.error(self.member.get(self.path), 404, "repository_not_found")
         data = self.payload(username="demo", token="synthetic-credential")
         response = self.post(self.owner, self.path, **data)
