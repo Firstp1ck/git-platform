@@ -550,6 +550,118 @@ It cannot read runs or logs. **Retry dispatch with the original credential.**
 The same request UUID with another dispatch token or an account credential
 can admit a separate run.
 
+## Send repository events to an approved service
+
+Use an unrestricted owner token for all `hook` commands. Start with
+`python3.13 cli/gp.py hook list 7`. Check the destination name and hostname
+before sharing events. If configuration is absent or invalid, ask the
+operator to check it. You can still inspect history and remove subscriptions.
+
+Copy the generation, exact HTTPS origin and full revision from the selected
+destination. Set `REVISION` to that 64-character value. Confirm the repository's
+current visibility and visibility version in the same response. For example,
+to share issue openings and merges with the listed service, run
+
+```bash
+python3.13 cli/gp.py hook subscribe 7 builds --generation 2 \
+  --origin https://builds.example.org --revision "$REVISION" \
+  --events issue.opened,pull.merged --visibility private --visibility-version 2
+```
+
+The receiver gets the delivery UUID, event, time, repository and subject IDs,
+and a commit ID when applicable. Names, messages, files, logs and account
+data stay private. Choose each event at most once. The other choices are
+`pull.opened`, `release.published` and `run.completed`. A run completion
+doesn't reveal its result. Declared automation skips opening events.
+
+Use the integer subscription and delivery IDs in these commands. The
+delivery UUID identifies the same event across transmission attempts.
+
+```bash
+python3.13 cli/gp.py hook deliveries 7 --hook 3 --status waiting
+python3.13 cli/gp.py hook show 7 26
+python3.13 cli/gp.py hook retry 7 26 --attempt 1 --confirm-duplicate
+```
+
+A receiver may have acted even if the result is uncertain or it returned
+an error. `hook retry` advances a waiting retry after attempt 1, 2 or 3.
+It leaves transmission to the worker and keeps the same delivery UUID.
+There are at most four attempts within 24 hours of the event. For
+`delivery_unavailable`, read the delivery again. If `hook list` reports
+missed events, reconcile the receiver's state from the last known good
+point. The service won't backfill skipped events.
+
+Run `python3.13 cli/gp.py hook remove 7 3` to stop new attempts. An event
+already in transit may arrive. History remains available under the old
+hook ID. To replace a subscription, remove it, review `hook list` again
+and confirm the new destination with a separate subscription.
+
+## Declare and review automated contributions
+
+Run `python3.13 cli/gp.py contribution policy 7` first. The default
+`hold` keeps proposals private until an owner accepts them. `allow`
+publishes immediately and `decline` refuses new submissions with
+`automation_declined`. Only an unrestricted owner can change the mode.
+For example, `python3.13 cli/gp.py contribution set-policy 7 allow --version 0`
+requires policy version 0. Existing proposals stay pending.
+
+Check the current policy and audience before submitting. These examples
+assume policy version 0 and private visibility version 2. Publication
+shows your username and the declared tool. Tool names match
+`[a-z0-9][a-z0-9_-]{0,31}`. Use a token with `can_collaborate` for an issue
+or `can_push` for a pull request. Revoking that token prevents approval.
+Browser proposals survive logout and expiry, but a password change or
+recovery prevents approval.
+
+```bash
+python3.13 cli/gp.py contribution submit 7 issue --tool formatter \
+  --title 'Add formatting checks' --body 'Check new source files.' \
+  --visibility private --visibility-version 2 --version 0
+python3.13 cli/gp.py --json tree 7 --ref main
+python3.13 cli/gp.py --json tree 7 --ref format
+```
+
+Review the changes and set `BASE_OID` and `HEAD_OID` to the full lowercase
+`oid` values for `main` and `format`, respectively. Use both exact branch
+names and tips. Omitting `--body` sends an empty string for either kind.
+These commands read no input from stdin.
+
+```bash
+python3.13 cli/gp.py contribution submit 7 pull --tool formatter \
+  --title 'Format the parser' --visibility private --visibility-version 2 --version 0 \
+  --base main --base-oid "$BASE_OID" --head format --head-oid "$HEAD_OID"
+python3.13 cli/gp.py contribution list 7 --state pending
+python3.13 cli/gp.py contribution show 7 27
+```
+
+The receipt identifies the submission. Read it again with `contribution show`
+for its current state and eventual issue or PR number. Owners see all
+submissions. Other members see their own while they retain the corresponding
+submission right. For both `contribution list` and `hook deliveries`, keep
+the filters and add `--before ID` using the previous page's `next` value.
+
+Review the private body and any pins before deciding. An unrestricted owner
+can publish with `python3.13 cli/gp.py contribution decide 7 27 accept`.
+To reject it or withdraw your own pending submission, use
+`python3.13 cli/gp.py contribution decide 7 27 reject`. The decision is final.
+If approval fails with `contribution_stale`, the owner can still reject it.
+Check `contribution show` after a decision or a replay.
+
+```bash
+python3.13 cli/gp.py contribution attribution 7 pull 43
+python3.13 cli/gp.py --anonymous contribution attribution 8 issue 1
+```
+
+Attribution follows the published subject's visibility. Only this integration
+command supports `--anonymous`. A null tool means nobody declared automation.
+On older hosts, `404 not_found` leaves attribution unknown. Ordinary issue
+and PR commands work independently.
+
+For a lost response, [retry the identical write](#recovery-and-automation)
+with the original credential, UUID and flags. For `visibility_changed`,
+`destination_changed`, `policy_changed` or `revision_changed`, check the
+affected settings or tips again before confirming a new request with a new UUID.
+
 ## Search a branch and track a fix
 
 ```bash
@@ -813,7 +925,8 @@ stderr has one JSON object per line. This includes the visibility preview
 when applicable, the `request_id` notice and any error with `code`,
 `detail` and, when available, HTTP `status`. The notice includes a
 `warning` for stars, biography changes, renames, forks, attachments and
-publications. File uploads also include `filename` and `sha256`.
+publications. Hook and contribution writes also carry a warning. File uploads
+also include `filename` and `sha256`.
 
 | Exit | Meaning |
 | --- | --- |

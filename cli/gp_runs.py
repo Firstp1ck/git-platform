@@ -1,7 +1,6 @@
 """Workflow definitions, runner responses and terminal output."""
 
 import json
-import re
 import shlex
 import uuid
 
@@ -16,8 +15,8 @@ from gp_response import (
     safe,
     sha1,
     slug,
+    timestamp,
     tip_lines,
-    utc,
 )
 
 DEFINITION_LIMIT = 16 * 1024
@@ -78,14 +77,6 @@ def filters(args):
         for key in ("name", "trigger", "status", "ref")
         if getattr(args, key) is not None
     }
-
-
-def timestamp(value):
-    return (
-        isinstance(value, str)
-        and re.fullmatch(r"[0-9-]+T[0-9:.]+(?:Z|\+00:00)", value)
-        and utc(value)
-    )
 
 
 def fits(value):

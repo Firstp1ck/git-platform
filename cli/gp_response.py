@@ -3,8 +3,21 @@
 import json
 import re
 import shlex
+import socket
 import uuid
 from datetime import datetime, timedelta
+
+
+def dns_host(host):
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    if not all(re.fullmatch(label, part) for part in host.split(".")):
+        return False
+    # The Linux resolver also treats hexadecimal names like 0x7f.1 as IPv4.
+    try:
+        socket.inet_aton(host)
+    except OSError:
+        return not re.fullmatch(r"[0-9.]+", host)
+    return False
 
 
 def is_oid(value):
@@ -116,6 +129,14 @@ def repository(row, args, origin):
 
 def utc(value):
     return datetime.fromisoformat(value).utcoffset() == timedelta(0)
+
+
+def timestamp(value):
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[0-9-]+T[0-9:.]+(?:Z|\+00:00)", value)
+        and utc(value)
+    )
 
 
 def authored(row):
