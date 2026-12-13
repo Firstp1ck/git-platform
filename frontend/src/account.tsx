@@ -177,6 +177,9 @@ export function Account({ user }: { user: string }) {
     <>
       <div className="heading">
         <h1>Account</h1>
+        <Link className="button" to="/account/appearance">
+          Appearance
+        </Link>
       </div>
       <LeaveGuard
         active={busy || lost || dirty}

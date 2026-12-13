@@ -21,19 +21,21 @@ import { PinEditor } from "./pins";
 import { Alias, Activity, Profile } from "./people";
 import { CodeSearch } from "./code-search";
 import { NewRepo, Repository } from "./repos";
-import { ThemePicker } from "./theme";
+import { DeviceTheme, ThemePicker, useDeviceTheme } from "./theme";
+import { optionalChannel, useAppearance } from "./appearance-state";
+import { AppearancePage } from "./appearance";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./style.css";
 
-const channel = new BroadcastChannel("git-platform-session");
+const channel = optionalChannel("git-platform-session");
 function Brand() {
   return (
     <span className="brand row">
       <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-        <rect width="34" height="34" rx="9" fill="var(--violet)" />
+        <rect width="34" height="34" rx="9" fill="var(--accent)" />
         <path
           d="M10 8v18m14-18v2c0 8-14 4-14 13"
           stroke="currentColor"
@@ -114,7 +116,7 @@ function Login({
                     password,
                   },
                   () => {
-                    channel.postMessage("changed");
+                    channel?.postMessage("changed");
                     setDone(true);
                   },
                 );
@@ -266,7 +268,16 @@ function Header({ user, change }: { user: string | null; change: (value: Session
   );
 }
 function App() {
+  const device = useDeviceTheme();
+  return (
+    <DeviceTheme.Provider value={device}>
+      <SessionApp mode={device.mode} />
+    </DeviceTheme.Provider>
+  );
+}
+function SessionApp({ mode }: { mode: "light" | "dark" }) {
   const [account, setAccount] = useState<Session>();
+  const appearance = useAppearance(account?.user, mode);
   const [error, setError] = useState<Failure>();
   const [message, setMessage] = useState("");
   const [signedOut, setSignedOut] = useState("");
@@ -301,14 +312,14 @@ function App() {
         if (!controller.signal.aborted) setError(error);
       },
     );
-    channel.onmessage = refresh;
+    if (channel) channel.onmessage = refresh;
     function restored(e: PageTransitionEvent) {
       if (e.persisted) refresh();
     }
     window.addEventListener("pageshow", restored);
     return () => {
       controller.abort();
-      channel.onmessage = null;
+      if (channel) channel.onmessage = null;
       window.removeEventListener("pageshow", restored);
     };
   }, [epoch, refresh]);
@@ -349,7 +360,7 @@ function App() {
     setDenied("");
     setAuthDenied("");
     setSignedOut(next.user ? "" : location.key);
-    channel.postMessage("changed");
+    channel?.postMessage("changed");
   }
   if (!account)
     return (
@@ -411,6 +422,10 @@ function App() {
                 <Route path="/explore" element={<Explore />} />
                 <Route path="/account" element={user ? <Account user={user} /> : redirect} />
                 <Route path="/feed" element={user ? <Feed key={location.key} /> : redirect} />
+                <Route
+                  path="/account/appearance"
+                  element={user ? <AppearancePage state={appearance} /> : redirect}
+                />
                 <Route path="/account/pins" element={user ? <PinEditor /> : redirect} />
                 <Route path="/activity" element={user ? <Activity /> : redirect} />
                 <Route path="/starred" element={user ? <Library key="stars" stars /> : redirect} />
