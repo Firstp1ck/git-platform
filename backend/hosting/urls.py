@@ -26,6 +26,11 @@ from . import (
 )
 from .access import SLUG
 from .collaboration import ID
+from .spaces import files as space_files
+from .spaces import modes
+from .spaces import plans as space_plans
+from .spaces import pulls as space_pulls
+from .spaces import views as spaces
 
 handler400 = http.bad_request
 handler404 = http.not_found
@@ -48,7 +53,29 @@ AUTO = REPO + "/automation"
 FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 
+SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
+    re_path(
+        rf"^git/spaces/(?P<pk>{ID})/(?P<name>[0-9a-f]{{32}})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
+        transport.remote,
+    ),
+    path("api/v1/repositories", modes.create),
+    re_path(REPO + r"/mode\Z", spaces.mode),
+    re_path(REPO + r"/spaces\Z", spaces.collection),
+    re_path(REPO + r"/space-preview\Z", space_plans.preview),
+    re_path(REPO + r"/space-confirm\Z", space_plans.confirm),
+    re_path(REPO + rf"/space-plans/(?P<name>{SLUG})\Z", space_plans.detail),
+    re_path(SPACE + r"\Z", spaces.detail),
+    re_path(SPACE + r"/(?P<view>audit|status)\Z", spaces.activity),
+    re_path(SPACE + r"/(?P<view>branches|tree|blob)\Z", spaces.code),
+    re_path(SPACE + r"/tokens\Z", spaces.issue),
+    re_path(SPACE + rf"/tokens/(?P<token_id>{ID})/revoke\Z", spaces.revoke),
+    re_path(SPACE + r"/files\Z", space_files.collection),
+    re_path(SPACE + r"/files" + FILE, space_files.detail),
+    re_path(SPACE + rf"/files/(?P<file_id>{ID})/withdraw\Z", space_files.withdraw),
+    re_path(SPACE + r"/pulls\Z", space_pulls.collection),
+    re_path(SPACE + rf"/pulls/(?P<number>{ID})\Z", space_pulls.detail),
+    re_path(SPACE + rf"/pulls/(?P<number>{ID})/actions\Z", space_pulls.actions),
     path("api/v1/schema", catalog.schema),
     path("api/v1/community-inbox", community.inbox),
     re_path(REPO + r"/community\Z", community.settings),

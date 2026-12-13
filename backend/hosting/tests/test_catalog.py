@@ -68,6 +68,10 @@ def expected_access(view, method, params):
         and view in ("community.discussions", "community.answer", "community.replies")
     ):
         return "participant"
+    if view == "spaces.views.issue":
+        return "session"
+    if view.startswith("spaces.") and view != "spaces.views.mode":
+        return "account"
     if view.startswith("proposals."):
         return "account"
     if view == "accounts.session":
@@ -184,6 +188,7 @@ def expected_access(view, method, params):
 
 def expected_replay(view, method):
     if method == "GET" or view in {
+        "spaces.plans.preview",
         "accounts.session",
         "accounts.revoke",
         "automation.revoke",
@@ -193,7 +198,7 @@ def expected_replay(view, method):
         "automation.validate",
     }:
         return "none"
-    if view in ("accounts.tokens", "automation.tokens"):
+    if view in ("accounts.tokens", "automation.tokens", "spaces.views.issue"):
         return "issuance"
     return {"api.pulls": "pull", "api.comments": "comment"}.get(view, "receipt")
 
@@ -299,7 +304,7 @@ class CatalogTests(SimpleTestCase):
             else:
                 self.assertFalse(row["query"])
                 self.assertEqual(row["response"], "object")
-                if path.endswith(("/attachments", "/assets", "/packages")):
+                if path.endswith(("/attachments", "/assets", "/packages", "/files")):
                     self.assertEqual(row["body"], ["$bytes"])
                 elif row["replay"] == "issuance":
                     self.assertIn("issuance_id", row["body"])

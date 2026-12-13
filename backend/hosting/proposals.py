@@ -76,6 +76,8 @@ class Selection:
 def select(actor, pk, number, data, receipt, previous=None):
     actor.revalidate()
     repo = authorized(actor, pk=pk)
+    if repo.mode_record.mode == "hybrid":
+        raise forbidden()
     require_proposer(actor, repo)
     pull = reviews.get_pull(repo, number) if number else None
     if pull:

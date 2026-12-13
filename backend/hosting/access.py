@@ -262,13 +262,21 @@ def unrestricted(actor):
 def authorized(actor, *conditions, capability=None, **lookup):
     if capability and actor.user is None:
         raise auth_required()
-    repo = repositories(actor, include_public=True).filter(*conditions, **lookup).first()
+    repo = (
+        repositories(actor, include_public=True)
+        .select_related("mode_record")
+        .filter(*conditions, **lookup)
+        .first()
+    )
     if not repo:
         if actor.user is None:
             raise auth_required()
         if actor.token:
             actor.revalidate()
         raise Problem(404, "repository_not_found", "Repository not found.")
+    from .git import checked_mode
+
+    checked_mode(repo)
     if capability and not getattr(permissions(actor, repo), capability):
         raise forbidden()
     return repo

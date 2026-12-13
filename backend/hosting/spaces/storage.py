@@ -1,0 +1,181 @@
+"""Only application-selected paths may identify a Git destination."""
+
+import hashlib
+import os
+import re
+import secrets
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from django.conf import settings
+
+from ..browse import decode
+from ..errors import GIT_LIMIT, Unavailable
+from ..git import HTTP_TIMEOUT, budget, git, repository_path
+
+
+def opaque():
+    return secrets.token_hex(16)
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_tree(root):
+    for path, _dirs, files in root.walk(top_down=False):
+        for name in files:
+            sync(path / name)
+        sync(path)
+    sync(root.parent)
+
+
+def rename(source, target):
+    if os.path.lexists(target) or source.is_symlink() or target.parent.is_symlink():
+        raise Unavailable("Store reservation")
+    source.rename(target)
+    sync(source.parent)
+    sync(target.parent)
+
+
+def empty(path, branch="main"):
+    git(
+        "init",
+        "--bare",
+        "--template=",
+        "--initial-branch=" + branch,
+        "--object-format=sha1",
+        str(path),
+    )
+
+
+@contextmanager
+def stage(*fds, branch="main"):
+    staging = settings.DATA / "staging"
+    if staging.is_symlink():
+        raise Unavailable("Staging")
+    staging.mkdir(mode=0o700, exist_ok=True)
+    with (
+        budget(time.monotonic() + HTTP_TIMEOUT, fds),
+        tempfile.TemporaryDirectory(dir=staging) as tmp,
+    ):
+        path = Path(tmp) / "store.git"
+        empty(path, branch)
+        yield path
+
+
+def run(path, *args, env=None, **kwargs):
+    return git(*args, env={"GIT_DIR": str(path), **(env or {})}, **kwargs)
+
+
+def refs(path):
+    output = run(path, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)")
+    result = {}
+    for line in output.split(b"\n"):
+        if line:
+            ref, value, sym = line.split(b"\0")
+            if sym or not re.fullmatch(rb"[a-f0-9]{40}", value):
+                raise Unavailable("Ref verification")
+            result[decode(ref)] = value.decode("ascii")
+    return result
+
+
+def tip(path, branch):
+    return refs(path).get("refs/heads/" + branch)
+
+
+def pack(path, tips, exclude=()):
+    revisions = [*tips, *("^" + item for item in exclude)]
+    return run(
+        path,
+        "pack-objects",
+        "--no-reuse-delta",
+        "--no-reuse-object",
+        "--stdout",
+        "--revs",
+        body=("\n".join(revisions) + "\n").encode(),
+        timeout=HTTP_TIMEOUT,
+    )
+
+
+def unpack(path, body):
+    run(
+        path,
+        "-c",
+        "core.fsync=committed",
+        "index-pack",
+        "--strict",
+        "--stdin",
+        f"--max-input-size={GIT_LIMIT}",
+        body=body,
+        timeout=HTTP_TIMEOUT,
+    )
+
+
+def seed(source, path, selected=None):
+    selected = (
+        selected
+        if selected is not None
+        else {
+            key: value
+            for key, value in refs(source).items()
+            if key.startswith(("refs/heads/", "refs/tags/"))
+        }
+    )
+    if selected:
+        unpack(path, pack(source, selected.values()))
+        run(
+            path,
+            "update-ref",
+            "--stdin",
+            body="".join(f"create {key} {value}\n" for key, value in selected.items()).encode(),
+        )
+    if refs(path) != selected:
+        raise Unavailable("Staging verification")
+    return selected
+
+
+def install(path, branch, old, new, body, digest):
+    if not body or hashlib.sha256(body).hexdigest() != digest:
+        raise Unavailable("Journal evidence")
+    before = tip(path, branch)
+    if before not in (old, new):
+        raise Unavailable("Conflicting branch")
+    # A previous writer may have installed the ref before losing object data.
+    unpack(path, body)
+    if before == old:
+        run(
+            path,
+            "-c",
+            "core.fsync=committed",
+            "update-ref",
+            "--no-deref",
+            "refs/heads/" + branch,
+            new,
+            old or "0" * 40,
+        )
+    if tip(path, branch) != new or run(path, "cat-file", "-t", new) != b"commit\n":
+        raise Unavailable("Ref installation")
+
+
+def provision(space, fd):
+    path = repository_path(space)
+    if space.provisioned:
+        if not path.is_dir():
+            raise Unavailable("Missing private store")
+        return
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    if not path.exists():
+        with stage(fd) as directory:
+            sync_tree(directory)
+            rename(directory, path)
+    if refs(path) or run(path, "cat-file", "--batch-all-objects", "--batch-check"):
+        raise Unavailable("Unexpected private store")
+    space.provisioned = True
+    space.save(update_fields=["provisioned"])

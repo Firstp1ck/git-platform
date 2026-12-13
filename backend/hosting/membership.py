@@ -8,7 +8,7 @@ from . import languages
 from .access import SLUG
 from .api import endpoint, fields, newest
 from .collaboration import cursor, record, submission
-from .errors import LIST_LIMIT, Limit, invalid, missing
+from .errors import LIST_LIMIT, Limit, Problem, invalid, missing
 from .models import AccessRequest, Audit, Grant, Repository, Team, TeamMember
 
 
@@ -181,6 +181,10 @@ def access(request, repo):
 
 @endpoint("POST", admin=True, atomic_post=True)
 def visibility(request, repo):
+    if repo.mode_record.mode == "hybrid":
+        raise Problem(
+            409, "mode_transition_required", "Review and seal spaces before changing mode."
+        )
     attempt, data = submission(request, "visibility", "confirm")
     return record(attempt, publish, repo, request.user, **data)
 

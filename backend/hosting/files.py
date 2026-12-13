@@ -19,7 +19,7 @@ REPOSITORY_BYTES = 1024**3
 REPOSITORY_FILES = 4096
 CONTRIBUTOR_BYTES = 128 * 1024**2
 UPLOAD_PATH = re.compile(
-    rf"/api/v1/repos/{ID}/(?:(?:issues|pulls)/{ID}/attachments|releases/{ID}/assets|packages)"
+    rf"/api/v1/repos/{ID}/(?:(?:issues|pulls)/{ID}/attachments|releases/{ID}/assets|packages|spaces/[a-f0-9]{{32}}/files)"
 )
 OCTETS = "application/octet-stream"
 
@@ -156,6 +156,10 @@ def active_file(row):
 def verified_content(row):
     active_file(row)
     body = FileContent.objects.filter(file=row).values_list("data", flat=True).first()
+    return attachment(row, body)
+
+
+def attachment(row, body):
     if (
         not isinstance(body, bytes)
         or len(body) != row.size

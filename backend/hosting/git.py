@@ -72,9 +72,38 @@ def _running(command, environment, stream, pass_fds):
 
 
 def repository_path(repo):
+    from .models import Repository, Space
+
+    if isinstance(repo, Space):
+        return opaque_store("spaces", repo.pk)
+    if isinstance(repo, Repository):
+        mode = checked_mode(repo)
+        if mode.mode == "hybrid":
+            return opaque_store("hybrid", mode.store)
     path = settings.DATA / "repos" / f"{repo.pk}.git"
     if path.is_symlink():
         raise Unavailable("Repository lookup")
+    return path
+
+
+def checked_mode(repo):
+    mode = getattr(repo, "mode_record", None)
+    if (
+        not mode
+        or mode.move
+        or (mode.mode == "hybrid" and (not settings.HYBRID_ENABLED or repo.visibility != "public"))
+        or (mode.mode != "hybrid" and mode.mode != repo.visibility)
+    ):
+        raise Unavailable("Repository transition")
+    return mode
+
+
+def opaque_store(root, name):
+    if not settings.HYBRID_ENABLED or not re.fullmatch("[a-f0-9]{32}", name):
+        raise Unavailable("Storage lookup")
+    path = settings.DATA / root / f"{name}.git"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise Unavailable("Storage lookup")
     return path
 
 
@@ -114,6 +143,9 @@ _budget = ContextVar("git_budget", default=None)
 def budget(deadline, pass_fds):
     # Reconciliation can itself perform Git reads (including language
     # refreshes). All descendants must share both locks and the cutoff.
+    if outer := _budget.get():
+        deadline = min(deadline, outer[0])
+        pass_fds = tuple(set(pass_fds).union(outer[1]))
     token = _budget.set((deadline, pass_fds))
     try:
         yield

@@ -90,7 +90,7 @@ def window(actor, repo_id, before):
         actor.revalidate()
     if repo_id is not None:
         return [authorized(actor, pk=repo_id)]
-    rows = readable(actor)
+    rows = readable(actor).select_related("mode_record")
     if before is not None:
         rows = rows.filter(pk__lt=before)
     return list(rows.order_by("-pk")[: PAGE_SIZE + 1])
