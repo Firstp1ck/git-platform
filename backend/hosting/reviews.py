@@ -41,9 +41,16 @@ def comparison(repo, base, head, *, creating=False, pins=None):
     }
 
 
-def changes(repo, revision):
+def changes(repo, revision, *, deadline=None):
     data = git(
-        *DIFF, "--raw", "-z", revision["merge_base_oid"], revision["head_oid"], "--", repo=repo
+        *DIFF,
+        "--raw",
+        "-z",
+        revision["merge_base_oid"],
+        revision["head_oid"],
+        "--",
+        repo=repo,
+        deadline=deadline,
     )
     if data.count(b"\0") > 2 * FILE_LIMIT:
         raise Limit()
@@ -69,7 +76,10 @@ def patch(repo, pull, fields):
 
 
 def revision_patch(repo, revision, path):
-    files = changes(repo, revision)
+    return file_patch(repo, revision, path, changes(repo, revision))
+
+
+def file_patch(repo, revision, path, files, *, deadline=None):
     if path not in files:
         raise missing_path()
     validate_path(path)
@@ -91,6 +101,7 @@ def revision_patch(repo, revision, path):
         path,
         repo=repo,
         patch=True,
+        deadline=deadline,
     )
 
 

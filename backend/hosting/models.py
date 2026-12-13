@@ -909,3 +909,18 @@ class Contribution(models.Model):
             ),
         ]
         indexes = [models.Index(fields=["repo", "state", "sponsor"])]
+
+
+class AdvicePolicy(models.Model):
+    repo = models.OneToOneField(Repository, on_delete=models.PROTECT, primary_key=True)
+    version = models.PositiveBigIntegerField(default=0)
+    routes = models.JSONField(default=list)
+
+
+class Advice(Submission):
+    pull = models.ForeignKey(Pull, on_delete=models.PROTECT)
+    route = models.CharField(max_length=32)
+    model = models.CharField(max_length=100)
+    generation = models.PositiveBigIntegerField()
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)

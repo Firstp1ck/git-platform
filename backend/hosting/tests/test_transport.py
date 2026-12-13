@@ -648,3 +648,63 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
         self.assertEqual(
             len(self.api("/repos/1/issues", "lab")["items"]), 2 if state == "accepted" else 1
         )
+
+    def test_concurrent_advice_retries_commit_once_and_survive_disabled_restart(self):
+        self.stop()
+        self.env["GIT_PLATFORM_REVIEW_ROUTES"] = "openai-codex"
+        self.start()
+        repo = self.api("/repos", "lab", {"name": "relay"})
+        self.manage("grant", "lab/relay", "alex", "reader")
+        source = self.root / "source"
+        git(self.root, "init", "-b", "main", str(source))
+        git(source, "commit", "--allow-empty", "-m", "base")
+        base = git(source, "rev-parse", "HEAD")
+        git(source, "switch", "-c", "topic")
+        (source / "notes").write_text("Check this.")
+        git(source, "add", "notes")
+        git(source, "commit", "-m", "change")
+        head = git(source, "rev-parse", "HEAD")
+        git(source, "push", repo["clone_url"], "main", "topic", env=self.users["lab"])
+        self.api(
+            "/repos/1/pulls",
+            "lab",
+            dict(base="main", head="topic", title="Notes", body="", request_id=str(uuid4())),
+        )
+        policy = "/repos/1/advice-policy"
+        history = "/repos/1/pulls/1/advice"
+        change = dict(version="0", routes="openai-codex", request_id=str(uuid4()))
+        share = dict(
+            actor="alex",
+            visibility_version="0",
+            version="1",
+            generation="1",
+            base_oid=base,
+            head_oid=head,
+            route="openai-codex",
+            model="example",
+            body="Check this.",
+            request_id=str(uuid4()),
+        )
+        barrier = Barrier(3, timeout=5)
+
+        def write(path, user, data):
+            barrier.wait()
+            return self.api(path, user, data)
+
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            for path, user, data, expected in (
+                (policy, "lab", change, {"ok": True}),
+                (history, "alex", share, {"id": 1}),
+            ):
+                attempts = [workers.submit(write, path, user, data) for _ in range(3)]
+                self.assertEqual(
+                    [attempt.result(timeout=8) for attempt in attempts], [expected] * 3
+                )
+        self.assertEqual(self.api(policy, "lab")["version"], 1)
+        self.stop()
+        del self.env["GIT_PLATFORM_REVIEW_ROUTES"]
+        self.start()
+        self.assertEqual(self.api(policy, "lab")["available"], [])
+        self.assertEqual(self.api(policy, "lab", change), {"ok": True})
+        self.assertEqual(self.api(history, "alex", share), {"id": 1})
+        self.assertEqual(len(self.api(history, "lab")["items"]), 1)
