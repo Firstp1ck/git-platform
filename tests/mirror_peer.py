@@ -19,8 +19,8 @@ ADDRESS = "1.1.1.1"
 PATH = "/org/relay.git"
 
 
-def worker():
-    target = ("127.0.0.1", int(sys.argv[1]))
+def loopback(port):
+    target = ("127.0.0.1", port)
     connect = socket.socket.connect
 
     def local(sock, address):
@@ -35,6 +35,10 @@ def worker():
 
     sys.addaudithook(check)
     socket.socket.connect = local
+
+
+def worker():
+    loopback(int(sys.argv[1]))
     sys.path.insert(0, str(BACKEND))
     sys.argv = [str(MANAGE[1]), "sync_mirrors", sys.argv[2]]
     runpy.run_path(sys.argv[0], run_name="__main__")
@@ -99,7 +103,7 @@ class Peer(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def peer(folder, env, secret):
+def peer(folder, env, secret, handler=Peer):
     cert, key = folder / "test.pem", folder / "test.key"
     run(
         "openssl",
@@ -125,7 +129,7 @@ def peer(folder, env, secret):
     tls.load_cert_chain(cert, key)
     repo = folder / PATH.lstrip("/")
     run("git", "init", "--bare", "-b", "main", repo, env=env, cwd=folder)
-    with HTTPServer(("127.0.0.1", 0), Peer) as http:
+    with HTTPServer(("127.0.0.1", 0), handler) as http:
         http.socket = tls.wrap_socket(http.socket, server_side=True)
         http.folder = folder
         http.auth = "Basic " + base64.b64encode(("example:" + secret).encode()).decode()

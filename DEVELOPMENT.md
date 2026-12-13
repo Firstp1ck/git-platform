@@ -8,15 +8,47 @@ what a retry will do if the response goes missing.
 
 ## Try the website locally
 
-Run `./start.sh` from the checkout root on Linux. It uses the tools listed
-below plus `rsync`, `flock` and `timeout`. Open <http://127.0.0.1:8000/>
+Run `./start.sh` from the checkout root as a regular Linux user. It uses
+the tools listed below plus `rsync`, `flock`, `timeout` and bubblewrap
+with unprivileged user namespaces. Open <http://127.0.0.1:8000/>
 and sign in with username `demo` and password `demo`. For another port,
-run `./start.sh 8080`. Stop the server with Ctrl+C.
+run `./start.sh 8080`. Ctrl+C stops the site and its workers.
 
-Use test content only. Anyone on the machine can use the demo login.
-The launcher rebuilds a private copy in `demo/app/` and keeps the SQLite
-database, repositories and installation key together in `demo/data/`.
-Restarting preserves your changes. Git ignores the entire `demo/` directory.
+**Use a trusted machine and disposable content and credentials.** Anyone
+on the machine can use the demo login. The launcher processes queued
+merges, scans workflows, runs jobs, checks mirrors and delivers subscribed
+events while it is open. Restarting resumes pending work. A mirror preview
+can contact a real remote before you approve a transfer. Workflow execution
+needs the [Linux runner prerequisites](TECHNICAL.md#run-checks-on-a-branch-or-pull-request),
+including a systemd user session and cgroup v2. Jobs fail if isolation fails.
+
+Git ignores `demo/`. The launcher rebuilds `demo/app/` and keeps SQLite,
+repositories and the installation key in `demo/data/`. The site's home,
+caches and temporary files stay in `demo/home/` and `demo/tmp/`.
+To add a second test account after setup, run this from the checkout root.
+
+```bash
+printf '%s\n' 'test-only' | GIT_PLATFORM_DATA="$PWD/demo/data" \
+  demo/app/backend/.venv/bin/python -B demo/app/backend/manage.py create_user bob --password-stdin
+```
+
+The launcher creates three files in `demo/config/` and preserves edits
+across restarts. Keep them private to your account (mode `0600`).
+
+- Under **Settings → Mirrors**, enter an HTTPS URL or add an
+  [operator remote](wiki/mirrors.md#network-and-configuration) to `mirrors.json`.
+  Owner credentials live in `demo/vault/`. Bubblewrap gives the web server
+  and mirror worker a private mount for this directory outside the Git tree.
+- Add [extension destinations](wiki/integrations.md#selecting-a-destination)
+  to `destinations.json`, then subscribe in repository settings. Both
+  external service lists start empty.
+- In **Account → Appearance**, try Harbor as the dark palette. Edit
+  `themes.json` to [publish shared themes](wiki/appearance.md#publish-a-shared-theme).
+
+Owners can enable any [review route](wiki/review-agents.md#choosing-a-route).
+Running a review still requires a configured provider on the reviewer's machine.
+To test the launcher in a disposable checkout with a local HTTPS peer,
+run `python3 -B tests/demo.py` with OpenSSL and the runner prerequisites.
 
 ## Set up a checkout
 
