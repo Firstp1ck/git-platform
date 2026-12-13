@@ -23,8 +23,8 @@ The host now supports [issues, inline reviews and a personal inbox](collaboratio
 [signed events and declared contributions](integrations.md). The web
 client and CLI use the same repository permissions and revision checks.
 
-[Review agents](review-agents.md), [developer tooling](tooling.md) and the
-remaining discovery requests follow in the [delivery plan](../plans/planned/research-workflows.md).
+[Review agents](review-agents.md), [developer tooling](tooling.md) and
+[personal discovery](personal-discovery.md) follow in the [delivery plan](../plans/planned/research-workflows.md).
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 

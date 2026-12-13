@@ -1948,3 +1948,14 @@ test access transitions, pending edits, old servers, qualified historical
 labels and copied commands at each supported origin. Parent acceptance
 uses the seven restore baselines, three local TLS services, three exact
 handoffs, ordinary human review checks and browser-to-CLI comparisons.
+
+### Personal discovery design draft
+
+The [initial proposal](../../docs/personal-discovery.md) collects the
+two planning passes for F1–F4 and F6–F7. It proposes 12 public pins,
+explicit disclosure before a pin makes a biography discoverable and
+a recent switcher drawn from memberships and stars. Keep repository
+activity separate from personalized suggestions. The switcher limit
+of 15 and the README position come directly from Firstpick. These
+choices precede the discovery council. Settle the wire examples,
+observation recovery, upgrade and scan budgets before implementation.
