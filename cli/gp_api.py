@@ -275,9 +275,9 @@ def check_result(data, row, params, *, aggregate=False):
         return
     if "next" not in data or len(items) > page["max"]:
         raise invalid()
-    if row["path"] in PROJECTED or aggregate:
-        if data.keys() != {"items", "next"}:
-            raise invalid()
+    if (row["path"] in PROJECTED or aggregate) and data.keys() != {"items", "next"}:
+        raise invalid()
+    if page["cursor"] == "before":
         cursor = data["next"]
         if cursor is not None and (
             not positive(cursor)
@@ -364,7 +364,11 @@ def run(args, client):
         return schema
     try:
         return read(client, args, row)
-    except Failure as error:
+    except (Failure, KeyboardInterrupt, OSError) as error:
+        if isinstance(error, KeyboardInterrupt):
+            error = Failure("interrupted", "Interrupted.", 130)
+        elif isinstance(error, OSError):
+            error = Failure("io_error", "Read failed or timed out.")
         if error.code == "invalid_response" or error.status == 413:
             error.detail += " Check the 8 MiB JSON limit."
             if row["path"] in PROJECTED:
@@ -375,4 +379,4 @@ def run(args, client):
             start = args.params.get("before")
             restart = f"--query before={start}" if start else "the first page (omit before)"
             error.detail += f" Discarded all pages. Restart from {restart} without --paginate and use each next with --query before=ID."
-        raise
+        raise error from None

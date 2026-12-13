@@ -1,5 +1,7 @@
 """Exercise selectors, scripting and browser return links against an isolated host."""
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -321,6 +323,47 @@ class ScriptTests(LoopbackCase):
         result = self.invoke(args, SCHEMA, followups=pages, calls=101, exit_code=3)
         self.assertIn("100 pages", result.stderr)
         self.assertIn("--query before=ID", result.stderr)
+
+    def test_ranked_cursor_checked_without_reordering(self):
+        args = ["api", "/search/code", "--query", "q=word", "--query", "before=30"]
+        page = dict(items=[{"id": 8}, {"id": 10}], next=8)
+        result = self.invoke(args, SCHEMA, followups=[(200, page)], calls=2)
+        self.assertEqual(json.loads(result.stdout), page)
+        for bad in (
+            dict(page, next=False),
+            dict(page, next={}),
+            dict(page, next=30),
+            dict(page, items=[]),
+        ):
+            self.invoke(args, SCHEMA, followups=[(200, bad)], calls=2, exit_code=3)
+
+    def test_script_diagnostics_preserve_interrupted_start(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import gp
+
+        start = ["api", "/repos", "--fields", "name", "--query", "before=30", "--paginate"]
+        first = dict(items=[dict(name="private")], next=10)
+        for args, replies, status in (
+            (start, [SCHEMA, first, KeyboardInterrupt()], 130),
+            (["schema"], [OSError()], 3),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.dict(
+                    os.environ, {"GIT_PLATFORM_TOKEN": TOKEN, **self.environment}, clear=True
+                ),
+                patch("gp_http.Client.api", side_effect=replies),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                self.assertEqual(gp.main(args), status)
+            self.assertEqual(out.getvalue(), "")
+            result = json.loads(err.getvalue())
+            if status == 130:
+                self.assertIn("before=30", result["detail"])
+                self.assertEqual(result["code"], "interrupted")
+            else:
+                self.assertEqual(result["code"], "io_error")
 
     def test_single_page_errors_oversize_and_retry_after(self):
         args = ["api", "/repos/7/pulls", "--query", "limit=26"]

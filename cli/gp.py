@@ -1639,9 +1639,10 @@ def refresh_receipt(args, data, origin, token):
 
 def main(argv):
     token = None
-    args = None
+    machine = "--json" in argv
     try:
         args = arguments(argv)
+        machine = args.json or args.action in ("api", "schema")
         if args.action == "account":
             data = gp_accounts.administer(args)
             print(json.dumps(data) if args.json else gp_tools.human(args, data))
@@ -1693,7 +1694,7 @@ def main(argv):
             return gp_advice.finish(args, origin, data)
     except Failure as error:
         report(
-            args.json or args.action in ("api", "schema"),
+            machine,
             error.code,
             error.detail,
             token=token,
@@ -1704,11 +1705,11 @@ def main(argv):
         )
         return error.exit_code
     except KeyboardInterrupt:
-        report("--json" in argv, "interrupted", "Interrupted.")
+        report(machine, "interrupted", "Interrupted.")
         return 130
     except OSError:
         report(
-            "--json" in argv,
+            machine,
             "io_error",
             "Local I/O failed or timed out. Check files and permissions.",
         )
@@ -1718,7 +1719,7 @@ def main(argv):
         return error.exit_code
     except (UsageError, UnicodeError) as error:
         report(
-            "--json" in argv or bool(args and args.action in ("api", "schema")),
+            machine,
             "usage",
             str(error),
             token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
