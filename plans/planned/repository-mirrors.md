@@ -130,3 +130,26 @@ addresses. The worker checks the whole answer and pins one address.
 Discovery refresh must respect unresolved pull attempts even with
 `--accept-gap`. Require backend regressions for both mode transitions,
 independent name collisions, mixed DNS answers and discovery fencing.
+
+## Third council and implementation
+
+All three reviewers agreed at `88854fa`. The council reviewed the design
+only. The three Astra workers started at `deb853c` in isolated worktrees.
+The parent added acceptance cases for a destination-only branch created
+after a verified sync, a Preserve batch blocked by deletion, a prefixed
+private-space URL during reconnect, both mode transitions, replay after
+another operator rotation and repeated disarm after an offline restore.
+The existing host accepted the empty-project mode changes in isolation.
+
+Deferred Neon's optional request to repeat the mode-version rule in
+three earlier summaries in the contract.
+
+1. An owner can return to Public after using Hybrid.
+2. The identified wording difference has no demonstrated effect on the owner.
+3. There is no state change from the wording itself.
+4. The detailed contract explicitly requires checks at all six sites.
+5. Repetition would touch three passages in one document with no production code.
+6. Every implementation of this contract needs the same rule.
+7. The live scenario checks actual link availability on both transitions.
+8. Duplicating the requirement risks drift between the summaries.
+9. The single storage rule and explicit regression are sufficient.
