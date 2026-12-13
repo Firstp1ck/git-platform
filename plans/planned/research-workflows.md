@@ -1527,3 +1527,45 @@ covers crash recovery during directory creation, failed exec reporting,
 truncation despite cancellation, never-started steps and the cleanup
 deadline. Preserve refusal to delete an unverified workspace. Recheck
 the integrated changes with the new success guard.
+
+### Stage 6a rechecks
+
+The API recheck confirmed scan progress and ref filtering. It found
+three invalid database writes that still succeeded. New tests reproduced
+a NUL in a branch, a missing command in the expansion and a launch
+cleared by the same statement that reported success. Migration 0009
+now checks all three. Mixed commands around nested pinned reuse retain
+their order. All 22 workflow tests passed.
+
+The web fixes preserve query and cursor after admission, retry member
+reads after a refused write, fetch logs for the final result and reveal
+a line hidden by a filter on history navigation. The recheck found that
+native fragment changes share a router key. The new Chromium assertion
+failed before using both key and fragment and passed afterward, along
+with all 16 Runs scenarios.
+
+Defer the existing numeric ID limit in the shared web client.
+
+1. A generated ID exceeding the exact JavaScript integer range would
+   require more than nine quadrillion sequential allocations.
+2. The browser would refuse to display that record.
+3. The record would remain available in storage and the CLI.
+4. The response validation error would be visible.
+5. A change would affect dozens of validators, route builders and API
+   representations across all features.
+6. This exceeds the supported size of the installation.
+7. The existing validator rejects unsafe values.
+8. A partial conversion could open the wrong record.
+9. Retain the visible rejection until a coordinated ID format change.
+
+Merged the isolated runner repair at 4198651. The second Sol pass
+identified cancellation during registration, a possible late commit,
+a child retaining stdout and a relay translating SIGPIPE into exit 243.
+Each new regression failed before the fix. Preserve signed wait results
+in the relay, stop waiting for descendants, leave a commit reserve and
+bound writer-lock contention. The worker cannot bound a kernel stall
+after SQLite starts a write. All 52 targeted Django tests passed with
+execution enabled. The live browser and CLI exercised real isolated
+commands on the PR head, including cancellation, failed and successful
+replacement checks. The five offline restore baselines and HTTPS passed.
+Inspected desktop workflow validation and the 320px searchable log.

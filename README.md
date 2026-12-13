@@ -257,6 +257,50 @@ matching file. It is safe to repeat with the same identifiers and digest.
 Investigate a mismatch before reopening access. Migration 0008 blocks
 reversal while distribution data or package credentials exist.
 
+## Run checks on a branch or pull request
+
+In **Settings → Automation**, validate a workflow, inspect the expanded
+commands and publish it. Writers can start a branch job in **Runs** or
+test a specific PR head in **Review and merge**. A protected branch can
+require the latest attempt to pass on the current PR revision. A newer
+waiting, cancelled or failed attempt blocks a merge even if an earlier
+one passed. The [CLI guide](cli/README.md#publish-a-workflow) includes
+an example definition and commands for submitting and inspecting jobs.
+
+Execution is off by default. Starting the website never runs a job.
+Use a Linux worker with a systemd user session, cgroup v2 resource
+controls, unprivileged user namespaces, bubblewrap, system Python 3
+and a filesystem supporting `renameat2` with no replacement. Check
+what the worker makes readable under `/usr` before enabling it.
+Each command sees that tree and the exported source read-only, has its
+own temporary storage and runs without network access. Use a dedicated
+host for trusted collaborators. The sandbox shares the host kernel.
+
+From `backend/`, replace 7 with the repository ID. Scanning checks the
+current branch and PR tips and due UTC schedules once. It can miss
+intermediate pushes. Processing takes one waiting job by default and
+accepts a limit of 1 to 8. Schedule the two commands independently if
+you want recurring checks.
+
+```bash
+uv run --locked python manage.py scan_workflows 7
+GIT_PLATFORM_RUNNER=1 uv run --locked python manage.py process_automation 7 --limit 1
+```
+
+Only members can read [run details and logs](docs/runs.md#results).
+Output appears after cleanup and final access checks. The host keeps
+the first 256 KiB for up to 30 days. Keep secrets out of commands and logs.
+
+After an interruption, stop the worker and run
+`uv run --locked python manage.py reconcile_automation 7`. This checks
+the recorded execution scope and workspace before cleanup. Investigate
+unconfirmed ownership before retrying. Recovery never starts a job.
+After a restore, keep scanning and execution stopped and add
+`--cancel-waiting` to that command for each affected repository.
+Recheck credentials, workflow definitions and requirements before
+reenabling the worker. Migration 0009 blocks reversal that would lose
+automation history or credentials.
+
 ## Verification and recovery
 
 The browser tests require Chromium for the locked Playwright version. After
@@ -270,7 +314,7 @@ and the CLI, drops a comment response, revokes access and tests a restore.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
-the review, identity, discovery and merge versions of the server.
+the review, identity, discovery, merge and distribution versions of the server.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and
@@ -280,9 +324,13 @@ to check a long protected history, a large pack and a forced restart
 during a push. The test terminates its own disposable host and Git writer.
 Run `backend/.venv/bin/python -B tests/https_origin.py` separately with
 Nginx and OpenSSL installed to test HTTPS on loopback.
+On a configured Linux worker, run
+`backend/.venv/bin/python -B tests/acceptance.py --automation --runner --browser`
+to exercise real isolated jobs and merge checks against a disposable host.
 
 Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
-backing up, upgrading or restoring. Stop queue processing too. Allow up to 75 seconds for in-flight Git work.
+backing up, upgrading or restoring. Stop workflow scans, execution and
+merge processing too. Allow up to 75 seconds for in-flight Git work.
 After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.

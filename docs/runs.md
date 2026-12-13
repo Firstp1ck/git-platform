@@ -1,7 +1,6 @@
 # Workflow and runner contract
 
-Proposal for the first part of [automation](automation.md). An owner
-publishes a test definition once. A writer can request it on a specific
+An owner publishes a test definition once. A writer can request it on a specific
 branch tip or open PR. An operator runs the queue in a bounded Linux
 sandbox. A new PR attempt blocks a required check immediately. Failing
 to start the sandbox cannot turn into a passing check.
@@ -233,6 +232,12 @@ and missing objects. Never evaluate filters or hooks. Supervise Git
 with a shared 10-second export deadline. Use a fresh mode 0700 workspace
 per claim and leave the bare repository out of the sandbox.
 
+A worker creates an empty staging directory and records its device and
+inode before moving it into place with Linux renameat2 and RENAME_NOREPLACE.
+After interruption it may remove an empty staging directory for its
+own claim. It must verify a published workspace before deleting it.
+Failure to establish ownership requires operator recovery.
+
 A trusted launcher runs each command in a fresh transient systemd user
 scope under the worker's slice. Generate a random claim and unique scope
 identity, commit them before launch and check them before every update.
@@ -240,7 +245,11 @@ Use one CPU, 256 MiB RAM, no swap, 32 tasks, OOMPolicy=kill, runtime
 of step seconds plus five seconds and TimeoutStopSec=2s. Verify the
 scope's actual limits and membership before running untrusted code.
 Measure the step timeout independently. Set an overall 180-second
-deadline per run including export and cleanup. Use bubblewrap with
+deadline per run including export and cleanup. Limit lock acquisition
+to the remaining budget. Reserve 350 ms for the final SQLite commit,
+including its 300 ms busy timeout. This bounds lock waits. A kernel or
+storage stall can still delay a write already in progress.
+Use bubblewrap with
 explicit user, PID, IPC, network, UTS and cgroup namespaces, no further
 user namespaces, no capabilities, new session and parent-death handling.
 Mount trusted /usr read-only with applicable runtime symlinks, private
@@ -274,6 +283,13 @@ writer is gone. Check the actual unit and tasks before releasing the
 workspace. An absent unit is safe only if a late launch cannot run.
 Treat ambiguous claims, mismatched identities and failed inspections
 as recovery_required. Never stop an unrelated invocation.
+
+A cancellation before authorization skips the command and produces
+no log chunk. The launcher acknowledges a successful exec separately
+from the command's exit status. It frames output by length and reports
+the signed wait result separately. A command killed by a signal has
+a null exit code. After the command exits, drain buffered output without
+waiting for a descendant to close the pipe.
 
 Stop on the first failed step. Merge stdout and stderr into a single
 ordered pipe inside the sandbox. Keep launcher and isolation diagnostics

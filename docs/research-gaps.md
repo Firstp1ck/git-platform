@@ -17,11 +17,13 @@ failure cases to test. Counts cannot rank feature demand.
 The host now supports [issues, inline reviews and a personal inbox](collaboration.md),
 [public reads, teams, recovery and scoped credentials](identity.md),
 [discovery, forks, project boards and code search](discovery.md),
-[review decisions, branch protection and verified merges](landing.md), and
-[attachments, tags, releases and packages](distribution.md). The web
+[review decisions, branch protection and verified merges](landing.md),
+[attachments, tags, releases and packages](distribution.md), and
+[versioned workflows, isolated runs and required PR checks](runs.md). The web
 client and CLI use the same repository permissions and revision checks.
 
-[Automation and integrations](automation.md), developer tooling and the
+[Signed events and declared contributions](integrations.md),
+[review agents](automation.md), developer tooling and the
 remaining discovery requests follow in the [delivery plan](../plans/planned/research-workflows.md).
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
