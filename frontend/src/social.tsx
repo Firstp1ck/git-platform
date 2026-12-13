@@ -56,6 +56,7 @@ export function Social({
   const count = data.stars + (data.stars === 1 ? " star" : " stars");
   const member = user && current.role !== "visitor";
   const source = data.source;
+  const unpins = data.starred && user !== current.owner && current.visibility === "public";
   const overflow = fork.error?.code === "limit_exceeded";
   return (
     <div className="social">
@@ -81,7 +82,7 @@ export function Social({
           <button
             ref={starTrigger}
             disabled={star.pending}
-            aria-describedby={!data.starred ? "star-privacy" : undefined}
+            aria-describedby={!data.starred ? "star-privacy" : unpins ? "unpin" : undefined}
             onClick={() => {
               star.send(
                 star.attempt?.payload ?? { state: data.starred ? "unstarred" : "starred" },
@@ -118,6 +119,11 @@ export function Social({
           >
             Fork
           </button>
+        )}
+        {user && data.can_star && unpins && (
+          <span className="subtle" id="unpin">
+            Unstarring also removes this project from your profile pins.
+          </span>
         )}
         {user && data.can_star && !data.starred && (
           <span className="subtle" id="star-privacy">

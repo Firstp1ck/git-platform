@@ -1,6 +1,7 @@
-import { useContext } from "react";
-import { Link, Navigate, useParams, useSearchParams } from "react-router";
+import { useContext, useState } from "react";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { Access, type Contribution, activity, explore, repo, useRead } from "./api";
+import { catalog, pins } from "./library";
 import { profile, stargazers } from "./discovery";
 import { cursor, slug } from "./routes";
 import { ContributionLinks } from "./notifications";
@@ -22,19 +23,40 @@ export function Alias() {
 
 export function Profile() {
   const { user = "" } = useParams();
+  const { key } = useLocation();
+  const [attempt, setAttempt] = useState(0);
+  if (!slug.test(user)) return <Missing />;
+  return (
+    <ProfilePage key={key + ":" + attempt} user={user} retry={() => setAttempt((n) => n + 1)} />
+  );
+}
+
+function ProfilePage({ user, retry }: { user: string; retry: () => void }) {
+  const viewer = useContext(Access).user;
   const [params] = useSearchParams();
   const root = "/people/" + user;
   const tab = params.get("tab") === "activity" ? "activity" : "repos";
   const before = cursor(params);
   const page = root + "/" + tab + (before ? "?before=" + before : "");
-  const person = useRead(slug.test(user) ? root : null, profile, false, page);
+  const featured = useRead(root + "/pins", pins);
+  // Losing the last pin can withdraw the whole profile. Invalidate the
+  // previous authorization and all dependent reads before checking the host.
+  const withdrawn = featured.error?.status === 404;
+  const person = useRead(root, profile, false, withdrawn ? "recheck" : "initial");
+  const schema = useRead(person.data && withdrawn ? "/schema" : null, catalog);
+  const older =
+    schema.data &&
+    !schema.data.operations.some((op) => op.method === "GET" && op.path === "/people/{user}/pins");
   const repositories = useRead(person.data && tab === "repos" ? page : null, explore);
   const contributions = useRead(person.data && tab === "activity" ? page : null, activity);
-  const error = person.error || repositories.error || contributions.error;
-  if (!slug.test(user)) return <Missing />;
+  const error =
+    person.error ||
+    repositories.error ||
+    contributions.error ||
+    (featured.error?.status === 403 && featured.error);
   if (error)
     return (
-      <Problem error={error} retry={person.retry}>
+      <Problem error={error} retry={retry}>
         <Link to="/explore">Explore repositories</Link>
       </Problem>
     );
@@ -53,8 +75,41 @@ export function Profile() {
     <>
       <div className="heading">
         <h1>{data.user}</h1>
+        {viewer === data.user && (
+          <Link className="button" to="/account/pins">
+            Edit pins
+          </Link>
+        )}
       </div>
       {data.bio && <p className="bio">{data.bio}</p>}
+      {featured.error ? (
+        withdrawn && !schema.data && !schema.error ? (
+          <Loading>Checking pin support</Loading>
+        ) : (
+          !older && (
+            <Problem error={featured.error} retry={retry}>
+              Could not load public pins. Retry to check the profile again.
+            </Problem>
+          )
+        )
+      ) : !featured.data ? (
+        <Loading>Loading pins</Loading>
+      ) : (
+        featured.data.items.length > 0 && (
+          <section className="public-pins" aria-label="Pinned repositories">
+            <h2>Pinned repositories</h2>
+            <ol>
+              {featured.data.items.map((item) => (
+                <li key={item.id} className="panel">
+                  <Link to={"/repos/" + item.id}>
+                    {item.owner} / <strong>{item.name}</strong>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )
+      )}
       <nav className="tabs" aria-label="Profile">
         <Link aria-current={tab === "repos" ? "page" : undefined} to={link("repos")}>
           Repositories ({data.repositories})

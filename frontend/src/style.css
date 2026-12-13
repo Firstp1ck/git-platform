@@ -1897,3 +1897,249 @@ textarea#bio {
   min-width: 40px;
   min-height: 40px;
 }
+
+/* Personal discovery */
+.library-search,
+.feed-intro,
+.pin-layout > section {
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.library-search form > .row {
+  align-items: end;
+}
+.library-search .name-query {
+  flex: 1 1 260px;
+}
+.library-search button {
+  min-height: 43px;
+}
+.filter-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 14px;
+  margin-block: 16px;
+}
+.pending-search {
+  margin-top: 10px;
+}
+.chips {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+  margin-top: 14px;
+}
+.chips .button,
+.pin-picker [aria-pressed="true"],
+.repo-switch [aria-expanded="true"] {
+  color: var(--violet);
+  background: var(--tint);
+  border-color: #bfb7ec;
+}
+.chips .button {
+  font-size: 14px;
+  padding: 6px 9px;
+  min-height: 34px;
+  white-space: pre-wrap;
+}
+.chips .button:hover {
+  border-color: var(--violet);
+}
+.result-count {
+  margin: 14px 2px;
+}
+.library-entry .entry-info {
+  flex: 1;
+}
+.library-entry > .subtle:last-child {
+  text-align: right;
+  width: 310px;
+}
+.feed-intro p {
+  margin-top: 6px;
+  max-width: 85ch;
+}
+.entry-info p {
+  color: var(--spruce);
+  margin-block: 4px;
+}
+.trail {
+  position: relative;
+}
+.repo-switch {
+  margin-left: auto;
+  font-size: 15px;
+}
+.recent {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 4;
+  width: min(100%, 420px);
+  padding: 12px;
+  box-shadow: 0 10px 30px #172d4030;
+}
+.recent .subtle {
+  margin: 8px 0 0;
+}
+.recent-results {
+  max-height: min(46dvh, 455px);
+  overflow: auto;
+  margin-top: 6px;
+}
+.recent-results .entry {
+  display: grid;
+  padding: 10px;
+  gap: 3px;
+  font-weight: 400;
+  border-radius: 6px;
+}
+.recent-results .entry:focus-visible {
+  outline-offset: -3px;
+}
+.recent-results .entry[aria-current] {
+  color: var(--violet);
+  background: var(--tint);
+}
+.recent-results .subtle {
+  margin: 0;
+}
+.readme {
+  padding: var(--pad);
+  line-height: 1.6;
+}
+.readme :is(h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px;
+}
+.readme h2 {
+  font-size: 24px;
+  line-height: 1.3;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+.readme p,
+.readme pre {
+  white-space: pre-wrap;
+}
+.readme pre code {
+  padding: 0;
+}
+.readme pre {
+  width: auto;
+  min-width: 0;
+  background: #f3f6fa;
+  border-radius: 7px;
+  padding: 14px;
+}
+.directory {
+  border-top: 1px solid var(--edge);
+}
+.public-pins ol {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 12px;
+}
+.public-pins a {
+  display: block;
+  padding: 16px;
+  text-decoration: none;
+}
+.public-pins a:hover {
+  text-decoration: underline;
+}
+.review-pins {
+  display: none;
+}
+.pin-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 18px;
+}
+.pin-layout > section {
+  display: grid;
+  gap: 12px;
+}
+.pin-order ol {
+  margin: 0;
+  padding-left: 24px;
+}
+.pin-order li {
+  padding-block: 6px;
+}
+.pin-order li + li,
+.choice {
+  border-top: 1px solid var(--edge);
+}
+.pin-order .notice,
+.pin-order .problem,
+.pin-picker .problem {
+  margin: 0;
+}
+.consent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.consent input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--violet);
+}
+.choice {
+  padding-top: 12px;
+}
+.choice > div {
+  flex: 1;
+}
+@media (max-width: 900px) {
+  .library-entry {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .library-entry .entry-info {
+    flex-basis: 100%;
+  }
+  .library-entry > .lucide {
+    display: none;
+  }
+  .library-entry > .subtle:last-child {
+    text-align: left;
+    width: auto;
+  }
+}
+@media (max-width: 759px) {
+  .pin-layout {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .library-search,
+  .feed-intro,
+  .pin-layout > section {
+    padding: 13px;
+  }
+  .library-search form > .row > label {
+    flex: 1 0 100%;
+  }
+  .library-search button {
+    flex-grow: 1;
+  }
+  .review-pins {
+    display: block;
+  }
+  .library-tabs {
+    gap: 8px 10px;
+  }
+  .chips {
+    gap: 6px;
+  }
+  .pin-order li .push {
+    gap: 6px;
+  }
+  .recent {
+    padding: 10px;
+  }
+}

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ArrowRight, BookMarked, Plus, Search } from "lucide-react";
-import { explore, type Repo, repos, useRead } from "./api";
+import { ArrowRight, BookMarked, Search } from "lucide-react";
+import { explore, type Repo, useRead } from "./api";
+import { searchHint, validSearch } from "./library";
 import { cursor, pageLink } from "./routes";
 import { Loading, Pages, Privacy, Problem } from "./ui";
 
@@ -57,7 +58,7 @@ function Filter({ q, kind }: { q: string; kind: string }) {
       role="search"
       onSubmit={(e) => {
         e.preventDefault();
-        if (name && (!name.trim() || !/^[ -~]{1,129}$/.test(name))) return setError(true);
+        if (name && !validSearch(name)) return setError(true);
         const next = new URLSearchParams();
         if (name) next.set("q", name);
         if (type !== "all") next.set("kind", type);
@@ -87,68 +88,46 @@ function Filter({ q, kind }: { q: string; kind: string }) {
       </label>
       <button className="primary">Filter</button>
       <Link to="/explore">Clear filters</Link>
-      {error && (
-        <span role="alert">Use up to 129 printable ASCII characters, including a non-space.</span>
-      )}
+      {error && <span role="alert">{searchHint}</span>}
     </form>
   );
 }
 
-export function Repositories({
-  view = "Repositories",
-}: {
-  view?: "Repositories" | "Explore" | "Starred";
-}) {
+export function Explore() {
   const [params] = useSearchParams();
-  const discover = view === "Explore";
-  const mine = view === "Repositories";
-  const q = discover ? (params.get("q") ?? "") : "";
-  const kind = discover ? (params.get("kind") ?? "all") : "all";
+  const q = params.get("q") ?? "";
+  const kind = params.get("kind") ?? "all";
   const filters = new URLSearchParams();
   if (q) filters.set("q", q);
   if (kind !== "all") filters.set("kind", kind);
-  const first = pageLink(discover ? "/explore" : "/starred", filters, null);
   const before = cursor(params);
-  const list = useRead(mine ? "/repos" : null, repos);
-  const paged = useRead(
-    mine ? null : pageLink(discover ? "/explore" : "/starred", filters, before),
-    explore,
-  );
-  const { data, error, retry } = mine ? list : paged;
-  const empty = mine
-    ? "No repositories yet"
-    : before
-      ? "No older " + (discover ? "public" : "starred") + " repositories"
-      : !discover
-        ? "No starred repositories yet"
-        : filters.size
-          ? "No matching repositories"
-          : "No public repositories yet";
+  const { data, error, retry } = useRead(pageLink("/explore", filters, before), explore);
+  const empty = before
+    ? "No older public repositories"
+    : filters.size
+      ? "No matching repositories"
+      : "No public repositories yet";
   return (
     <>
       <div className="heading">
-        <h1>{view}</h1>
-        {mine ? (
-          <Link className="button primary" to="/new">
-            <Plus />
-            New repository
-          </Link>
-        ) : (
-          <Link className="button" to="/search/code">
-            <Search />
-            Search code
-          </Link>
-        )}
+        <h1>Explore</h1>
+        <Link className="button" to="/search/code">
+          <Search />
+          Search code
+        </Link>
       </div>
-      {discover && <Filter key={params.toString()} q={q} kind={kind} />}
+      <Filter key={params.toString()} q={q} kind={kind} />
       {error ? (
         <Problem error={error} retry={retry} />
       ) : (
-        <RepoList items={data?.items} empty={empty} create={mine} />
+        <RepoList items={data?.items} empty={empty} />
       )}
-      {!mine && (
-        <Pages path={first} before={before} next={paged.data?.next} label={view + " pages"} />
-      )}
+      <Pages
+        path={pageLink("/explore", filters, null)}
+        before={before}
+        next={data?.next}
+        label="Explore pages"
+      />
     </>
   );
 }

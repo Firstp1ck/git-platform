@@ -24,6 +24,7 @@ import { Access, ack, type Repo, type Failure, positiveId, repo, useRead, useWri
 import { Loading, Missing, Privacy, Problem, More, Person, WriteProblem } from "./ui";
 import { role } from "./repo-list";
 import { Stargazers } from "./people";
+import { Switcher } from "./switcher";
 import { Social } from "./social";
 import { Projects, Board } from "./projects";
 import { Settings } from "./settings";
@@ -104,7 +105,7 @@ function RepoRoutes({ root }: { root: string }) {
   const access = useContext(Access);
   // Keep only the recovery hint when a role change clears the workspace and fork draft.
   const [forkDenied, setForkDenied] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
   const [checkedPath, setCheckedPath] = useState(pathname);
   useEffect(() => {
     if (checkedPath !== pathname) {
@@ -166,6 +167,16 @@ function RepoRoutes({ root }: { root: string }) {
         root={root}
         restore={() => requestRestore(true)}
         current={current}
+        switcher={
+          // A recent-list retry checks account access independently. Refreshing
+          // workspace permissions here would close the search on every retry.
+          access.user &&
+          !checking && (
+            <Access.Provider value={access}>
+              <Switcher key={key} current={current.id} />
+            </Access.Provider>
+          )
+        }
         social={
           <Social current={current} root={root} denied={forkDenied} setDenied={setForkDenied} />
         }
@@ -213,12 +224,14 @@ const destinations = [
 function Workspace({
   root,
   current,
+  switcher,
   social,
   restore,
 }: {
   restore: () => void;
   root: string;
   current: Repo;
+  switcher: ReactNode;
   social: ReactNode;
 }) {
   const { checking, checkPermissions, user, automationDenied } = useContext(Access);
@@ -271,6 +284,7 @@ function Workspace({
         >
           <RefreshCw />
         </button>
+        {switcher}
         {user && current.can_request_access && <RequestAccess root={root} />}
       </nav>
       {social}
@@ -361,7 +375,7 @@ function Workspace({
         />
         <Route path="projects" element={<Projects root={root} writer={current.can_push} />} />
         <Route path="projects/:project" element={<Board root={root} writer={current.can_push} />} />
-        <Route index element={<Code repo={data} />} />
+        <Route index element={<Code key={current.visibility + "/" + current.role} repo={data} />} />
         <Route
           path="search"
           element={<SearchPage root={root} history={history} canPush={data.can_push} />}

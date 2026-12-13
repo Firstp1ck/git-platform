@@ -14,6 +14,8 @@ export function returnTarget(search: string) {
       "/",
       "/new",
       "/account",
+      "/account/pins",
+      "/feed",
       "/explore",
       "/notifications",
       "/activity",
@@ -38,7 +40,9 @@ export function returnTarget(search: string) {
 }
 
 export function signIn({ pathname, search }: { pathname: string; search: string }) {
-  return pathname === "/" ? "/login" : "/login?next=" + encodeURIComponent(pathname + search);
+  return pathname === "/" && !search
+    ? "/login"
+    : "/login?next=" + encodeURIComponent(pathname + search);
 }
 
 export const slug = /^[a-z0-9][a-z0-9_-]{0,63}$/;
