@@ -30,6 +30,33 @@ LIST_RUNS = ["run", "list", "7"]
 
 
 class AutomationTests(LoopbackCase):
+    def test_invisible_ref_bytes_survive_shell_hints(self):
+        ref = "topic/\u200bhidden'"
+        quoted = "$'" + "".join(f"\\x{byte:02x}" for byte in ref.encode()) + "'"
+        page = {"items": [dict(EXAMPLES["runs"]["items"][0], ref=ref)], "next": 52}
+        output = self.invoke([*LIST_RUNS, "--ref", ref], page).stdout
+        self.assertIn(f"gp run list 7 --ref={quoted} --before 52", output)
+        require = [*REQUIRE[:4], ref, *REQUIRE[5:], ""]
+        remove = ["policy", "remove", "7", "--branch", ref, "--version", "4"]
+        for message in (
+            self.invoke(require, EXAMPLES["ack"]).stdout,
+            self.invoke(require, EXAMPLES["policy_changed"], status=409, exit_code=1).stderr,
+            self.invoke(remove, EXAMPLES["requirements_present"], status=409, exit_code=1).stderr,
+        ):
+            self.assertNotIn("\u200b", message)
+            self.assertIn(f"gp workflow requirements 7 --branch={quoted}", message)
+
+    def test_automation_recovery_refusal_and_uncertain_responses(self):
+        args = [*REQUIRE, "tests"]
+        refusal = LANDING["recovery_required"]
+        response = self.invoke(args, refusal, status=503, exit_code=1)
+        self.assertIn("operator for repository 7", response.stderr)
+        self.assertNotIn("Outcome unknown", response.stderr)
+        for reply in (dict(refusal, detail=None), dict(refusal, code="service_unavailable")):
+            response = self.invoke(args, reply, status=503, exit_code=1)
+            self.assertIn("Outcome unknown", response.stderr)
+            self.assertIn("--request-id", response.stderr)
+
     def test_member_reads_match_shared_examples(self):
         for args, path, query, key, label in (
             (LIST, WORKFLOWS, {}, "workflows", "tests"),

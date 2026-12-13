@@ -65,6 +65,13 @@ def handles(action):
     )
 
 
+def shell_argument(value):
+    if value.isprintable():
+        return shlex.quote(value)
+    # Bash byte escapes preserve invisible ref characters across copy and paste.
+    return "$'" + "".join(f"\\x{byte:02x}" for byte in value.encode()) + "'"
+
+
 def filters(args):
     return {
         key: getattr(args, key)
@@ -526,11 +533,11 @@ def human(args, data, origin):
             names = ", ".join(data["workflows"]) or "none"
             return f"{safe(data['branch'])}  version {data['version']}  required workflows {names}"
         case "workflow_require":
-            return f"Request acknowledged. Refresh with gp workflow requirements {args.id} --branch={safe(shlex.quote(args.branch))}."
+            return f"Request acknowledged. Refresh with gp workflow requirements {args.id} --branch={shell_argument(args.branch)}."
         case "run_list":
             command = f"run list {args.id}"
             for key, value in filters(args).items():
-                command += f" --{key}={safe(shlex.quote(value))}"
+                command += f" --{key}={shell_argument(value)}"
             return page_lines(data, run_block, command, "No runs.")
         case "run_show":
             return run_block(data)

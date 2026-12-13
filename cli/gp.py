@@ -1150,7 +1150,7 @@ def landing_error(args, status, code, detail, uncertain):
         return detail, True
     if status == 409 and not args.json:
         if code == "requirements_present" and args.action == "policy_remove":
-            detail += f" Check gp workflow requirements {args.id} --branch={shlex.quote(args.branch)} before clearing runner requirements."
+            detail += f" Check gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)} before clearing runner requirements."
         elif code == "policy_changed" and hasattr(args, "branch"):
             detail += f" Refresh with gp policy show {args.id} --branch={shlex.quote(args.branch)}."
         elif args.action == "cancel_merge":
@@ -1231,7 +1231,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         ):
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
-            detail += f" Refresh with gp workflow requirements {args.id} --branch={shlex.quote(args.branch)}."
+            detail += f" Refresh with gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)}."
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:
@@ -1246,7 +1246,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         uncertain = write and (status >= 500 or status < 400 or status == 408)
         if request_id and (automation or args.action in PUBLICATIONS or upload) and not structured:
             uncertain = True
-        if args.action in LANDING_WRITES:
+        if args.action in LANDING_WRITES or (automation and write and code == "recovery_required"):
             detail, uncertain = landing_error(
                 args, status, code, detail, uncertain or not structured
             )

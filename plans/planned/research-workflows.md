@@ -1398,3 +1398,27 @@ scenario reached workflow validation and received the expected 404 from
 that server. Added opt-in checks for timeout, output overflow, exit code
 and cancellation in a second step while the first step's log is withheld.
 Ruff passed. Execution of these new assertions needs the Stage 6a backend.
+
+Sol flagged two new recovery messages. A structured 503 recovery_required
+refuses a write, so telling an owner to retry is wrong. Preserve uncertainty
+for missing, malformed and transient responses. Also accept the command
+quoting finding for automation. The earlier policy commands are outside
+this change. The low-impact assessment follows.
+
+1. A maintainer can copy a branch name with a zero-width space into a filter.
+2. The next-page command then rejects the backslash in the displayed escape.
+3. The failure is reversible if the maintainer still has the original name.
+4. The failure is visible, but the branch character is invisible.
+5. It takes one short quoting helper and four changed call sites in two CLI files.
+6. Such refs are rare but other contributors can choose them.
+7. Git accepts the original ref. The CLI rejects the changed one.
+8. Preserve existing quoting for printable inputs and test the original bytes.
+9. Bash byte escapes make the copyable command unambiguous without a new flag.
+
+Both CLI regressions failed before the fix. Both then passed, including
+malformed and transient 503 controls. Bash reproduced the original UTF-8
+bytes with both a zero-width space and an apostrophe. All 115 CLI tests
+passed. The two focused tests passed again after changing one test literal.
+Ruff 0.17.7 with its broad defaults also reported existing CLI style
+findings. The changed files passed the repository's configured rules and
+formatter. No broad rewrites were made.
