@@ -16,6 +16,7 @@ import gp_accounts
 import gp_advice
 import gp_api
 import gp_integrations
+import gp_personal
 import gp_runs
 import gp_tools
 from gp_accounts import configured_origin as configured_origin
@@ -75,11 +76,13 @@ PUBLIC_READS = {
     "profile",
     "profile_repos",
     "profile_activity",
+    "profile_pins",
     "projects",
     "project_show",
     "code_search",
     "branches",
     "tree",
+    "overview",
     "blob",
     "search",
     "issues",
@@ -433,7 +436,61 @@ def repository_commands(commands):
     retryable(member)
 
 
+def library_page(value):
+    if not gp_personal.PAGE.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected a positive page number of up to nine digits")
+    return value
+
+
+def pin_ids(value):
+    ids = value.split(",")
+    if len(ids) > 12 or len(ids) != len(set(ids)):
+        raise argparse.ArgumentTypeError("expected up to 12 distinct repository IDs")
+    for repo_id in ids:
+        positive(repo_id)
+    return value
+
+
+def personal_commands(commands):
+    library = commands.add_parser("library").add_subparsers(required=True)
+    for collection in ("repos", "stars"):
+        listing = library.add_parser(collection, allow_abbrev=False)
+        listing.set_defaults(action="library", collection=collection)
+        listing.option("--q", type=explore_query, help="literal part of owner/name")
+        listing.option("--owner", type=identifier)
+        listing.option("--ownership", choices=("all", "mine", "others"))
+        listing.option("--role", choices=("all", "owner", "writer", "reader", "visitor"))
+        listing.option("--visibility", choices=("all", "private", "public"))
+        listing.option("--kind", choices=("all", "original", "fork"))
+        listing.option("--language", choices=gp_personal.LANGUAGES)
+        listing.option("--min-stars", type=version)
+        listing.option("--days", choices=("7", "30", "90"))
+        sorts = ["changed", "name", "stars"]
+        if collection == "stars":
+            sorts.append("starred")
+        listing.option("--sort", choices=sorts)
+        listing.option("--page", type=library_page)
+    recent = commands.add_parser("recent", allow_abbrev=False)
+    recent.set_defaults(action="recent")
+    recent.option("--q", type=explore_query, help="search all memberships and stars")
+    commands.add_parser("feed", allow_abbrev=False).set_defaults(action="feed")
+    overview = command(commands, "overview", "overview")
+    overview.option("--ref", required=True, type=git_branch, help="branch name")
+
+    pins = commands.add_parser("pins").add_subparsers(required=True)
+    pins.add_parser("show", allow_abbrev=False).set_defaults(action="pins_show")
+    save = pins.add_parser("set", allow_abbrev=False)
+    save.set_defaults(action="pins_set")
+    save.option("--version", required=True, type=version)
+    selection = save.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--ids", type=pin_ids, action=Once, help="ordered, comma-separated IDs")
+    selection.add_argument("--clear", action=Once, nargs=0, default=False)
+    save.option("--confirm-public", nargs=0, default=False, help=gp_personal.WARNING)
+    retryable(save, canonical=True)
+
+
 def discovery_commands(commands):
+    personal_commands(commands)
     for action in ("starred", "activity"):
         listing = commands.add_parser(action, allow_abbrev=False)
         listing.set_defaults(action=action)
@@ -443,11 +500,12 @@ def discovery_commands(commands):
         ("show", "profile"),
         ("repos", "profile_repos"),
         ("activity", "profile_activity"),
+        ("pins", "profile_pins"),
     ):
         listing = profiles.add_parser(name, allow_abbrev=False)
         listing.set_defaults(action=action)
         listing.add_argument("user", type=identifier, metavar="USER")
-        if name != "show":
+        if name in ("repos", "activity"):
             paged(listing)
     edit = profiles.add_parser("edit", allow_abbrev=False)
     edit.set_defaults(action="profile_edit")
@@ -745,6 +803,8 @@ def arguments(argv):
     args = root.parse_args(argv)
     if args.anonymous and args.action not in PUBLIC_READS:
         raise UsageError("--anonymous is only available for public reads.")
+    if args.action == "pins_set" and args.clear and args.confirm_public:
+        raise UsageError("--clear cannot be combined with --confirm-public.")
     if args.action == "run_logs":
         if args.json and any(v is not None for v in (args.step, args.find, args.context)):
             raise UsageError("--json returns the entire log. Remove --step, --find and --context.")
@@ -873,6 +933,25 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if args.action == "library":
+        path = "/library/stars" if args.collection == "stars" else "/library"
+        return page("/api/v1" + path, None, **gp_personal.filters(args))
+    if args.action == "recent":
+        return page("/api/v1/recent", None, **({"q": args.q} if args.q else {}))
+    if args.action == "feed":
+        return "/api/v1/feed", None
+    if args.action == "overview":
+        return page(f"/api/v1/repos/{args.id}/overview", None, ref=args.ref)
+    if args.action == "profile_pins":
+        return f"/api/v1/people/{args.user}/pins", None
+    if args.action == "pins_show":
+        return "/api/v1/account/pins", None
+    if args.action == "pins_set":
+        return "/api/v1/account/pins", dict(
+            version=args.version,
+            ids=args.ids or "",
+            confirm="public" if args.confirm_public else "",
+        )
     if args.action == "explore":
         filters = dict(q=args.query, kind=args.kind)
         return page(
@@ -1372,6 +1451,8 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
             detail += gp_integrations.advice(args, status, code)
+        if args.action in gp_personal.ACTIONS and not args.json:
+            detail += gp_personal.hint(args, status, code)
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:
@@ -1386,7 +1467,14 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         uncertain = write and (status >= 500 or status < 400 or status == 408)
         if (
             request_id
-            and (automation or integration or advice or args.action in PUBLICATIONS or upload)
+            and (
+                automation
+                or integration
+                or advice
+                or args.action in PUBLICATIONS
+                or upload
+                or args.action == "pins_set"
+            )
             and not structured
         ):
             uncertain = True
@@ -1421,7 +1509,9 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             status=status,
         )
         return 3, None
-    if advice:
+    if args.action in gp_personal.ACTIONS:
+        valid = status == 200 and gp_personal.validate(args, data, origin)
+    elif advice:
         valid = status == 200 and gp_advice.validate(args, data)
     elif integration:
         valid = status == 200 and gp_integrations.validate(args, data)
@@ -1546,7 +1636,11 @@ def announce_write(args, request_id):
     elif args.action == "star":
         warning = "Repository members can see your username while you star this repository."
     elif args.action == "profile_edit":
-        warning = "Your biography is public wherever your profile is visible."
+        warning = (
+            "Your biography is public wherever your profile is visible. " + gp_personal.WARNING
+        )
+    elif args.action == "pins_set" and args.confirm_public:
+        warning = gp_personal.WARNING
     elif args.action == "rename":
         warning = (
             f"Rename repository {args.id} to {args.name}. The old name stays reserved "
@@ -1609,12 +1703,18 @@ def fork_commands(repo_id, source_id, origin, token):
 
 
 def refresh_receipt(args, data, origin, token):
-    lookup = argparse.Namespace(id=args.id, anonymous=False, json=False)
-    if args.action == "merge":
+    lookup = argparse.Namespace(anonymous=False, json=False, account=args.account)
+    if args.action == "pins_set":
+        lookup.action = "pins_show"
+        lookup.identity = args.identity
+        retry = gp_personal.command(args, "pins show")
+    elif args.action == "merge":
+        lookup.id = args.id
         lookup.action = "attempt"
         lookup.attempt = data["id"]
         retry = f"gp merge show {args.id} {lookup.attempt}"
     else:
+        lookup.id = args.id
         lookup.action = "policy"
         lookup.branch = args.branch
         retry = f"gp policy show {args.id} --branch={shlex.quote(args.branch)}"
@@ -1622,6 +1722,8 @@ def refresh_receipt(args, data, origin, token):
     result, current = request(lookup, origin, token, path)
     if result:
         print(f"Request acknowledged. Refresh failed. Run {safe(retry)}", file=sys.stderr)
+    elif args.action == "pins_set":
+        print(gp_personal.human(lookup, current))
     elif args.action == "merge" and (
         current["queued"] != args.queue
         or any(
@@ -1691,6 +1793,8 @@ def main(argv):
                 raise UsageError("JSON request exceeds 1 MiB.")
         if args.account and token and args.action not in DOWNLOADS:
             client.verify()
+        if args.action in gp_personal.ACTIONS:
+            args.identity = client.identity
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
             if result:
@@ -1752,7 +1856,9 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        if gp_integrations.handles(args.action):
+        if args.action in gp_personal.ACTIONS:
+            output = gp_personal.human(args, data)
+        elif gp_integrations.handles(args.action):
             output = gp_integrations.human(args, data)
         elif gp_runs.handles(args.action):
             output = gp_runs.human(args, data, origin)
@@ -1761,7 +1867,7 @@ def main(argv):
         print(output, end="" if output.endswith("\n") else "\n")
         if args.action == "fork":
             fork_commands(data["id"], args.id, origin, token)
-        elif args.action in ("merge", "policy_set", "policy_remove"):
+        elif args.action in ("merge", "policy_set", "policy_remove", "pins_set"):
             sys.stdout.flush()
             refresh_receipt(args, data, origin, token)
     return 0
