@@ -8,12 +8,12 @@ import os
 import re
 import shlex
 import signal
-import socket
 import ssl
 import sys
 import uuid
 from urllib.parse import urlencode
 
+import gp_integrations
 import gp_runs
 from gp_response import (
     COLUMNS,
@@ -25,6 +25,7 @@ from gp_response import (
     branch_name,
     check_name,
     display_hits,
+    dns_host,
     human,
     is_oid,
     package_part,
@@ -48,6 +49,7 @@ PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 PUBLIC_READS = {
     *PACKAGE_READS,
+    "contribution_attribution",
     "tags",
     "tag",
     "tag_tree",
@@ -512,6 +514,95 @@ def automation_commands(commands):
             parser.option("--context", choices=tuple(map(str, range(11))), help="default 2")
 
 
+def integration_commands(commands):
+    hooks = commands.add_parser("hook", help="Manage repository event delivery").add_subparsers(
+        required=True
+    )
+    command(hooks, "list", "hook_list")
+    subscribe = command(hooks, "subscribe", "hook_subscribe")
+    subscribe.add_argument("name", type=context)
+    subscribe.option("--generation", type=positive, required=True, help="generation from hook list")
+    subscribe.option(
+        "--origin", required=True, help="confirm the exact https://hostname from hook list"
+    )
+    subscribe.option(
+        "--revision", required=True, help="copy the full destination revision from hook list"
+    )
+    subscribe.option(
+        "--events",
+        required=True,
+        help="confirm a comma-separated selection of " + ", ".join(gp_integrations.EVENTS),
+    )
+    retryable(subscribe, canonical=True)
+    remove = command(hooks, "remove", "hook_remove")
+    remove.add_argument("hook", type=positive, help="confirm removal of this subscription ID")
+    retryable(remove, canonical=True)
+    deliveries = command(hooks, "deliveries", "hook_deliveries")
+    paged(deliveries)
+    deliveries.option("--hook", type=positive)
+    deliveries.option("--status", choices=gp_integrations.STATUSES)
+    show = command(hooks, "show", "hook_show")
+    retry = command(hooks, "retry", "hook_retry")
+    for parser in (show, retry):
+        parser.add_argument("delivery", type=positive, help="integer delivery record ID")
+    retry.option(
+        "--attempt", required=True, choices=("1", "2", "3"), help="last failed attempt number"
+    )
+    retry.option(
+        "--confirm-duplicate",
+        required=True,
+        nargs=0,
+        help="the receiver may process this event twice",
+    )
+    retryable(retry, canonical=True)
+
+    contributions = commands.add_parser(
+        "contribution", help="Declare and moderate automated work"
+    ).add_subparsers(required=True)
+    command(contributions, "policy", "contribution_policy")
+    policy = command(contributions, "set-policy", "contribution_set_policy")
+    policy.add_argument("mode", choices=gp_integrations.MODES)
+    policy.option("--version", type=version, required=True)
+    retryable(policy, canonical=True)
+    listing = command(contributions, "list", "contribution_list")
+    paged(listing)
+    listing.option("--state", choices=gp_integrations.STATES)
+    show = command(contributions, "show", "contribution_show")
+    decide = command(contributions, "decide", "contribution_decide")
+    for parser in (show, decide):
+        parser.add_argument("contribution", type=positive)
+    decide.add_argument(
+        "decision", choices=("accept", "reject"), help="confirm publication or rejection"
+    )
+    retryable(decide, canonical=True)
+    submit = command(contributions, "submit", "contribution_submit")
+    submit.add_argument("kind", choices=("issue", "pull"))
+    submit.option("--tool", type=context, required=True, help="tool name shown on publication")
+    submit.option("--title", type=short_text, required=True)
+    submit.option("--body", default="", help="literal text, empty if omitted")
+    submit.option("--version", type=version, required=True, help="version from contribution policy")
+    for tip in ("base", "head"):
+        submit.option(f"--{tip}", type=run_ref, help="branch name, required for pulls only")
+        submit.option(f"--{tip}-oid", type=pinned_oid, help="branch tip, required for pulls only")
+    retryable(submit, canonical=True)
+    for parser in (subscribe, submit):
+        parser.option(
+            "--visibility",
+            required=True,
+            choices=gp_integrations.VISIBILITY,
+            help="confirm the current repository audience",
+        )
+        parser.option(
+            "--visibility-version",
+            required=True,
+            type=version,
+            help="confirm the matching audience version",
+        )
+    attribution = command(contributions, "attribution", "contribution_attribution")
+    attribution.add_argument("kind", choices=("issue", "pull"))
+    attribution.add_argument("number", type=positive)
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
@@ -523,6 +614,7 @@ def arguments(argv):
     discovery_commands(commands)
     distribution_commands(commands)
     automation_commands(commands)
+    integration_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
     for name in ("tokens", "package-tokens", "dispatch-tokens"):
         tokens = auth.add_parser(name, allow_abbrev=False)
@@ -649,18 +741,6 @@ def merge_commands(commands):
     enable.option("--queue-only", nargs=0, default=False)
 
 
-def dns_host(host):
-    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-    if not all(re.fullmatch(label, part) for part in host.split(".")):
-        return False
-    # The Linux resolver also treats hexadecimal names like 0x7f.1 as IPv4.
-    try:
-        socket.inet_aton(host)
-    except OSError:
-        return not re.fullmatch(r"[0-9.]+", host)
-    return False
-
-
 def configured_origin():
     if "GIT_PLATFORM_HTTPS_ORIGIN" in os.environ:
         if "GIT_PLATFORM_URL" in os.environ:
@@ -741,6 +821,8 @@ def endpoint(args):
     if args.action == "repo":
         return repos, {"name": args.name}
     repo = f"{repos}/{args.id}"
+    if gp_integrations.handles(args.action):
+        return integration_endpoint(repo, args)
     if args.action.startswith(("workflow_", "run_")):
         return automation_endpoint(repo + "/automation", args)
     if (
@@ -818,6 +900,42 @@ def endpoint(args):
             queue_only="true" if enable and args.queue_only else "false",
         )
     return pull_endpoint(repo + "/pulls", args)
+
+
+def integration_endpoint(repo, args):
+    root = repo + "/integrations"
+    hooks = root + "/hooks"
+    deliveries = root + "/deliveries"
+    policy = root + "/contribution-policy"
+    contributions = root + "/contributions"
+    match args.action:
+        case "hook_list":
+            return hooks, None
+        case "hook_subscribe":
+            return hooks, gp_integrations.subscription_fields(args)
+        case "hook_remove":
+            return f"{hooks}/{args.hook}/remove", {}
+        case "hook_deliveries":
+            return page(deliveries, args.before, **gp_integrations.filters(args))
+        case "hook_show":
+            return f"{deliveries}/{args.delivery}", None
+        case "hook_retry":
+            return f"{deliveries}/{args.delivery}/retry", dict(attempt=args.attempt)
+        case "contribution_policy":
+            return policy, None
+        case "contribution_set_policy":
+            return policy, dict(mode=args.mode, version=args.version)
+        case "contribution_list":
+            return page(contributions, args.before, **gp_integrations.filters(args))
+        case "contribution_show":
+            return f"{contributions}/{args.contribution}", None
+        case "contribution_submit":
+            return contributions, gp_integrations.submission_fields(args)
+        case "contribution_decide":
+            return f"{contributions}/{args.contribution}/decide", dict(decision=args.decision)
+        case "contribution_attribution":
+            return f"{repo}/{args.kind}s/{args.number}/automation", None
+    raise UsageError("Unknown integration command.")
 
 
 def automation_endpoint(root, args):
@@ -1163,6 +1281,7 @@ def landing_error(args, status, code, detail, uncertain):
 def request(args, origin, token, path, body=None, request_id=None, *, upload=None, expected=None):
     write = body is not None and args.action != "workflow_validate"
     automation = gp_runs.handles(args.action)
+    integration = gp_integrations.handles(args.action)
     digest = getattr(args, "sha256", None)
     try:
         status, data = exchange(
@@ -1232,6 +1351,8 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
             detail += f" Refresh with gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)}."
+        if integration and not args.json:
+            detail += gp_integrations.advice(args, status, code)
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:
@@ -1244,9 +1365,15 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         if code == "file_removed" and expected:
             detail += withdrawn_detail(expected)
         uncertain = write and (status >= 500 or status < 400 or status == 408)
-        if request_id and (automation or args.action in PUBLICATIONS or upload) and not structured:
+        if (
+            request_id
+            and (automation or integration or args.action in PUBLICATIONS or upload)
+            and not structured
+        ):
             uncertain = True
-        if args.action in LANDING_WRITES or (automation and write and code == "recovery_required"):
+        if args.action in LANDING_WRITES or (
+            (automation or integration) and write and code == "recovery_required"
+        ):
             detail, uncertain = landing_error(
                 args, status, code, detail, uncertain or not structured
             )
@@ -1273,7 +1400,9 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             status=status,
         )
         return 3, None
-    if automation:
+    if integration:
+        valid = status == 200 and gp_integrations.validate(args, data)
+    elif automation:
         valid = status == 200 and gp_runs.validate(args, data)
     else:
         created = (
@@ -1362,7 +1491,9 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if args.action == "workflow_dispatch":
+    if gp_integrations.handles(args.action):
+        warning = gp_integrations.warning(args)
+    elif args.action == "workflow_dispatch":
         warning = (
             f"Dispatch workflow {args.workflow} at {args.oid}. Retry with the original credential."
         )
@@ -1536,9 +1667,12 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        output = (
-            gp_runs.human(args, data, origin) if gp_runs.handles(args.action) else human(args, data)
-        )
+        if gp_integrations.handles(args.action):
+            output = gp_integrations.human(args, data)
+        elif gp_runs.handles(args.action):
+            output = gp_runs.human(args, data, origin)
+        else:
+            output = human(args, data)
         print(output, end="" if output.endswith("\n") else "\n")
         if args.action == "fork":
             fork_commands(data["id"], args.id, origin, token)

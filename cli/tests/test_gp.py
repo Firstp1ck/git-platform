@@ -106,6 +106,7 @@ class LoopbackCase(unittest.TestCase):
         preview=None,
         followups=(),
         calls=None,
+        stdin=None,
         **env,
     ):
         self.server.calls = []
@@ -128,6 +129,7 @@ class LoopbackCase(unittest.TestCase):
         }
         result = subprocess.run(
             command + args,
+            input=stdin,
             text=True,
             capture_output=True,
             timeout=6,
