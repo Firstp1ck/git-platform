@@ -597,6 +597,140 @@ def personal_upgrade(root, data, env, previous, token, base, password=None):
     )
 
 
+def community_upgrade(
+    root, data, env, previous, owner, contributor, git, head, password
+):
+    before = shutil.copytree(data, root / "before-community")
+    old, new = previous.parent / "cli/gp.py", ROOT / "cli/gp.py"
+    isolated = dict(env, GIT_PLATFORM_DATA=str(before))
+
+    def cli(*args, program=new, token=owner, denied=False):
+        value = run(
+            sys.executable,
+            program,
+            "--json",
+            *args,
+            cwd=root,
+            env=dict(isolated, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token),
+            denied=denied,
+        )
+        return json.loads(value.splitlines()[-1] if denied else value)
+
+    def manage(*args):
+        return run(*MANAGE, *args, env=isolated, cwd=BACKEND)
+
+    run(
+        sys.executable,
+        previous / "manage.py",
+        "migrate",
+        "--noinput",
+        env=isolated,
+        cwd=previous,
+    )
+    with server(isolated, backend=previous) as url:
+        cli(
+            "repo", "visibility", "1", "public", "--confirm", "alice/relay", program=old
+        )
+        fork = cli("repo", "fork", "1", "visitor-copy", program=old, token=contributor)
+        historical = cli("pr", "show", "1", "1", program=old)
+        assert cli("pr", "show", "1", "1") == historical
+        assert cli("discussion", "list", "1", denied=True)["code"] == "not_found"
+        if password:
+            run(
+                "node",
+                ROOT / "tests/browser_community.mjs",
+                stdin=json.dumps(
+                    {
+                        "url": url,
+                        "password": password,
+                        "rid": "1",
+                        "number": "1",
+                        "legacy": True,
+                    }
+                ),
+                timeout=60,
+            )
+    original = schema(before)
+    copy = shutil.copytree(before, root / "upgrade-community")
+    isolated["GIT_PLATFORM_DATA"] = str(copy)
+    bare = copy / "repos/1.git"
+    collision = "refs/git-platform/proposals/2/1"
+    git("-C", bare, "update-ref", collision, head)
+    git("-C", bare, "pack-refs", "--all")
+    error = run(*MANAGE, "migrate", "--noinput", env=isolated, cwd=BACKEND, denied=True)
+    assert "propos" in error.lower() and schema(copy) == original
+    git("-C", bare, "update-ref", "-d", collision, head)
+    manage("migrate", "--noinput")
+    manage("migrate", "hosting", "0012", "--noinput")
+    assert schema(copy) == original
+    manage("migrate", "--noinput")
+    with server(isolated) as url:
+        assert cli("pr", "show", "1", "1", program=old) == historical
+        assert cli("pr", "show", "1", "1") == historical
+        cli("community", "set", "1", "--outside", "true", "--version", "0")
+        branch = ["--source", str(fork["id"]), "--base", "main", "--head", "topic"]
+        preview = cli("pr", "preview-fork", "1", *branch, token=contributor)
+        assert preview["head_oid"] == head
+        version = str(preview["visibility_version"])
+        topic = cli(
+            "discussion",
+            "create",
+            "1",
+            "--category",
+            "general",
+            "--title",
+            "Help",
+            "--body",
+            "Where are the docs?",
+            "--visibility-version",
+            version,
+            token=contributor,
+        )
+        publish = [
+            "pr",
+            "create-fork",
+            "1",
+            "--title",
+            "From a fork",
+            "--body",
+            "",
+            *branch,
+            "--base-oid",
+            preview["base_oid"],
+            "--head-oid",
+            head,
+            "--visibility-version",
+            version,
+            "--source-visibility-version",
+            str(preview["source_visibility_version"]),
+            "--confirm-publish-history",
+            "--request-id",
+            str(uuid4()),
+        ]
+        saved = cli(*publish, token=contributor)
+        assert saved["number"] == 2
+        assert cli("pr", "show", "1", "2", program=old)["head"] == "bob:topic"
+        destination = root / "wrong-branch"
+        cli("pr", "checkout", "1", "2", str(destination), program=old, denied=True)
+        assert not destination.exists()
+    restored = shutil.copytree(copy, root / "restored-community")
+    refused_downgrade(copy, isolated, "0012", "IrreversibleError")
+    isolated["GIT_PLATFORM_DATA"] = str(restored)
+    manage("reconcile_proposals", "1")
+    assert schema(restored) == schema(copy)
+    assert git("-C", restored / "repos/1.git", "rev-parse", collision) == head
+    with server(isolated) as url:
+        assert cli(*publish, token=contributor) == saved
+        assert cli("discussion", "show", "1", str(topic["number"]))["author"] == "bob"
+        assert cli("pr", "show", "1", "2")["fork"]["ready"]
+    isolated["GIT_PLATFORM_DATA"] = str(before)
+    with server(isolated, backend=previous) as url:
+        assert cli("pr", "show", "1", "1", program=old) == historical
+    print(
+        "Personal discovery upgrade, legacy checkout refusal and community restore passed."
+    )
+
+
 def upgrade(
     root,
     previous_backend=None,
@@ -608,6 +742,7 @@ def upgrade(
     integrations_backend=None,
     advice_backend=None,
     tooling_backend=None,
+    personal_backend=None,
     *,
     browser=False,
 ):
@@ -726,6 +861,18 @@ def upgrade(
             tooling_backend,
             owner_last,
             base,
+            owner_password if browser else None,
+        )
+    if personal_backend:
+        community_upgrade(
+            root,
+            data,
+            env,
+            personal_backend,
+            owner_last,
+            token,
+            git,
+            head,
             owner_password if browser else None,
         )
     manage("migrate", "--noinput")
