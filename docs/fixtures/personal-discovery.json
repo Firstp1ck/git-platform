@@ -165,5 +165,79 @@
       "python",
       "typescript"
     ]
+  },
+  "save_pins": {
+    "version": "0",
+    "ids": "8,10",
+    "confirm": "public",
+    "request_id": "1d9ab171-2f88-4c1d-84a0-7d4fab264fc5"
+  },
+  "editor": {
+    "version": 1,
+    "items": [
+      {
+        "id": 8,
+        "owner": "alex",
+        "name": "example",
+        "visibility": "public",
+        "can_collaborate": false,
+        "can_push": false,
+        "can_administer": false,
+        "can_request_access": true,
+        "role": "visitor",
+        "clone_url": "http://127.0.0.1:8000/git/alex/example.git"
+      },
+      {
+        "id": 10,
+        "owner": "lab",
+        "name": "guide",
+        "role": "owner",
+        "visibility": "public",
+        "can_collaborate": true,
+        "can_push": true,
+        "can_administer": true,
+        "can_request_access": false,
+        "clone_url": "http://127.0.0.1:8000/git/lab/guide.git"
+      }
+    ]
+  },
+  "saved": {
+    "ok": true
+  },
+  "pins_changed": {
+    "code": "pins_changed",
+    "detail": "Your pins changed. Compare the saved order before trying again."
+  },
+  "pin_unavailable": {
+    "code": "pin_unavailable",
+    "detail": "Refresh the list of public repositories you can pin."
+  },
+  "guest_pins": {
+    "items": [
+      {
+        "id": 8,
+        "owner": "alex",
+        "name": "example",
+        "visibility": "public",
+        "can_collaborate": false,
+        "can_push": false,
+        "can_administer": false,
+        "can_request_access": false,
+        "role": "visitor",
+        "clone_url": "http://127.0.0.1:8000/git/alex/example.git"
+      },
+      {
+        "id": 10,
+        "owner": "lab",
+        "name": "guide",
+        "role": "visitor",
+        "visibility": "public",
+        "can_collaborate": false,
+        "can_push": false,
+        "can_administer": false,
+        "can_request_access": false,
+        "clone_url": "http://127.0.0.1:8000/git/lab/guide.git"
+      }
+    ]
   }
 }

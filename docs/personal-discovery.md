@@ -231,3 +231,46 @@ suggests alex/parser because it shares Python and TypeScript with
 guide. Display the shared keys in alphabetical order. In this example
 the switcher starts with alex/example because the release at 18:09 UTC
 is newer than the push to guide at 18:07 UTC.
+
+## Pin editor and profile reads
+
+Use GET /account/pins for the unrestricted account's ordered list of
+Repo objects in {version,items}. An empty list starts at version 0.
+Use the existing library lists as the picker with ownership=mine on
+Repositories and ownership=others on Stars. Show the twelve slots
+independently of the current search page. Identify the owner on every
+entry. A private row is disabled in the picker, with an explanation.
+
+POST /account/pins replaces the whole list. Require the existing UUID
+request_id and three string fields. Use version as the canonical decimal
+version from GET, ids as a comma-separated list of distinct positive
+repository IDs in display order or the empty string, and confirm as
+public or the empty string. Require public when an empty list becomes
+nonempty. Explain before confirming that the list, profile and current
+and future biography can be visible to anyone. Show the same warning
+on the biography editor. A private repository cannot be published from
+this screen.
+
+Check unrestricted authority and exact receipt replay before validating
+a new submission. Reject malformed fields and missing confirmation with
+400 invalid_input. A thirteenth ID gets 413 limit_exceeded. In one write
+transaction compare version before checking the current selection.
+Return 409 pins_changed for stale edits. A missing, inaccessible, private
+or otherwise ineligible selection gets the same 409 pin_unavailable
+without identifying the failed ID. Save the order and increment version
+once if it changed. A valid no-op keeps the version. Both return
+{ok:true} and record a receipt. Refetch the editor after success or
+conflict. Never merge or reapply a stale list without a fresh decision.
+
+Add GET /people/{user}/pins with {items} in display order. Apply the
+existing profile eligibility test on the profile and each child route,
+adding the presence of at least one public pin readable by this viewer.
+Keep the original profile fields and counts. If the test fails, use the
+same 404 not_found as a missing person. Filter before serializing rows.
+Return no positions, total, private editor version or hidden gaps.
+An unrestricted owner can still read their empty profile. A scoped
+reader cannot qualify through an unrelated pin.
+
+The new pin write uses the dedicated CLI and editor only. List all
+three operations in the API catalog and leave the general POST
+allowlist unchanged.
