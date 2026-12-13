@@ -101,8 +101,10 @@ The operator file contains light, dark and themes as in the example.
 Use shared IDs with a lowercase slug of up to 48 letters, digits or
 hyphens, starting with a letter. Personal IDs use lowercase UUIDs.
 A slot accepts default, a built-in, a matching personal ID or a shared
-ID. Allow an unchanged missing shared ID to survive an unrelated edit.
-Reject newly selected missing IDs. Show a stock fallback and the saved ID.
+ID. On every save the server checks that the selected palette covers
+the slot's mode, including after a personal edit. An unchanged shared ID
+that disappeared or lost that mode survives unrelated edits. Show the
+stock fallback and saved ID. Reject new selections of unavailable variants.
 
 A palette covers its declared appearance and any explicitly supplied
 opposite variant. Use the declared canvas, accent and colors as the base
