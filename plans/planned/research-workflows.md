@@ -1594,7 +1594,8 @@ job receipts without requeueing.
 
 ### Stage 6b integration decisions
 
-Start from the verified workflow release at 5b8497e. Migration 0009
+Use 5b8497e for the workflow restore check only. Branch workers from
+the approved integration contract at 8f80ee3 or later. Migration 0009
 includes the ordered expansion and launch checks. Keep it unchanged.
 Use [the delivery and moderation contract](../../docs/integrations.md)
 and its [examples](../../docs/fixtures/integrations.json). Preserve
@@ -1693,3 +1694,33 @@ Check Chromium, Firefox and WebKit availability before finalizing the
 compatibility matrix. Cover touch, keyboard, zoom, reduced motion,
 clipboard denial, history, network delays, expired access, stale tips
 and preservation of reading position. Measure requests on a real PR.
+
+### Stage 6b council decision
+
+All three reviewers cleared the revised contract at 8f80ee3. Astra
+scored it 9.5 after 6.5, Neon 9.5 after 6.5 and Opus 8 after 7.
+The parent fixture check and Ruff passed after adding the subscribed
+control. The live exercise still needs the worker implementations.
+
+Opus's launch condition distinguishes the restore baseline from the
+worker base. Use the approved contract at 8f80ee3 or a descendant that
+includes the runner repair, all examples and contract clarifications.
+
+Consider the smaller Opus findings together for the contract and the
+parent's existing moderation test.
+
+1. Owners really rotate receivers, restore backups and inspect uncertain
+   attempts. Anyone with a token can enter an excessive audience version.
+2. An unclear receiver exception or untested event can expose private IDs.
+   An ambiguous timestamp or input error costs diagnosis time.
+3. A disclosed event is irreversible. Other errors permit corrections.
+4. A broken suppression test could pass silently.
+5. Specify recovery timestamps, deployed destination rules and integer
+   bounds in the current documents, plus one subscribed test and control.
+   This adds no production code or dependency.
+6. Every publication passes through the suppression decision.
+7. Existing empty-history checks alone cannot prove it.
+8. Exercise subscription with delivery disabled. Do not add a deployment
+   override or change the HTTP error envelope.
+9. Keep the error detail examples, branch only on codes, and require the
+   backend worker to test a subscribed publication with actual local TLS.

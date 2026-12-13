@@ -248,11 +248,17 @@ def exercise(
             return None
         return json.loads(out)
 
+    if integrations:
+        from integrations import (
+            check_fixtures,
+            configure_destination,
+            exercise_contributions,
+        )
+
+        check_fixtures()
+        configure_destination(folder, env)
     with server(env) as url:
         if integrations:
-            from integrations import check_fixtures, exercise_contributions
-
-            check_fixtures()
             exercise_contributions(url, passwords, manage, cli)
             return
         if automation:

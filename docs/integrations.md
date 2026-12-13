@@ -14,6 +14,7 @@ All POSTs require a UUID request_id and string fields. Unknown or repeated
 fields get 400 invalid_input. Successful writes return 200. Lists with a
 cursor use optional exclusive before, newest integer ID first, 50 items
 and {items,next}. Return null on the last page. Times are UTC.
+Clients classify errors by code. Example detail text may vary.
 
 Check permissions before private lookups, before replay and again inside
 the final write transaction. Use repository_not_found for hidden repos,
@@ -29,7 +30,8 @@ Keep ordinary user, package and workflow credentials distinct.
 Hooks and contribution-policy reads include the repository's current
 visibility and integer visibility_version. Bind both to the confirmation
 on a new subscription or submission. Send visibility_version as a
-canonical nonnegative decimal string, including "0" for a new repository.
+canonical nonnegative decimal string of at most 18 digits, including "0"
+for a new repository. Reject longer inputs with 400 invalid_input.
 After authorized replay, compare both values during validation and
 in the final transaction. A mismatch in either returns 409 visibility_changed,
 even after a round trip to the original visibility. Require a new preview,
@@ -211,7 +213,8 @@ effect, so all retries need the same delivery ID.
   next_at as in the examples. An attempt has number, started_at,
   finished_at, outcome, http_status and uncertain. Outcome is sending,
   accepted, rejected, transport, timeout or interrupted. Unknown times
-  and unavailable HTTP statuses are null.
+  and unavailable HTTP statuses are null. For interrupted attempts use
+  recovery time as finished_at.
 - POST I/deliveries/{id}/retry takes {attempt} with the last known
   attempt number. An owner can advance a waiting retry after a failure.
   Require confirmation of possible duplicate processing in the clients.

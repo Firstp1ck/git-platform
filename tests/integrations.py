@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -83,11 +84,56 @@ def check_fixtures():
     print("Signed body, delivery transitions and confirmed audiences agree.")
 
 
+def configure_destination(folder, env):
+    # Only queue inspection runs here. The delivery command and network stay off.
+    assert "GIT_PLATFORM_DELIVERY" not in env
+    target = {
+        "name": "events",
+        "generation": 1,
+        "host": "receiver.invalid",
+        "port": 443,
+        "address": "1.1.1.1",
+        "path": "/events",
+        "key": secrets.token_hex(32),
+    }
+    config = folder / "destinations.json"
+    config.touch(mode=0o600, exist_ok=False)
+    config.write_text(json.dumps({"destinations": [target]}))
+    env["GIT_PLATFORM_DESTINATIONS"] = str(config)
+
+
 def exercise_contributions(url, passwords, manage, cli):
     repo = cli("repo", "create", "events")
     rid = str(repo["id"])
     name = "alice/events"
     manage("grant", name, "bob", "reader")
+    settings = cli("hook", "list", rid)
+    assert settings["configuration"] == "ready"
+    (target,) = settings["destinations"]
+    assert target["origin"] == "https://receiver.invalid"
+    subscribe = (
+        "hook",
+        "subscribe",
+        rid,
+        target["name"],
+        "--origin",
+        target["origin"],
+        "--revision",
+        target["revision"],
+        "--generation",
+        str(target["generation"]),
+        "--visibility",
+        settings["visibility"],
+        "--visibility-version",
+        str(settings["visibility_version"]),
+        "--events",
+        "issue.opened",
+        "--request-id",
+        str(uuid4()),
+    )
+    hook = cli(*subscribe)
+    assert cli(*subscribe) == hook
+    cli("hook", "list", rid, actor="bob", error="forbidden")
     sponsor = Session(url)
     sponsor.login("bob", passwords["bob"])
     endpoint = f"/repos/{rid}/integrations/contributions"
@@ -155,10 +201,17 @@ def exercise_contributions(url, passwords, manage, cli):
     decide = ("contribution", "decide", rid, str(second["id"]))
     cli(*decide, "accept", error="contribution_stale")
     assert cli(*decide, "reject") == {"ok": True}
+    human = cli("issue", "create", rid, "--title", "Manual issue")
+    (queued,) = cli("hook", "deliveries", rid)["items"]
+    assert queued["event"] == "issue.opened" and queued["subject_id"] == human["number"]
+    assert queued["hook"] == hook["id"] and queued["attempt_count"] == 0
+    assert queued["status"] == "waiting"
     for visibility in ("public", "private"):
         cli("repo", "visibility", rid, visibility, "--confirm", name)
     cli(*submit, error="visibility_changed")
-    assert len(cli("issue", "list", rid)["items"]) == 1
+    assert len(cli("issue", "list", rid)["items"]) == 2
+    stopped = cli("hook", "show", rid, str(queued["id"]))
+    assert stopped["status"] == "stopped" and stopped["attempts"] == []
     print("Revoked authorship and an outdated audience both prevented publication.")
 
 
