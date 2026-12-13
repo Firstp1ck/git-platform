@@ -917,7 +917,8 @@ def upgrade(
             assert admitted == legacy_run
     manage("reconcile_automation", "1", "--cancel-waiting")
     configure_destination(root, env)
-    manage("migrate", "hosting", "0010", "--noinput")
+    if integrations_backend:
+        manage("migrate", "hosting", "0010", "--noinput")
     prior = integrations_backend or BACKEND
     with server(env, backend=prior) as url:
         if integrations_backend:
@@ -972,7 +973,14 @@ def upgrade(
         (queued,) = owner("deliveries")["items"]
         assert queued["hook"] == subscribed["id"] and queued["status"] == "waiting"
         assert queued["subject_id"] == created["number"]
+    # Without an archived host the current server needs its current
+    # schema, including the pending receive check on workflow replay.
+    if not integrations_backend:
+        manage("migrate", "hosting", "0010", "--noinput")
     refused_downgrade(data, env, "0009", "Removing integrations would discard")
+    if not integrations_backend:
+        manage("migrate", "--noinput")
+        assert schema(data) == current
     previous_schema = schema(data)
     copy = shutil.copytree(data, root / "restore-integrations")
     isolated = dict(env, GIT_PLATFORM_DATA=str(copy))

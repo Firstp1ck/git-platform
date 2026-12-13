@@ -26,3 +26,4 @@ backend/.venv/bin/python -B tests/acceptance.py --automation --browser
 backend/.venv/bin/python -B tests/acceptance.py --integrations --browser
 backend/.venv/bin/python -B tests/acceptance.py --advice --browser
 backend/.venv/bin/python -B tests/acceptance.py --tooling --browser
+backend/.venv/bin/python -B tests/acceptance.py --personal --browser
