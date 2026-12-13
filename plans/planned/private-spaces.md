@@ -17,7 +17,14 @@ applies only to the chosen work. A server-side gateway between Git push
 and the platform must check and apply permissions, including when private
 work reaches the public project. Extend the existing `gp` command with
 the setup, inspection, sharing and publication workflows of a forge CLI.
-The same decisions apply to the web client. The CLI cannot grant rights.
+The same decisions apply to the web client. The CLI cannot grant itself rights.
+
+Ordinary `git push` must work without `gp`. Once a maintainer has confirmed
+a sharing rule, the gateway **automatically publishes matching files**
+on each eligible push, including a push containing both private and
+public files. The original commit remains private. No per-push approval
+is required. Use `gp` and the web UI to configure, preview and confirm
+the rules and inspect each result.
 
 ## Product decisions to review
 
@@ -30,8 +37,7 @@ The same decisions apply to the web client. The CLI cannot grant rights.
   can create a separate space inline. Nobody needs to create a second
   visible project. Members can keep several branches, private source
   files, uploads, PRs and their conversations together. A narrower
-  selection for one file requires a separate space. A public commit cannot
-  contain a private path. A file already published cannot be made secret
+  selection for one file requires a separate space. Private paths must stay out of new public commits. A file already published cannot be made secret
   by changing a label or deleting it in a later commit.
 - Show the actual people and roles before sharing. Say explicitly that new
   members can read **everything already in that space**, including earlier
@@ -46,9 +52,10 @@ The same decisions apply to the web client. The CLI cannot grant rights.
 - Support a fresh private checkout, branch pushes, file browsing and
   review from the CLI and web. In a private context, creation stays
   private. Losing access must never fall back to a public write. A public
-  PR is a separate operation with a separate final confirmation.
+  PR is a separate result of the pre-approved rule. Public visibility
+  starts when the gateway publishes it, before the PR is merged.
 
-The proposed defaults for mixed pushes and ordinary Git are in the
+The proposed mechanics for mixed pushes and ordinary Git are in the
 [gateway design](../../docs/private-spaces.md#push-gateway). Challenge
 the plan with one push containing a public fix, a private document and a
 private file deleted in an earlier commit. Identify exactly what a plain
@@ -111,8 +118,8 @@ the revised proposal with fresh readers before parallel implementation.
    from the same approved commit. The parent owns live acceptance, old
    client checks, operator guidance and integration. Cover branch creation,
    a separate checkout, file uploads, private PRs, comments and review.
-3. Verify gateway publication separately. A private review remains usable
-   even if publication is unavailable. Require public protections and
+3. Verify automatic publication through the gateway. Keep private reviews usable
+   when publication is unavailable. Require public protections and
    new public approvals, and report exactly when the release becomes visible.
 4. Run independent implementation reviews, then exercise the installed
    application with real Git, Waitress, SQLite, both CLI output modes and
@@ -123,8 +130,7 @@ the revised proposal with fresh readers before parallel implementation.
 
 ## Problems
 
-The existing shared contribution workers occupy all three available
-worker slots. Finish or integrate their work without interrupting them.
-Launch the private work council when the three review slots are available.
+The shared contribution workers finished. Complete the independent
+reviews and integrate their changes before freezing the platform contract.
 The preceding council reached Opus quotas on both providers. Verify
 availability for this council and record any fallback separately.

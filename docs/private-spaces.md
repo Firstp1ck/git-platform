@@ -8,7 +8,7 @@ user workflows and the questions for the council.
 
 ## What the lock means
 
-The host restricts access to authorized accounts, including the owner.
+The project owner and the people listed for a space can read its contents.
 It cannot recall a download, a clone or a screenshot. An authorized person
 can disclose what they have read. Server operators and anyone with full
 backup access are trusted. The lock does not promise end-to-end encryption
@@ -33,7 +33,8 @@ what can be stored, where it can be read and who may publish it.
 
 Ben works on a private branch with people from the Release team. His push
 changes `README.md` and `internal/pricing.pdf`. An earlier commit added
-and then deleted a draft. The project owner wants the README change public.
+and then deleted a draft. The owner already confirmed a rule that publishes
+changes to `README.md` from Ben's branch into a public PR against `main`.
 
 1. The gateway identifies Ben and the selected destination. It checks the
    current grant, branch rules, file policies and any limits. The original
@@ -45,9 +46,9 @@ and then deleted a draft. The project owner wants the README change public.
    If a second team owns a restricted path that Ben's space cannot read,
    refuse the whole update. Even a temporary copy of the original commit
    in that space would share too much.
-3. The publisher reviews a proposed public change made from the README
-   alone. Recheck rights, file rules and both tips at confirmation. Write
-   a new commit with the public parent, then open a normal public PR.
+3. The gateway automatically applies the approved rule to the final
+   README. It rechecks rights, rules and both tips before disclosure,
+   writes a new commit with a public parent and opens or updates a PR.
    The old draft, PDF, private commit messages and review notes stay private.
    Record the mapping between both commits only in the private space.
 4. The public URL advertises only public data. Nobody following a public
@@ -90,9 +91,8 @@ receipt and status. A publication failure leaves the private work intact.
 - [Git's pre-receive hook](https://git-scm.com/docs/git-receive-pack)
   can reject a staged push in quarantine. Passing it admits the pack, so a
   hook alone cannot split a mixed history or remove unrelated objects.
-  The council must choose between a staged receive followed by verified
-  publication and a simpler refusal of unconfirmed writes to restricted
-  public destinations. Preserve hook protections for missing branches and
+  Require staged receive and independent publication for mixed pushes.
+  Preserve hook protections for missing branches and
   reserved refs. Never execute code supplied by the project.
 - Pin the actor, credential scope, destination, previous and proposed tips,
   policy and audience versions. Recheck them under the writer lock before
@@ -119,14 +119,17 @@ gp space access 7 SPACE
 gp space clone 7 SPACE ./release
 cd release
 git switch -c candidate
-# Commit changes locally.
-gp space preview 7 SPACE --branch candidate
 git push -u origin candidate
+# An owner previews and confirms the rule before Ben's first shared edit.
+gp space rule preview 7 SPACE --branch candidate --base main --path README.md --pusher ben
+gp space rule confirm 7 SPACE --plan PLAN --sha256 DIGEST
+# Ben commits changes locally. This preview is optional.
+gp space preview 7 SPACE --branch candidate
+git push
 gp space status 7 SPACE --branch candidate
 gp space pr create 7 SPACE --base main --head candidate --title "Update guide"
 gp space upload 7 SPACE ./build.zip
-gp space publish preview 7 SPACE --branch candidate --base main --path README.md
-gp space publish confirm 7 SPACE --plan PLAN --sha256 DIGEST
+gp space rule pause 7 SPACE RULE
 ```
 
 Show the selected account, project, branch, destination, actual readers,
@@ -144,7 +147,7 @@ has verified the pushed bytes.
 | Role | Rights in one space |
 | --- | --- |
 | Owner | Always listed. Creates spaces, appoints co-maintainers, manages membership, archives and authorizes public release. |
-| Manager | Manages this audience and its work. Can invite reviewers and contributors, but cannot grant management or publish publicly. |
+| Manager | Manages this audience and its work. Can invite reviewers and contributors, but cannot grant management or activate a public rule by default. |
 | Contributor | Uploads, edits branches and proposes changes. Can review someone else's work. |
 | Reviewer | Reads all space content, downloads, clones, comments and reviews. |
 | Viewer | Reads all space content, downloads and clones. |
@@ -154,7 +157,10 @@ owner. Delegation allows creating new spaces and managing ones they create
 or are assigned. It grants no visibility into other spaces. Losing the
 writer role or delegation removes derived management access, including
 on spaces they created. Preserve only separately authorized lower rights.
-An owner can always see and recover their spaces.
+An owner can always see and recover their spaces. Only the owner can
+delegate the separate right to approve a publication rule to a specific
+co-maintainer for a specific space and public target. Revoke that right
+when management or public write access ends. Pause their rules at once.
 
 Use a named active account as the basic grant. A team can select a set of
 people for review. Show the actual list and check its version on save.
@@ -268,36 +274,111 @@ other private project data. Check disk exhaustion, interrupted creation,
 abandoned locks and safe reversal of empty migrations. Refuse a downgrade
 that would discard grants, audit history, receipts, pending jobs or data.
 
-## Publishing through the gateway
+## Automatic publication under pre-approved rules
 
-A separate **Prepare public PR** operation preserves the private PR.
-The owner selects changes against a pinned public base and supplies fresh public
-text. Show exact paths, operations, file modes, resulting content, public
-author identity and destination before final confirmation. Start with
-nothing selected. A diff can miss private data elsewhere in a selected
-file. Make the complete exported files reviewable. Reject entries that
-cannot be shown faithfully. A human must check the content for secrets.
+The maintainer confirms a rule once. Each eligible push then publishes the
+matching content automatically. Ordinary Git works without `gp`. A private
+review, a push to another branch or an upload outside the rule has no
+publication effect. Public visibility begins when the generated commit
+becomes fetchable, even if nobody has merged the public PR.
 
-Build a new commit with only the public base as parent. Keep private
-ancestors, author metadata, messages, filenames outside the selection,
-comments, votes, attachments and links to the space out of public objects
-and events. Public automation and notifications can run once data is
-published. Explain that opening the PR is already a disclosure. Require
-fresh public checks and approvals. Never use the fork submission route
-with the private head. Never stage unapproved objects in public storage,
-even temporarily. If the public base, audience, rights or selection change
-before acceptance, discard the preview and require fresh review.
+### What a maintainer approves
 
-A disposable Git 2.56.1 check used a private branch with two commits, a
-deleted draft, an extra file and an edited public guide. The receiving hook
-rejected an unexpected tip without retaining incoming objects. An approved
-push stored the original history privately. A fresh commit containing
-the selected guide had exactly one public parent. The public
-store and a fresh clone both lacked the private commits, the deleted blob
-and the extra blob. Both passed strict Git integrity checks. This tested
-local Git admission and object layout. Server authorization, UI, smart HTTP,
-atomic publication, concurrency and recovery still need implementation tests. Repeat the [Git experiment](../tests/private_history.py) with
-`backend/.venv/bin/python -B tests/private_history.py` from the project root.
+Show the named public destination, source branch, who may trigger the rule,
+allowed paths, allowed operations, public commit identity and message,
+and whether public jobs and events can run. Display a worked preview and
+a prominent warning that **future matching file contents will be public
+without another prompt**. A path rule can publish a confidential sentence
+typed into an otherwise public file. The preview illustrates the rule and
+cannot predict future bytes.
+
+- Default to no publication. Start with one exact source branch in one
+  space, one public target, named authorized pushers and explicit file or
+  directory selections. Only the owner or an explicitly delegated publisher
+  with current public authority may activate a rule. A private invitation
+  or a team change must never confer publishing rights. Resolve overlapping
+  restrictions in favor of privacy, reject ambiguous policy at save and
+  withhold publication on a runtime conflict.
+- Bind the confirmation digest to project and space IDs, both tips, the
+  source and destination branches, audience, credential identity of the
+  confirmer, policy versions, authorized pushers, file rules, operation
+  types, public metadata and destination behavior. Store an immutable
+  reviewed rule revision and an audit entry. Never accept configuration
+  from a pushed commit. Recheck the owner's delegation and current pusher
+  eligibility on every delivery. A newly invited contributor must not
+  smuggle their work through a later authorized push. Discuss restricting
+  triggering branches to approved writers and requiring explicit review
+  after a merge from another source.
+- Activation records a baseline and previews pre-existing differences.
+  Do not publish a backlog by enabling a rule. For each subsequent update,
+  derive additions and edits from the previous accepted private tip to
+  the new tip. Read bytes from the final tree, never intermediate commits.
+  Permit only regular reviewable files initially. Require separate opt-in
+  for deletions. Treat a rename as a removal and an addition. Hold a
+  cross-boundary move for review. Git stores snapshots, so rename detection
+  is heuristic. Withhold ambiguous changes rather than relying on a score.
+  Reject symlinks, submodules, unexpected mode changes, path ambiguity,
+  unsupported content and excessive sizes in the proposed export.
+- Use a protected, server-managed public review ref and a new public PR as
+  the proposed default destination. Subsequent eligible pushes update that
+  PR while open. Never write directly to a protected target or transfer
+  private votes. Keep the public title, message and author independent of
+  private metadata. Generate the next public tree by applying only approved
+  changes to the previous public state. Preserve unrelated public edits.
+  Refuse drift in the affected public paths, a changed target, rewritten
+  source history or an unexpected PR state. Define explicit rebase and
+  resume behavior for a closed or merged PR before implementation.
+- No change to published content means no public commit, event, counter
+  or timestamp. A private-only push still advances the private comparison
+  baseline. A missed or withheld update must not slip into a later export.
+  Pause that rule until an authorized person reviews a fresh baseline.
+  Preserve the private work and explain the hold privately.
+
+### Durable result and recovery
+
+A successful Git acknowledgment refers to the original private ref. A
+second durable record tracks automatic publication. Tie the receive intent,
+ordered source update and exact rule revision together before acknowledging
+a publishable push. Recover interrupted receives by verifying refs and
+saved evidence under the writer lock. A rejected push produces no export.
+Reconcile a lost acknowledgment with one publication per accepted update,
+including when later pushes return to a previous tip.
+
+Process in order under bounded locks. Pin the staged export, public expected
+parent and policy versions. Revalidate membership, authority, audience,
+rule and repository visibility immediately before irrevocably authorizing
+disclosure. If a rule was paused or revoked before that point, hold the
+export. After it, finish only the approved bytes idempotently, including
+after a crash. Never silently run an old job against the newest branch.
+Notify the publisher privately of a hold or recovery requirement. A paused
+rule cannot withdraw bytes already sent. Restored automatic rules and
+pending work require offline reconciliation before reactivation.
+
+Build a new commit whose parents are exclusively public. Keep private
+ancestry, metadata, filenames outside the selection, messages, PR links,
+votes, attachments and internal audit IDs out of public objects and events.
+No private head may be an input to the public fork publication route.
+Opening the PR triggers the normal public rules and can trigger external
+integrations. Never put unapproved objects in public storage, even briefly.
+
+### Git experiment
+
+The [Git experiment](../tests/private_history.py) uses two test hooks on
+a disposable bare repository. The first refuses pushes until the branch
+is enabled. The second automatically copies the regular file `guide` from
+each accepted tip into a public review branch. Run it from the project
+root with `backend/.venv/bin/python -B tests/private_history.py`.
+
+On Git 2.56.1 a refused push retained no incoming objects. Two mixed
+pushes produced two public commits without manual intervention. A
+private-only push in between left public objects and refs unchanged.
+The public store and a new clone contained exactly the expected objects.
+Both excluded the draft deleted earlier, the internal files and every
+private commit. All stores passed strict Git integrity checks.
+
+This tests local Git with a fixed rule and a known fixture. Production
+still needs the gateway, identity checks, isolation of incoming packs,
+durable rule decisions, smart HTTP, private PRs and recovery.
 
 ## Acceptance gates
 
@@ -317,7 +398,13 @@ atomic publication, concurrency and recovery still need implementation tests. Re
    and after each durable boundary. Replay the same request through a
    restart. Compare disk, database, permissions and independently fetched
    history. Exercise offline restore with withdrawn access and an old host.
-5. Verify the publication manifest in a fresh public clone, including the complete reachable history and event list.
+5. Verify the publication manifest in a fresh public clone, including
+   the complete reachable history and event list.
    Check a deleted draft, an unselected file, an unchanged private prefix
    in a selected file, metadata and comments. Show an actionable refusal
    for unsupported content or a moved target.
+6. Push identical fixtures with plain Git and through the CLI. Confirm
+   matching files publish without a second prompt. Inspect the public PR
+   after a second push, a private-only push, a rule pause, a stale rule,
+   revoked publishing authority, a source rename, a concurrent public
+   change, failed delivery and a repeated push after a lost acknowledgment.
