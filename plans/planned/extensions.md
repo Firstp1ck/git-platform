@@ -127,3 +127,9 @@ checks that pending deliveries stop. Keyboard focus was lost after a
 successful removal followed by a failed read. Chromium reproduced the
 failure and verified recovery after the permission check. The focused
 run passed 38 backend, 15 CLI and 22 browser tests.
+
+The initial browser restore drill failed when the shared fixture gave
+an older server a manifest. Only the current acceptance scenario now
+enables the release notifier. The legacy server gets the original plain
+destination. The complete restore drill then passed, including delivery
+disarm, replay and the previous clients.

@@ -139,3 +139,13 @@ a directory. Both failed before the fix. All 11 backend appearance tests
 now pass. The shared fixture records the five additional color pairs for
 the client and server. The native reviewer preset was unavailable, so
 Sol ran directly with read-only instructions.
+
+Sol's frontend review found that mixed T3 and native files could pass
+validation, local sign-out could discard an edit, deletion could lose
+keyboard focus and custom borders could make inputs disappear. Tests
+reproduced all four problems and passed after the fixes. The updated
+client passed 58 unit and 266 Chromium tests. The live exercise verified
+an upgrade, a browser save, a second device, sign-out and a stale receipt
+after restart. The T3 importer accepts six-digit hex values. Exports
+containing OKLCH need conversion first. Context7 was out of quota.
+The worker used installed types and executable checks.
