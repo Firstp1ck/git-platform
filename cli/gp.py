@@ -73,6 +73,7 @@ gp_advice = _Lazy("gp_advice")
 gp_api = _Lazy("gp_api")
 gp_community = _Lazy("gp_community")
 gp_integrations = _Lazy("gp_integrations")
+gp_mirrors = _Lazy("gp_mirrors")
 gp_personal = _Lazy("gp_personal")
 gp_runs = _Lazy("gp_runs")
 gp_spaces = _Lazy("gp_spaces")
@@ -848,6 +849,59 @@ def automation_commands(commands):
             parser.option("--context", choices=tuple(map(str, range(11))), help="default 2")
 
 
+def mirror_commands(commands):
+    mirrors = commands.add_parser(
+        "mirror", help="Preview and manage repository mirrors as owner"
+    ).add_subparsers(required=True)
+    command(mirrors, "list", "mirror_list")
+    add = command(mirrors, "add", "mirror_add")
+    retryable(add, canonical=True)
+    add.add_argument("direction", choices=("pull", "push"))
+    add.option("--repository", type=confirmation, required=True, metavar="OWNER/NAME")
+    add.option("--mode", choices=gp_mirrors.MODES, required=True)
+    add.option("--mode-version", type=positive, required=True)
+    add.option("--visibility-version", type=version, required=True)
+    add.option("--remote", type=context, help="operator name from mirror list")
+    selection = add.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--all-branches", action=Once, nargs=0)
+    selection.add_argument("--branches", action=Once, help="up to 32 exact names, comma-separated")
+    add.option("--tags", nargs=0, help="include all tags and their reachable history")
+    add.option("--interval", choices=tuple(map(str, gp_mirrors.INTERVALS)), default="0")
+    add.option("--on-push", nargs=0, help="sync outgoing changes on the next worker scan")
+    add.option("--exact", nargs=0, help="allow later rewrites and deletions after approval")
+    add.option("--new-destination", nargs=0, help="attest to a new, empty dedicated destination")
+
+    controls = {}
+    for name in ("reconnect", "approve", "preview", "sync", "pause", "remove"):
+        parser = command(mirrors, name, "mirror_" + name)
+        parser.add_argument("link", type=positive, metavar="LINK")
+        parser.option("--version", type=positive, required=True, help="version from mirror list")
+        retryable(parser, canonical=True)
+        controls[name] = parser
+    for parser in (add, controls["reconnect"]):
+        parser.option("--url", required=True, help="exact HTTPS repository URL, no credentials")
+        parser.option("--revision", help="full operator revision from mirror list")
+        parser.option("--username", help="dedicated remote username for an owner connection")
+        parser.option("--token-stdin", nargs=0, help="pipe the remote token with --username")
+        parser.option(
+            "--confirm-preview",
+            nargs=0,
+            required=True,
+            help="allow a read-only connection that may send the remote credential",
+        )
+    approve = controls["approve"]
+    approve.option("--digest", required=True, help="full digest of the reviewed changes")
+    consent = approve.add_mutually_exclusive_group(required=True)
+    consent.add_argument("--confirm-sync", action=Once, nargs=0, help="approve Preserve updates")
+    consent.add_argument(
+        "--confirm-exact",
+        action=Once,
+        nargs=0,
+        help="approve rewrites and deletions. Confirm complete source visibility for pull "
+        "or remote default branch protection for push",
+    )
+
+
 def integration_commands(commands):
     hooks = commands.add_parser("hook", help="Manage repository event delivery").add_subparsers(
         required=True
@@ -1042,6 +1096,7 @@ TOP_LEVEL_COMMANDS = (
     ("package", "distribution", None),
     ("workflow", "automation", None),
     ("run", "automation", None),
+    ("mirror", "mirror", "Preview and manage repository mirrors as owner"),
     ("hook", "integration", "Manage repository event delivery"),
     ("contribution", "integration", "Declare and moderate automated work"),
     ("advice", "advice", "Preview a review, request it locally or share reviewed text"),
@@ -1175,6 +1230,8 @@ def _build_command(commands, selected):
         automation_commands(commands)
     elif group == "integration":
         integration_commands(commands)
+    elif group == "mirror":
+        mirror_commands(commands)
     elif group == "advice":
         advice_commands(commands)
     elif group == "auth":
@@ -1223,7 +1280,9 @@ def arguments(argv):
     root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
     commands = root.add_subparsers(required=True)
     selected = _selected_command(argv)
-    if selected == "space" and any(gp_accounts.SPACE_TOKEN.search(value) for value in argv):
+    if selected in ("space", "mirror") and any(
+        gp_accounts.SPACE_TOKEN.search(value) for value in argv
+    ):
         raise UsageError("Keep space Git credentials out of command arguments.")
     if selected is not None:
         _build_command(commands, selected)
@@ -1236,6 +1295,8 @@ def arguments(argv):
     try:
         args = root.parse_args(argv)
     except UsageError:
+        if selected == "mirror":
+            raise UsageError("Invalid mirror arguments. See gp mirror --help.") from None
         if selected == "space":
             raise UsageError("Invalid private command or arguments. See gp space --help.") from None
         raise
@@ -1379,6 +1440,8 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if args.action.startswith("mirror_"):
+        return gp_mirrors.endpoint(args)
     if args.action.startswith("space_"):
         return gp_spaces.endpoint(args)
     if is_community(args.action):
@@ -1778,6 +1841,10 @@ def report(
             detail += " Keep the original bytes, filename, target, visibility and source."
     elif uncertain and request_id:
         detail += f" Outcome unknown. Retry the identical command with --request-id {request_id}."
+        if action in ("mirror_add", "mirror_reconnect"):
+            detail += (
+                " Inspect gp mirror list first. Keep the original account, URL and credentials."
+            )
         if action == "workflow_dispatch":
             detail += " Use the original credential. A different token may create a separate run."
     elif uncertain:
@@ -1836,6 +1903,7 @@ def request(
     client=None,
 ):
     space = args.action.startswith("space_")
+    mirror = args.action.startswith("mirror_")
     write = body is not None and args.action not in ("workflow_validate", "space_plan")
     automation = is_automation(args.action)
     community = is_community(args.action)
@@ -1889,6 +1957,9 @@ def request(
             code, detail = "http_error", "Server returned no valid API error."
         if space:
             code, detail = gp_spaces.problem(status, code)
+        if mirror:
+            code, detail = gp_mirrors.problem(status, code)
+            structured = structured and code != "http_error"
         if args.action in ("search", "code_search") and status == 413:
             detail += " Narrow the query and search again."
         if dispatch_credential(token):
@@ -1953,6 +2024,7 @@ def request(
             and (
                 automation
                 or space
+                or mirror
                 or community
                 or integration
                 or advice
@@ -1994,7 +2066,9 @@ def request(
             status=status,
         )
         return 3, None
-    if space:
+    if mirror:
+        valid = status == 200 and gp_mirrors.validate(args, data, token)
+    elif space:
         valid = status == 200 and gp_spaces.validate(args, data, origin)
     elif community:
         valid = status == 200 and gp_community.validate(args, data)
@@ -2099,7 +2173,9 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if args.action.startswith("space_"):
+    if args.action.startswith("mirror_"):
+        warning = gp_mirrors.warning(args)
+    elif args.action.startswith("space_"):
         warning = gp_spaces.warning(args)
     elif is_community(args.action):
         warning = gp_community.warning(args)
@@ -2284,6 +2360,8 @@ def main(argv):
         if hasattr(args, "request_id"):
             request_id = str(args.request_id or uuid.uuid4())
             payload["request_id"] = request_id
+        if args.action.startswith("mirror_"):
+            gp_mirrors.authorize(args, client, payload)
         upload = None
         if args.action in UPLOADS or args.action == "space_upload":
             body, upload = prepare_upload(args, payload)
@@ -2293,7 +2371,7 @@ def main(argv):
                 raise UsageError("JSON request exceeds 1 MiB.")
         if args.action.startswith("space_"):
             gp_spaces.authorize(args, client)
-        elif args.account and token and args.action not in DOWNLOADS:
+        elif args.account and token and args.action not in DOWNLOADS and client.identity is None:
             client.verify()
         if args.action in PERSONAL_ACTIONS or is_community(args.action) or args.action == "detail":
             args.identity = client.identity
@@ -2355,6 +2433,10 @@ def main(argv):
 
     if result:
         return result
+    if args.action == "mirror_list":
+        warning = gp_mirrors.review_warning(data)
+        if warning:
+            print(json.dumps({"warning": warning}) if args.json else warning, file=sys.stderr)
     if args.action == "space_status" and args.branch:
         data["items"] = [row for row in data["items"] if row["branch"] == args.branch]
     if args.action == "issues":
@@ -2370,7 +2452,9 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        if args.action.startswith("space_"):
+        if args.action.startswith("mirror_"):
+            output = gp_mirrors.human(args, data)
+        elif args.action.startswith("space_"):
             output = gp_spaces.human(args, data, origin)
         elif is_community(args.action):
             output = gp_community.human(args, data, origin)

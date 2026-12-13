@@ -303,6 +303,104 @@ python3.13 cli/gp.py repo visibility 7 public --confirm lab/relay
 python3.13 cli/gp.py repo visibility 7 private --confirm lab/relay
 ```
 
+## Mirror a repository
+
+Run `gp mirror list 1` with the owner's unrestricted account token. Check
+the account, host and repository before sharing history or credentials.
+Copy the repository flags and, for an operator connection, the direction,
+name, URL and full revision from this listing. The examples use repository
+1 and mirror 7. Replace the IDs and versions with the ones you reviewed.
+
+Choose `push` to send history to the other server or `pull` to bring it here.
+Hybrid can only push from its public store. Selecting all branches includes
+published review branches before merge. Private spaces cannot be endpoints.
+Even a read-only preview contacts the remote and may send a credential.
+
+For an existing destination, use the default **Preserve** policy. Set
+`REVISION` to the operator revision you reviewed. This example previews
+an hourly push of two branches.
+
+```bash
+gp mirror add 1 push --repository alice/relay --mode private \
+  --mode-version 1 --visibility-version 0 --remote archive \
+  --url https://git.example.org/org/relay.git --revision "$REVISION" \
+  --branches main,release --interval 3600 --confirm-preview
+gp mirror list 1
+```
+
+If owner connections are enabled, enter a clean HTTPS URL without
+`--remote` or `--revision`. For anonymous access, omit both credential
+flags. Otherwise pipe a dedicated remote token to gp. Keep it out of
+arguments, URLs and the platform account variables. The server operator
+can read this credential. This example requests a manual pull preview.
+
+```bash
+read -rs -p 'Remote token: ' remote_token
+echo
+printf '%s\n' "$remote_token" | gp mirror add 1 pull --repository alice/relay \
+  --mode private --mode-version 1 --visibility-version 0 \
+  --url https://git.example.org/org/relay.git --username reader --token-stdin \
+  --all-branches --tags --confirm-preview
+unset remote_token
+```
+
+Each repository supports one pull or up to eight pushes. Choose
+`--all-branches` or up to 32 exact names in `--branches`. Tags are off
+unless you add `--tags`, which includes all tags, even those pointing
+outside the selected branches. The default interval is 0 for manual sync.
+Use 3600, 21600 or 86400 seconds for periodic checks. For push,
+`--on-push` also checks for local changes at the next worker scan.
+
+Wait for `review` in `gp mirror list 1`. Inspect both endpoints, direction,
+selection, schedule and proposed changes. The list shows up to 25 changes.
+The digest covers the entire plan. Anyone with destination access can read
+the full history reachable from the selected tips. Pulling into a public
+project publishes it. Approval also allows future automatic transfers
+within this selection. Set `DIGEST` to the full digest you reviewed.
+
+```bash
+gp mirror approve 1 7 --version 3 --digest "$DIGEST" --confirm-sync
+```
+
+Preserve stops the whole update on a rewrite, deletion or independent
+change. For **Exact**, first create a separate empty destination without a
+README or license. Create it here for pull (private by default) or on the
+remote for push. Keep the original. Add `--exact --new-destination` to
+`mirror add` and use `--confirm-exact` instead of `--confirm-sync` at
+approval. Exact can rewrite or delete previously synced refs. Only approve
+if the pull account sees every source branch and tag or the push destination
+enforces deletion protection for its current default branch.
+
+### Check progress and recover
+
+A receipt acknowledges the request. Check `gp mirror list 1` for the
+worker's result and current version before each operation. These are
+separate examples.
+
+```bash
+gp mirror sync 1 7 --version 4
+gp mirror pause 1 7 --version 5
+gp mirror preview 1 7 --version 6
+gp mirror reconnect 1 7 --version 6 --url https://git.example.org/org/relay.git \
+  --revision "$NEW_REVISION" --confirm-preview
+gp mirror remove 1 7 --version 8
+```
+
+Pause stops future runs. Inspect and align conflicting refs manually,
+then preview and approve again. To rotate credentials on a paused link,
+reconnect to the same URL with the new operator revision or the owner
+credential flags used above. Reconnect keeps the last verified state
+and queues a fresh preview. To change the URL or selection, remove the
+link and create a new one. Removal leaves both repositories intact.
+
+If the worker is busy, let it finish or ask the operator to run recovery.
+After a lost reply, check the list first. To replay any write, including
+`mirror preview`, repeat the exact command with `--request-id UUID`,
+the original reviewed flags and the same account and stdin token. A
+replay can return the original receipt even after removal. With `--json`,
+stdout contains only the [API response](../docs/mirrors.md). Warnings
+and request IDs go to stderr.
+
 ## Share private work in a Hybrid project
 
 A Hybrid repository has a public Git remote and a separate private remote
@@ -1607,7 +1705,7 @@ identify the discussion.
 ## Recovery and automation
 
 Receipt-based writes print their UUID to stderr before sending.
-Legacy `repo create` without `--mode`, previews and Git pushes have no UUID.
+Legacy `repo create` without `--mode`, local previews and Git pushes have no UUID.
 If a receipt is missing, repeat the **identical** command as the same
 account with `--request-id UUID` using the original UUID.
 For workflow dispatch, keep the exact credential. You can also supply
@@ -1631,7 +1729,7 @@ stderr has one JSON object per line. This includes the visibility preview
 when applicable, the `request_id` notice and any error with `code`,
 `detail` and, when available, HTTP `status`. The notice includes a
 `warning` for stars, confirmed public pins, biography changes, renames, forks, attachments and
-publications. Hook and contribution writes also carry a warning. File uploads
+publications. Mirror, hook and contribution writes also carry a warning. File uploads
 also include `sha256`. Private space notices omit the filename.
 
 | Exit | Meaning |
