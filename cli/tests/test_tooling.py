@@ -326,13 +326,15 @@ class ScriptTests(LoopbackCase):
 
     def test_ranked_cursor_checked_without_reordering(self):
         args = ["api", "/search/code", "--query", "q=word", "--query", "before=30"]
-        page = dict(items=[{"id": 8}, {"id": 10}], next=8)
+        page = dict(items=[{"repo": {"id": 8}}, {"repo": {"id": 10}}], next=8)
         result = self.invoke(args, SCHEMA, followups=[(200, page)], calls=2)
         self.assertEqual(json.loads(result.stdout), page)
         for bad in (
             dict(page, next=False),
             dict(page, next={}),
             dict(page, next=30),
+            dict(page, next=5),
+            dict(page, next=9),
             dict(page, items=[]),
         ):
             self.invoke(args, SCHEMA, followups=[(200, bad)], calls=2, exit_code=3)
@@ -364,6 +366,26 @@ class ScriptTests(LoopbackCase):
                 self.assertEqual(result["code"], "interrupted")
             else:
                 self.assertEqual(result["code"], "io_error")
+
+    def test_output_failure_preserves_original_start(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import gp
+
+        args = ["api", "/repos", "--fields", "name", "--query", "before=30", "--paginate"]
+        final = dict(items=[dict(name="private")], next=None)
+        for error, status in ((KeyboardInterrupt(), 130), (OSError(), 3)):
+            err = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ, {"GIT_PLATFORM_TOKEN": TOKEN, **self.environment}, clear=True
+                ),
+                patch("gp_http.Client.api", side_effect=[SCHEMA, final]),
+                patch("sys.stdout") as output,
+                contextlib.redirect_stderr(err),
+            ):
+                output.flush.side_effect = error
+                self.assertEqual(gp.main(args), status)
+            self.assertIn("before=30", json.loads(err.getvalue())["detail"])
 
     def test_single_page_errors_oversize_and_retry_after(self):
         args = ["api", "/repos/7/pulls", "--query", "limit=26"]

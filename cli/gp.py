@@ -1658,7 +1658,18 @@ def main(argv):
         ):
             raise UsageError("A dedicated package token can only be used with package commands.")
         if args.action in ("schema", "api"):
-            print(json.dumps(gp_api.run(args, client)))
+            result = gp_api.run(args, client)
+            try:
+                print(json.dumps(result), flush=True)
+            except (KeyboardInterrupt, OSError) as error:
+                detail = "Output interrupted." + gp_api.restart_hint(args)
+                if isinstance(error, KeyboardInterrupt):
+                    raise Failure("interrupted", detail, 130) from None
+                if isinstance(error, BrokenPipeError):
+                    # Avoid a second buffered flush changing the exit code at shutdown.
+                    with open(os.devnull, "w") as sink:
+                        os.dup2(sink.fileno(), sys.stdout.fileno())
+                raise Failure("io_error", detail) from None
             return 0
         if args.action in SHORTCUTS:
             data = gp_tools.run(args, client)

@@ -359,14 +359,23 @@ def search_page(data, args, origin):
         data["items"], lambda row: search_row(row, args, origin), limit=5
     ):
         return False
-    ids = [row["repo"]["id"] for row in data["items"]]
+    return search_cursor(data, args.repo, args.before)
+
+
+def search_cursor(data, repo, before):
+    ids = []
+    for row in data["items"]:
+        item = row.get("repo")
+        if not isinstance(item, dict) or not positive(item.get("id")):
+            return False
+        ids.append(item["id"])
     cursor = data["next"]
-    if args.repo is not None:
-        return ids == [args.repo] and cursor is None
+    if repo is not None:
+        return ids == [repo] and cursor is None
     # The scan is newest first. Display order groups originals before forks.
     return (
         len(ids) == len(set(ids))
-        and all(args.before is None or key < args.before for key in ids)
+        and all(before is None or key < before for key in ids)
         and (cursor is None or (positive(cursor) and bool(ids) and cursor == min(ids)))
     )
 

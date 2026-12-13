@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlencode
 
 from gp_http import MAX_JSON, Failure, invalid, strict_json
-from gp_response import positive, slug
+from gp_response import positive, search_cursor, slug
 from gp_transfer import UsageError, deadline, read_upload
 
 JSON_LIMIT = 1024 * 1024
@@ -286,6 +286,13 @@ def check_result(data, row, params, *, aggregate=False):
             and (not NUMBER.fullmatch(params["before"]) or cursor >= int(params["before"]))
         ):
             raise invalid("Invalid or non-decreasing page cursor.")
+    if row["path"] == "/search/code":
+        if any(key in params and not NUMBER.fullmatch(params[key]) for key in ("before", "repo")):
+            raise invalid()
+        repo = int(params["repo"]) if "repo" in params else None
+        before = int(params["before"]) if "before" in params else None
+        if not search_cursor(data, repo, before):
+            raise invalid("Inconsistent ranked search cursor.")
     if row["path"] in PROJECTED:
         limit = params.get("limit", "25")
         if not NUMBER.fullmatch(limit) or not len(items) <= int(limit) <= 25:
@@ -337,6 +344,14 @@ def read(client, args, row):
     raise Failure("page_limit", "Reached 100 pages or 8 MiB.")
 
 
+def restart_hint(args):
+    if args.action != "api" or not args.paginate:
+        return ""
+    start = args.params.get("before")
+    restart = f"--query before={start}" if start else "the first page (omit before)"
+    return f" Discard all pages. Restart from {restart} without --paginate and use each next with --query before=ID."
+
+
 def run(args, client):
     if args.action == "api":
         prepare(args)
@@ -375,8 +390,5 @@ def run(args, client):
                 error.detail += " Try --fields or a smaller --query limit=N."
             if row["path"] == "/repos/{id}/pulls/{number}":
                 error.detail += " Use gp pr show for a large pull."
-        if args.paginate:
-            start = args.params.get("before")
-            restart = f"--query before={start}" if start else "the first page (omit before)"
-            error.detail += f" Discarded all pages. Restart from {restart} without --paginate and use each next with --query before=ID."
+        error.detail += restart_hint(args)
         raise error from None
