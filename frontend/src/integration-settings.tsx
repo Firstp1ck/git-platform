@@ -139,8 +139,9 @@ function Subscriptions({
 }) {
   const subscribe = useWrite(path, receipt, true);
   const remove = useWrite("", ack, true);
+  const { checking } = useContext(Access);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [removed, setRemoved] = useState<number>();
+  const focusAfterRemoval = useRef(false);
   const [name, select] = useState("");
   const [chosen, choose] = useState<string[]>([]);
   const [confirmed, confirm] = useState("");
@@ -158,11 +159,12 @@ function Subscriptions({
       removal.dismiss();
   }, [removing, remove.locked, data.items, removal.dismiss]);
   useEffect(() => {
-    if (removed && !paused && !data.items.some((item) => item.id === removed)) {
+    // Settings are hidden during the permission check, even if the list read failed.
+    if (!checking && !removing && focusAfterRemoval.current) {
       heading.current?.focus();
-      setRemoved(undefined);
+      focusAfterRemoval.current = false;
     }
-  }, [removed, paused, data.items]);
+  }, [checking, removing]);
   const matched = !paused && catalog && matchesCatalog(data, catalog) ? catalog : undefined;
   const ready = !paused && (catalogState === "legacy" || !!matched);
   const available =
@@ -220,8 +222,8 @@ function Subscriptions({
     remove.send(
       remove.attempt?.payload ?? {},
       () => {
+        focusAfterRemoval.current = true;
         removal.dismiss();
-        setRemoved(id);
         notify("Removed subscription #" + id + ". Delivery history remains available.");
         refresh();
       },

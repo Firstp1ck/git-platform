@@ -177,6 +177,23 @@ test("stale, failed and empty catalogs retain inspection and removal without rel
   await expect(page.getByLabel("issue.opened")).toBeVisible();
 });
 
+test("removal restores focus even if the next subscriptions read fails", async ({ page }) => {
+  let removed = false;
+  await open(page, settings, {
+    ...base,
+    [hooks]: (r) => (removed ? failure(r, 503, "unavailable") : mock(s.hooks)(r)),
+    [services]: mock(catalog),
+    [hooks + "/3/remove"]: (r) => {
+      removed = true;
+      return r.fulfill({ json: s.ack });
+    },
+  });
+  await button(page, "Remove builds").click();
+  await button(page, "Confirm removal").click();
+  await expect(button(page, "Retry")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Event subscriptions" })).toBeFocused();
+});
+
 test("a denied catalog read removes owner details, even during an edit", async ({ page }) => {
   let denied = false;
   await page.setViewportSize({ width: 320, height: 780 });
