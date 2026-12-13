@@ -1,4 +1,12 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type Dispatch,
+  type SetStateAction,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   Access,
@@ -11,16 +19,32 @@ import {
   useRead,
   useWrite,
 } from "./api";
+import { AutomationSettings } from "./automation-settings";
 import { MergePolicy } from "./merge-policy";
 import { CopyValue, LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 
-type Change = (path: string, fields: Record<string, string>, action: string) => void;
+type Change = (
+  path: string,
+  fields: Record<string, string>,
+  action: string,
+  saved?: () => void,
+) => void;
+const DraftCount = createContext<Dispatch<SetStateAction<number>> | null>(null);
+function useGuardEdit(active: boolean) {
+  const count = useContext(DraftCount);
+  useEffect(() => {
+    if (!active || !count) return;
+    count((n) => n + 1);
+    return () => count((n) => n - 1);
+  }, [active, count]);
+}
 const slug = "[a-z0-9][a-z0-9_\\-]{0,63}";
 
 function Visibility({ repo, change }: { repo: Repo; change: Change }) {
   const target = repo.owner + "/" + repo.name;
   const next = repo.visibility === "private" ? "public" : "private";
   const [confirm, setConfirm] = useState("");
+  useGuardEdit(!!confirm);
   return (
     <section className="panel pad stack">
       <h2>Visibility</h2>
@@ -68,6 +92,7 @@ function Visibility({ repo, change }: { repo: Repo; change: Change }) {
 function AddGrant({ team = false, change }: { team?: boolean; change: Change }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState("reader");
+  useGuardEdit(!!name || role !== "reader");
   return (
     <form
       className="row grant"
@@ -77,6 +102,10 @@ function AddGrant({ team = false, change }: { team?: boolean; change: Change }) 
           team ? "/teams" : "/access",
           team ? { name, role } : { user: name, role },
           "Set " + name + " to " + role,
+          () => {
+            setName("");
+            setRole("reader");
+          },
         );
       }}
     >
@@ -149,6 +178,7 @@ function Remove({ label, detail, remove }: { label: string; detail: string; remo
 
 function Team({ team, change }: { team: Grants["teams"][number]; change: Change }) {
   const [user, setUser] = useState("");
+  useGuardEdit(!!user);
   const { name, role, members } = team;
   const next = role === "reader" ? "writer" : "reader";
   return (
@@ -193,7 +223,12 @@ function Team({ team, change }: { team: Grants["teams"][number]; change: Change 
         className="row grant"
         onSubmit={(e) => {
           e.preventDefault();
-          change("/teams/members", { name, user, action: "add" }, "Add " + user + " to " + name);
+          change(
+            "/teams/members",
+            { name, user, action: "add" },
+            "Add " + user + " to " + name,
+            () => setUser(""),
+          );
         }}
       >
         <label>
@@ -271,6 +306,27 @@ export function Settings({ repo }: { repo: Repo }) {
   const [query] = useSearchParams();
   const root = "/repos/" + repo.id;
   const path = root + "/settings";
+  const automation = query.get("tab") === "automation";
+  return (
+    <>
+      <nav aria-label="Repository settings" className="tabs">
+        <Link to={path} aria-current={!automation ? "page" : undefined}>
+          General
+        </Link>
+        <Link to={path + "?tab=automation"} aria-current={automation ? "page" : undefined}>
+          Automation
+        </Link>
+      </nav>
+      {automation ? (
+        <AutomationSettings root={root} />
+      ) : (
+        <General repo={repo} root={root} path={path} />
+      )}
+    </>
+  );
+}
+function General({ repo, root, path }: { repo: Repo; root: string; path: string }) {
+  const [query] = useSearchParams();
   const after = query.get("after");
   const cursor = query.get("before");
   const before = cursor && positiveId.test(cursor) ? cursor : null;
@@ -281,6 +337,8 @@ export function Settings({ repo }: { repo: Repo }) {
   );
   const events = useRead(root + "/audit" + (before ? "?before=" + before : ""), audit, true);
   const update = useWrite("", ack, true);
+  const [drafts, count] = useState(0);
+  const onSaved = useRef<(() => void) | undefined>(undefined);
   const [policyDirty, setPolicyDirty] = useState(false);
   const [action, setAction] = useState("");
   const [saved, setSaved] = useState(false);
@@ -294,6 +352,7 @@ export function Settings({ repo }: { repo: Repo }) {
     update.send(
       fields,
       () => {
+        onSaved.current?.();
         setSaved(true);
         access.retry();
         events.retry();
@@ -304,7 +363,8 @@ export function Settings({ repo }: { repo: Repo }) {
       target,
     );
   }
-  const change: Change = (suffix, fields, action) => {
+  const change: Change = (suffix, fields, action, saved) => {
+    onSaved.current = saved;
     setAction(action);
     send(root + suffix, fields);
   };
@@ -331,7 +391,7 @@ export function Settings({ repo }: { repo: Repo }) {
         </button>
       </div>
       <LeaveGuard
-        active={update.locked || policyDirty}
+        active={update.locked || policyDirty || drafts > 0}
         message="Leaving discards unsaved edits and request IDs. Any change in progress may still finish."
       />
       <div ref={feedback} tabIndex={-1}>
@@ -348,115 +408,118 @@ export function Settings({ repo }: { repo: Repo }) {
           </p>
         )}
       </div>
-      <fieldset className="security" disabled={update.locked}>
-        <div className="stack">
-          <Rename key={repo.name} repo={repo} change={change} />
-          <MergePolicy
-            root={root}
-            version={access.generation}
-            refreshAudit={events.retry}
-            dirty={setPolicyDirty}
-          />
-          <Visibility key={repo.visibility} repo={repo} change={change} />
-          <section className="panel pad stack">
-            <h2>Audit log</h2>
-            {events.error && <Problem error={events.error} retry={events.retry} />}
-            {events.refreshing && <Loading>Updating audit log</Loading>}
-            {!events.data && !events.error && <Loading>Loading audit log</Loading>}
-            {events.data && !events.data.items.length && <span>No events on this page.</span>}
-            {events.data?.items.map((event) => (
-              <article key={event.id} className="record">
-                <div className="row subtle">
-                  {event.actor ?? "Operator"} · <Timestamp date={event.created_at} />
-                </div>
-                <div className="event">
-                  <strong>{event.action}</strong> · {event.subject}
-                </div>
-              </article>
-            ))}
-            <nav className="row" aria-label="Audit pages">
-              {before && <Link to={page("before", null)}>Newest</Link>}
-              {events.data?.next && (
-                <Link className="button push" to={page("before", String(events.data.next))}>
-                  Older
-                </Link>
-              )}
-            </nav>
-          </section>
-        </div>
-        <div className="stack">
-          {access.error && <Problem error={access.error} retry={access.retry} />}
-          {access.refreshing && <Loading>Updating access</Loading>}
-          {!data && !access.error && <Loading>Loading access</Loading>}
-          {data && (
-            <fieldset className="stack" disabled={!!access.error || access.refreshing}>
-              <section className="panel pad stack">
-                <h2>Access requests</h2>
-                {!data.requests.length && <span>No pending requests.</span>}
-                {data.requests.map(({ user, created_at }) => (
-                  <div className="row record" key={user}>
-                    <div>
-                      <strong>{user}</strong> · Reader <br />
-                      <Timestamp date={created_at} />
-                    </div>
-                    <div className="row push">
-                      <button
-                        aria-label={"Approve " + user}
-                        onClick={() =>
-                          change(
-                            "/requests/decision",
-                            { user, decision: "approve" },
-                            "Approve " + user,
-                          )
-                        }
-                      >
-                        Approve
-                      </button>
-                      <button
-                        aria-label={"Deny " + user}
-                        onClick={() =>
-                          change("/requests/decision", { user, decision: "deny" }, "Deny " + user)
-                        }
-                      >
-                        Deny
-                      </button>
-                    </div>
+      <DraftCount.Provider value={count}>
+        <fieldset className="security" disabled={update.locked}>
+          <div className="stack">
+            <Rename key={repo.name} repo={repo} change={change} />
+            <MergePolicy
+              root={root}
+              version={access.generation}
+              refreshAudit={events.retry}
+              dirty={setPolicyDirty}
+            />
+            <Visibility key={repo.visibility} repo={repo} change={change} />
+            <section className="panel pad stack">
+              <h2>Audit log</h2>
+              {events.error && <Problem error={events.error} retry={events.retry} />}
+              {events.refreshing && <Loading>Updating audit log</Loading>}
+              {!events.data && !events.error && <Loading>Loading audit log</Loading>}
+              {events.data && !events.data.items.length && <span>No events on this page.</span>}
+              {events.data?.items.map((event) => (
+                <article key={event.id} className="record">
+                  <div className="row subtle">
+                    {event.actor ?? "Operator"} · <Timestamp date={event.created_at} />
                   </div>
-                ))}
-              </section>
-              <section className="panel pad stack">
-                <Direct data={data} change={change} />
-                <nav className="row" aria-label="Direct access pages">
-                  {after && <Link to={page("after", null)}>First page</Link>}
-                  {data.next && (
-                    <Link className="button push" to={page("after", data.next)}>
-                      Next page
-                    </Link>
-                  )}
-                </nav>
-              </section>
-              <section className="panel pad stack">
-                <h2>Teams</h2>
-                <span>
-                  Each team grants its role to all members in this repository. Use an existing name
-                  to update a team.
-                </span>
-                <AddGrant team change={change} />
-                {!data.teams.length && <span>No teams yet.</span>}
-                {data.teams.map((team) => (
-                  <Team key={team.name} team={team} change={change} />
-                ))}
-              </section>
-            </fieldset>
-          )}
-        </div>
-      </fieldset>
+                  <div className="event">
+                    <strong>{event.action}</strong> · {event.subject}
+                  </div>
+                </article>
+              ))}
+              <nav className="row" aria-label="Audit pages">
+                {before && <Link to={page("before", null)}>Newest</Link>}
+                {events.data?.next && (
+                  <Link className="button push" to={page("before", String(events.data.next))}>
+                    Older
+                  </Link>
+                )}
+              </nav>
+            </section>
+          </div>
+          <div className="stack">
+            {access.error && <Problem error={access.error} retry={access.retry} />}
+            {access.refreshing && <Loading>Updating access</Loading>}
+            {!data && !access.error && <Loading>Loading access</Loading>}
+            {data && (
+              <fieldset className="stack" disabled={!!access.error || access.refreshing}>
+                <section className="panel pad stack">
+                  <h2>Access requests</h2>
+                  {!data.requests.length && <span>No pending requests.</span>}
+                  {data.requests.map(({ user, created_at }) => (
+                    <div className="row record" key={user}>
+                      <div>
+                        <strong>{user}</strong> · Reader <br />
+                        <Timestamp date={created_at} />
+                      </div>
+                      <div className="row push">
+                        <button
+                          aria-label={"Approve " + user}
+                          onClick={() =>
+                            change(
+                              "/requests/decision",
+                              { user, decision: "approve" },
+                              "Approve " + user,
+                            )
+                          }
+                        >
+                          Approve
+                        </button>
+                        <button
+                          aria-label={"Deny " + user}
+                          onClick={() =>
+                            change("/requests/decision", { user, decision: "deny" }, "Deny " + user)
+                          }
+                        >
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </section>
+                <section className="panel pad stack">
+                  <Direct data={data} change={change} />
+                  <nav className="row" aria-label="Direct access pages">
+                    {after && <Link to={page("after", null)}>First page</Link>}
+                    {data.next && (
+                      <Link className="button push" to={page("after", data.next)}>
+                        Next page
+                      </Link>
+                    )}
+                  </nav>
+                </section>
+                <section className="panel pad stack">
+                  <h2>Teams</h2>
+                  <span>
+                    Each team grants its role to all members in this repository. Use an existing
+                    name to update a team.
+                  </span>
+                  <AddGrant team change={change} />
+                  {!data.teams.length && <span>No teams yet.</span>}
+                  {data.teams.map((team) => (
+                    <Team key={team.name} team={team} change={change} />
+                  ))}
+                </section>
+              </fieldset>
+            )}
+          </div>
+        </fieldset>
+      </DraftCount.Provider>
     </>
   );
 }
 
 function Rename({ repo, change }: { repo: Repo; change: Change }) {
   const [name, setName] = useState(repo.name);
+  useGuardEdit(name !== repo.name);
   const [confirm, setConfirm] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);

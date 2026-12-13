@@ -11,11 +11,14 @@ import {
   useWrite,
   packageTokens,
   issuedPackage,
+  issuedDispatch,
+  dispatchTokens,
   type CreatedToken,
 } from "./api";
 import { CopyValue, LeaveGuard, Loading, Problem } from "./ui";
 
 import { Biography, PendingForks } from "./account-discovery";
+import { workflows, unsupported } from "./automation";
 import { pageLink } from "./routes";
 
 function password(event: FormEvent<HTMLFormElement>) {
@@ -74,23 +77,44 @@ function OneTime({ label, value, done }: { label: string; value: string; done: (
 export function Account({ user }: { user: string }) {
   const [dirty, setDirty] = useState(false);
   const [params, setParams] = useSearchParams();
-  const family = params.get("tokens");
-  const requestedPackages = family === "package" || (!family && params.has("packageBefore"));
-  const [packages, setPackages] = useState(requestedPackages);
+  const requestedFamily =
+    params.get("tokens") ??
+    (params.has("dispatchBefore")
+      ? "dispatch"
+      : params.has("packageBefore")
+        ? "package"
+        : "repository");
+  const requested =
+    requestedFamily === "package" || requestedFamily === "dispatch"
+      ? requestedFamily
+      : "repository";
+  const [family, setFamily] = useState(requested);
+  const packages = family === "package";
+  const dispatch = family === "dispatch";
+  const type = dispatch ? "dispatch token" : packages ? "package token" : "token";
+  const title = type.charAt(0).toUpperCase() + type.slice(1);
   const tokenParams = new URLSearchParams(params);
-  if (packages || params.has("packageBefore"))
-    tokenParams.set("tokens", packages ? "package" : "repository");
-  const path = packages ? "/account/package-tokens" : "/account/tokens";
-  const field = packages ? "packageBefore" : "before";
+  if (dispatch || packages || params.has("packageBefore") || params.has("dispatchBefore"))
+    tokenParams.set("tokens", family);
+  const path = dispatch
+    ? "/account/dispatch-tokens"
+    : packages
+      ? "/account/package-tokens"
+      : "/account/tokens";
+  const field = dispatch ? "dispatchBefore" : packages ? "packageBefore" : "before";
   const cursor = params.get(field);
   const minimum = packages ? "download" : "read";
   const before = cursor && positiveId.test(cursor) ? cursor : null;
   const endpoint = path + (before ? "?before=" + before : "");
-  const standard = useRead(packages ? null : endpoint, tokens);
+  const standard = useRead(packages || dispatch ? null : endpoint, tokens);
   const dedicated = useRead(packages ? endpoint : null, packageTokens);
-  const list = packages ? dedicated : standard;
+  const external = useRead(dispatch ? endpoint : null, dispatchTokens);
+  const list = dispatch ? external : packages ? dedicated : standard;
   const choices = useRead("/repos", repos, false, params.toString());
-  const create = useWrite<CreatedToken>(path, packages ? issuedPackage : issued);
+  const create = useWrite<CreatedToken>(
+    path,
+    dispatch ? issuedDispatch : packages ? issuedPackage : issued,
+  );
   const replace = useWrite("/account/recovery", recovery);
   const revoke = useWrite("", ack);
   const [id, setId] = useState("");
@@ -103,26 +127,40 @@ export function Account({ user }: { user: string }) {
   const [target, setTarget] = useState<number>();
   const [revoked, setRevoked] = useState<number>();
   const [replacing, setReplacing] = useState(false);
-  const memberships = choices.data?.items ?? [];
+  const memberships = choices.data?.items.filter((r) => !dispatch || r.can_administer) ?? [];
   const selected = memberships.find((r) => String(r.id) === id);
+  const [revision, setRevision] = useState("");
+  const [destination, setDestination] = useState("");
+  const definitions = useRead(
+    dispatch && selected && !lost && !token && list.data
+      ? "/repos/" + selected.id + "/automation/workflows"
+      : null,
+    workflows,
+  );
+  const eligible = definitions.data?.items.filter(
+    (w) => w.enabled && w.definition.triggers.includes("external"),
+  );
+  const workflow = eligible?.find((w) => String(w.id) === revision);
   const scope = selected?.can_push ? requestedScope : minimum;
   const pending = create.pending || revoke.pending || replace.pending;
   const busy = pending || !!token || !!code;
   const confirming = replacing || !!code || !!list.data?.items.some((item) => item.id === target);
   useEffect(() => {
     // Back and Forward must not relabel a one-time credential or a lost issuance.
-    if (busy || lost || packages === requestedPackages) return;
-    setPackages(requestedPackages);
+    if (busy || lost || family === requested) return;
+    setFamily(requested);
+    setRevision("");
     setId("");
     setTarget(undefined);
     setRevoked(undefined);
     setReplacing(false);
     revoke.clearError();
     another();
-  }, [busy, lost, packages, requestedPackages]);
+  }, [busy, lost, family, requested]);
   useEffect(() => {
     setTarget(undefined);
     setScope(minimum);
+    setRevision("");
   }, [before, minimum]);
   useEffect(() => {
     if (create.error || revoke.error) {
@@ -135,6 +173,7 @@ export function Account({ user }: { user: string }) {
   function another() {
     create.clearError();
     setLost(false);
+    setDestination("");
     setToken("");
     setIssuer(crypto.randomUUID());
   }
@@ -167,42 +206,64 @@ export function Account({ user }: { user: string }) {
         <PendingForks user={user} refreshMemberships={choices.retry} />
       </div>
       <div className="row token-kind" role="group" aria-label="Token type">
-        {[false, true].map((dedicated) => (
+        {["repository", "package", "dispatch"].map((kind) => (
           <button
-            key={String(dedicated)}
+            key={kind}
             type="button"
-            aria-pressed={packages === dedicated}
+            aria-pressed={family === kind}
             disabled={busy || lost}
             onClick={() => {
-              if (packages === dedicated) return;
+              if (family === kind) return;
               const next = new URLSearchParams(params);
-              next.set("tokens", dedicated ? "package" : "repository");
+              next.set("tokens", kind);
               setParams(next);
             }}
           >
-            {dedicated ? "Package tokens" : "Repository tokens"}
+            {kind === "dispatch"
+              ? "Dispatch tokens"
+              : kind === "package"
+                ? "Package tokens"
+                : "Repository tokens"}
           </button>
         ))}
       </div>
-      <div ref={tokenPanels} className={"security" + (packages ? " package-credentials" : "")}>
+      <div
+        ref={tokenPanels}
+        className={
+          "security" + (dispatch ? " dispatch-credentials" : packages ? " package-credentials" : "")
+        }
+      >
         <div className="stack">
           <section className="panel pad stack">
-            <h2>{packages ? "New package token" : "New repository token"}</h2>
+            <h2>New {dispatch || packages ? type : "repository token"}</h2>
+            {dispatch && (
+              <span>
+                A dispatch token can only start one workflow revision on its configured branch. It
+                cannot read runs, use Git or satisfy pull request checks.
+              </span>
+            )}
             {packages && (
               <span>
                 Package tokens work only with packages in the selected repository. They cannot
                 access Git, discussions, releases or account settings.
               </span>
             )}
+            {dispatch && token && (
+              <span>
+                {destination} · Issuance ID{" "}
+                <CopyValue value={issuer} label="dispatch issuance ID" />
+              </span>
+            )}
             {token ? (
-              <OneTime label={packages ? "package token" : "token"} value={token} done={another} />
+              <OneTime label={type} value={token} done={another} />
             ) : lost ? (
               <div className="notice stack" role="alert" tabIndex={-1}>
                 <strong>Token creation is unconfirmed.</strong>
                 <span>
-                  Check active {packages ? "package tokens" : "tokens"}, starting with Newest.
-                  Revoke the token with this exact issuance ID before creating another.
+                  Check active {type}s, starting with Newest. Revoke the token with this exact
+                  issuance ID before creating another.
                 </span>
+                {dispatch && <span>{destination}</span>}
                 <CopyValue label="issuance ID" value={issuer} />
                 <button onClick={another} disabled={busy || confirming}>
                   Start a new issuance
@@ -210,7 +271,15 @@ export function Account({ user }: { user: string }) {
               </div>
             ) : (
               <>
-                {packages && list.error?.status === 404 ? (
+                {dispatch && !list.data ? (
+                  list.error ? (
+                    <p>
+                      Dispatch token creation is unavailable. Check the active token list below.
+                    </p>
+                  ) : (
+                    <Loading>Checking dispatch support</Loading>
+                  )
+                ) : packages && list.error?.status === 404 ? (
                   <p>Package token creation requires a server that supports package credentials.</p>
                 ) : choices.error ? (
                   <Problem error={choices.error} retry={choices.retry} />
@@ -218,23 +287,36 @@ export function Account({ user }: { user: string }) {
                   <Loading>Loading memberships</Loading>
                 ) : !memberships.length ? (
                   <p>
-                    You need repository membership to create a token.{" "}
+                    {dispatch
+                      ? "You need owner access to create a dispatch token."
+                      : "You need repository membership to create a token."}{" "}
                     <Link to="/explore">Explore public repositories</Link>
                   </p>
                 ) : (
                   <form
+                    key={family}
                     className="stack"
                     method="post"
                     onSubmit={(e) => {
-                      if (!selected || busy || confirming) return e.preventDefault();
+                      if (!selected || busy || confirming || (dispatch && !workflow))
+                        return e.preventDefault();
                       const confirm = password(e);
+                      if (dispatch)
+                        setDestination("Repository #" + id + " · Workflow revision #" + revision);
                       create.send(
-                        { repo_id: id, scope, issuance_id: issuer, ...confirm },
+                        {
+                          repo_id: id,
+                          ...(dispatch ? { workflow_id: revision } : { scope }),
+                          issuance_id: issuer,
+                          ...confirm,
+                        },
                         (result) => {
                           if (
                             result.issuance_id !== issuer ||
                             result.repo_id !== selected.id ||
-                            result.scope !== scope
+                            ("workflow_id" in result
+                              ? String(result.workflow_id) !== revision
+                              : result.scope !== scope)
                           )
                             return uncertain();
                           setToken(result.token);
@@ -243,6 +325,15 @@ export function Account({ user }: { user: string }) {
                         (problem) => {
                           if (problem.uncertain || problem.code === "request_id_conflict")
                             uncertain();
+                          if (
+                            dispatch &&
+                            ["workflow_changed", "workflow_disabled", "not_found"].includes(
+                              problem.code,
+                            )
+                          ) {
+                            setRevision("");
+                            definitions.retry();
+                          }
                           if (["repository_not_found", "forbidden"].includes(problem.code)) {
                             setId("");
                             setScope(minimum);
@@ -262,6 +353,7 @@ export function Account({ user }: { user: string }) {
                           value={selected ? id : ""}
                           onChange={(e) => {
                             setId(e.target.value);
+                            setRevision("");
                             setScope(minimum);
                             create.clearError();
                           }}
@@ -276,41 +368,97 @@ export function Account({ user }: { user: string }) {
                           ))}
                         </select>
                       </div>
-                      <div>
-                        <label htmlFor="token-scope">Scope</label>
-                        <select
-                          id="token-scope"
-                          value={scope}
-                          disabled={busy}
-                          onChange={(e) => setScope(e.target.value)}
-                        >
-                          <option value={minimum}>{packages ? "Download" : "Read"}</option>
-                          {selected?.can_push &&
-                            (packages ? (
-                              <option value="publish">Publish</option>
-                            ) : (
-                              <option value="write">Write</option>
+                      {dispatch ? (
+                        <div>
+                          <label htmlFor="external-workflow">Workflow revision</label>
+                          <select
+                            id="external-workflow"
+                            value={workflow ? revision : ""}
+                            required
+                            disabled={busy || !eligible?.length}
+                            onChange={(e) => {
+                              setRevision(e.target.value);
+                              create.clearError();
+                            }}
+                          >
+                            <option disabled value="">
+                              Choose a workflow
+                            </option>
+                            {eligible?.map((w) => (
+                              <option value={w.id} key={w.id}>
+                                {w.name} v{w.version} · #{w.id}
+                              </option>
                             ))}
-                        </select>
-                      </div>
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label htmlFor="token-scope">Scope</label>
+                          <select
+                            id="token-scope"
+                            value={scope}
+                            disabled={busy}
+                            onChange={(e) => setScope(e.target.value)}
+                          >
+                            <option value={minimum}>{packages ? "Download" : "Read"}</option>
+                            {selected?.can_push &&
+                              (packages ? (
+                                <option value="publish">Publish</option>
+                              ) : (
+                                <option value="write">Write</option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                    <p className="hint">
-                      {packages
-                        ? scope === "publish"
-                          ? "Download and publish packages while you have write access."
-                          : "List and download packages only."
-                        : scope === "read"
-                          ? "Read and clone only."
-                          : "Read, collaborate and push within your current permissions."}
-                    </p>
+                    {dispatch ? (
+                      <>
+                        {selected &&
+                          (definitions.error ? (
+                            <div role="alert">
+                              {unsupported(definitions.error)
+                                ? "This server does not support workflows."
+                                : "Could not load workflows. Check your owner access."}
+                            </div>
+                          ) : !eligible ? (
+                            <Loading>Loading workflows</Loading>
+                          ) : !eligible.length ? (
+                            <span>No enabled workflows with external dispatch.</span>
+                          ) : workflow ? (
+                            <span>
+                              Repository #{id} · Workflow revision #{revision} ·{" "}
+                              <bdi>{workflow.definition.branch}</bdi>
+                            </span>
+                          ) : null)}
+                        {selected && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setRevision("");
+                              refreshTokens();
+                            }}
+                          >
+                            Refresh workflows
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <p className="hint">
+                        {packages
+                          ? scope === "publish"
+                            ? "Download and publish packages while you have write access."
+                            : "List and download packages only."
+                          : scope === "read"
+                            ? "Read and clone only."
+                            : "Read, collaborate and push within your current permissions."}
+                      </p>
+                    )}
                     <div>
                       Issuance ID <CopyValue value={issuer} label="issuance ID" />
                     </div>
-                    {!confirming && (
-                      <Confirmation
-                        action={packages ? "Create package token" : "Create token"}
-                        pending={create.pending}
-                      />
+                    {!confirming && (!dispatch || !!workflow) && (
+                      <Confirmation action={"Create " + type} pending={create.pending} />
                     )}
                   </form>
                 )}
@@ -372,8 +520,8 @@ export function Account({ user }: { user: string }) {
         </div>
         <section className="panel stack pad">
           <div className="row">
-            <h2>{packages ? "Active package tokens" : "Active tokens"}</h2>
-            <nav className="row push" aria-label={packages ? "Package token pages" : "Token pages"}>
+            <h2>Active {type}s</h2>
+            <nav className="row push" aria-label={title + " pages"}>
               {before ? (
                 <Link to={pageLink("/account", tokenParams, null, field)}>Newest</Link>
               ) : (
@@ -400,11 +548,14 @@ export function Account({ user }: { user: string }) {
           </div>
           {revoked && (
             <span role="status">
-              {packages ? "Package token" : "Token"} #{revoked} revoked.
+              {title} #{revoked} revoked.
             </span>
           )}
           {list.error ? (
             <Problem error={list.error} retry={refreshTokens}>
+              {dispatch &&
+                unsupported(list.error) &&
+                "Dispatch tokens are unavailable on this server. Other token lists remain available."}
               {packages &&
                 list.error.status === 404 &&
                 "Package tokens are unavailable on this server. Repository tokens are managed separately."}
@@ -417,24 +568,28 @@ export function Account({ user }: { user: string }) {
             list.data.items.map((item) => {
               const repo = memberships.find((r) => r.id === item.repo_id);
               return (
-                <article className="record stack" key={item.id}>
+                <article className="record stack" key={family + item.id}>
                   <div className="row">
                     <strong>
-                      #{item.id} · {item.scope}
+                      #{item.id} · {"workflow_id" in item ? "dispatch" : item.scope}
                     </strong>
                     <span>
-                      {item.repo_id === null
-                        ? "All repositories"
-                        : repo
-                          ? repo.owner + "/" + repo.name
-                          : "Repository #" + item.repo_id}
+                      {"workflow_id" in item ? (
+                        <>
+                          Repository #{item.repo_id} · Workflow revision #{item.workflow_id}
+                        </>
+                      ) : item.repo_id === null ? (
+                        "All repositories"
+                      ) : repo ? (
+                        repo.owner + "/" + repo.name
+                      ) : (
+                        "Repository #" + item.repo_id
+                      )}
                     </span>
                     {target !== item.id && (
                       <button
                         className="push"
-                        aria-label={
-                          (packages ? "Revoke package token #" : "Revoke token #") + item.id
-                        }
+                        aria-label={"Revoke " + type + " #" + item.id}
                         disabled={busy}
                         onClick={() => {
                           setTarget(item.id);

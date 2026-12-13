@@ -22,6 +22,7 @@ import {
   type ReviewSummary,
 } from "./landing";
 import { AttemptBrowser, Evidence, Inputs, ReviewHistory } from "./merge-history";
+import { RunnerChecks } from "./runner-checks";
 import { sameTips } from "./threads";
 import { Loading, Person, Problem, Timestamp, WriteProblem } from "./ui";
 
@@ -34,7 +35,7 @@ const blockers = {
   active_attempt: "An attempt is active. Check its status below.",
   changes_requested: "Address the requested changes and ask for another review.",
   approvals_missing: "Ask an independent writer to approve this revision.",
-  checks_required: "The owner must report success for every required manual check.",
+  checks_required: "All required checks must pass before merging.",
   queue_only: "Branch protection requires the queue.",
   queue_waiting: "Another change is waiting for this target. Join the queue.",
 };
@@ -58,6 +59,7 @@ export function reviewStatus(summary: ReviewSummary) {
   return [
     state,
     approvals(summary),
+    summary.blockers.includes("checks_required") && "checks required",
     summary.blockers.includes("changes_requested") && "changes requested",
     failure &&
       failure + " " + (summary.checks.find((item) => item.name === failure)?.status ?? "missing"),
@@ -149,7 +151,9 @@ export function MergeTab({
   refresh,
   dirty,
 }: Props) {
-  const { checking, generation = 0 } = useContext(Access);
+  const { checking, generation = 0, user, automationDenied } = useContext(Access);
+  const [running, setRunning] = useState(false);
+  const member = !!user && repo.role !== "visitor" && !automationDenied;
   const { state, attempt: snapshot } = summary;
   const repository = "/repos/" + repo.id;
   const canDecide = repo.can_push && summary.can_decide;
@@ -218,7 +222,12 @@ export function MergeTab({
   const blocked = summary.blockers.some(
     (reason) => reason !== "queue_only" && reason !== "queue_waiting",
   );
-  const locked = vote.locked || report.locked || manage.locked || publish.locked;
+  const locked =
+    (member && repo.can_push && running) ||
+    vote.locked ||
+    report.locked ||
+    manage.locked ||
+    publish.locked;
   const canSubmit = !!pair && state === "open" && !moved;
   const canLand = canSubmit && !blocked && !unknown && !active;
   const disabled = suspended || recovery || locked;
@@ -513,6 +522,18 @@ export function MergeTab({
                 No current comparison. History and recorded attempts remain available.
               </p>
             )
+          )}
+          {member && (
+            <RunnerChecks
+              root={root}
+              repo={repo}
+              pull={pull}
+              summary={summary}
+              stale={stale}
+              paused={disabled || !canSubmit || !revision}
+              refresh={refresh}
+              dirty={setRunning}
+            />
           )}
           <ReviewHistory root={root} summary={summary} version={generation} />
           <AttemptBrowser root={repository} version={generation} />
