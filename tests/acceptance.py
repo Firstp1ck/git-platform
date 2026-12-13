@@ -259,7 +259,7 @@ def exercise(
         configure_destination(folder, env)
     with server(env) as url:
         if integrations:
-            exercise_contributions(url, passwords, manage, cli)
+            exercise_contributions(url, passwords, manage, cli, git, folder)
             return
         if automation:
             from automation import exercise_automation

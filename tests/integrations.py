@@ -102,7 +102,7 @@ def configure_destination(folder, env):
     env["GIT_PLATFORM_DESTINATIONS"] = str(config)
 
 
-def exercise_contributions(url, passwords, manage, cli):
+def exercise_contributions(url, passwords, manage, cli, git, folder):
     repo = cli("repo", "create", "events")
     rid = str(repo["id"])
     name = "alice/events"
@@ -127,7 +127,7 @@ def exercise_contributions(url, passwords, manage, cli):
         "--visibility-version",
         str(settings["visibility_version"]),
         "--events",
-        "issue.opened",
+        "issue.opened,pull.opened",
         "--request-id",
         str(uuid4()),
     )
@@ -206,13 +206,112 @@ def exercise_contributions(url, passwords, manage, cli):
     assert queued["event"] == "issue.opened" and queued["subject_id"] == human["number"]
     assert queued["hook"] == hook["id"] and queued["attempt_count"] == 0
     assert queued["status"] == "waiting"
+    manage("grant", name, "bob", "writer")
+    replacement = manage("issue_token", "bob")
+    exercise_pulls(repo, policy, cli, git, folder, replacement)
+    deliveries = cli("hook", "deliveries", rid)["items"]
+    assert [(d["event"], d["subject_id"]) for d in deliveries] == [
+        ("pull.opened", 2),
+        ("issue.opened", 2),
+    ]
     for visibility in ("public", "private"):
         cli("repo", "visibility", rid, visibility, "--confirm", name)
+        if visibility == "public":
+            guest = Session(url)
+            for kind, plural in (("issue", "issues"), ("pull", "pulls")):
+                assert cli(
+                    "--anonymous", "contribution", "attribution", rid, kind, "1"
+                ) == {"tool": "formatter"}
+                assert guest.api(f"/repos/{rid}/{plural}/2/automation") == {
+                    "tool": None
+                }
+            guest.api(endpoint, expected=401, error="auth_required")
     cli(*submit, error="visibility_changed")
     assert len(cli("issue", "list", rid)["items"]) == 2
     stopped = cli("hook", "show", rid, str(queued["id"]))
     assert stopped["status"] == "stopped" and stopped["attempts"] == []
     print("Revoked authorship and an outdated audience both prevented publication.")
+    return rid
+
+
+def exercise_pulls(repo, policy, cli, git, folder, token):
+    rid = str(repo["id"])
+    source = folder / "contributor"
+    git("init", "-b", "main", source)
+
+    def local(*args):
+        return git("-C", source, *args, actor="bob", token=token)
+
+    local("config", "user.name", "Bob")
+    local("config", "user.email", "bob@example.invalid")
+
+    def push(text):
+        (source / "notes").write_text(text + "\n")
+        local("add", "notes")
+        local("commit", "-m", text)
+        local("push", repo["clone_url"], "HEAD")
+        return local("rev-parse", "HEAD")
+
+    base = push("Starting point")
+    local("switch", "-c", "format")
+    head = push("Proposal")
+    branches = ("--base", "main", "--head", "format")
+    submit = (
+        "contribution",
+        "submit",
+        rid,
+        "pull",
+        "--tool",
+        "formatter",
+        "--title",
+        "Format notes",
+        "--visibility",
+        "private",
+        "--visibility-version",
+        str(policy["visibility_version"]),
+        "--version",
+        str(policy["version"]),
+        *branches,
+        "--base-oid",
+        base,
+        "--head-oid",
+    )
+    previous = cli(*submit, head, token=token)
+    moved = push("Revised proposal")
+    decision = ("contribution", "decide", rid, str(previous["id"]))
+    cli(*decision, "accept", error="contribution_stale")
+    cli(*decision, "reject", token=token)
+    assert cli("pr", "list", rid)["items"] == []
+
+    key = str(uuid4())
+    pending = (*submit, moved, "--request-id", key)
+    receipt = cli(*pending, token=token)
+    cid = str(receipt["id"])
+    cli("contribution", "decide", rid, cid, "accept")
+    assert cli(*pending, token=token) == receipt
+    detail = cli("contribution", "show", rid, cid)
+    assert (detail["number"], detail["base_oid"], detail["head_oid"]) == (
+        1,
+        base,
+        moved,
+    )
+    assert cli("pr", "show", rid, "1")["author"] == "bob"
+    # Ordinary PR creation has an independent UUID namespace.
+    manual = cli(
+        "pr",
+        "create",
+        rid,
+        *branches,
+        "--title",
+        "Manual comparison",
+        "--request-id",
+        key,
+        token=token,
+    )
+    assert manual["number"] == 2
+    print(
+        "A moved branch blocked approval. Fresh approval preserved both tips and independent PR receipts."
+    )
 
 
 if __name__ == "__main__":
