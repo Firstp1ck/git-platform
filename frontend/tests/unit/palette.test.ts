@@ -151,6 +151,18 @@ test("contrast is corrected for derived pairs on light, dark and mixed canvases"
   }
 });
 
+test("control borders stay visible even when a palette hides its decorative borders", () => {
+  const p = {
+    ...stock.palette,
+    canvas: "#ffffff",
+    colors: { surface: "#ffffff", border: "#ffffff" },
+  };
+  const { colors, variables } = renderPalette(p, "light");
+  for (const bg of [colors.canvas, colors.surface, colors.surfaceRaised])
+    expect(contrast(variables["--control-edge"]!, bg)).toBeGreaterThanOrEqual(3);
+  expect(variables["--edge"]).toBe("#ffffff");
+});
+
 test("portable round trip and T3 subset keep variants and report ignored colors", () => {
   expect(importPalette(JSON.stringify(fjord)).palette).toEqual(fjord);
   const source = {
@@ -185,6 +197,9 @@ test("imports reject oversized files, invalid names, unknown fields, executable 
     { colors: { css: "#ffffff" } },
     { variants: { dark: { colors: { focus: "#ffffff" } } } },
     { colors: { sidebar: "var(--accent)" } },
+    { colors: { sidebar: "#ffffff" } },
+    { id: "foreign", colors: { sidebar: "#ffffff" } },
+    { id: "mixed", colors: { canvas: "#ffffff", accent: "#000000", sidebar: "#ffffff" } },
     { colors: { unknown: "#000000" } },
     { id: "extra", colors: { text: "#ffffff" } },
     { colors: { ["__proto__"]: "#ffffff" } },

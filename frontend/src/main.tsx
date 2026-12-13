@@ -11,7 +11,7 @@ import {
 } from "react-router";
 import { Inbox, LogOut, UserRound } from "lucide-react";
 import { Access, ack, type Failure, type Session, session, request, useWrite } from "./api";
-import { Loading, Missing, More, Problem } from "./ui";
+import { Loading, Missing, More, Problem, useConfirmation } from "./ui";
 import { Notifications } from "./notifications";
 import { Account } from "./account";
 import { returnTarget, signIn } from "./routes";
@@ -201,10 +201,22 @@ function Login({
   );
 }
 
-function Header({ user, change }: { user: string | null; change: (value: Session) => void }) {
+function Header({
+  user,
+  change,
+  guardSignOut,
+}: {
+  user: string | null;
+  change: (value: Session) => void;
+  guardSignOut: boolean;
+}) {
   const location = useLocation();
   const current = (path: string) => (location.pathname === path ? "page" : undefined);
   const logout = useWrite("/logout", session);
+  const confirmation = useConfirmation<boolean>();
+  useEffect(() => {
+    if (!guardSignOut) confirmation.dismiss();
+  }, [guardSignOut, confirmation.dismiss]);
   return (
     <header>
       <div className="frame row">
@@ -248,7 +260,13 @@ function Header({ user, change }: { user: string | null; change: (value: Session
                 {user}
               </Link>
               <ThemePicker />
-              <button onClick={() => logout.send({}, change)} disabled={logout.pending}>
+              <button
+                onClick={(e) => {
+                  if (guardSignOut) confirmation.open(true, e.currentTarget);
+                  else logout.send({}, change);
+                }}
+                disabled={logout.pending || confirmation.choice}
+              >
                 <LogOut />
                 {logout.pending ? "Signing out…" : "Sign out"}
               </button>
@@ -264,6 +282,25 @@ function Header({ user, change }: { user: string | null; change: (value: Session
           </>
         )}
       </div>
+      {guardSignOut && confirmation.choice && (
+        <div className="frame row" role="alert">
+          Signing out discards appearance edits. A submitted save may still finish.
+          <button
+            ref={confirmation.cancel}
+            onClick={confirmation.dismiss}
+            disabled={logout.pending}
+          >
+            Keep editing
+          </button>
+          <button
+            className="danger"
+            disabled={logout.pending}
+            onClick={() => logout.send({}, change)}
+          >
+            Discard and sign out
+          </button>
+        </div>
+      )}
     </header>
   );
 }
@@ -397,7 +434,7 @@ function SessionApp({ mode }: { mode: "light" | "dark" }) {
           <a className="skip" href="#main">
             Skip to content
           </a>
-          <Header user={user} change={change} />
+          <Header user={user} change={change} guardSignOut={appearance.guardSignOut} />
           <main className="frame" tabIndex={-1} id="main" key={user}>
             {error && (
               <Problem error={error} retry={renew}>

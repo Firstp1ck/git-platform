@@ -19,6 +19,7 @@ export function useAppearance(user: string | null | undefined, mode: Mode) {
   const [saved, setSaved] = useState<Appearance>();
   const [error, setError] = useState<Failure>();
   const [loading, setLoading] = useState(false);
+  const [guardSignOut, setGuardSignOut] = useState(false);
   const active = useRef<AbortController | null>(null);
   const minimum = useRef(0);
   const channel = useRef<BroadcastChannel | null>(null);
@@ -88,6 +89,17 @@ export function useAppearance(user: string | null | undefined, mode: Mode) {
       for (const key of Object.keys(variables)) style.removeProperty(key);
     };
   }, [theme, mode]);
-  return { shared, library, account, error, loading, refresh, committed, mode };
+  return {
+    shared,
+    library,
+    account,
+    error,
+    loading,
+    refresh,
+    committed,
+    mode,
+    guardSignOut,
+    setGuardSignOut,
+  };
 }
 export type AppearanceState = ReturnType<typeof useAppearance>;

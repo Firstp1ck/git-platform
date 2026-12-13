@@ -79,7 +79,7 @@ function options(groups: [string, Theme[]][], mode?: Mode) {
 }
 
 function Editor({ state, saved }: { state: AppearanceState; saved: Appearance }) {
-  const { library, refresh, committed } = state;
+  const { library, refresh, committed, setGuardSignOut } = state;
   const [draft, setDraft] = useState<Appearance>();
   const [preview, setPreview] = useState<{ id: string; mode: Mode }>();
   const [deleting, setDeleting] = useState<string>();
@@ -91,6 +91,7 @@ function Editor({ state, saved }: { state: AppearanceState; saved: Appearance })
   const file = useRef<HTMLInputElement>(null);
   const name = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLSelectElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const current = draft ?? saved;
   const { settings } = current;
   const groups: [string, Theme[]][] = [
@@ -108,6 +109,11 @@ function Editor({ state, saved }: { state: AppearanceState; saved: Appearance })
   const full = settings.themes.length >= limits.themes;
   const waiting = ack !== undefined && !!draft;
   const dirty = !!draft && !waiting && JSON.stringify(settings) !== JSON.stringify(saved.settings);
+  const guard = dirty || save.locked;
+  useLayoutEffect(() => {
+    setGuardSignOut(guard);
+    return () => setGuardSignOut(false);
+  }, [guard, setGuardSignOut]);
   useLayoutEffect(() => {
     if (ack !== undefined && !state.loading && !state.error && saved.version >= ack)
       setDraft(undefined);
@@ -211,7 +217,7 @@ function Editor({ state, saved }: { state: AppearanceState; saved: Appearance })
   return (
     <div className="stack">
       <LeaveGuard
-        active={dirty || save.locked}
+        active={guard}
         message="Leaving clears your appearance edits. A submitted save may still finish."
       />
       <fieldset disabled={locked} className="stack">
@@ -414,14 +420,22 @@ function Editor({ state, saved }: { state: AppearanceState; saved: Appearance })
                     default when you save.
                   </p>
                   <div className="row">
-                    <button onClick={() => setDeleting(undefined)}>Keep theme</button>
+                    <button
+                      autoFocus
+                      onClick={() => {
+                        setDeleting(undefined);
+                        requestAnimationFrame(() => deleteButton.current?.focus());
+                      }}
+                    >
+                      Keep theme
+                    </button>
                     <button className="danger" onClick={remove}>
                       Confirm delete
                     </button>
                   </div>
                 </div>
               ) : (
-                <button className="danger" onClick={() => setDeleting(id)}>
+                <button ref={deleteButton} className="danger" onClick={() => setDeleting(id)}>
                   Delete theme
                 </button>
               ))}

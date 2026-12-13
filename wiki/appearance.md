@@ -35,7 +35,27 @@ Use **Export** to share the palette as JSON without your account ID.
 **Import** also accepts compatible T3 Code version 1 files. The importer
 keeps matching color roles and lists skipped roles, such as toolbar and
 terminal colors. It drops collection and management metadata. Use opaque
-`#RRGGBB` values even for skipped colors. Check the sample before saving.
+`#RRGGBB` values even for skipped colors. If a T3 export contains
+`oklch(...)` values, convert them to six-digit hex before importing.
+T3 files put the canvas and accent inside `colors`, as in this example.
+
+```json
+{
+  "version": 1,
+  "id": "paper-light",
+  "name": "Paper light",
+  "appearance": "light",
+  "colors": {
+    "canvas": "#fcfcfc",
+    "accent": "#1b4ed8",
+    "text": "#27272a",
+    "sidebar": "#fafafa"
+  }
+}
+```
+
+Here the importer keeps the canvas, accent and text. It lists
+`sidebar` as ignored. Check the sample before saving.
 
 If another tab saved first, your draft stays open. Export any palette
 you want to keep before reloading the saved version.

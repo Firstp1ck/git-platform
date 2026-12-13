@@ -101,7 +101,7 @@ export function renderPalette(p: Palette, mode: Mode) {
     "--secondary": c.textMuted,
     "--edge": c.border,
     "--line": c.border,
-    "--control-edge": values.border ?? mix(surface, text, 0.5),
+    "--control-edge": common(values.border ?? mix(surface, text, 0.5), 3),
     "--accent": accent,
     "--on-violet": c.accentForeground,
     "--violet": link,

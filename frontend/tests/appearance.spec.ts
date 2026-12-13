@@ -299,7 +299,14 @@ test("imports reject invalid files, preview ignored roles, and export a portable
     await expect(page.getByText("0 of 16 personal")).toBeVisible();
     await expect(button(page, "Save appearance")).toBeDisabled();
   }
-  await upload(JSON.stringify({ ...palette, colors: { ...palette.colors, sidebar: "#123456" } }));
+  const { canvas, accent, colors, ...metadata } = palette;
+  await upload(
+    JSON.stringify({
+      ...metadata,
+      id: "fjord",
+      colors: { canvas, accent, ...colors, sidebar: "#123456" },
+    }),
+  );
   await expect(page.getByText(/Ignored T3 Code colors · sidebar/)).toBeVisible();
   await expect(sampleBox(page)).toHaveCSS("background-color", "rgb(236, 239, 244)");
   await button(page, "Dark").click();
@@ -357,8 +364,10 @@ test("personal variants, reset selections and confirmed removal are one account 
   for (const m of ["Light", "Dark"]) await expect(slot(page, m)).toHaveValue("default");
   await expect(page.getByText("2 of 16 personal")).toBeVisible();
   await slot(page, "Dark").selectOption(sample.saved.settings.dark);
-  await button(page, "Delete theme").click();
-  await button(page, "Keep theme").click();
+  await button(page, "Delete theme").press("Enter");
+  await expect(button(page, "Keep theme")).toBeFocused();
+  await button(page, "Keep theme").press("Enter");
+  await expect(button(page, "Delete theme")).toBeFocused();
   await expect(slot(page, "Dark")).toHaveValue(sample.saved.settings.dark);
   await button(page, "Delete theme").click();
   await button(page, "Confirm delete").click();
@@ -368,6 +377,32 @@ test("personal variants, reset selections and confirmed removal are one account 
   expect(settings.themes.map((t) => t.id)).toEqual([id]);
   expect(settings.light).toBe("default");
   expect(settings.dark).toBe("default");
+});
+
+test("local sign out waits for approval before dropping the appearance draft", async ({ page }) => {
+  let requests = 0;
+  await open(page, path, {
+    "/themes": publicCatalog,
+    [path]: saved,
+    "/logout": (r) => {
+      requests++;
+      return r.fulfill({ json: fixtures.logout });
+    },
+  });
+  await button(page, "Duplicate").click();
+  await page.getByLabel("Theme name").fill("Unfinished");
+  await button(page, "Sign out").click();
+  await expect(button(page, "Keep editing")).toBeFocused();
+  expect(requests).toBe(0);
+  await button(page, "Keep editing").click();
+  await expect(page.getByLabel("Theme name")).toHaveValue("Unfinished");
+  await page.setViewportSize({ width: 320, height: 780 });
+  await button(page, "Menu").click();
+  await button(page, "Sign out").click();
+  await fits(page);
+  await button(page, "Discard and sign out").click();
+  await expect(page.getByLabel("Username")).toBeVisible();
+  expect(requests).toBe(1);
 });
 
 test("a session change drops private colors, drafts and late reads before the next identity is known", async ({
