@@ -1591,3 +1591,54 @@ Added 5b8497e to the offline restore script. All six releases opened
 their respective backups. The workflow release cancelled the waiting
 job without enabling execution, then returned the original workflow and
 job receipts without requeueing.
+
+### Stage 6b integration decisions
+
+Start from the verified workflow release at 5b8497e. Migration 0009
+includes the ordered expansion and launch checks. Keep it unchanged.
+Use [the delivery and moderation contract](../../docs/integrations.md)
+and its [examples](../../docs/fixtures/integrations.json). Preserve
+the original Issue, Pull and Repo responses.
+
+Astra and Opus identified an ambiguity about authorization after a
+browser logout. Subscriptions are repository settings approved by an
+active owner. Browser contributions remain pending across logout but
+lose publication authority on password change or recovery. Token
+submissions depend on that exact token. Rights must still permit
+the operation. Keep owner rejection available when approval fails.
+
+Capture the audience version in each preview. Admission records for
+runs and merges let us exclude completions across private intervals,
+including reconciliation and earlier attempts without a version.
+The event records the admitted revision even if execution never began.
+New automatic submissions have their own receipts and attribution.
+Ordinary PR request IDs stay independent.
+
+Cap the queue, count missed events and expire unsent work after a day.
+A target configuration outage pauses waiting work. A confirmed change
+stops delivery to the old configuration. Reconcile admitted attempts
+after a crash without discarding uncertainty. A restored database cannot
+detect restore on its own. Keep timers stopped until the operator has
+disarmed every repository.
+
+- The backend worker owns backend/, including migration 0010, settings,
+  transactional event capture, authority, moderation, disarm and delivery
+  commands. Test the actual command with a disposable loopback TLS server,
+  injected address transport and test CA restricted to test code. Exercise
+  timeouts, no redirects, queue limits, stop during sending, interruption,
+  recovery, duplicate IDs, invalid configuration and rejected downgrades.
+- The CLI worker owns cli/, its tests and user guide. Exercise stdin and
+  terminal safety, opaque identifiers, paging, replay and older servers.
+- The frontend worker owns frontend/ and browser fixtures there. Apply
+  frontend-design, keep the current shell and check keyboard and 320px
+  flows, drafts, access transitions and interruption during submission.
+- Parent owns shared examples, documentation, scripts and tests/ at the
+  repository root. Verify signed bytes independently, old client behavior,
+  real cross-client moderation, restore, credential loss, public attribution
+  and live browser workflows. Add the integration check to the default
+  script after assembly. Use no real external receiver or provider.
+  Independent Sol reviewers check the integrated changes.
+
+The shared fixture check passed. Running the new optional live test at
+70876ad stopped at the missing contribution CLI command after creating
+a disposable repository. Use it again once both clients and API exist.

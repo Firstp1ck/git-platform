@@ -23,7 +23,17 @@ inaccessible child records. Only an unrestricted owner can read or edit
 delivery settings, inspect delivery history or moderate other people's
 submissions. Store one immutable receipt per author and request ID.
 A mismatch gets 409 request_id_conflict. For an authorized replay,
-return the original response before checking mutable configuration. Keep ordinary user, package and workflow credentials distinct.
+return the original response before checking mutable configuration.
+Keep ordinary user, package and workflow credentials distinct.
+
+Hooks and contribution-policy reads include the repository's current
+visibility and integer visibility_version. Bind both to the confirmation
+on a new subscription or submission. Send visibility_version as a
+canonical nonnegative decimal string, including "0" for a new repository.
+After authorized replay, compare both values during validation and
+in the final transaction. A mismatch in either returns 409 visibility_changed,
+even after a round trip to the original visibility. Require a new preview,
+confirmation and UUID. Preserve the existing Repo response.
 
 ## Selecting a destination
 
@@ -31,12 +41,13 @@ Only the operator can configure targets. With GIT_PLATFORM_DESTINATIONS
 unset, expose no destinations and perform no sends. Otherwise read an
 absolute path to a regular private file owned by the service account
 with mode 0600. Reject symlinks. Limit the file to 64 KiB and 32 unique
-targets. The file is outside repositories, static assets and backups.
-Operators provision signing material separately from the application.
+targets. Reject resolved paths under DATA or WEB_ROOT, including the
+bare repositories and paths copied by the backup procedure. Operators
+provision signing material separately from the application.
 
 The JSON file has a destinations array. Each record has name, generation,
 host, port, address, path and key. Name uses the workflow name grammar.
-Generation is an operator-assigned positive integer. Host is a lowercase
+Generation is an operator-assigned integer between 1 and 2,147,483,647. Host is a lowercase
 ASCII DNS name. Port is 443. Address is a single operator-pinned global
 unicast IP. Use a simple absolute path of up to 256 characters containing
 only ASCII letters, digits, /, dot, underscore and hyphen. Reject double
@@ -50,23 +61,29 @@ settings, redirects, cookies, credentials or repository-supplied headers.
 Use system trust. Tests inject a loopback socket and disposable CA through
 test code only. There is no deployment switch to skip verification or
 permit loopback. Validate the whole configuration before use. A malformed
-file prevents new subscriptions and sends. Return 503 service_unavailable
-for new subscriptions if configuration is invalid. Keep inspection and removal of
-existing subscriptions usable. Bind saved subscriptions to the complete
-target using HMAC-SHA256 with an installation-private key and a distinct
-destination domain prefix. Return that opaque 64-character lowercase
-hex binding as revision. Require the exact revision at creation. Any change,
+file prevents new subscriptions and sends. Missing or invalid configuration
+gets 409 destination_changed on new subscriptions and manual retry requests
+for otherwise eligible deliveries. Keep inspection and removal of existing
+subscriptions usable. Bind the entire target object as compact sorted-key
+UTF-8 JSON prefixed by the ASCII bytes of `gp-destination-v1.`. Use
+HMAC-SHA256 keyed by the UTF-8 installation SECRET_KEY (DATA/secret_key).
+Return that opaque 64-character lowercase hex binding as revision. Require the exact revision at creation. Any change,
 including rotation, requires new owner confirmation. Never redirect a
 queued delivery to a replacement target. Operators change generation
 whenever they replace the recipient or key.
 
-- GET I/hooks returns {destinations,items,configuration}. Configuration
+- GET I/hooks returns {destinations,items,configuration,visibility,visibility_version}. Configuration
   is ready, absent or invalid. Destinations lists {name,generation,origin,revision}
-  in name order. Origin shows the HTTPS hostname. Items lists subscriptions
-  by ascending ID with {id,name,generation,origin,events,visibility,active}.
+  in name order. Origin is https:// followed by the hostname, without
+  a port or trailing slash. Items lists subscriptions
+  by ascending ID with {id,name,generation,origin,events,visibility,active,missed,last_missed_at}.
   Keep the approved origin even after removal. Active requires a matching
-  configured destination, current visibility generation and no removal.
-- POST I/hooks takes {name,generation,origin,revision,events,visibility}. Confirm
+  configured destination, current visibility generation, active approving
+  owner and no removal. Subscription authority belongs to the repository
+  after approval and survives owner logout or credential rotation. Each
+  item also includes integer missed and nullable last_missed_at for
+  overflow. Both start at zero and null respectively.
+- POST I/hooks takes {name,generation,origin,revision,events,visibility,visibility_version}. Confirm
   the exact destination name, generation, origin, audience and data
   category. Events is a comma-separated set drawn from issue.opened,
   pull.opened, pull.merged, release.published and run.completed. Require
@@ -74,9 +91,10 @@ whenever they replace the recipient or key.
   gets 409 destination_changed. A changed audience gets 409 visibility_changed.
   Return {id}. Permit at most one nonremoved subscription per name in a
   repository, with 409 subscription_exists for a duplicate. Keep old IDs
-  reserved. Require removal and explicit creation to replace a subscription.
+  reserved. Cap nonremoved subscriptions at 32 per repository, with
+  413 limit_exceeded on overflow. Require removal and explicit creation to replace a subscription.
 - POST I/hooks/{id}/remove takes no other fields. Mark it removed, stop
-  outstanding work and return {ok:true}. Repeat removal succeeds. Omit
+  waiting work and return {ok:true}. Repeat removal succeeds. Omit
   removed subscriptions from the list. Preserve history and audit actual
   additions and removals. Removal prevents new attempts. A request already
   admitted for transmission may arrive.
@@ -86,7 +104,9 @@ whenever they replace the recipient or key.
 In the transaction that creates a human issue or PR, records a verified
 merge, publishes a release or terminalizes a run, append one immutable
 delivery for each matching subscription. Include reconciliation paths.
-Match on repository, active visibility generation and selected type.
+Match nonremoved subscriptions by repository, stored visibility generation
+equal to the current one and selected type. Never evaluate the computed
+active flag in this transaction.
 Use a unique database key on subscription, event type and subject identity.
 For a merge use the merge attempt ID. Never enqueue on receipt replay,
 held or declined work, synthetic test events or a delivery itself. Suppress
@@ -94,12 +114,30 @@ issue.opened and pull.opened for declared automation to prevent feedback.
 No network calls or configuration reads inside the transaction. A worker
 checks destination identity again before any send.
 
+Record the repository visibility generation in the transaction admitting
+each run or merge attempt. Only send completion events if that generation
+still matches at completion, including after reconciliation. Treat earlier
+rows without a captured generation as ineligible. Use separate admission
+records or nullable columns that preserve all existing SQL triggers.
+No backfill of events. Emit run.completed for success, failed, cancelled,
+blocked and stale. It means the run ended, even when no command executed.
+Never emit for a recovery_required state. The event carries no outcome.
+
+Allow up to 1,000 waiting or sending rows per repository. Consider
+subscriptions in ascending ID order. When there is no room, increment
+the subscription's missed count and record last_missed_at in the same
+transaction. Skip that delivery, leave the primary write intact and
+never backfill it on replay. Show the count and last missed event time
+to the owner in both clients, with a warning that the receiver may need
+to reconcile its state. On visibility change stop all waiting rows for
+the old generation. Running transmissions follow the admission rule below.
+
 Use a stable delivery UUID per row. Store the exact compact UTF-8 JSON
 body with sorted keys. Send only delivery, event, occurred_at, repo_id,
 subject_id and oid. The issue or PR number identifies an opening.
 For the other types use the merge attempt, release or run ID. Oid is
 null for openings and the resulting merge commit, release source commit
-or tested commit otherwise. No names, messages, file contents, logs,
+or admitted run commit otherwise. No names, messages, file contents, logs,
 account data or deep links. Use Content-Type application/json. Send
 X-GP-Delivery (UUID), X-GP-Time (decimal Unix seconds) and X-GP-Signature
 (sha256= followed by lowercase HMAC-SHA256 hex). Sign ASCII time, a dot,
@@ -114,7 +152,12 @@ maximum 50. Require GIT_PLATFORM_DELIVERY=1 on this process. The server
 never sends. Hold a nonblocking per-repository delivery lock, separate
 from Git writers. Take due rows in next_at then ID order. Before each
 send reload configuration, recheck identity, active owner, subscription
-and visibility version. Stop permanently on revocation or mismatch.
+and visibility version. Missing or invalid configuration pauses work.
+On a configuration outage fail the worker command with a sanitized
+diagnostic. Do not start or consume another attempt. An interrupted send
+already consumed an attempt. Reconcile it even during an outage. A valid file with
+a missing target or a changed binding stops the affected waiting delivery.
+Owner deactivation, removal or visibility mismatch also stops it.
 Commit the attempt number and sending state before network I/O. Keep
 the SQL transaction short. Bound one attempt including connection, TLS,
 headers and cleanup to 10 seconds. Do not follow redirects or retain
@@ -129,6 +172,23 @@ attempt uncertain. An interrupted sending row found after acquiring the
 exclusive lock also consumes its attempt and becomes uncertain. Keep
 the same UUID and backoff. Never reset the attempt counter.
 
+Committing sending admits one transmission. Revocation can race that
+transmission. Preserve its actual outcome and uncertainty. Finalize only
+the same sending row and attempt number. A 2xx stays delivered. On any
+other outcome after confirmed revocation, including an interruption,
+stop without retry. Never replace an attempt underneath the worker.
+On takeover resolve abandoned sending attempts before admitting new
+ones. A configuration outage cannot erase an interruption. Record the
+uncertain attempt and leave any eligible retry paused until configuration
+is valid again.
+
+Never start a transmission at or after 24 hours from occurred_at. Mark
+an expired waiting row failed without consuming an attempt. Use occurred_at
+to show the age of a delivery independently of the last transmission
+time. If the next retry falls outside the window, mark failed immediately.
+A waiting delivery alone has non-null next_at. An active attempt has
+outcome sending, null finished_at, null http_status and uncertain=false.
+
 - GET I/deliveries accepts optional before, hook and status filters.
   GET I/deliveries/{id} adds attempts to the summary. Use waiting,
   sending, delivered, failed and stopped. Include the last result and
@@ -138,11 +198,12 @@ the same UUID and backoff. Never reset the attempt counter.
   and unavailable HTTP statuses are null.
 - POST I/deliveries/{id}/retry takes {attempt} with the last known
   attempt number. An owner can advance a waiting retry after a failure.
-  Require confirmation of possible duplicate processing. This sets
+  Require confirmation of possible duplicate processing in the clients.
+  Send no confirmation field beyond the attempt and UUID. This sets
   next_at to now and returns {ok:true}. It never performs a send.
   Reject an initial, superseded, sending, stopped or terminal attempt
-  with 409 delivery_unavailable. Recheck authorization and the target
-  before scheduling. Audit changes.
+  or one outside the 24-hour window with 409 delivery_unavailable.
+  Recheck authorization and the target before scheduling. Audit changes.
 
 ## Declaring automated contributions
 
@@ -152,19 +213,25 @@ This is a declaration. An ordinary credential does not establish
 whether a person used automation. Ordinary issue and PR writes keep
 their existing contracts. Review advice has a separate policy.
 
-- GET I/contribution-policy returns {version,mode} for members, starting
+- GET I/contribution-policy returns {version,mode,visibility,visibility_version} for members, starting
   at 0 and hold. POST takes {version,mode}. Owner only. Accept decline,
   hold or allow. Check the expected version before a no-op. Use 409
   policy_changed for stale writes. Audit and increment on actual changes,
   returning {ok:true}. A policy edit never publishes a held contribution.
-- POST I/contributions takes {kind,tool,title,body,visibility,version}.
+- POST I/contributions takes {kind,tool,title,body,visibility,visibility_version,version}.
   Kind is issue or pull. Tool uses the workflow name grammar. For pull
   require four additional fields, base, head, base_oid and head_oid.
   Require can_collaborate for issues and can_push for pulls. Use the
   original creation validation and size limits. Require current policy
   version and audience. Pin the visibility version, sponsor identity
-  and credential, payload, and both PR tips. Apply the same Git writer
-  lock, visibility recheck and freshness rules as review writes.
+  and credential, payload, and both PR tips. Bind bearer submissions to
+  the original token ID, digest, user, scope and repository. For browser
+  submissions store the user ID and a digest of the Django session auth
+  hash. Compare to the active user's current hash at publication. Logout
+  or expiry alone leaves a proposal intact. Password changes, recovery
+  or token revocation prevent approval. Explain this distinction before
+  submission, including how the sponsor can withdraw a pending proposal.
+  Apply the same Git writer lock, visibility recheck and freshness rules as review writes.
   Reject decline with 403 automation_declined. Hold stores a pending
   submission only. Allow creates the actual issue or pull immediately.
   Return an immutable {id} receipt. After current authorization resolve
@@ -179,8 +246,11 @@ their existing contracts. Review advice has a separate policy.
   in lists or audit rows.
 - POST I/contributions/{id}/decide takes {decision}, accept or reject.
   Only an unrestricted owner may accept. The owner or original sponsor
-  may reject. A final decision gets 409 contribution_decided except on
-  exact replay. Rejection stays available when the source disappears
+  may reject. A sponsor needs the corresponding current submission right
+  to read, reject or replay. A downgraded writer who can still open issues
+  loses access to their PR submissions. An unrestricted owner can reject
+  independently of the sponsor. A final decision gets
+  409 contribution_decided except on exact replay. Rejection stays available when the source disappears
   or the author loses access, at least to the owner. For acceptance
   revalidate original sponsor, credential, current grants, current policy
   (hold or allow), audience generation and both tips. Changed or missing
@@ -190,7 +260,11 @@ their existing contracts. Review advice has a separate policy.
 
 Publication, decision, receipt, authorship, activity and ordinary inbox
 notifications commit together. The sponsor remains the author. Preserve
-one-to-one repository-local attribution even if the owner moderates it.
+one-to-one repository-local attribution in SQL even if the owner
+moderates it. Submission and decision receipts use their acting principals
+and the shared Receipt namespace. Generate a separate internal UUID for
+Pull.request_id. Never reuse either client UUID or expose that internal
+ID. Ordinary PR creation can use the same client-supplied UUID independently.
 Never allow a declared contribution to create an approval, check or
 merge. GET R/issues/{number}/automation and GET R/pulls/{number}/automation
 use the same visibility rules as the published subject. Return {tool}
@@ -201,12 +275,25 @@ Leave old list and detail shapes intact.
 ## Recovery
 
 Migration 0010 follows workflow execution. Guard all identity, ownership,
-uniqueness and terminal state invariants in SQL. Refuse reversal while any
-integration history exists. Stop delivery before backup or restore. An
+uniqueness and terminal state invariants in SQL. Require delivery and
+outcome enums, an immutable payload and subscription identity, zero to
+four attempts, unique consecutive attempt numbers per delivery, and
+next_at exactly for waiting rows. A completed attempt or terminal
+delivery cannot be changed or replaced. Enforce the contribution state,
+a subject number exactly on acceptance, a single repository-local
+attribution per published issue or PR and immutable final decisions.
+Preserve existing triggers. Refuse reversal while any integration
+history exists. Stop delivery before backup or restore. An
 older copy may contain work that a receiver already handled or a removed
 subscription. Keep sending disabled after restore. Provide an offline
-manage.py disarm_deliveries command that retires subscriptions and stops
-outstanding work without sending. Require owner re-enrollment. Review
+`manage.py disarm_deliveries` command with no arguments that covers all
+repositories. Acquire each delivery lock without blocking, in repository
+ID order, and fail with a nonzero exit on contention. Report counts,
+preserve interrupted attempts as uncertain, retire subscriptions and
+stop outstanding work without sending. A partial run is safe to repeat.
+Require owner re-enrollment. A restored database cannot distinguish
+itself from the original, so operators must disarm it before starting any
+delivery timer. Review
 held contributions and account revocations before reopening access.
 
 ## Using integrations
@@ -221,7 +308,7 @@ target, time, outcome, attempt count and uncertainty. Link to a selected
 delivery with delivery={id}. Filters use hook, status and before. Preserve
 context when returning from detail. Offer an early retry only when eligible.
 
-Link members to /repos/{id}/contributions and /contributions/{id} from
+Link members to /repos/{id}/contributions and /repos/{id}/contributions/{id} from
 the existing Issues and Pull requests pages. Identify the sponsor and tool.
 Separate moderation from public discussion. Keep held bodies and pins
 private. Include a state filter and before cursor. Provide explicit
@@ -250,7 +337,7 @@ state. A successful receipt may describe an earlier acknowledgment.
 
 ```text
 hook list R
-hook subscribe R NAME --generation G --origin ORIGIN --revision HASH --events CSV --visibility VISIBILITY
+hook subscribe R NAME --generation G --origin ORIGIN --revision HASH --events CSV --visibility VISIBILITY --visibility-version VISIBLE_VERSION
 hook remove R H
 hook deliveries R [--hook H] [--status STATUS]
 hook show R D
@@ -259,8 +346,8 @@ contribution policy R
 contribution set-policy R MODE --version V
 contribution list R [--state STATE]
 contribution show R C
-contribution submit R issue --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --version V
-contribution submit R pull --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --version V --base BASE --head HEAD --base-oid OID --head-oid OID
+contribution submit R issue --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V
+contribution submit R pull --tool TOOL --title TITLE --body BODY --visibility VISIBILITY --visibility-version VISIBLE_VERSION --version V --base BASE --head HEAD --base-oid OID --head-oid OID
 contribution decide R C accept|reject
 contribution attribution R issue|pull NUMBER
 ```

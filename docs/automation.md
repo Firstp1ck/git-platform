@@ -174,8 +174,8 @@ the repository. The owner can choose an allowed destination and event
 types for their repository. Show exactly which fields leave the server
 before confirmation. Repository data cannot supply a URL, proxy,
 authorization header or signing key. Disable redirects. Enforce the
-operator’s destination restrictions at connection time, including DNS
-answers. Permit a local receiver only in the isolated acceptance setup.
+operator’s destination restrictions at connection time. Connect directly
+to the pinned IP without DNS and verify TLS for the configured hostname. Permit a local receiver only in the isolated acceptance setup.
 
 Store an event and its immutable delivery instructions transactionally.
 Include only IDs, event type, timestamp and the required revision

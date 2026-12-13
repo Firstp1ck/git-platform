@@ -186,6 +186,7 @@ def exercise(
     *,
     landing=False,
     automation=False,
+    integrations=False,
     runner=False,
 ):
     env = {
@@ -248,6 +249,12 @@ def exercise(
         return json.loads(out)
 
     with server(env) as url:
+        if integrations:
+            from integrations import check_fixtures, exercise_contributions
+
+            check_fixtures()
+            exercise_contributions(url, passwords, manage, cli)
+            return
         if automation:
             from automation import exercise_automation
 
@@ -689,6 +696,9 @@ if __name__ == "__main__":
     mode.add_argument(
         "--automation", action="store_true", help="exercise workflow admission"
     )
+    mode.add_argument(
+        "--integrations", action="store_true", help="exercise contribution moderation"
+    )
     parser.add_argument(
         "--runner",
         action="store_true",
@@ -711,5 +721,6 @@ if __name__ == "__main__":
             args.large_fork,
             landing=args.landing,
             automation=args.automation,
+            integrations=args.integrations,
             runner=args.runner,
         )
