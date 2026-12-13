@@ -328,12 +328,13 @@ class Publication:
         }
         result, source = evidence_refs(attempt)
         try:
-            found = self.refs_map(result, source, attempt.target_ref)
+            found = self.refs_map(result, source)
             if found.get(result) != attempt.candidate_oid or found.get(source) != attempt.head_oid:
                 return proof
             self.verify_commit(attempt)
             proof["verified"] = True
-            target = found.get(attempt.target_ref)
+            # Current reachability is independent of the recorded merge proof.
+            target = self.ref(attempt.target_ref)
             if target:
                 proof["reachable"] = (
                     self.run(

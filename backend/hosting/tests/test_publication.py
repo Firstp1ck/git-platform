@@ -285,6 +285,13 @@ class RecoveryTests(LandingCase):
         self.assertEqual(self.review()["state"], "merged")
         self.assertEqual(git(self.bare, "rev-parse", "main"), candidate)
 
+    def test_unreadable_target_preserves_verified_merge_evidence(self):
+        attempt = self.submit()
+        (self.bare / "refs/heads/main").write_text("invalid ref\n")
+        proof = self.show(attempt)["result"]
+        self.assertTrue(proof["verified"])
+        self.assertIsNone(proof["reachable"])
+
     def test_unreadable_evidence_never_proves_absence(self):
         with patch.object(Publication, "publish", side_effect=Stop), self.assertRaises(Stop):
             self.submit()
