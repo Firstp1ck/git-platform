@@ -313,3 +313,44 @@ views with null paging. Both library lists have response object,
 cursor page, order ascending, max 25 and opt_in false. Their page
 numbers increase regardless of the selected sort. Keep the three
 existing field projections unchanged.
+
+## README and root files at one revision
+
+Add GET /repos/{id}/overview?ref=BRANCH to the catalog as a readable,
+unpaged object with general GET enabled. Use the existing branch syntax,
+ref_not_found response and repository access rules. Accept only ref.
+On a branch root, use this call in place of the root tree read. The
+response extends the tree's {oid,items} with readme, which is null
+when no candidate exists or {name,kind,text} for the chosen entry.
+The outer oid identifies the commit for both parts.
+
+Resolve the branch once. Enumerate the root at that commit and retain
+the object IDs internally. Try regular files first. Among them prefer
+the exact names listed above in order, then ASCII case variants in
+the same order, breaking ties by ascending raw filename bytes. If
+only directories, symlinks or submodules match, return unsupported
+for the best match without opening it. Read the selected blob by
+object ID. Apply the ordinary 512 KiB binary and UTF-8 preview rules.
+Use text only for kind text. Return null text for binary, too_large,
+unsupported and unavailable. Use unavailable for a failed blob read
+after a successful tree listing. If adding the preview would exceed
+8 MiB of encoded JSON, drop its text and return too_large. If the
+tree itself cannot fit, return 413 limit_exceeded.
+
+Keep Git work outside SQL. Recheck identity, read permission and the
+captured visibility version in a short transaction before returning a
+result or Git error. Current denial takes precedence. If the version
+changed but the repository is still readable, return 503
+service_unavailable and discard the captured data. A concurrent push
+can leave a coherent earlier commit on screen. Refresh replaces both
+the list and the README together.
+
+For older servers only, 404 not_found on overview falls back once to
+the ordinary root tree. A missing branch, hidden repository, changed
+audience or failed authorization must never trigger that fallback.
+Keep the previous subfolder, file, line and tag routes. A plain README
+or README.txt uses wrapped preformatted text. In Markdown recognize
+at least headings and fenced blocks. Display unsupported markup as
+literal text. Keep images and embedded HTML inert. Give the tree a
+focus target and preserve keyboard access to Jump to files, even with
+a long README.

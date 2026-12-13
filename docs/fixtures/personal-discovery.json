@@ -331,5 +331,45 @@
       }
     ],
     "more": false
+  },
+  "overview": {
+    "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "items": [
+      {
+        "name": "README",
+        "kind": "blob"
+      },
+      {
+        "name": "README.md",
+        "kind": "blob"
+      },
+      {
+        "name": "docs",
+        "kind": "tree"
+      },
+      {
+        "name": "index.ts",
+        "kind": "blob"
+      }
+    ],
+    "readme": {
+      "name": "README.md",
+      "kind": "text",
+      "text": "# Guide\n\n```sh\nmake check\n```\n\n![Badge](https://example.invalid/badge)\n"
+    }
+  },
+  "skipped": {
+    "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "items": [
+      {
+        "name": "README.md",
+        "kind": "unsupported"
+      }
+    ],
+    "readme": {
+      "name": "README.md",
+      "kind": "unsupported",
+      "text": null
+    }
   }
 }

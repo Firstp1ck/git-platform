@@ -57,7 +57,19 @@ def check_fixtures():
             "can_collaborate": False,
             "can_request_access": False,
         }
-    print("Library filters, language overlap and public pin order agree.")
+    overview = cases["overview"]
+    assert overview["readme"]["name"] == "README.md"
+    assert overview["items"][:2] == [
+        {"name": "README", "kind": "blob"},
+        {"name": "README.md", "kind": "blob"},
+    ]
+    assert overview["readme"]["text"].startswith("# Guide\n")
+    assert cases["skipped"]["readme"] == {
+        "name": "README.md",
+        "kind": "unsupported",
+        "text": None,
+    }
+    print("Library filters, language overlap, public pins and README examples agree.")
 
 
 if __name__ == "__main__":
