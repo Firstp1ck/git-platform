@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import tempfile
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -338,6 +339,22 @@ def mode_round_trip(owner, gp):
     print("A Public to Hybrid round trip left the owner connection inactive.")
 
 
+def check_restore(folder, env, password, pending_id):
+    copy = shutil.copytree(folder / "data", folder / "restored")
+    restored = dict(env, GIT_PLATFORM_DATA=str(copy))
+    for _ in range(2):
+        run(*MANAGE, "disarm_mirrors", env=restored, cwd=BACKEND)
+    with server(restored) as url:
+        owner = Session(url)
+        owner.login("alice", password)
+        links = owner.api("/repos/1/mirrors")["items"]
+        assert all(item["state"] == "paused" for item in links)
+        held = next(item for item in links if item["id"] == pending_id)
+        assert held["result"] == "restored"
+        assert held["digest"] is None and held["next_at"] is None
+    print("Repeated offline disarm left the restored preview paused.")
+
+
 def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=None):
     secret = secrets.token_urlsafe()
     vault = folder / "vault"
@@ -539,20 +556,62 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
             expected=400,
             error="invalid_input",
         )
-        assert gp("remove", "1", link, "--version", str(paused["version"])) == {
+
+        def rotate():
+            rotated = json.loads(config.read_text())
+            rotated["remotes"][0]["generation"] += 1
+            config.write_text(json.dumps(rotated))
+            (remote,) = gp("list", "1")["remotes"]
+            return remote
+
+        replacement = rotate()
+        assert replacement["revision"] != initial["remotes"][0]["revision"]
+        reconnect = [
+            "reconnect",
+            "1",
+            link,
+            "--version",
+            str(paused["version"]),
+            "--url",
+            replacement["url"],
+            "--revision",
+            replacement["revision"],
+            "--confirm-preview",
+            "--request-id",
+            str(uuid4()),
+        ]
+        assert gp(*reconnect) == {"ok": True}
+        (reconnected,) = gp("list", "1")["items"]
+        assert reconnected["available"] and reconnected["state"] == "preview_queued"
+        assert rotate()["revision"] != replacement["revision"]
+        assert gp(*reconnect) == {"ok": True}
+        (stale,) = owner.api(path)["items"]
+        assert not stale["available"] and stale["id"] == reconnected["id"]
+        assert gp("remove", "1", link, "--version", str(stale["version"])) == {
             "ok": True
         }
-        assert owner.api(path)["items"] == []
-        rotated = json.loads(config.read_text())
-        rotated["remotes"][0]["generation"] += 1
-        config.write_text(json.dumps(rotated))
-        (replacement,) = gp("list", "1")["remotes"]
-        assert replacement["revision"] != initial["remotes"][0]["revision"]
         assert gp(*add) == created
         assert owner.api(path)["items"] == []
         if tls:
             transfers(folder, env, secret, token, owner, project, gp, config)
         mode_round_trip(owner, gp)
+        if previous:
+            pending = owner.api(
+                path,
+                dict(
+                    fixture("mirrors")["custom"],
+                    direction="push",
+                    mode_version=str(initial["mode_version"]),
+                    visibility_version=str(initial["visibility_version"]),
+                    url="https://git.example.org/org/backup.git",
+                ),
+            )
+            assert any(
+                item["id"] == pending["id"] and item["state"] == "preview_queued"
+                for item in owner.api(path)["items"]
+            )
+    if previous:
+        check_restore(folder, env, password, pending["id"])
     print(
         "Owner setup, pause, stale removal and exact replay passed without external sync."
     )
