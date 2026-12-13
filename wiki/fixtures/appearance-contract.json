@@ -1,0 +1,13 @@
+{
+  "builtins": ["stock", "graphite", "midnight", "forest", "paper", "contrast"],
+  "roles": [
+    "canvas", "accent", "accentForeground", "surface", "surfaceRaised",
+    "text", "textMuted", "border", "focus", "codeBackground", "codeForeground",
+    "diffAdded", "diffRemoved", "diffAddedBackground", "diffRemovedBackground"
+  ],
+  "limits": {
+    "themes": 16,
+    "name": 64,
+    "paletteBytes": 16384
+  }
+}
