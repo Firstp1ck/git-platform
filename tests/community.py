@@ -409,9 +409,35 @@ def exercise_community(
         actor="bob",
     )
     second = str(proposal["number"])
+    original = cli("pr", "review", rid, second)
+    cli("pr", "decide", rid, second, "approve", *pin(original))
+    assert cli("pr", "review", rid, second)["blockers"] == ["queue_only"]
+    intermediate = commit("Try a different explanation")
+    local("push", copy["clone_url"], "followup", actor="bob")
+
+    def replace(generation, expected):
+        data = preview("--number", second, head="followup")
+        assert data["generation"] == generation and data["head_oid"] == expected
+        result = cli(
+            "pr",
+            "update-fork",
+            rid,
+            second,
+            "--generation",
+            str(generation),
+            *flags(data),
+            actor="bob",
+        )
+        assert result["generation"] == generation + 1 and result["head_oid"] == expected
+
+    replace(1, intermediate)
+    local("push", copy["clone_url"], ":refs/heads/followup", actor="bob")
+    local("push", copy["clone_url"], tip + ":refs/heads/followup", actor="bob")
+    replace(2, tip)
     local("push", copy["clone_url"], ":refs/heads/followup", actor="bob")
     revision = cli("pr", "review", rid, second)
-    assert revision["revision"]["head_oid"] == tip
+    assert revision["revision"] == original["revision"]
+    assert revision["generation"] == 3 and "approvals_missing" in revision["blockers"]
     cli("pr", "decide", rid, second, "approve", *pin(revision))
     squash = cli(
         "pr", "merge", rid, second, *pin(revision), "--method", "squash", "--queue"
@@ -427,6 +453,12 @@ def exercise_community(
         guest_git("ls-remote", remote, published["ref"])
         == tip + "\t" + published["ref"]
     )
+    retained = f"refs/git-platform/proposals/{second}/2"
+    assert guest_git("ls-remote", remote, retained) == intermediate + "\t" + retained
+    history = folder / "retained"
+    guest_git("init", "--bare", history)
+    guest_git("-C", history, "fetch", remote, retained)
+    assert guest_git("-C", history, "rev-parse", "FETCH_HEAD") == intermediate
     manage("reconcile_proposals", rid)
     cli("repo", "visibility", rid, "private", "--confirm", "alice/garden")
     assert cli("community", "inbox", actor="bob")["items"] == []
