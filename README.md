@@ -537,6 +537,10 @@ Run `./scripts/check.sh` at the checkout root to check the clients, server
 and migrations. The integrated test creates its own users, data directory
 and loopback port. It pushes real Git changes, reviews them in Chromium
 and the CLI, drops a comment response, revokes access and tests a restore.
+The mirror checks use OpenSSL to create a disposable TLS certificate
+and transfer Git history in both directions over loopback. To run those
+checks separately, use
+`backend/.venv/bin/python -B tests/mirrors.py --tls --browser`.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
@@ -547,7 +551,9 @@ Add `--browser` to check the current web build against the previous
 servers, including filtered links, profiles without pin support and an
 ordinary PR on a host without Discussions.
 The restore checks also cover a host without Hybrid support, an old
-public clone and a private push that updates a public review. Run
+public clone and a private push that updates a public review. They upgrade
+a populated host without mirror support and check that restored mirrors
+stay paused. Run
 `backend/.venv/bin/python -B tests/spaces.py --large-history` separately
 to check incremental pushes after 69 MiB of private history.
 The discovery check also runs old and new clients against each other’s

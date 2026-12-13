@@ -62,6 +62,16 @@ The first Opus design review hit the Claude weekly limit. The same slot
 also hit the Antigravity quota. Sol filled it under the configured fallback.
 This reduced the council to two inference providers.
 
+Context7 reached its monthly quota. Checked the transfer rules against
+the [Git pack protocol](https://git-scm.com/docs/gitprotocol-pack) and
+ran the actual Git commands against a disposable HTTPS peer.
+
+The first live run returned 404 to anonymous users. The mirrors endpoint
+now uses the ordinary owner check, which returns 401 in that case. The
+first worker version also rebuilt and sent all selected history on every
+sync. Reused verified tips and measured the transferred bytes in both
+directions. The local staging and verification limit still applies.
+
 ## First council and initial checks
 
 Astra (7/10) demonstrated that an administrator can change the remote
@@ -178,3 +188,36 @@ disposable web worktree. The full TLS scenario now uses the web client
 to approve an Exact push requested in the CLI. It checks the reviewed
 digest, both confirmations and the absence of a transfer until the next
 worker run.
+
+## Backend integration and final verification
+
+Integrated backend commit `b95a960` at `69c5527`. Its 23 paths were under
+backend/. The worker reported 369 passing Django tests and 25 optional
+operator sandbox skips. Removed the merged backend branch and worktree.
+Sol reviewed the clients and backend independently and reported no
+material issues. The parent corrected the owner check at `1ce75ce`
+and added incremental transfers at `c8f678a`. A fresh Sol review of
+these two fixes found no remaining issues.
+
+The combined branch passed the following checks.
+
+- The Git experiment, Django system and migration checks, Ruff and all
+  32 catalog and mirror tests passed. With a 256 KiB random file in the
+  shared history, the next small update transferred less than a tenth
+  of that size in each direction. The pull request to the peer omitted
+  the independent local branch tip.
+- Headless Chromium, the CLI and the worker used a disposable TLS peer.
+  The test checked both directions, annotated tags, Preserve conflicts,
+  Exact refusal on a populated target, preview approval, pause, scheduling,
+  mode changes, operator changes and replay. No production peer was used.
+- The previous-release client and server tests and the complete browser
+  restore script passed. Running disarm twice kept restored links paused.
+  Added the new scenarios to the ordinary and restore scripts.
+- Integration, landing, community, automation, Hybrid and interrupted
+  receive regressions passed. Reused the worker suite results for unchanged
+  code and reran the focused tests and live transfers after the last fix.
+  The full check script was not rerun as a single command.
+
+The guide covers the operator timer and the HTTPS and pack limits.
+The GitHub comparison now includes mirroring. Verified the 55 task
+ratings against the summary and checked local documentation links.

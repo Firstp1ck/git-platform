@@ -4,7 +4,7 @@ Git Platform supports the everyday work of tracking an issue, reviewing a
 change and publishing a release. The differences matter most when you
 switch between projects, accept changes from forks or run existing CI jobs.
 
-This comparison covers 54 tasks in Git Platform at `354a428` and GitHub.com
+This comparison covers 55 tasks in Git Platform at `c8f678a` and GitHub.com
 with its `gh` CLI, as of 13 December 2026. GitHub features can depend on the
 plan, repository visibility and account settings. Each rating applies only
 to the named task.
@@ -14,7 +14,7 @@ to the named task.
 | **Same** | 6 | Both platforms let you complete this task. |
 | **Improved** | 10 | Git Platform addresses a specific need from the research. The benefit is relative to that need. |
 | **Partly** | 25 | Git Platform covers part of the workflow. The last column explains what you would lose or have to do separately. |
-| **Different** | 10 | The platforms make different choices. Which one fits depends on your workflow. |
+| **Different** | 11 | The platforms make different choices. Which one fits depends on your workflow. |
 | **Missing** | 3 | Git Platform has no built-in equivalent. |
 
 GitHub links point to official documentation. Local links describe the
@@ -53,6 +53,7 @@ nothing about speed, reliability or how many people prefer either product.
 | [Public and private repositories](../identity.md#publication) | **Same** | Owners can [change repository visibility][visibility]. | Private is the default. Owners can choose Public at creation or later and restrict future reads again. Existing clones remain with their owners. |
 | [Private work in a public project](../hybrid-guide.md) | **Different** | GitHub offers a [temporary private fork][advisoryfork] for invited collaborators working on a security advisory. | Hybrid supports separate spaces for ongoing work with named accounts and teams. Each has its own Git history, PRs and uploads. A rule can publish complete selected files from a mixed push while the original commit stays private. Each space needs its own checkout for Git work. |
 | [Git transport](../../README.md#push-a-branch) | **Partly** | GitHub supports [HTTPS and SSH][git]. | Clone, fetch and push over Git smart HTTP. Use HTTPS for remote access. No SSH endpoint. |
+| [Repository mirrors](../mirrors.md) | **Different** | [GitHub's guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/duplicating-a-repository) uses a mirror clone, periodic fetch and mirror push. Git LFS needs separate steps. | Owners preview and schedule a one-way HTTPS pull or push from Settings or `gp`. Preserve stops on deletions and rewrites. Exact requires a new, empty destination. Only selected branches and optional tags transfer, with a 64 MiB pack limit. |
 | [Renamed repositories](../discovery.md#names-and-independent-forks) | **Improved** | GitHub [redirects old names][rename], but reusing the original name ends the redirect. | The old name remains reserved permanently. Scripts and old Git remotes reach the same repository under its current permissions. That removes one source of [rename failures in scripts](research-evidence.md#30-gh11754). |
 | [Forks](../../README.md#fork-or-rename-a-repository) | **Different** | A [fork of a public repository][fork] stays public in its network. | A public source produces a private, independent copy of branches and tags. The user can publish it later. No issue history or grants transfer, and the fork pack must fit within 64 MiB. |
 | [Teams and roles](../identity.md#roles-and-teams) | **Partly** | [Organization roles][access] include read, triage, write, maintain and admin. | Owners grant reader or writer access directly or through teams. The strongest remaining grant wins. No separate triage or maintain role. |

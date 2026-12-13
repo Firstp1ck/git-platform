@@ -6,6 +6,29 @@ has one source of truth. The owner can check the proposed changes, sync once,
 set an interval, pause or remove the link. Removing a link leaves both copies
 intact. A sync never runs inside the owner's HTTP request or the Git push.
 
+## Start a mirror
+
+1. Ask the operator to enable a connection and run the worker for this
+   repository. The web service and worker need the same data directory
+   and [connection settings](#network-and-configuration).
+2. In **Settings → Mirrors**, choose **Add mirror**. Pick the direction,
+   destination, branches and schedule. Start with Preserve and manual sync
+   if the destination already contains work. The
+   [CLI guide](../cli/README.md#mirror-a-repository) covers the same steps.
+3. Request a preview. When the worker has checked both ends, refresh
+   Mirrors. Verify the source, destination and proposed changes. Approve
+   only if everyone at the destination may read the entire selected history.
+4. Refresh after the next worker run. Check the result and compare the
+   branch tips before relying on the copy. A queued request only confirms
+   that the host recorded your action.
+
+[Forgejo](https://forgejo.org/docs/latest/user/repo-mirror/) starts pull
+mirrors during migration and supports push mirrors on existing projects.
+Its push filters can match patterns. [GitHub's guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/duplicating-a-repository)
+uses a separate mirror clone and periodic Git commands. Here the host
+runs the schedule. Choose exact branch names or all branches. A link
+can also bring updates into an existing repository under Preserve.
+
 ## Scope and consent
 
 For **Preserve**, choose an existing repository, including an empty one.
@@ -342,6 +365,28 @@ links show restored. Repeat safely. A restore cannot recall earlier sends.
 
 ### Network and configuration
 
+The operator can enable either or both connection types. With neither
+configured, owners cannot create a connection. The web process needs
+access to the configuration even when the worker runs separately.
+
+For example, to offer owners custom connections, use a dedicated private
+directory owned by the service account on the same host. Run the following
+from `backend/` as that account, outside any existing server process.
+Set the same absolute path in the service environment before starting it.
+
+```bash
+export GIT_PLATFORM_MIRROR_VAULT="$HOME/.local/share/git-platform-mirror-vault"
+install -d -m 0700 "$GIT_PLATFORM_MIRROR_VAULT"
+uv run --locked python manage.py sync_mirrors 7
+```
+
+Replace 7 with the local repository ID. Run the last command on a timer
+for each participating repository. The timer frequency determines how
+soon a queued preview, manual sync or push trigger is picked up. Starting
+the web service alone leaves requests queued. Keep the credential
+directory outside backups and use a dedicated token with only the access
+the direction requires.
+
 GIT_PLATFORM_MIRRORS names the operator file. Use the [hook file rules](integrations.md#selecting-a-destination)
 including safe file access, size, 32 entries, name, numeric generation,
 host, port, path and globally routable pinned address validation. Use
@@ -356,8 +401,12 @@ Require a canonical absolute nonsymlink service-owned 0700 directory
 outside DATA, WEB_ROOT and checkouts. Use opaque random names, exclusive
 no-follow creation and durable writes before registering new credentials.
 Recheck ownership, mode, binding and file identity before use. Clean up
-unreferenced secrets following rollback/removal and document offline
-cleanup after interruption. Keep the operator's credentials separate.
+unreferenced secrets following rollback or removal. After interruption,
+stop the server and workers before checking for orphan files. Compare
+the opaque filenames in this dedicated directory with the result of
+`SELECT credential FROM hosting_mirror WHERE credential <> ''` on the
+current database. Remove only confirmed orphans after checking for
+other installations using that directory. Keep operator credentials separate.
 A malformed operator file must not block valid custom connections.
 
 Accept only canonical https:// plus a lowercase DNS hostname, port 443
@@ -385,8 +434,14 @@ Use Git Smart HTTP v0 over direct, pinned TLS with bounded requests
 to info/refs and upload-pack or receive-pack only. Python owns the
 network boundary. Use Git plumbing for pack construction, indexing and
 verification. Never disclose unrelated local tips as haves. Request only
-selected history. Allow previous verified tips as incremental bases when
-both sides have them. Reject symbolic local branches or tags, non-UTF-8
+selected history. For incremental pulls, advertise only previously
+verified branch tips that still match the same local branches. For pushes,
+omit history behind a verified destination tip only when that branch
+advances by fast-forward. Staging and independent verification can still
+require a full pack of the selected history. Even a small update can hit
+the 64 MiB limit on a large repository.
+
+Reject symbolic local branches or tags, non-UTF-8
 or invalid ref names, names over 255 bytes after the namespace, and tags
 that do not point directly to a commit. Treat advertised remote refs as
 direct IDs. Test-only code may inject an address and trust root in process.
