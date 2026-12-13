@@ -1431,3 +1431,70 @@ credentials. The new opt-in queue test changes a required workflow after
 a passing run. It checks the unchanged remote tip after a failed check
 and compares the verified merge result with the remote after a fresh
 success. That sequence awaits execution on the integrated runner.
+
+### Planning the discovery follow-up
+
+The Astra architecture pass at f4cc753 proposes separate discovery
+queries. Keep existing Repo, profile, repository list and star list
+contracts so older clients keep working. The open design questions
+below go to the discovery council after the integration and developer
+tooling contracts settle.
+
+- A maintainer switching repositories wants to see real changes. Save a
+  small last-change record per repository. Use the server's observation
+  time for pushes. Commit dates, file timestamps and visits cannot tell
+  us when a push arrived. Compare branches and tags under the writer
+  lock, including mixed push results. Record a pending observation before
+  receive-pack so interrupted updates can be reconciled without changing
+  Git's reply. Reuse verified merge results and transactional discussion
+  events. Backfill only known history. Test a forced update, tag deletion,
+  interrupted receive, rejected push, equal timestamps, revocation and
+  a sixteenth eligible repository. Decide whether the switcher should
+  include every public repository or only memberships and stars.
+- Query the full authorized collection before ranking and paging. Share
+  filters across Repositories and Stars. Combine literal names, owner,
+  visible fork status, visibility, role, language, recency and stars.
+  Preserve the complete query for the next page in both clients. A
+  bounded filename scan can supply language counts without reading source
+  on list requests. Bind the index to a branch tip and visibility version,
+  invalidate it when either changes and disclose gaps in coverage.
+- Let an account order public projects it owns or has starred, including
+  other people's forks. Twelve slots is a proposal. An edit replaces the
+  order atomically with version checking and a retry receipt. Unpublishing
+  and unstarring another owner's repository remove the affected pin.
+  Check that republishing cannot restore it silently. Resolve whether
+  choosing public pins also makes an otherwise hidden profile visible.
+- Rank personal suggestions using the languages of owned public projects.
+  Exclude existing stars and the user's own repositories. Explain the
+  overlap and provide a useful route to Explore for new accounts. Keep
+  private work out of recommendations by default. Test disjoint project
+  sets, an empty index and visibility changes.
+- Select the root README and file list from the same captured commit.
+  Recheck access and visibility before returning them. Keep file navigation
+  available for absent, binary, oversized or unsupported README files.
+  Treat repository text as untrusted. Avoid external requests on open.
+  Test a branch movement during loading and a direct link to a subfolder.
+
+The Astra frontend pass at d6fea6e favors keeping Repositories first on
+Home. Give it a visible search field, New repository and links to Stars,
+Feed and the user's profile. Reuse the search form on Stars. Show active
+filters even when the controls are collapsed. Use Previous and Next for
+alphabetical results. Keep query parameters through login and history.
+A separate Feed can explain each suggestion and remain optional without
+displacing search, Activity or Inbox.
+
+The two planning passes disagreed on profiles with only external pins.
+Propose that the first public pin makes the profile visible. Explain the
+effect on the profile and biography before saving. Count owned repositories
+separately. Hide the profile again if the last qualifying pin disappears
+and no other eligibility remains. The editor should show the selected
+count, links, keyboard reorder and removal, and searchable Yours and
+Starred choices with an explanation for readable private items. Leave
+removal available at the cap. Test the seventh, twelfth and thirteenth
+choices, including concurrent edits and a lost acknowledgement.
+
+Use a dedicated switcher disclosure that fetches on open. Show the reason
+and time, mark the current project in place and return focus on Escape.
+Keep the expanded README below the branch tip, before the files, with a
+keyboard shortcut link to the tree. Preserve direct paths and pinned tag
+browsing. Check keyboard navigation, 320px, 200% zoom and history.
