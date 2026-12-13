@@ -137,16 +137,35 @@ alice, bob = users[0], users[1]
 raw_token = "A" * 43
 Token.objects.create(user=alice, digest=digest(raw_token), scope="account")
 
+fork_start = max(12, n_repos // 3)
+fork_end = min(n_repos, fork_start + max(4, n_repos // 10))
 repos = [
     Repository(
         owner=alice if i < n_alice_repos else users[1 + (i % (n_users - 1))],
         name=f"project-{{i:04d}}",
         visibility="public" if i % 3 != 0 else "private",
-        ready=True,
+        ready=not (fork_start <= i < fork_end),
     )
     for i in range(n_repos)
 ]
 Repository.objects.bulk_create(repos)
+repos = list(Repository.objects.order_by("id"))
+
+# A fork records its source before the repository becomes visible.
+pub_orig = [r for r in repos[: max(10, n_repos // 3)] if r.visibility == "public"]
+forks = [
+    Fork(
+        target=r,
+        source=pub_orig[i % len(pub_orig)],
+        owner=r.owner,
+        request_id=uuid.UUID(int=100000 + i),
+        staging_id=uuid.UUID(int=200000 + i),
+    )
+    for i, r in enumerate(repos[fork_start:fork_end])
+    if pub_orig[i % len(pub_orig)].pk != r.pk
+]
+Fork.objects.bulk_create(forks)
+Repository.objects.filter(ready=False).update(ready=True)
 repos = list(Repository.objects.order_by("id"))
 
 seen_g = set()
@@ -188,22 +207,6 @@ for _ in range(n_stars):
         seen_s.add((u.pk, r.pk))
         stars.append(Star(user=u, repo=r))
 Star.objects.bulk_create(stars)
-
-pub_orig = [r for r in repos[: max(10, n_repos // 3)] if r.visibility == "public"]
-fork_start = max(12, n_repos // 3)
-fork_end = min(len(repos), fork_start + max(4, n_repos // 10))
-forks = [
-    Fork(
-        target=r,
-        source=pub_orig[i % len(pub_orig)],
-        owner=r.owner,
-        request_id=uuid.UUID(int=100000 + i),
-        staging_id=uuid.UUID(int=200000 + i),
-    )
-    for i, r in enumerate(repos[fork_start:fork_end])
-    if pub_orig[i % len(pub_orig)].pk != r.pk
-]
-Fork.objects.bulk_create(forks)
 
 lang_pool = ["python", "typescript", "rust", "go", "javascript", "shell", "c", "cpp"]
 LatestChange.objects.bulk_create([
