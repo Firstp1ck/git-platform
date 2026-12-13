@@ -274,6 +274,70 @@ def transfers(folder, env, password, token, owner, project, gp, config):
     )
 
 
+def mode_round_trip(owner, gp):
+    project = owner.api(
+        "/repositories",
+        {"request_id": str(uuid4()), "name": "shared", "mode": "public"},
+    )
+    rid = str(project["id"])
+    path = "/repos/" + rid
+    before = gp("list", rid)
+    credential = secrets.token_urlsafe()
+    add = [
+        "add",
+        rid,
+        "push",
+        "--repository",
+        "alice/shared",
+        "--mode",
+        "public",
+        "--mode-version",
+        str(before["mode_version"]),
+        "--visibility-version",
+        str(before["visibility_version"]),
+        "--url",
+        "https://git.example.org/org/shared.git",
+        "--username",
+        "example",
+        "--token-stdin",
+        "--all-branches",
+        "--confirm-preview",
+        "--request-id",
+        str(uuid4()),
+    ]
+    saved = gp(*add, stdin=credential + "\n")
+    (ready,) = gp("list", rid)["items"]
+    assert ready["available"] and credential not in json.dumps(ready)
+    for mode in ("hybrid", "public"):
+        preview = owner.api(
+            path + "/space-preview",
+            {
+                "action": "mode",
+                "space": "",
+                "input": json.dumps({"name": "alice/shared", "mode": mode, "seal": ""}),
+            },
+        )
+        owner.api(
+            path + "/space-confirm",
+            {
+                "plan": preview["plan"],
+                "sha256": preview["sha256"],
+                "request_id": str(uuid4()),
+            },
+        )
+        current = gp("list", rid)
+        assert current["mode"] == mode
+        assert current["visibility_version"] == before["visibility_version"]
+        assert current["mode_version"] > before["mode_version"]
+        (stale,) = current["items"]
+        assert not stale["available"]
+    assert gp(*add, stdin=credential + "\n") == saved
+    assert gp("list", rid)["items"] == [stale]
+    gp("remove", rid, str(saved["id"]), "--version", str(stale["version"]))
+    assert gp("list", rid)["items"] == []
+    print("A Public to Hybrid round trip left the owner connection inactive.")
+
+
 def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=None):
     secret = secrets.token_urlsafe()
     vault = folder / "vault"
@@ -415,7 +479,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
             owner.api(path, reserved, expected=400, error="invalid_input")
         assert owner.api(path)["items"] == []
 
-        def gp(*args):
+        def gp(*args, stdin=None):
             return json.loads(
                 run(
                     PYTHON,
@@ -424,6 +488,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
                     "--json",
                     "mirror",
                     *args,
+                    stdin=stdin,
                     env=dict(env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=token),
                     cwd=folder,
                 )
@@ -487,6 +552,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
         assert owner.api(path)["items"] == []
         if tls:
             transfers(folder, env, secret, token, owner, project, gp, config)
+        mode_round_trip(owner, gp)
     print(
         "Owner setup, pause, stale removal and exact replay passed without external sync."
     )
