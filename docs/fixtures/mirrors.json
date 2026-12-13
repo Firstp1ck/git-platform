@@ -1,0 +1,57 @@
+{
+  "list": {
+    "repository": "alice/relay",
+    "mode": "private",
+    "mode_version": 1,
+    "visibility_version": 0,
+    "configuration": "ready",
+    "custom": true,
+    "remotes": [
+      {"name":"archive","url":"https://git.example.org/org/relay.git","direction":"push","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    ],
+    "items": [
+      {
+        "id": 7,
+        "version": 3,
+        "direction": "push",
+        "remote": "archive",
+        "url": "https://git.example.org/org/relay.git",
+        "branches": ["main","release"],
+        "tags": false,
+        "policy": "exact",
+        "interval": 3600,
+        "on_push": true,
+        "available": true,
+        "state": "review",
+        "result": "preview",
+        "checked_at": "2026-12-13T10:00:00Z",
+        "next_at": null,
+        "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "total": 2,
+        "changes": [
+          {"ref":"refs/heads/main","action":"create","before":null,"after":"1111111111111111111111111111111111111111"},
+          {"ref":"refs/heads/release","action":"create","before":null,"after":"2222222222222222222222222222222222222222"}
+        ]
+      }
+    ]
+  },
+  "create": {
+    "request_id":"7e738935-27eb-44a3-b377-d4384db05b25",
+    "repository":"alice/relay","mode":"private","mode_version":"1","visibility_version":"0",
+    "direction":"push","remote":"archive","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "url":"https://git.example.org/org/relay.git","username":"","token":"",
+    "branches":"main,release","tags":"no","policy":"exact","interval":"3600","on_push":"yes","confirm":"new"
+  },
+  "custom": {
+    "request_id":"5f314d2f-d4a5-4a0b-a7ff-d6df7ec0a093",
+    "repository":"alice/relay","mode":"private","mode_version":"1","visibility_version":"0",
+    "direction":"pull","remote":"","revision":"",
+    "url":"https://github.com/example/relay.git","username":"","token":"",
+    "branches":"*","tags":"yes","policy":"preserve","interval":"0","on_push":"no","confirm":"preview"
+  },
+  "created":{"id":7},
+  "approve":{"request_id":"2db72d94-063a-4515-a06e-af9101702927","version":"3","digest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","confirm":"exact"},
+  "control":{"request_id":"848f0d2d-2bcd-45ce-a93d-48860f9d5710","version":"4"},
+  "ok":{"ok":true},
+  "conflict":{"code":"mirror_changed","detail":"Refresh the mirror and review the latest changes."}
+}

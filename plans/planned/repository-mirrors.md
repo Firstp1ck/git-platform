@@ -32,6 +32,14 @@ and stores merge evidence. A blanket mirror of every ref would copy more
 than a maintainer selected. Limit transfer to selected branch and tag history.
 Keep private spaces, platform records and Git LFS payloads outside this scope.
 
+## Confirmed choices
+
+Support both directions with a single direction per mirror. Keep existing
+destinations on Preserve. An owner who wants Exact creates a separate empty
+destination first. Never convert an existing populated repository to Exact.
+The original and any earlier copy stay untouched. Support operator-approved
+remotes and owner-entered HTTPS URLs with optional credentials.
+
 ## Delivery and proof
 
 1. Review the contract with the design council against the existing Git
@@ -50,4 +58,24 @@ Keep private spaces, platform records and Git LFS payloads outside this scope.
 
 ## Problems
 
-None recorded yet.
+The first Opus design review hit the Claude weekly limit. The same slot
+also hit the Antigravity quota. Sol filled it under the configured fallback.
+This reduced the council to two inference providers.
+
+## First council and initial checks
+
+Astra (7/10) demonstrated that an administrator can change the remote
+default without moving branch IDs and that a filtered listing looks like
+a deletion. Accepted both findings. The [updated design](../../docs/mirrors.md)
+requires a dedicated new Exact target, an authoritative source view and
+remote enforcement for changes of default. Sol (8/10) agreed to proceed
+to a detailed contract. Accepted the baseline clarification. The deletion
+example starts after verified replication. The contract also defines
+recovery, mode transitions and disarm.
+
+The [Git experiment](../../tests/mirror_git.py) passed on Git 2.56.1.
+A stale deletion blocked both the advance and annotated tag. An approved
+batch left the independent branch alone and excluded the unselected commit
+and blob. This tests local Git primitives only. The live owner-control
+check in [mirrors.py](../../tests/mirrors.py) fails on the old server at
+GET /repos/1/mirrors with 404 as expected. Its fixture check passes.
