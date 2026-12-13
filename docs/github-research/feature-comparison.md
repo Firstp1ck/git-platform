@@ -4,7 +4,7 @@ Git Platform supports the everyday work of tracking an issue, reviewing a
 change and publishing a release. The differences matter most when you
 switch between projects, accept changes from forks or run existing CI jobs.
 
-This comparison covers 53 tasks in Git Platform at `8410442` and GitHub.com
+This comparison covers 54 tasks in Git Platform at `354a428` and GitHub.com
 with its `gh` CLI, as of 13 December 2026. GitHub features can depend on the
 plan, repository visibility and account settings. Each rating applies only
 to the named task.
@@ -14,7 +14,7 @@ to the named task.
 | **Same** | 6 | Both platforms let you complete this task. |
 | **Improved** | 10 | Git Platform addresses a specific need from the research. The benefit is relative to that need. |
 | **Partly** | 25 | Git Platform covers part of the workflow. The last column explains what you would lose or have to do separately. |
-| **Different** | 9 | The platforms make different choices. Which one fits depends on your workflow. |
+| **Different** | 10 | The platforms make different choices. Which one fits depends on your workflow. |
 | **Missing** | 3 | Git Platform has no built-in equivalent. |
 
 GitHub links point to official documentation. Local links describe the
@@ -50,7 +50,8 @@ nothing about speed, reliability or how many people prefer either product.
 | Feature | Rating | GitHub | Git Platform and the practical difference |
 | --- | --- | --- | --- |
 | [Running the host](../identity.md#operator-checklist) | **Different** | GitHub operates [GitHub.com][hosting]. GitHub Enterprise Server is a separate self-hosted product. | You operate one Linux installation, including its HTTPS proxy, users and backups. Public means anyone who can reach that installation. |
-| [Public and private repositories](../identity.md#publication) | **Same** | Owners can [change repository visibility][visibility]. | Repositories start private. Owners can publish them for anonymous reads or restrict future reads again. Existing clones remain with their owners. |
+| [Public and private repositories](../identity.md#publication) | **Same** | Owners can [change repository visibility][visibility]. | Private is the default. Owners can choose Public at creation or later and restrict future reads again. Existing clones remain with their owners. |
+| [Private work in a public project](../hybrid-guide.md) | **Different** | GitHub offers a [temporary private fork][advisoryfork] for invited collaborators working on a security advisory. | Hybrid supports separate spaces for ongoing work with named accounts and teams. Each has its own Git history, PRs and uploads. A rule can publish complete selected files from a mixed push while the original commit stays private. Each space needs its own checkout for Git work. |
 | [Git transport](../../README.md#push-a-branch) | **Partly** | GitHub supports [HTTPS and SSH][git]. | Clone, fetch and push over Git smart HTTP. Use HTTPS for remote access. No SSH endpoint. |
 | [Renamed repositories](../discovery.md#names-and-independent-forks) | **Improved** | GitHub [redirects old names][rename], but reusing the original name ends the redirect. | The old name remains reserved permanently. Scripts and old Git remotes reach the same repository under its current permissions. That removes one source of [rename failures in scripts](research-evidence.md#30-gh11754). |
 | [Forks](../../README.md#fork-or-rename-a-repository) | **Different** | A [fork of a public repository][fork] stays public in its network. | A public source produces a private, independent copy of branches and tags. The user can publish it later. No issue history or grants transfer, and the fork pack must fit within 64 MiB. |
@@ -69,13 +70,13 @@ nothing about speed, reliability or how many people prefer either product.
 | Feature | Rating | GitHub | Git Platform and the practical difference |
 | --- | --- | --- | --- |
 | [Pull requests between branches](../../README.md#push-a-branch) | **Same** | [Propose and discuss a change][prcore] between two branches. | Select source and target branches in one repository, inspect the diff and discuss the proposal. |
-| [Pull requests from forks](../community.md#proposing-a-change) | **Partly** | [A fork can propose a change upstream][pull]. | The owner of a direct fork can publish a specific commit and its full history to a public upstream, including deleted files. The fork can stay private. Each update needs explicit publication. Required runner checks block merging because workflows cannot run on fork PRs. |
+| [Pull requests from forks](../community.md#proposing-a-change) | **Partly** | [A fork can propose a change upstream][pull]. | The owner of a direct fork can publish a specific commit and its full history to a Public upstream, including deleted files. The fork can stay private. Each update needs explicit publication. Required runner checks block merging because workflows cannot run on fork PRs. Hybrid upstreams refuse fork PRs. |
 | [Line discussions](../collaboration.md#line-review) | **Same** | Reviewers can [comment on lines, reply and resolve conversations][comments]. | Anchor a thread to a side and line, reply and resolve it. The original excerpt and commit IDs remain available after a push. |
 | [Review decisions](../landing.md#lifecycle-and-permissions) | **Different** | GitHub supports [approval and change requests][buttons]. Branch rules can [dismiss stale approvals][br]. | A writer other than the author can vote. Every decision applies to both exact tips and the current opening of the PR. Moving either branch requires fresh approval. |
 | [Choice of review agent](../review-agents.md#choosing-a-route) · [F5](firstpick-feedback.md#f5-choosing-a-review-agent) | **Improved** | [Copilot reviews][review] run on GitHub. GitHub also offers [third-party coding agents][agents] for delegated tasks. | Choose an enabled OpenAI, Google or Anthropic API, then inspect the patch before sending it with your own key. You decide which advice to share. Direct requests can incur charges. |
 | [Using a signed-in review tool](../../README.md#ask-a-review-agent) · [F5](firstpick-feedback.md#f5-choosing-a-review-agent) | **Partly** | GitHub can [request Copilot reviews automatically][agentprefs]. | The CLI prepares a prompt for Codex, Antigravity or Claude Code. You transfer it manually and check billing in that tool. Advice cannot approve a PR or satisfy a check. |
 | [Branch protection](../landing.md#branch-rules) | **Partly** | [Protected branch rules][br] can match patterns, require reviews and checks, and restrict updates. | Require approvals, manual checks, runner results or a queue for an exact branch name. Protection also blocks the owner's direct pushes and deletions. |
-| [Merge methods](../landing.md#landing-one-change) | **Partly** | [Merge commit, squash and rebase][merge] are available subject to repository settings. | Merge commit and squash are available. Rebasing requires local Git. |
+| [Merge methods](../landing.md#landing-one-change) | **Partly** | [Merge commit, squash and rebase][merge] are available subject to repository settings. | Merge commit and squash are available. Rebasing requires local Git. The public side of a Hybrid project can merge only PRs created by a publication rule. |
 | [Merge queue](../../README.md#run-the-queue) | **Partly** | GitHub can [test merge groups][queue] against the latest target and earlier changes in the queue. | An operator runs the queue one PR at a time. A moved target stops the stale attempt. A writer must check the new comparison and resubmit. |
 | [Verifying a merge](../landing.md#restart-and-upgrade) | **Improved** | GitHub exposes [PR merge results][prrest] and [commit details][ghcommit]. | One attempt ID lets you verify the commit, tree, parents and current reachability after a lost response. Each squash has separate evidence. This addresses the [reported grouped-squash incident](developer-perspectives.md#website-review-and-switching). |
 
@@ -125,6 +126,7 @@ nothing about speed, reliability or how many people prefer either product.
 [code]: https://docs.github.com/en/search-github/github-code-search/understanding-github-code-search-syntax
 [hosting]: https://docs.github.com/en/get-started/onboarding/getting-started-with-github-enterprise-cloud
 [visibility]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility
+[advisoryfork]: https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork
 [git]: https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github
 [rename]: https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository
 [fork]: https://docs.github.com/en/pull-requests/reference/forks

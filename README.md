@@ -3,8 +3,9 @@
 Host Git repositories on one Linux machine. Sign in to create a private
 repository, push a branch and review it in the browser or terminal.
 Owners can grant access to people and teams or publish a repository for
-anyone who can reach the installation. Writers can merge or squash a
-reviewed change immediately or put it in a queue.
+anyone who can reach the installation. A [Hybrid repository](#share-private-work-in-a-public-project)
+keeps selected branches, files and pull requests in private spaces.
+Writers can merge or squash a reviewed change immediately or put it in a queue.
 
 See the [feature comparison with GitHub](docs/github-research/feature-comparison.md)
 for the differences by task and the research behind the changes.
@@ -197,6 +198,32 @@ backend/.venv/bin/python cli/gp.py --anonymous explore
 Signed-in visitors can request reader access. Making the repository
 private again stops future guest reads. Anyone who already cloned or
 forked it keeps their independent copy.
+
+## Share private work in a public project
+
+Choose **Hybrid** during creation or in **Settings → Access**. Private
+remains the default. Existing Private and Public repositories keep their
+usual Git behavior. Switching a private project to Hybrid exposes its
+ordinary history, including deleted files. Start a fresh project if that
+history must stay private.
+
+Open **Spaces** and invite named accounts or a team. Everyone in a space
+can read its retained history. To share a single build, create an empty
+space for its recipients. To work on code, start from a public branch
+and clone the space into a separate directory. Existing public clones
+keep their URL and can fetch only public work.
+
+The gateway applies the same rules to `git push` and `gp space push`.
+You can pre-approve publication of selected files to a public review
+branch. **The complete contents of each published file become readable
+before merge.** The original commit stays in the space. Leaving Hybrid
+requires sealing the private work and never publishes it.
+
+See the [sharing guide and operator setup](docs/hybrid-guide.md) and
+[gp examples](cli/README.md#share-private-work-in-a-hybrid-project).
+Hybrid requires an offline storage upgrade. Check the
+[current limits](docs/hybrid-guide.md#current-limits) before switching
+a project that accepts pull requests from forks.
 
 ## Invite questions and fixes
 
@@ -490,6 +517,10 @@ of the server.
 Add `--browser` to check the current web build against the previous
 servers, including filtered links, profiles without pin support and an
 ordinary PR on a host without Discussions.
+The restore checks also cover a host without Hybrid support, an old
+public clone and a private push that updates a public review. Run
+`backend/.venv/bin/python -B tests/spaces.py --large-history` separately
+to check incremental pushes after 69 MiB of private history.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and
@@ -519,6 +550,12 @@ Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Keep the server offline. A backup can bring back revoked tokens, previous
 passwords and grants. Reconcile visibility, grants, teams and requests before
 reopening the installation. Use the pre-upgrade backup for a rollback.
+
+On installations with Hybrid enabled, preserve the entire directory,
+including the reserved `platform.sqlite3` directory, `format-2`, `hybrid`
+and `spaces`. From `backend/`, run `uv run --locked python manage.py disarm_spaces`
+offline after restoring. Follow the [operator checklist](docs/hybrid-guide.md#operator-checklist)
+to reconcile each affected repository before reopening access.
 
 On versions with integrations, keep delivery disabled after restore.
 From `backend/`, run `uv run --locked python manage.py disarm_deliveries`

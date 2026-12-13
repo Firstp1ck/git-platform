@@ -1,11 +1,12 @@
 # Sharing private work in a Hybrid repository
 
-**Implementation preview.** These instructions describe the agreed workflow.
-Check the installed version for Hybrid support before using it with private data.
-
 Choose **Private** if everyone should need project access to read the code.
 Choose **Public** if all Git history belongs in a public clone. Choose
 **Hybrid** when the project is public and some work needs a smaller audience.
+The owner chooses the mode during creation or in **Settings → Access**.
+Hybrid requires [operator setup](#operator-checklist). The default is Private.
+See the [gp examples](../cli/README.md#share-private-work-in-a-hybrid-project)
+for the same workflow from the terminal.
 
 ## What a public clone receives
 
@@ -98,6 +99,26 @@ the original branch advanced. Public delivery has its own result.
 When leaving Hybrid, the owner must account for every active space.
 Sealing retains the work separately and suspends access. Returning to
 Hybrid requires an explicit restore and new sharing decisions.
+
+## Current limits
+
+- New Hybrid projects start with direct public pushes disabled. In
+  **Settings → Access**, the owner selects public branches and paths
+  under **Replace public write scope**. Each writer must acknowledge that
+  scope. For an empty project, allow the first public branch and its
+  initial files before pushing.
+- Push one branch at a time. Branch updates must fast-forward. The gateway
+  accepts up to 256 new commits with linear history and 50,000 regular files
+  per tree. It refuses tags, branch deletions, symlinks and submodules.
+- A single Git transfer or initial copy of a public base must fit within
+  64 MiB. Incremental pushes can grow a repository past that size. A fresh
+  clone that needs a larger pack can fail. Standalone uploads allow 16 MiB.
+- Rules select literal paths or directory prefixes ending in `/`. Automatic
+  publication supports UTF-8 text. Additions and deletions each require
+  explicit permission. The optional `gp space preview` has a 1 MiB text limit.
+- Hybrid projects cannot accept incoming fork PRs. On the public side,
+  only PRs created by publication rules can merge through the platform.
+  Private reviews and merges stay within their space.
 
 ## Operator checklist
 

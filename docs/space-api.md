@@ -212,7 +212,11 @@ that could introduce history into a Hybrid store without admission.
 Operator commands from backend are `manage.py enable_hybrid` offline
 after migration and backup, `manage.py reconcile_spaces REPO_ID` to
 finish interrupted work and `manage.py disarm_spaces` offline after
-restoring. Make them idempotent. A disabled installation still supports
+restoring. All three commands are idempotent. Reconciliation finishes
+authorized disclosures first, recovers public merges, then checks pending
+exports against the resulting public state. It processes up to 100 exports
+per invocation. Repeat if the command reports outstanding work.
+A disabled installation still supports
 ordinary modes and returns 409 hybrid_disabled on Hybrid setup. Reserve
 the old database path on opt-in. No server flag may change a destination
 or bypass access checks.

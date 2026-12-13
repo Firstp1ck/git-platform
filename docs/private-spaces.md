@@ -1,8 +1,8 @@
 # Hybrid repositories and private spaces
 
-**Design for council review.** A Hybrid repository has a public project
-and one or more independent private audiences. A space contains only
-material intended for everyone on its list.
+A Hybrid repository has a public project and separate private spaces.
+See the [sharing guide](hybrid-guide.md) for setup, examples and limits.
+A space contains only material intended for everyone on its list.
 The [client and server contract](space-api.md) specifies the first release.
 Where a broader design option appears below, use the contract for this release.
 
@@ -84,11 +84,14 @@ operator recovery. On exit only the public store moves back. Sealed
 spaces stay inaccessible with grants, credentials and rules suspended.
 
 Use a fresh random store ID recorded on the mode row and independent
-of the numeric repository ID. Prepare and sync the final store under
-this private reservation before inserting the ready project, estimate
-and mode in one SQL transaction. Clean up an orphan only after proving
-no live reservation or mode references it. Never leave a pending non-fork project that an
-older create request can complete. Unsupported binaries cannot rely on a
+of the numeric repository ID. Prepare and sync a fresh store in staging.
+Insert the ready project, estimate, mode and receipt in one SQL
+transaction. Rename the prepared store and sync both directories before
+committing. A retry can reuse a numeric directory left by an interrupted
+creation only if it matches a freshly initialized, empty Git store.
+Clean up an orphan only after proving no live reservation or mode
+references it. Never leave a pending non-fork project that an older
+create request can complete. Unsupported binaries cannot rely on a
 new version marker. Deploy the upgraded database under a new installation
 format and restrict its service account and storage to the upgraded host.
 Before first enabling Hybrid, stop services, checkpoint SQLite and move
@@ -208,55 +211,21 @@ receipt and status. A publication failure leaves the private work intact.
   must show the actual exported bytes and public metadata. Never promise
   to recall previously distributed data or detect every secret.
 
-### Proposed CLI
+### Using gp
 
-Use the existing account selection, verified host, Git process isolation,
-JSON output and retry conventions in `gp`. The following examples are
-proposed commands for discussion. IDs and digests stand for values printed
-by the previous operation.
-
-```sh
-gp space create 7 --name Release --base main
-gp space confirm 7 --plan PLAN --sha256 DIGEST
-gp space invite preview 7 SPACE --team release --role reviewer
-gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
-gp space invite preview 7 SPACE --user ben --role contributor
-gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
-gp space access 7 SPACE
-# Ben creates a space Git token in the browser. gp reads it from
-# GIT_PLATFORM_SPACE_TOKEN. Plain Git uses its own path-aware helper.
-gp space clone 7 SPACE ./release
-cd release
-git switch -c candidate
-git push -u origin candidate
-# An owner previews and confirms the rule before Ben's first shared edit.
-gp space rule preview 7 SPACE --branch candidate --base main --path README.md --pusher ben
-gp space rule confirm 7 SPACE --plan PLAN --sha256 DIGEST
-# Ben checks the audience and rules and renews consent for token 7.
-gp space consent 7 SPACE --token-id 7
-gp space confirm 7 --plan PLAN --sha256 DIGEST
-# Ben commits changes locally. This preview is optional.
-gp space preview 7 SPACE --branch candidate
-git push
-gp space status 7 SPACE --branch candidate
-gp space pr create 7 SPACE --base main --head candidate --title "Update guide" \
-    --version N --base-oid BASE_OID --head-oid HEAD_OID
-gp space upload 7 SPACE ./build.zip --version N
-gp space rule pause 7 SPACE RULE
-gp space confirm 7 --plan PLAN --sha256 DIGEST
-```
+See the [tested CLI examples](../cli/README.md#share-private-work-in-a-hybrid-project)
+for creating a space, inviting a team, approving a rule, renewing consent
+and reviewing the result after a push.
 
 Show the selected account, project, branch, destination, actual readers,
 policy conflicts and intended effect before a sensitive operation. Avoid
 copying private names into public links or shell history where an opaque
 identifier will do. Give script users a noninteractive confirmation that
 covers exactly the reviewed plan. Changes invalidate it. Never put secrets
-in arguments. A web confirmation must bind the same plan. The council
-should compare the examples with a shorter flow that infers safe defaults
-only from a verified checkout. A CLI preview is advisory until the host
+in arguments. A web confirmation must bind the same plan. A CLI preview is advisory until the host
 has verified the pushed bytes.
 
-## Access proposal
+## Space access
 
 | Role | Rights in one space |
 | --- | --- |
@@ -344,7 +313,7 @@ provide the required separation.
 | --- | --- |
 | Hide refs or paths in the public Git store | Public and private operations still share objects. Reject as a confidentiality boundary. |
 | Use ordinary private forks and existing access grants | Reuses review features, but a fork can be published and its owner can share complete ancestry upstream. Existing readers also see all its attachments. |
-| Separate Git store per audience, bound to the project | Each audience can use normal Git with a distinct URL and checkout. Duplication, quotas and recovery cost more. Recommended for council review. |
+| Separate Git store per audience, bound to the project | Each audience can use normal Git with a distinct URL and checkout. Duplication, quotas and recovery cost more. Chosen for Hybrid. |
 
 Use the same host, SQLite database, Git supervisor and clients. Keep
 private data behind one server-side access check. Resolve opaque space IDs
@@ -534,7 +503,12 @@ Opening the PR triggers the normal public rules and can trigger external
 integrations. Never put unapproved objects in public storage, even briefly.
 
 Each authenticated receive stages a single command in a fresh, unserved
-store. Stage and validate private input under only its space lock.
+store. The temporary store can read existing objects from its own
+destination so that each update packs only new history. No served store
+reads from staging or borrows objects from another audience. A new space
+seeded from a public branch gets an independent copy of that history.
+
+Stage and validate private input under only its space lock.
 A transition first stops new admissions in SQL and then drains projects
 and spaces in canonical order. Recheck mode before the durable receive
 decision. Never acquire a project lock from inside the private receive.
