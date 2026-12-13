@@ -176,13 +176,20 @@ def load_run(ev):
 
 def members(record, channel, ev):
     telemetry = record["guest_telemetry"].get(channel)
-    if telemetry is None:
-        return {}
-    if "error" in telemetry:
-        return {}
-    if not isinstance(telemetry.get("members"), list):
-        raise CurationError(f"{ev.name}: guest_telemetry.{channel} has no member list")
-    return {m["name"]: m.get("sha256") for m in telemetry["members"] if "sha256" in m}
+    source = f"{ev.name}: guest_telemetry.{channel}"
+    if not isinstance(telemetry, dict) or "error" in telemetry or not isinstance(telemetry.get("members"), list):
+        raise CurationError(f"{source} has no readable member list")
+    hashes = {}
+    for member in telemetry["members"]:
+        if not isinstance(member, dict) or "refused" in member or not isinstance(member.get("name"), str):
+            raise CurationError(f"{source} has a refused or invalid member")
+        name = member["name"]
+        if name in hashes:
+            raise CurationError(f"{source} has a duplicate member: {name}")
+        if not isinstance(member.get("sha256"), str) or not re.fullmatch("[0-9a-f]{64}", member["sha256"]):
+            raise CurationError(f"{source} has no valid digest for {name}")
+        hashes[name] = member["sha256"]
+    return hashes
 
 
 def copy_checked(source, target, expected, what):

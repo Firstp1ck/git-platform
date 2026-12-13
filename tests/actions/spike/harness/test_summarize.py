@@ -214,6 +214,26 @@ class Curation(unittest.TestCase):
         self.assertEqual(entry["guest_supplied"]["serial"]["report_lines"], [])
         self.assertEqual(entry["guest_supplied"]["claims"], {})
 
+    def test_unreadable_export_is_not_an_empty_export(self):
+        ev = make_run(self.runs, "sample", export={})
+        path = ev / "record.json"
+        record = json.loads(path.read_bytes())
+        invalid = (None, {"error": "no readable tar"}, {"members": [{"name": "a", "refused": "link"}]})
+        for index, export in enumerate(invalid):
+            with self.subTest(export=export):
+                record["guest_telemetry"]["export"] = export
+                path.write_text(json.dumps(record))
+                self.assert_rejected(self.root / f"out-{index}", "guest_telemetry.export")
+
+    def test_duplicate_export_members_are_ambiguous(self):
+        ev = make_run(self.runs, "sample")
+        path = ev / "record.json"
+        record = json.loads(path.read_bytes())
+        members = record["guest_telemetry"]["export"]["members"]
+        members.append(members[0])
+        path.write_text(json.dumps(record))
+        self.assert_rejected(self.root / "out", "duplicate member")
+
     def test_curation_is_deterministic_and_pairs_compare_channels(self):
         make_run(self.runs, "runner-genuine")
         make_run(self.runs, "runner-suppress-and-forge")
