@@ -148,6 +148,7 @@ def exercise_personal(
     )
     (checkout / "README.md").write_text(readme)
     (checkout / "README").write_text("Fallback")
+    (checkout / ".go").write_text("No stem.")
     (checkout / "index.PY").write_text("print(42)\n")
     (checkout / "index.ts").write_text("export const answer = 42\n")
     (checkout / "link.js").symlink_to("index.ts")
@@ -201,6 +202,12 @@ def exercise_personal(
         "--request-id",
         str(uuid4()),
     )
+    bob.api(
+        "/account/pins",
+        {"request_id": str(uuid4()), "version": "0", "ids": pins, "confirm": ""},
+        expected=400,
+        error="invalid_input",
+    )
     assert cli(*attempt, actor="bob") == {"ok": True}
     assert guest.api("/people/bob") == {
         "user": "bob",
@@ -239,7 +246,18 @@ def exercise_personal(
     guest.api("/people/bob", expected=404, error="not_found")
     print("Twelve external pins, stale saves, replay, unpublishing and unstar passed.")
 
+    cli("pins", "set", "--version", "5", "--ids", rid, "--confirm-public", actor="bob")
+    assert guest.api("/people/bob")["bio"] == "I collect guides."
     cli("repo", "unstar", rid, actor="bob")
+    assert bob.api("/account/pins") == {"version": 7, "items": []}
+    bob.api(
+        "/account/pins",
+        {"request_id": str(uuid4()), "version": "6", "ids": keys[1], "confirm": ""},
+        expected=409,
+        error="pins_changed",
+    )
+    guest.api("/people/bob", expected=404, error="not_found")
+    cli("--anonymous", "profile", "pins", "bob", error="not_found")
     source = cli("repo", "create", "manual", actor="bob")
     local("push", source["clone_url"], "main", actor="bob")
     assert bob.api("/feed")["signals"] == []

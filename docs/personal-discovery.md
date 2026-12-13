@@ -200,6 +200,8 @@ query when changing pages.
 Use main when present. Otherwise use the first branch in Git ref name
 order. An empty repository has a known empty estimate. Ignore tags.
 Match the final filename suffix in ASCII case-insensitive form.
+Require at least one byte in the basename before the final dot. A
+file named .py has no language, while .config.py counts as Python.
 
 | Key | Extensions |
 | --- | --- |
@@ -243,14 +245,17 @@ Repo objects in {version,items}. An empty list starts at version 0.
 Use the existing library lists as the picker with ownership=mine on
 Repositories and ownership=others on Stars. Show the twelve slots
 independently of the current search page. Identify the owner on every
-entry. A private row is disabled in the picker, with an explanation.
+entry. Explain that projects owned by someone else must be public and
+starred, including projects where the user is a collaborator. Disable
+private rows and explain why they cannot appear on a public profile.
 
 POST /account/pins replaces the whole list. Require the existing UUID
 request_id and three string fields. Use version as the canonical decimal
 version from GET, ids as a comma-separated list of distinct positive
 repository IDs in display order or the empty string, and confirm as
-public or the empty string. Require public when an empty list becomes
-nonempty. Explain before confirming that the list, profile and current
+public or the empty string. Accept public on any valid write, including
+a clear. Require it only when an empty list becomes nonempty.
+Explain before confirming that the list, profile and current
 and future biography can be visible to anyone. Show the same warning
 on the biography editor. A private repository cannot be published from
 this screen.
@@ -262,8 +267,8 @@ compare version first. Return 409 pins_changed for stale edits, even
 when automatic removal of the last pin now requires confirmation.
 Then check required confirmation (400 invalid_input on omission) and
 eligibility. A missing, inaccessible, private or otherwise ineligible
-selection gets the same 409 pin_unavailable
-without identifying the failed ID. Save the order and increment version
+selection gets the same 409 pin_unavailable without identifying the
+failed ID. Save the order and increment version
 once if it changed. A valid no-op keeps the version. Both return
 {ok:true} and record a receipt. Refetch the editor after success or
 conflict. Never merge or reapply a stale list without a fresh decision.
@@ -469,14 +474,23 @@ one current estimate per repository and one positive count per language.
 Allow zero rows for a known empty estimate. Never reuse a private
 estimate after publication. Library and Feed reads use SQL only.
 
+Hide cached estimates on every read while a receive is pending or a
+merge attempt is publishing or recovery_required. Retain the cache
+during that interval. A confirmed unchanged push or failed unpublished
+merge can expose it again if the tip and visibility version still match.
+Invalidate the old estimate before clearing the pending state for a
+changed or uncertain tip.
+
 Provide `manage.py refresh_discovery REPO_ID` and an explicit `--all`
-alternative for an upgrade. Visit ready repositories in ID order, one
-lock at a time. Reconcile pending receives, respect unresolved merge
-recovery and rebuild estimates. Report IDs and counts for refreshed,
-incomplete and failed repositories. Continue past a busy repository,
-exit nonzero on unresolved writes or operational failures and distinguish
-a scan that exceeded its coverage limit. Repeating the command leaves
-recency unchanged except for the first recovery of an actual ref change.
+alternative for an upgrade. Require exactly one of these. Visit ready
+repositories in ID order, one lock at a time. Reconcile pending receives,
+respect unresolved merge recovery and rebuild estimates. Report IDs and
+counts for refreshed, incomplete and failed repositories. Continue
+past a busy repository.
+Exit nonzero for busy locks, unresolved writes or operational failures.
+Exceeding a filename scan limit alone reports incomplete coverage and
+exits zero. Repeating the command leaves recency unchanged except for
+the first recovery of an actual ref change.
 
 ### Upgrade and rollback
 
@@ -496,9 +510,13 @@ restore after checking merge recovery.
 Enforce one pin per repository and slot for each user with slots 1–12.
 Reject ineligible pin inserts and updates. Guard against replacements
 that bypass eligibility or version advances. Enforce automatic removals
-when a repository goes private or a required star disappears, including
-direct SQL changes. Advance each affected editor version once per such
-removal. Gaps in position after automatic removal have no public meaning.
+when a repository goes private, loses ready status or loses a required
+star, including direct SQL changes. Keep the existing ability to mark
+a repository unready. Invalidate its language estimate and never restore
+pins on returning to ready. Prohibit changing a star's ID, user or
+repository in place. Guard replacement by both ID and user/repository
+pair. Advance each affected editor version once per automatic removal.
+Gaps in position after automatic removal have no public meaning.
 Keep pin versions nonnegative and monotonic. Bound submitted versions
 to 18 decimal digits and repository IDs to the existing positive ID
 grammar. Reject duplicate IDs and embedded spaces.
@@ -543,15 +561,20 @@ usual escaping for untrusted terminal text. Allow --anonymous on
 profile pins and overview. Require ordinary authentication elsewhere.
 
 Pins show returns the editor. Pins set requires --version and exactly
-one of --ids or --clear. Send the empty string for clear, public for
---confirm-public and empty confirm otherwise. Accept --request-id for
-an exact retry. Print the public biography warning before a confirmed
-save. Human success refreshes the editor separately. A failed refresh
-does not imply a failed save. JSON success is always the original
+one of a nonempty --ids list or --clear. Reject --ids "" and
+--clear with --confirm-public locally as usage errors. Send empty ids
+for clear, public for --confirm-public and empty confirm otherwise.
+Accept --request-id for an exact retry. Before sending a confirmed save,
+print the public biography warning to stderr, including in JSON mode.
+Human success refreshes the editor separately. A failed refresh does
+not imply a failed save. JSON success is always the original
 receipt. On a conflict direct the user to pins show. On 404 not_found
 for an unavailable new route, keep the normal exit 1 and point to the
 existing commands where applicable. Never drop a requested filter to
-produce a successful result on an older host.
+produce a successful result on an older host. For gp profile pins USER
+a 404 not_found can also mean the person is hidden or absent. Explain
+both possibilities in human output and suggest gp profile show USER.
+Preserve the original error in JSON mode.
 
 ### Catalog entries
 
@@ -563,6 +586,16 @@ Allow a single GET including --query page=2. Reject --paginate, which
 requires a descending before cursor. An older gp can still consume
 the catalog and use familiar operations. Keep the nine excluded reads
 and 14 permitted general writes unchanged.
+
+Validate the library envelope in both gp api and the dedicated commands,
+even though the catalog labels it object. Validate a supplied page
+against the nine-digit grammar. Require exactly items, page, next, total
+and unknown. The page must match the requested integer (default 1).
+Both counts must be nonnegative integers. Booleans never count as
+integers. Require a list of objects with exactly
+`min(25, max(0, total - (page - 1) * 25))` rows. Require next to equal
+the integer page + 1 when total exceeds page * 25 and null otherwise.
+Reject an inconsistent success as invalid_response with exit 3.
 
 Keep fields empty. Pin replacement has account access, response object,
 receipt replay, client false and body confirm, ids, request_id, version.
@@ -582,13 +615,17 @@ receipt replay, client false and body confirm, ids, request_id, version.
 Keep / for signed-in Repositories and /starred for Stars. Use the
 library query parameters directly in the address, including page.
 Preserve a nonempty query on / through the login redirect. The public
-Explore search keeps its own controls. Keep old /starred?before= links
-on the original list until the user starts a new search. Provide a
-visible link back to the first page. Reject invalid query parameters
-with an explanation and a way to clear them.
+Explore search keeps its own controls. Accept a legacy before cursor
+only as the sole parameter on /starred, using the existing positive
+ID grammar. Keep those links on the original list until a new search.
+Provide a link back to the first page. Reject mixed cursors, before on
+/, duplicate or unknown keys, empty keys or values and sort=starred on
+/. Explain the error and offer to clear it. Changing sort or any filter,
+including removing a single chip, resets the page to 1.
 
 Add /feed and /account/pins to authenticated routes and the sign-in
-return list. Link the pin editor from Account and the user's profile.
+return list. Link the pin editor from Account and only from the signed-in
+user's own profile.
 Show pins above the repository and activity tabs on /people/{user}.
 Fetch the profile and pins independently. A profile with zero owned
 repositories and zero contributions can still have public pins. Keep
@@ -619,7 +656,8 @@ Never offer a stale destination as the current selection.
 
 On 404 not_found for a new route, isolate the unavailable feature.
 On the home and Stars pages offer an explicit link to an unfiltered
-legacy list if filters were requested. Ordinary unfiltered visits can
-load the old list directly with a notice. Keep existing sign-in and
+legacy list whenever any library parameter was supplied, including
+sort or page alone. Only a visit with no query can load the old list
+automatically with a notice. Keep existing sign-in and
 repository denial handling for 401, 403 and 404 repository_not_found.
 Do not treat a missing person as a missing host feature.

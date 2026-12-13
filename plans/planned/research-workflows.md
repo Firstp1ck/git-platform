@@ -2495,3 +2495,17 @@ and that a later refresh rebuilds them without affecting recency.
 The language scan now specifies raw ls-tree bytes and regular modes.
 Use source timestamps when inserting Activity summaries. One fixture
 uses milliseconds. Keep the full stored precision for ordering.
+
+Neon scored the draft 8.5/10. A library sort or page alone precludes
+silent fallback to an older list. The CLI must check the entire page
+envelope before reporting success, including for gp api. Verify malformed
+cursors, out-of-range pages, legacy links and missing profiles. Cover
+warnings on stderr, confirmation syntax and a stale replacement after
+unstarring the last pin. The live scenario checks the resulting loss of
+public biography access.
+
+Preserve the ready-to-unready transition used by the existing search
+race test. Remove invalid pins in the same transaction and test both
+star uniqueness keys against SQL replacement. Keep estimates hidden
+while a writer is unresolved. Test that an unchanged push restores the
+same valid counts and that the filename .go adds no language.
