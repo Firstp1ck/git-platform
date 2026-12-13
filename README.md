@@ -25,11 +25,7 @@ Search by owner or repository name. **Stars** lists projects you follow.
 
 ## Install and start
 
-**Upgrading an existing server?** Follow the
-[backup and upgrade instructions](docs/deployment.md#upgrade-or-switch-deployments)
-before running migrations.
-
-On a new Linux server, first
+To install Git Platform on Linux, first
 [configure the data directory and port](docs/deployment.md#before-you-start).
 Then follow one of these guides to create the first account and start
 Git Platform.
@@ -157,8 +153,7 @@ Use **Settings → Access** to change repository mode. New Hybrid projects
 block direct public pushes until you set the allowed branches and paths.
 Hybrid projects cannot receive fork pull requests.
 Read the [sharing guide and limits](docs/hybrid-guide.md) before switching
-an existing project. Only [older installations](docs/hybrid-guide.md#operator-checklist)
-need a separate storage upgrade to enable Hybrid.
+an existing project to Hybrid.
 
 ## Invite questions and fixes
 
