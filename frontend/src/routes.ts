@@ -23,6 +23,7 @@ export function returnTarget(search: string) {
       "/new",
       "/account",
       "/account/pins",
+      "/account/appearance",
       "/feed",
       "/explore",
       "/notifications",

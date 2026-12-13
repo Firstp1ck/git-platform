@@ -63,6 +63,9 @@ export async function open(page: Page, url: string, handlers: Record<string, Han
     expect(request.method()).toBe("GET");
     // Existing scenarios exercise the previous host's lists and root tree.
     if (
+      path === "/themes" ||
+      path === "/account/appearance" ||
+      /^\/repos\/\d+\/integrations\/extensions$/.test(path) ||
       path.endsWith("/community") ||
       /^\/repos\/\d+\/mode$/.test(path) ||
       path === "/community-inbox" ||
@@ -111,6 +114,8 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("appearance-"))
+    return ".appearance-slots, .appearance-editor, .appearance-sample";
   if (name.startsWith("theme-")) return ".theme-picker";
   if (name.startsWith("mirrors-"))
     return ".mirrors, .tabs[aria-label='Repository settings'] a[aria-current]";
