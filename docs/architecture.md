@@ -120,6 +120,27 @@ repository may have held private commits during the scan, even if the
 current branch and visibility look unchanged. In that case discard the
 page and ask the caller to retry.
 
+## Personal discovery
+
+[Repositories, Stars, Feed and the switcher](personal-discovery.md)
+read from SQLite. A push records the time and a digest of the branch
+and tag refs before Git starts. Under the same writer lock, the host
+compares refs after Git stops. If the host exits first, the next writer
+or an operator can finish the comparison. A late comparison keeps the
+original observation time so it cannot displace a newer discussion.
+
+Language counts come from file names at a single branch tip. A pending
+write hides the estimate until the host knows whether the tip changed.
+An incomplete scan leaves the languages unknown. Feed uses only public
+projects, including for the signed-in user's own language preferences.
+
+One version covers a person's entire ordered pin list. A save updates
+that version with the requested repository IDs. A SQLite trigger replaces
+the pins and clears the temporary IDs in the same statement. Deleting
+a pin outside a replacement advances the version too. For example,
+making a project private removes it from every profile and invalidates
+any open editor that could otherwise restore it.
+
 ## Publishing a reviewed change
 
 The [review and merge contract](landing.md) binds an attempt to a pull

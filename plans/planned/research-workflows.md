@@ -15,6 +15,18 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The first nine-release restore run passed the discovery upgrade but
+failed the older advice guard check. The test compared the schema
+before a valid 0012 reversal with the schema after 0011 refused to
+reverse. Start both advice checks at 0011 and reapply 0012 afterward.
+The repeat passed, including the original full schema comparisons.
+
+The first scoped-owner test only checked the expected role and absence
+of owner rights. A write token also matched the visitor filter. The
+added regression returned one row instead of zero before c0ee8b2.
+Count the actual owner as a member even when the credential reduces
+their effective role. Both scoped roles now pass.
+
 The first Stage 6c compatibility run stopped before the browser checks.
 My temporary copy of 5734086 lacked the shared JSON fixtures. I included
 them and reran both checks. The current clients completed moderation,
@@ -2552,3 +2564,36 @@ list. The seven new reads and the pin replacement each exited 1 with
 suite now covers these older-host responses. Live checks on the new
 host also cover scoped reads, catalog descriptors and hidden estimates
 after an interrupted receive. Those checks await the backend.
+
+### Integrated discovery backend
+
+The backend merged at c8aec17. The CLI and API agreed on all seven
+reads and pin replay across 26 starred repositories. Two read tokens
+for the same owner saw different profiles and pins according to their
+repository scope. Unpublishing removed a pin and republication did
+not restore it. The same live checks passed again after 0e8efae.
+
+In the interrupted receive check the new branch survived, the language
+count was unknown before repair and two refreshes retained the original
+push time. The first protected topic push with 100,000 commits and
+300,000 packed objects sent 457 request bytes. The lock was held for
+121.2 ms and the request took 125.6 ms. The 65 MiB history sent 488
+bytes with a 94.9 ms lock. A surviving writer blocked a second push
+after restart. The retry succeeded once the writer exited.
+
+Accepted all four first-round backend findings. Tests reproduced the
+incorrect 413 for malformed IDs, the unversioned SQL insert, a filename
+scan timeout reported as an operational failure and an unnecessary
+second refresh when --accept-gap accompanied a missing baseline or
+oversized ref listing. At ec77a36 the database consumes each ordered
+replacement in a single versioned update and advances the version on
+other deletions. At 0e8efae only accepting a timed-out final listing
+skips indexing. A filename scan timeout now reports incomplete coverage.
+Branch selection errors still fail.
+
+The independent Sol recheck found no remaining blocker at 0e8efae.
+All 50 focused tests and the full 305-test Django suite passed with
+the operator sandbox enabled for the full run. Ruff, formatting and
+migration drift checks passed. The interrupted-push and long-history
+tests passed again after the fixes, including the expected 503 while
+a surviving writer held the lock.
