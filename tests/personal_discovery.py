@@ -34,7 +34,11 @@ def check_fixtures():
     (star,) = cases["stars"]["items"]
     assert star["fork"] and star["starred"] and star["repo"]["owner"] != repo["owner"]
     assert star["change"]["at"] > owned["change"]["at"]
-    suggestion = cases["suggestion"]
+    feed = cases["feed"]
+    assert feed["signals"] == sorted(languages(owned))
+    assert feed["unknown_sources"] == feed["unknown_candidates"] == 0
+    (suggestion,) = feed["items"]
+    assert cases["recent"] == {"items": [star, owned, private], "more": False}
     assert suggestion["repo"]["owner"] != repo["owner"] and not suggestion["starred"]
     assert suggestion["overlap"] == sorted(languages(owned) & languages(suggestion))
     save = cases["save_pins"]

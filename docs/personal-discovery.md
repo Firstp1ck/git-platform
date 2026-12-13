@@ -274,3 +274,42 @@ reader cannot qualify through an unrelated pin.
 The new pin write uses the dedicated CLI and editor only. List all
 three operations in the API catalog and leave the general POST
 allowlist unchanged.
+
+## Feed and repository switcher reads
+
+GET /feed requires an unrestricted account. A guest gets 401
+auth_required and a scoped credential gets 403 forbidden. Take no
+parameters. Return {items,signals,unknown_sources,unknown_candidates}.
+Signals are distinct ascending language keys from owned ready public
+repositories with complete estimates. Candidates are other owners'
+ready public repositories the user has yet to star. Count unknown
+estimates separately for the source and candidate sets. Return at most
+25 suggestions using the Feed order above, with unknown dates last and
+larger IDs first on ties. A suggestion extends the library row with
+overlap, the nonempty sorted intersection with signals. Show how to
+reach Explore even with no signals. Give Feed its own navigation link
+and keep the signed-in homepage focused on repositories.
+
+GET /recent requires authentication. Accept only optional q using
+Explore's grammar. Start with the union of the two library collections,
+deduplicate by repository ID, match q and sort by descending change time
+then descending repository ID. Put unknown times last. Return {items,
+more} with at most 15 library rows and a boolean indicating whether
+a narrower query could help. Never count the active repository twice.
+When more is true, offer search across the entire eligible set. Keep
+the current repository out of the results if it no longer qualifies.
+
+For both reads, apply current authorization, membership, publication,
+star and language checks in one short SQL transaction. Never invoke
+Git, refresh an index or make a remote request on these paths. A change
+is null or {at,kind}. Use a UTC timestamp and one of push, merge,
+release, issue, issue_comment, pull, comment, thread or reply.
+Use the corresponding human action in the clients. Keep raw ref names,
+commit messages, issue titles and actor names out of this summary.
+
+Add these reads and the two library collections to the API catalog.
+All four allow general single-page GET. Feed and recent are bounded
+views with null paging. Both library lists have response object,
+cursor page, order ascending, max 25 and opt_in false. Their page
+numbers increase regardless of the selected sort. Keep the three
+existing field projections unchanged.
