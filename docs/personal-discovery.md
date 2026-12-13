@@ -413,8 +413,9 @@ evidence and all refs outside refs/heads/ and refs/tags/.
    containing the digest and server time in one transaction. Hide the
    language estimate while a receive or merge publication is pending.
    If saving fails, do not launch the writer. Never log ref names.
-4. Once Git stops, compare a second snapshot under the lock, including
-   on a transport error. If the supervisor kills a process group and
+4. Once Git stops, compare a second snapshot under the lock if the
+   baseline is known. This also applies on a transport error.
+   If the supervisor kills a process group and
    cannot confirm the writers have stopped, retain the pending record.
    Recover only after releasing and reacquiring the lock. A surviving
    writer still holds the inherited descriptor. In one transaction
@@ -430,10 +431,14 @@ evidence and all refs outside refs/heads/ and refs/tags/.
    service_unavailable until recovery can resolve the record.
 
 If the initial ref list is too large or unavailable, keep Git usable.
-Store an explicit unknown baseline before launching Git. In this case
-invalidate the estimate, preserve the previous last known change and
-report the gap to the operator. No comparison can establish a new time
-for that push. If a pending final snapshot exceeds the fixed byte limit,
+Store an explicit unknown baseline before launching Git. Once the
+writer has stopped, skip the final listing for an unknown baseline,
+including on restart. In one transaction clear the pending record and
+invalidate the estimate. Preserve the previous last known change and
+report the gap to the operator. A second listing cannot establish
+whether the push changed a ref.
+
+If a pending final snapshot exceeds the fixed byte limit,
 finish it as the same documented gap so even a deletion that brings the
 repository back under the limit can proceed. Never treat a failed read
 as an empty list.
@@ -450,6 +455,18 @@ never edits refs, resolves a merge, ignores a busy lock or suppresses
 a database or Git error other than that timeout. If no receive is
 pending, perform an ordinary refresh. Later pushes can proceed even
 when the next initial snapshot needs the unknown-baseline rule.
+
+When a pending receive cannot be resolved, both merge commands must
+report the repository ID and direct the operator to
+`manage.py refresh_discovery REPO_ID`. Mention --accept-gap only for
+a final listing timeout and explain that accepting the gap loses the
+push time. Distinguish this from a busy writer or an unresolved merge.
+
+A landing or automation request that rechecks a saved receipt under
+the writer lock can also encounter a pending receive. Return 503
+service_unavailable if that check cannot complete. Clients retain the
+original request ID and payload. Never treat this error as proof that
+the original request failed or execute the operation again on replay.
 
 ### Refreshing estimates
 

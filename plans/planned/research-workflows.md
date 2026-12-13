@@ -2509,3 +2509,27 @@ race test. Remove invalid pins in the same transaction and test both
 star uniqueness keys against SQL replacement. Keep estimates hidden
 while a writer is unresolved. Test that an unchanged push restores the
 same valid counts and that the filename .go adds no language.
+
+### Personal discovery recheck
+
+Astra approved b19a382 at 9.5/10 and Opus at 8.5/10. The shared
+reconciliation check also runs on some receipt replays. Preserve those
+receipts when a pending receive returns 503. Tell operators which
+repository needs refresh_discovery. Skip the final read when the
+baseline is unknown. The parent browser check at eb47175 withdraws
+the last star after a guest reads the biography and before the guest
+loads pins. It awaits live execution.
+
+Require backend tests for the following recovery cases.
+
+- A missing baseline needs no second snapshot after an ordinary push
+  or restart. No new timestamp is inferred.
+- A known baseline followed by repeated timeouts blocks ref writes.
+  Both merge commands identify the correct repair. Test --accept-gap
+  with a timeout, a busy writer, a SQL error and a non-timeout Git
+  failure. Check retry of an existing receipt after recovery.
+- Retain pending state while a surviving Git writer holds the lock.
+- Refuse upgrade during a legacy unresolved merge. Refuse reversal
+  when delayed merge verification would displace a newer discussion.
+- A failed visibility refresh must hide the old estimate. Rebuild it
+  without changing recency.
