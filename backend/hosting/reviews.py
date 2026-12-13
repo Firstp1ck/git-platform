@@ -4,6 +4,7 @@ from uuid import UUID
 from django.db import transaction
 
 from . import events
+from . import proposal_store as store
 from .access import reauthorize
 from .browse import decode, preview, refs, validate_path
 from .errors import (
@@ -18,6 +19,8 @@ from .errors import (
 from .git import git
 from .inbox import notify
 from .models import Comment, Pull
+from .participation import require_comment, visibility_changed
+from .publication import locked
 
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
 
@@ -41,7 +44,7 @@ def comparison(repo, base, head, *, creating=False, pins=None):
     }
 
 
-def changes(repo, revision, *, path=None, deadline=None):
+def changes(repo, revision, *, path=None, deadline=None, env=None):
     pathspecs = (path,) if path is not None else ()
     data = git(
         *DIFF,
@@ -53,6 +56,7 @@ def changes(repo, revision, *, path=None, deadline=None):
         *pathspecs,
         repo=repo,
         deadline=deadline,
+        env=env,
     )
     if data.count(b"\0") > 2 * FILE_LIMIT:
         raise Limit()
@@ -63,11 +67,21 @@ def changes(repo, revision, *, path=None, deadline=None):
     }
 
 
+def pull_comparison(repo, pull):
+    if not pull.external:
+        return comparison(repo, pull.base, pull.head)
+    with locked(repo) as work:
+        result = work.comparison(pull)
+    if result is None:
+        raise Problem(409, "comparison_unavailable", "A branch or common ancestor is missing.")
+    return result
+
+
 def reviewed(repo, pull, fields):
     for name in ("base_oid", "head_oid"):
         if not re.fullmatch("[a-f0-9]{40}", fields[name]):
             raise invalid("Expected full commit IDs.")
-    revision = comparison(repo, pull.base, pull.head)
+    revision = pull_comparison(repo, pull)
     if any(fields[name] != revision[name] for name in ("base_oid", "head_oid")):
         raise Problem(409, "revision_changed", "The branches changed. Refresh the comparison.")
     return revision
@@ -134,10 +148,10 @@ def replay(model, author, fields):
     return previous
 
 
-def validate_pull(fields):
+def validate_pull(fields, *, external=False):
     if not fields["title"].strip() or len(fields["title"]) > 200:
         raise invalid("Enter a title of 1–200 characters.")
-    if fields["base"] == fields["head"]:
+    if not external and fields["base"] == fields["head"]:
         raise invalid("Choose different branches.")
     if len(fields["body"]) > 16000:
         raise invalid("Use at most 16,000 characters.")
@@ -174,45 +188,88 @@ def submit(repo, actor, fields, number=None):
     except ValueError:
         raise invalid("Expected a UUID request ID.") from None
     author = actor.user
-    model = Pull if number is None else Comment
-    capability = "can_push" if model is Pull else "can_collaborate"
-    with transaction.atomic():
-        repo = reauthorize(actor, repo, capability)
-        pull = None
-        if model is Pull:
-            fields["repo_id"] = repo.pk
-        else:
-            pull = Pull.objects.filter(repo=repo, number=number).first()
-            fields["pull_id"] = pull.pk if pull else None
-        previous = replay(model, author, fields)
-        if previous:
-            return previous
-        if model is Comment and pull is None:
-            raise missing()
-    try:
-        validate_submission(repo, fields, pull)
-    except Problem:
-        # A concurrent submission may have committed before a push made
-        # these tips stale. Its saved result takes precedence over the error.
-        with transaction.atomic():
-            reauthorize(actor, repo, capability)
-            previous = replay(model, author, fields)
-            if previous:
-                return previous
-        raise
+    if number is not None:
 
-    # BEGIN IMMEDIATE serializes allocation with the second replay check.
-    # Keep the potentially slow Git reads outside SQLite's writer lock.
+        def previous(pull):
+            fields["pull_id"] = pull.pk if pull else None
+            return replay(Comment, author, fields)
+
+        def commit(current, pull, _):
+            if pull.comment_set.count() >= LIST_LIMIT:
+                raise Limit()
+            saved = Comment.objects.create(author=author, **fields)
+            notify(current, "comment", pull, saved)
+            return saved
+
+        return comment_write(
+            actor,
+            repo,
+            number,
+            previous,
+            lambda pull: validate_submission(repo, fields, pull),
+            commit,
+        )
+
+    fields["repo_id"] = repo.pk
     with transaction.atomic():
-        repo = reauthorize(actor, repo, capability)
-        previous = replay(model, author, fields)
-        if previous:
+        repo = reauthorize(actor, repo, "can_push")
+        if previous := replay(Pull, author, fields):
             return previous
-        if model is Pull:
-            fields.pop("repo_id")
-            return create_pull(repo, author, **fields)
-        if Comment.objects.filter(pull_id=fields["pull_id"]).count() >= LIST_LIMIT:
-            raise Limit()
-        saved = model.objects.create(author=author, **fields)
-        notify(repo, "comment", pull, saved)
-        return saved
+    failure = None
+    try:
+        validate_submission(repo, fields, None)
+    except Problem as error:
+        failure = error
+    with transaction.atomic():
+        repo = reauthorize(actor, repo, "can_push")
+        if previous := replay(Pull, author, fields):
+            return previous
+        if failure:
+            raise failure
+        fields.pop("repo_id")
+        return create_pull(repo, author, **fields)
+
+
+def comment_write(actor, repo, number, previous, prepare, commit):
+    """Both replay families share the same PR-specific authority and final pin check."""
+
+    def access():
+        current = reauthorize(actor, repo, None)
+        pull = Pull.objects.filter(repo=current, number=number).first()
+        require_comment(actor, current, pull)
+        saved = previous(pull)
+        if not saved and not pull:
+            raise missing()
+        return current, pull, saved
+
+    with transaction.atomic():
+        snapshot, pull, saved = access()
+        if saved:
+            return saved
+        pin = store.current(pull)
+        if not pin and not prepare:
+            return commit(snapshot, pull, None)
+    failure = None
+    try:
+        if prepare:
+            verified = prepare(pull)
+        else:
+            with locked(snapshot) as work:
+                if store.inspect_ref(work, pin.ref) != pin.head_oid:
+                    raise Problem(
+                        409, "comparison_unavailable", "The published revision is unavailable."
+                    )
+            verified = None
+    except (OSError, Problem) as error:
+        failure = error
+    with transaction.atomic():
+        current, pull, saved = access()
+        if saved:
+            return saved
+        if current.visibility_version != snapshot.visibility_version:
+            raise visibility_changed()
+        if failure:
+            raise failure
+        if pin and store.current(pull) != pin:
+            raise Problem(409, "revision_changed", "Refresh the comparison.")
+        return commit(current, pull, verified)

@@ -149,6 +149,11 @@ class Submission(models.Model):
 
 
 class Pull(Submission):
+    @property
+    def external(self):
+        # A colon cannot occur in a Git branch. Never derive a ref from this label.
+        return ":" in self.head
+
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
     number = models.PositiveIntegerField()
     title = models.CharField(max_length=200)
@@ -985,4 +990,75 @@ class LanguageCount(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["estimate", "language"], name="one_language_count"),
             models.CheckConstraint(condition=Q(files__gt=0), name="positive_file_count"),
+        ]
+
+
+class Community(models.Model):
+    repo = models.OneToOneField(Repository, on_delete=models.PROTECT, primary_key=True)
+    outside = models.BooleanField(default=False)
+    version = models.PositiveBigIntegerField(default=0)
+
+
+class Discussion(Message):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    number = models.PositiveIntegerField()
+    category = models.CharField(max_length=7)
+    title = models.CharField(max_length=200)
+    state = models.CharField(max_length=6, default="open")
+    version = models.PositiveBigIntegerField(default=0)
+    hidden = models.BooleanField(default=False)
+    answer = models.ForeignKey(
+        "DiscussionReply", null=True, related_name="+", on_delete=models.PROTECT
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "number"], name="discussion_number"),
+        ]
+        indexes = [models.Index(fields=["repo", "author", "created_at"])]
+
+
+class DiscussionReply(Message):
+    topic = models.ForeignKey(Discussion, on_delete=models.PROTECT, related_name="messages")
+    hidden = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=["author", "created_at"])]
+
+
+class CommunityNotice(models.Model):
+    recipient = models.ForeignKey(User, related_name="+", on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=16)
+    number = models.PositiveIntegerField()
+    topic = models.ForeignKey(Discussion, null=True, on_delete=models.PROTECT)
+    reply = models.ForeignKey(DiscussionReply, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["recipient", "id"])]
+
+
+class ProposalRevision(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    pull = models.ForeignKey(Pull, related_name="revisions", on_delete=models.PROTECT)
+    fork = models.ForeignKey(Fork, on_delete=models.PROTECT)
+    branch = models.TextField()
+    generation = models.PositiveBigIntegerField()
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)
+    ref = models.TextField()
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    pack = models.BinaryField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["pull", "generation"], name="proposal_generation"),
+            models.UniqueConstraint(fields=["repo", "ref"], name="proposal_ref"),
+            models.UniqueConstraint(
+                fields=["repo"], condition=Q(pack__isnull=False), name="pending_proposal"
+            ),
         ]

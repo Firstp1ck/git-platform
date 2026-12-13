@@ -1,10 +1,12 @@
 import os
+import re
 import selectors
 import signal
 import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Condition
 
 from django.conf import settings
@@ -105,6 +107,20 @@ class GitFailure(Unavailable):
         super().__init__("Git operation")
 
 
+_budget = ContextVar("git_budget", default=None)
+
+
+@contextmanager
+def budget(deadline, pass_fds):
+    # Reconciliation can itself perform Git reads (including language
+    # refreshes). All descendants must share both locks and the cutoff.
+    token = _budget.set((deadline, pass_fds))
+    try:
+        yield
+    finally:
+        _budget.reset(token)
+
+
 def git(
     *args,
     repo=None,
@@ -116,6 +132,10 @@ def git(
     deadline=None,
     pass_fds=(),
 ):
+    if shared := _budget.get():
+        cutoff, fds = shared
+        deadline = min(cutoff, deadline if deadline is not None else time.monotonic() + timeout)
+        pass_fds = tuple(set(pass_fds).union(fds))
     environment = {
         "PATH": os.defpath,
         "LC_ALL": "C",
@@ -188,3 +208,9 @@ def initialize(repo):
                     raise
     if git("rev-parse", "--is-bare-repository", repo=repo) != b"true\n":
         raise Unavailable("Repository initialization")
+
+
+def oid(raw):
+    if not re.fullmatch(rb"[0-9a-f]{40}\n", raw):
+        raise Unavailable("Git object ID")
+    return raw[:-1].decode("ascii")

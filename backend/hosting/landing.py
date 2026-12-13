@@ -2,13 +2,14 @@ import re
 
 from django.db import transaction
 
-from . import merges
+from . import merges, proposal_store
 from . import review_rules as rules
 from .access import authorized, forbidden, permissions, reauthorize
 from .api import endpoint, fields, newest, read_snapshot
 from .collaboration import cursor, positive, replay, submission, validate_body
 from .errors import Problem, Unavailable, invalid, missing
 from .models import MergeAttempt
+from .participation import visibility_changed
 from .publication import OID, locked
 from .reviews import get_pull
 
@@ -109,6 +110,8 @@ def review(request, repo, number=None, attempt_id=None):
         with read_snapshot():
             current = read_access(actor, repo)
             if current.visibility_version != snapshot.visibility_version:
+                if number and pull.external or attempt and attempt.pull.external:
+                    raise visibility_changed()
                 raise Unavailable("Repository visibility check")
             if failure:
                 raise failure
@@ -210,6 +213,9 @@ def write(request, repo, action, number=None, attempt_id=None):
             if action == "decisions" and pull.author_id == actor.user.pk:
                 raise forbidden()
             saved = replay(receipt)
+            if not saved and pull and pull.external:
+                proposal_store.current(pull)
+            snapshot = current
         if saved:
             merges.reconcile(work)
             with transaction.atomic():
@@ -236,6 +242,8 @@ def write(request, repo, action, number=None, attempt_id=None):
             current = reauthorize(actor, repo, capability)
             if saved := replay(receipt):
                 return saved
+            if pull and pull.external and current.visibility_version != snapshot.visibility_version:
+                raise visibility_changed()
             if failure:
                 raise failure
             if pull:

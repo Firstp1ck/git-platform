@@ -7,10 +7,12 @@ from django.views.decorators.csrf import csrf_exempt
 
 from . import receives
 from .access import authorized, named, principal, reauthorize
+from .api import read_snapshot
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .git import HTTP_TIMEOUT, git, repository_path
 from .merges import ensure_resolved
 from .models import PendingReceive
+from .participation import visibility_changed
 from .publication import locked
 
 SERVICES = ("git-upload-pack", "git-receive-pack")
@@ -94,6 +96,8 @@ def smart_http(request, owner, name, endpoint):
     header_limit = 8192
     options = dict(env=env, body=body, timeout=HTTP_TIMEOUT, limit=GIT_LIMIT + header_limit)
     args = ["-c", "transfer.hideRefs=refs/git-platform"]
+    if not capability:
+        args.extend(["-c", "uploadpack.hideRefs=!refs/git-platform/proposals"])
     if capability and not discovery:
         with locked(repo) as work:
             with transaction.atomic():
@@ -122,7 +126,15 @@ def smart_http(request, owner, name, endpoint):
             receives.after_transport_failure(repo)
             raise failure
     else:
-        result = git(*args, "http-backend", **options)
+        try:
+            result = git(*args, "http-backend", **options)
+        finally:
+            with read_snapshot():
+                if actor.user:
+                    actor.revalidate()
+                current = authorized(actor, named(owner, name), pk=repo.pk, capability=capability)
+                if current.visibility_version != repo.visibility_version:
+                    raise visibility_changed()
     headers, delimiter, payload = result.partition(b"\r\n\r\n")
     kind = "advertisement" if discovery else "result"
     content_type = f"application/x-{service}-{kind}"

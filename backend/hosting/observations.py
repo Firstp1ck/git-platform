@@ -30,7 +30,7 @@ def pairs(repo, position):
                 base=flow.definition["branch"],
                 number__gt=max(after, 0),
                 lifecycle__state="open",
-            )
+            ).exclude(head__contains=":")
             for pull in pulls.select_related("lifecycle").order_by("number")[: MAX_PAIRS + 1]:
                 yield flow, pull.number, pull
 

@@ -1,10 +1,9 @@
 import re
 
-from django.db import transaction
 from django.db.models import Prefetch
 
 from . import reviews
-from .access import permissions, reauthorize
+from .access import authorized
 from .api import endpoint, fields
 from .collaboration import (
     DISCUSSION_LIMIT,
@@ -16,7 +15,7 @@ from .collaboration import (
     submission,
     validate_body,
 )
-from .errors import Limit, Problem, invalid, missing
+from .errors import Limit, invalid, missing
 from .inbox import notify
 from .models import Reply, ReviewThread
 
@@ -85,13 +84,7 @@ def create(repo, pull, user, **data):
     return thread_data(thread, [])
 
 
-def authorized_replay(actor, repo, attempt):
-    with transaction.atomic():
-        reauthorize(actor, repo, "can_collaborate")
-        return replay(attempt)
-
-
-@endpoint("GET", "POST")
+@endpoint("GET", "POST", post=None, atomic_read=True)
 def threads(request, repo, number):
     if request.method == "GET":
         fields(request)
@@ -105,21 +98,16 @@ def threads(request, repo, number):
         return {"items": [thread_data(root, root.reply_set.all()) for root in roots]}
 
     attempt, data = submission(request, "path", "side", "line", "base_oid", "head_oid", "body")
-    previous = authorized_replay(request.principal, repo, attempt)
-    if previous is not None:
-        return previous
-    pull = reviews.get_pull(repo, number)
-    try:
-        verified = anchor(repo, pull, data)
-    except Problem:
-        # A concurrent retry can commit before the tips move.
-        previous = authorized_replay(request.principal, repo, attempt)
-        if previous is not None:
-            return previous
-        raise
-    with transaction.atomic():
-        repo = reauthorize(request.principal, repo, "can_collaborate")
-        return record(attempt, create, repo, pull, request.user, **verified)
+    return reviews.comment_write(
+        request.principal,
+        repo,
+        number,
+        lambda pull: replay(attempt),
+        lambda pull: anchor(repo, pull, data),
+        lambda current, pull, verified: record(
+            attempt, create, current, pull, request.user, **verified
+        ),
+    )
 
 
 def get_thread(repo, number, thread_id):
@@ -140,16 +128,42 @@ def reply(repo, number, thread_id, user, body):
     return message_data(note)
 
 
-@endpoint("POST", atomic_post=True)
+@endpoint("POST", post=None)
 def replies(request, repo, number, thread_id):
     attempt, data = submission(request, "body")
-    return record(attempt, reply, repo, number, thread_id, request.user, **data)
+    return reviews.comment_write(
+        request.principal,
+        repo,
+        number,
+        lambda pull: replay(attempt),
+        None,
+        lambda current, pull, _: record(
+            attempt, reply, current, number, thread_id, request.user, **data
+        ),
+    )
 
 
-@endpoint("POST", atomic_post=True)
+@endpoint("POST", post=None)
 def state(request, repo, number, thread_id):
-    thread = get_thread(repo, number, thread_id)
-    if thread.author_id != request.user.pk and not permissions(request.principal, repo).can_push:
-        raise Problem(403, "forbidden", "Only the thread author or a writer can change its state.")
     attempt, data = submission(request, "state")
-    return record(attempt, set_state, thread, data["state"], ("open", "resolved"))
+
+    def previous(pull):
+        thread = get_thread(repo, number, thread_id)
+        if thread.author_id != request.user.pk:
+            authorized(request.principal, pk=repo.pk, capability="can_push")
+        return replay(attempt)
+
+    return reviews.comment_write(
+        request.principal,
+        repo,
+        number,
+        previous,
+        None,
+        lambda current, pull, _: record(
+            attempt,
+            set_state,
+            get_thread(current, number, thread_id),
+            data["state"],
+            ("open", "resolved"),
+        ),
+    )

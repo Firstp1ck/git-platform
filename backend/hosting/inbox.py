@@ -1,8 +1,10 @@
 from .access import Principal, accessible
-from .models import Notice
+from .models import CommunityNotice, Notice
 
 
 def notify(repo, kind, subject, event, thread=None):
+    if kind in ("comment", "thread", "reply") and subject.external:
+        deliver(repo, "fork_comment", subject.number, event.author, subject.author_id)
     recipients = {repo.owner, subject.author}
     if thread:
         recipients.add(thread.author)
@@ -38,3 +40,16 @@ def notice_data(row):
         "created_at": row.created_at,
         "state": row.state,
     }
+
+
+def deliver(repo, kind, number, actor, *recipients, topic=None, reply=None):
+    for user_id in set(recipients) - {actor.pk}:
+        CommunityNotice.objects.create(
+            recipient_id=user_id,
+            actor=actor,
+            repo=repo,
+            kind=kind,
+            number=number,
+            topic=topic,
+            reply=reply,
+        )
