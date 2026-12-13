@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { Download } from "lucide-react";
-import { Access, Failure } from "./api";
-import { type FileInfo } from "./distribution";
+import { Access, Failure, request } from "./api";
+import { fileMetadata, type FileInfo } from "./distribution";
 import { canVerify, receive, transferLimit, unavailable } from "./transfer";
 import { CopyValue, Person, Problem, Timestamp } from "./ui";
 
@@ -13,9 +13,19 @@ const media = {
   mp4: "video/mp4",
   other: "application/octet-stream",
 };
-export function DownloadFile({ file, path }: { file: FileInfo; path: string }) {
+export function DownloadFile({
+  file,
+  path,
+  privateFile,
+  suspended,
+}: {
+  file: FileInfo;
+  path: string;
+  privateFile?: string;
+  suspended?: boolean;
+}) {
   const { key } = useLocation();
-  const { generation } = useContext(Access);
+  const { generation, checking } = useContext(Access);
   const [withdrawn, setWithdrawn] = useState(false);
   const removed = withdrawn || !!file.removed_at;
   return (
@@ -41,15 +51,17 @@ export function DownloadFile({ file, path }: { file: FileInfo; path: string }) {
       </div>
       {removed ? (
         <div className="notice" role="status">
-          <strong>Withdrawn</strong> {file.removed_at && <Timestamp date={file.removed_at} />} · An
-          operator withdrew this file. Metadata and previous downloads remain.
-          {"target" in file ? null : " The published name stays reserved."}
+          <strong>Withdrawn</strong> {file.removed_at && <Timestamp date={file.removed_at} />} ·{" "}
+          {!privateFile && "An operator withdrew this file."} Metadata and previous downloads
+          remain.
+          {privateFile || "target" in file ? null : " The published name stays reserved."}
         </div>
-      ) : (
+      ) : suspended || (privateFile && checking) ? null : (
         <Transfer
           key={[key, generation, path, file.sha256].join(":")}
           path={path}
           file={file}
+          metadata={privateFile}
           removed={() => setWithdrawn(true)}
         />
       )}
@@ -57,7 +69,17 @@ export function DownloadFile({ file, path }: { file: FileInfo; path: string }) {
   );
 }
 
-function Transfer({ file, path, removed }: { file: FileInfo; path: string; removed: () => void }) {
+function Transfer({
+  file,
+  path,
+  removed,
+  metadata,
+}: {
+  file: FileInfo;
+  path: string;
+  metadata?: string;
+  removed: () => void;
+}) {
   const { checking, fail } = useContext(Access);
   const [url, setUrl] = useState("");
   const owned = useRef("");
@@ -105,6 +127,19 @@ function Transfer({ file, path, removed }: { file: FileInfo; path: string; remov
       const bytes = await receive(path, file, signal, () => {
         if (!signal.aborted) setProgress("Verifying size and SHA-256…");
       });
+      // Withdrawal can finish while the browser verifies a buffered response.
+      if (metadata) {
+        const current = await request(metadata, fileMetadata, { signal });
+        if (current.removed_at)
+          throw new Failure("file_removed", "This file has been withdrawn.", false, 410);
+        if (
+          current.id !== file.id ||
+          current.sha256 !== file.sha256 ||
+          current.size !== file.size ||
+          current.filename !== file.filename
+        )
+          throw new Failure("digest_mismatch", "File details changed. Refresh before downloading.");
+      }
       signal.throwIfAborted();
       owned.current = URL.createObjectURL(new Blob([bytes], { type: media[file.media] }));
       setUrl(owned.current);
@@ -119,7 +154,10 @@ function Transfer({ file, path, removed }: { file: FileInfo; path: string; remov
                 ? "The transfer timed out after 60 seconds."
                 : "Could not receive the file. No file was saved.",
             );
-      if (failure.status === 410) return removed();
+      if (failure.status === 410) {
+        if (metadata) fail(failure);
+        return removed();
+      }
       fail(failure);
       setProblem(failure);
     } finally {

@@ -19,6 +19,9 @@ import {
   useRead,
   useWrite,
 } from "./api";
+import { ModeSettings } from "./space-settings";
+import { PrivateBoundary, DecisionPanel } from "./space-decision";
+import type { ModeRead } from "./space-settings";
 import { CommunitySettings } from "./community-settings";
 import { IntegrationSettings } from "./integration-settings";
 import { AutomationSettings } from "./automation-settings";
@@ -304,10 +307,11 @@ function Direct({ data, change }: { data: Grants; change: Change }) {
   );
 }
 
-export function Settings({ repo }: { repo: Repo }) {
+export function Settings({ repo, mode }: { repo: Repo; mode: ModeRead }) {
   const [query] = useSearchParams();
   const root = "/repos/" + repo.id;
   const path = root + "/settings";
+  const access = query.get("tab") === "access";
   const community = query.get("tab") === "community";
   const integrations = query.get("tab") === "integrations";
   const automation = query.get("tab") === "automation";
@@ -316,9 +320,12 @@ export function Settings({ repo }: { repo: Repo }) {
       <nav aria-label="Repository settings" className="tabs">
         <Link
           to={path}
-          aria-current={!community && !automation && !integrations ? "page" : undefined}
+          aria-current={!access && !community && !automation && !integrations ? "page" : undefined}
         >
           General
+        </Link>
+        <Link to={path + "?tab=access"} aria-current={access ? "page" : undefined}>
+          Access
         </Link>
         <Link to={path + "?tab=community"} aria-current={community ? "page" : undefined}>
           Community
@@ -330,19 +337,48 @@ export function Settings({ repo }: { repo: Repo }) {
           Integrations
         </Link>
       </nav>
-      {community ? (
+      {access ? (
+        mode.error ? (
+          <Problem error={mode.error} retry={mode.retry}>
+            {mode.error.status === 404 && (
+              <>
+                This host does not support mode previews.{" "}
+                <Link to={path}>Manage visibility in General</Link>
+              </>
+            )}
+          </Problem>
+        ) : mode.data ? (
+          <PrivateBoundary checking={mode.refreshing}>
+            <DecisionPanel version={mode.data.version} repo={repo}>
+              <ModeSettings key={mode.data.version} repo={repo} mode={mode.data} />
+            </DecisionPanel>
+          </PrivateBoundary>
+        ) : (
+          <Loading>Checking repository mode</Loading>
+        )
+      ) : community ? (
         <CommunitySettings root={root} />
       ) : integrations ? (
         <IntegrationSettings root={root} />
       ) : automation ? (
         <AutomationSettings root={root} />
       ) : (
-        <General repo={repo} root={root} path={path} />
+        <General repo={repo} root={root} path={path} mode={mode} />
       )}
     </>
   );
 }
-function General({ repo, root, path }: { repo: Repo; root: string; path: string }) {
+function General({
+  repo,
+  root,
+  path,
+  mode,
+}: {
+  repo: Repo;
+  root: string;
+  path: string;
+  mode: ModeRead;
+}) {
   const [query] = useSearchParams();
   const after = query.get("after");
   const cursor = query.get("before");
@@ -435,7 +471,20 @@ function General({ repo, root, path }: { repo: Repo; root: string; path: string 
               refreshAudit={events.retry}
               dirty={setPolicyDirty}
             />
-            <Visibility key={repo.visibility} repo={repo} change={change} />
+            {mode.error?.status === 404 ? (
+              <Visibility key={repo.visibility} repo={repo} change={change} />
+            ) : (
+              <section className="panel pad stack">
+                <h2>Visibility</h2>
+                <Link to={path + "?tab=access"}>Manage repository mode in Access</Link>
+                {mode.data?.mode === "hybrid" && (
+                  <span>
+                    Removing a project grant may leave independent private access. Check{" "}
+                    <Link to={root + "/spaces"}>your spaces</Link> before removing a member.
+                  </span>
+                )}
+              </section>
+            )}
             <section className="panel pad stack">
               <h2>Audit log</h2>
               {events.error && <Problem error={events.error} retry={events.retry} />}

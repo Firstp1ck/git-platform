@@ -9,6 +9,7 @@ import {
   useSearchParams,
 } from "react-router";
 import {
+  LockKeyhole,
   MessagesSquare,
   Tag,
   Package,
@@ -29,6 +30,10 @@ import { Switcher } from "./switcher";
 import { Social } from "./social";
 import { Projects, Board } from "./projects";
 import { Settings } from "./settings";
+import { ModePicker } from "./space-settings";
+import { modeView, type Mode } from "./spaces";
+import { receipt } from "./distribution";
+import { SpaceRoutes } from "./space-routes";
 import { Code } from "./code";
 import { NewPull, Pulls } from "./pulls";
 import { Issues, IssuePage, NewIssue } from "./issues";
@@ -40,10 +45,16 @@ import { Runs, RunPage } from "./runs";
 import { Contributions, ContributionPage } from "./contributions";
 import { Discussions, DiscussionPage, NewDiscussion } from "./discussions";
 import { Review } from "./review";
+import "./spaces.css";
 
 export function NewRepo({ user }: { user: string }) {
-  const create = useWrite("/repos", repo);
+  const legacy = useWrite("/repos", repo);
+  const explicit = useWrite("/repositories", receipt, true);
+  const [mode, setMode] = useState<Mode>("private");
+  const create = mode === "private" ? legacy : explicit;
+  const attempt = create.attempt;
   const navigate = useNavigate();
+  const done = ({ id }: { id: number }) => navigate("/repos/" + id, { replace: true });
   const [name, setName] = useState("");
   return (
     <section className="form-page">
@@ -53,14 +64,12 @@ export function NewRepo({ user }: { user: string }) {
         className="stack panel pad"
         onSubmit={(event) => {
           event.preventDefault();
-          create.send({ name }, (data) => navigate("/repos/" + data.id, { replace: true }));
+          if (mode === "private") legacy.send({ name }, done);
+          else explicit.send(attempt?.payload ?? { name, mode }, done);
         }}
       >
         <div className="row">
           Owner <strong>{user}</strong>
-          <span className="push">
-            <Privacy />
-          </span>
         </div>
         <label>
           Repository name
@@ -68,7 +77,7 @@ export function NewRepo({ user }: { user: string }) {
             required
             autoCapitalize="none"
             spellCheck={false}
-            readOnly={create.pending}
+            readOnly={create.locked}
             aria-describedby="rules"
             pattern="[a-z0-9][a-z0-9_\-]{0,63}"
             value={name}
@@ -81,15 +90,37 @@ export function NewRepo({ user }: { user: string }) {
         <p className="hint" id="rules">
           Use 1–64 lowercase letters, digits, underscores or hyphens. Start with a letter or digit.
         </p>
-        {create.error && (
-          <Problem error={create.error}>
-            {create.error.uncertain && <>Check your repositories or try the same name again.</>}
-          </Problem>
+        <fieldset disabled={create.locked}>
+          <ModePicker
+            mode={mode}
+            set={(value) => {
+              create.clearError();
+              setMode(value);
+            }}
+          />
+        </fieldset>
+        {mode === "hybrid" && (
+          <span>
+            Direct public pushes start blocked. Set the public scope in Settings → Access.
+          </span>
+        )}
+        {attempt ? (
+          <WriteProblem {...create} />
+        ) : (
+          create.error && (
+            <Problem error={create.error}>
+              {create.error.uncertain && <>Check your repositories or try the same name again.</>}
+            </Problem>
+          )
         )}
         <div className="actions">
           <Link to="/">Cancel</Link>
           <button disabled={create.pending} className="primary">
-            {create.pending ? "Creating…" : "Create repository"}
+            {create.pending
+              ? "Creating…"
+              : attempt
+                ? "Retry original creation"
+                : "Create repository"}
           </button>
         </div>
       </form>
@@ -244,7 +275,12 @@ function Workspace({
   switcher: ReactNode;
   social: ReactNode;
 }) {
-  const { checking, checkPermissions, user, automationDenied } = useContext(Access);
+  const { checking, checkPermissions, user, automationDenied, generation } = useContext(Access);
+  const mode = useRead(root + "/mode", modeView, true, null, {
+    version: generation,
+    related: true,
+  });
+  const hybrid = mode.data?.mode === "hybrid" && !mode.error;
   const member = !!user && current.role !== "visitor";
   const privateAccess = member && !automationDenied;
   const unavailable = (
@@ -280,7 +316,14 @@ function Workspace({
         <Person user={data.owner} />
         <span>/</span>
         <Link to={root}>{data.name}</Link>
-        <Privacy visibility={data.visibility} />
+        {hybrid ? (
+          <span className="subtle row">
+            <LockKeyhole />
+            Hybrid
+          </span>
+        ) : (
+          <Privacy visibility={data.visibility} />
+        )}
         <span className="subtle">{checking ? "Access unconfirmed" : role(data)}</span>
         <button
           className="icon"
@@ -297,82 +340,120 @@ function Workspace({
         {switcher}
         {user && current.can_request_access && <RequestAccess root={root} />}
       </nav>
-      {social}
-      <nav className="tabs" aria-label="Workspace">
-        <Link to={root + suffix} aria-current={pathname === root ? "page" : undefined}>
-          <CodeXml />
-          Code
-        </Link>
-        <Link
-          to={root + "/issues"}
-          aria-current={pathname.startsWith(root + "/issues") ? "page" : undefined}
-        >
-          <CircleDot />
-          Issues
-        </Link>
-        <Link
-          to={root + "/pulls" + suffix}
-          aria-current={pathname.startsWith(root + "/pulls") ? "page" : undefined}
-        >
-          <GitPullRequest />
-          Pull requests
-        </Link>
-        <More
-          label="More"
-          active={
-            section === "runs" && member
-              ? "Runs"
-              : (destinations.find(([slug]) => section === slug)?.[1] ??
-                (pathname.startsWith(root + "/projects")
-                  ? "Projects"
-                  : pathname === root + "/search"
-                    ? "Search"
-                    : pathname === root + "/settings"
-                      ? "Settings"
-                      : undefined))
-          }
-        >
-          <Link
-            to={root + "/search" + suffix}
-            aria-current={pathname === root + "/search" ? "page" : undefined}
-          >
-            <Search />
-            Search
+      {section !== "spaces" && social}
+      {section !== "spaces" && (
+        <nav className="tabs" aria-label="Workspace">
+          <Link to={root + suffix} aria-current={pathname === root ? "page" : undefined}>
+            <CodeXml />
+            Code
           </Link>
           <Link
-            to={root + "/projects"}
-            aria-current={pathname.startsWith(root + "/projects") ? "page" : undefined}
+            to={root + "/issues"}
+            aria-current={pathname.startsWith(root + "/issues") ? "page" : undefined}
           >
-            Projects
+            <CircleDot />
+            Issues
           </Link>
-          {privateAccess && (
-            <Link to={root + "/runs"} aria-current={section === "runs" ? "page" : undefined}>
-              <Play />
-              Runs
+          <Link
+            to={root + "/pulls" + suffix}
+            aria-current={pathname.startsWith(root + "/pulls") ? "page" : undefined}
+          >
+            <GitPullRequest />
+            Pull requests
+          </Link>
+          {hybrid && user && (
+            <Link to={root + "/spaces"}>
+              <LockKeyhole />
+              Spaces
             </Link>
           )}
-          {destinations.map(([slug, label, Icon]) => (
+          <More
+            label="More"
+            active={
+              section === "runs" && member
+                ? "Runs"
+                : (destinations.find(([slug]) => section === slug)?.[1] ??
+                  (pathname.startsWith(root + "/projects")
+                    ? "Projects"
+                    : pathname === root + "/search"
+                      ? "Search"
+                      : pathname === root + "/settings"
+                        ? "Settings"
+                        : undefined))
+            }
+          >
             <Link
-              key={slug}
-              to={root + "/" + slug}
-              aria-current={section === slug ? "page" : undefined}
+              to={root + "/search" + suffix}
+              aria-current={pathname === root + "/search" ? "page" : undefined}
             >
-              <Icon />
-              {label}
+              <Search />
+              Search
             </Link>
-          ))}
-          {data.can_administer && (
             <Link
-              to={root + "/settings"}
-              aria-current={pathname === root + "/settings" ? "page" : undefined}
+              to={root + "/projects"}
+              aria-current={pathname.startsWith(root + "/projects") ? "page" : undefined}
             >
-              <Gear />
-              Settings
+              Projects
             </Link>
-          )}
-        </More>
-      </nav>
+            {privateAccess && (
+              <Link to={root + "/runs"} aria-current={section === "runs" ? "page" : undefined}>
+                <Play />
+                Runs
+              </Link>
+            )}
+            {destinations.map(([slug, label, Icon]) => (
+              <Link
+                key={slug}
+                to={root + "/" + slug}
+                aria-current={section === slug ? "page" : undefined}
+              >
+                <Icon />
+                {label}
+              </Link>
+            ))}
+            {data.can_administer && (
+              <Link
+                to={root + "/settings"}
+                aria-current={pathname === root + "/settings" ? "page" : undefined}
+              >
+                <Gear />
+                Settings
+              </Link>
+            )}
+          </More>
+        </nav>
+      )}
+      {user &&
+        hybrid &&
+        (!section ||
+          section === "pulls" ||
+          section === "issues" ||
+          section === "releases" ||
+          section === "packages") && (
+          <div className="row space-choice">
+            <strong>Public project</strong>
+            {!section &&
+              current.can_push &&
+              (!mode.data?.acknowledged ||
+                !mode.data.branches.length ||
+                !mode.data.paths.length) && (
+                <Link to={root + "/spaces"}>Review public push scope</Link>
+              )}
+            <Link className="push row" to={root + "/spaces"}>
+              <LockKeyhole />{" "}
+              {section === "pulls"
+                ? "Start a private pull request"
+                : section
+                  ? "Upload privately"
+                  : "Work on a private branch"}
+            </Link>
+          </div>
+        )}
       <Routes>
+        <Route
+          path="spaces/*"
+          element={<SpaceRoutes key={pathname} repo={current} mode={mode} />}
+        />
         <Route
           path="stargazers"
           element={
@@ -385,7 +466,12 @@ function Workspace({
         />
         <Route path="projects" element={<Projects root={root} writer={current.can_push} />} />
         <Route path="projects/:project" element={<Board root={root} writer={current.can_push} />} />
-        <Route index element={<Code key={current.visibility + "/" + current.role} repo={data} />} />
+        <Route
+          index
+          element={
+            <Code key={current.visibility + "/" + current.role} repo={data} hybrid={hybrid} />
+          }
+        />
         <Route
           path="search"
           element={<SearchPage root={root} history={history} canPush={data.can_push} />}
@@ -442,7 +528,7 @@ function Workspace({
           element={
             user && current.role !== "visitor" && current.can_administer ? (
               <div hidden={checking}>
-                <Settings repo={current} />
+                <Settings repo={current} mode={mode} />
               </div>
             ) : (
               <p role="alert">Only the owner can manage this repository.</p>

@@ -16,16 +16,16 @@ export type Tag = z.infer<typeof tag>;
 export const maxSize = 16 * 1024 * 1024;
 export const filename = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,119}(?<![. ])$/;
 export const packagePart = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const file = z.object({
+export const fileMetadata = z.object({
   id,
   filename: z.string().regex(filename),
   size: id.max(maxSize),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  media: z.enum(["png", "jpeg", "webm", "mp4", "other"]),
   author: name,
   created_at: name,
   removed_at: name.nullable(),
 });
+export const file = fileMetadata.extend({ media: z.enum(["png", "jpeg", "webm", "mp4", "other"]) });
 export type FileInfo = z.infer<typeof file>;
 const attachment = file.extend({
   target: z.enum(["issue", "pull", "issue_comment", "comment", "thread", "reply"]),
