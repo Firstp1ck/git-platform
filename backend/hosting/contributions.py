@@ -276,8 +276,6 @@ def resolve(repo, user, row, decision):
 def decide(request, repo, contribution_id):
     receipt, data = submission(request, "decision")
     decision = data["decision"]
-    if decision not in ("accept", "reject"):
-        raise invalid()
     actor = request.principal
     accept = decision == "accept"
     if accept and not permissions(actor, repo).can_administer:
@@ -288,6 +286,8 @@ def decide(request, repo, contribution_id):
         row = find(actor, current, contribution_id)
         if saved := replay(receipt):
             return current, row, saved
+        if decision not in ("accept", "reject"):
+            raise invalid()
         if row.state != "pending":
             raise Problem(409, "contribution_decided", "Refresh the saved decision.")
         if accept:

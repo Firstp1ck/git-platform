@@ -18,6 +18,7 @@ from hosting.models import (
     Issue,
     Notice,
     Pull,
+    Repository,
     Token,
 )
 
@@ -117,6 +118,33 @@ class IntegrationCase(AutomationCase):
 
 
 class ContributionTests(IntegrationCase):
+    def test_decision_receipt_precedes_semantic_validation(self):
+        path = self.declare()
+        request_id = key()
+        self.decision(path, request_id=request_id)
+        for token, status, code in (
+            (request_id, 409, "request_id_conflict"),
+            (key(), 400, "invalid_input"),
+        ):
+            self.error(
+                self.post(self.owner, path + "/decide", request_id=token, decision="unknown"),
+                status,
+                code,
+            )
+
+    def test_replacing_same_number_in_another_repository_cannot_change_attribution(self):
+        self.decision(self.declare())
+        published = Issue.objects.get()
+        other = Repository.objects.create(owner=published.repo.owner, name="other")
+        ordinary = Issue.objects.create(
+            repo=other, number=published.number, author=other.owner, title="Unrelated", body=""
+        )
+        self.blocked(
+            "UPDATE OR REPLACE hosting_issue SET repo_id=%s WHERE id=%s",
+            (published.repo_id, ordinary.pk),
+        )
+        self.assertEqual(Issue.objects.get(repo=published.repo), published)
+
     def test_held_publication_sponsor_attribution_suppression_and_control(self):
         self.subscribe("pull.opened,issue.opened")
         self.assertEqual(
