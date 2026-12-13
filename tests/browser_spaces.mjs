@@ -127,6 +127,7 @@ async function current(owner) {
   await expect(audience).toContainText("ben");
   await expect(audience).not.toContainText("dan");
   await owner.getByRole("button", { name: "Upload privately" }).click();
+  await expect(owner.getByText(/Saved private file #/)).toBeVisible();
   await expect(owner.getByText("feedback.txt", { exact: true })).toBeVisible();
   await owner
     .getByRole("link", { name: "Pull requests", exact: true })

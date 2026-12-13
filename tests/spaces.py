@@ -666,7 +666,8 @@ def exercise(
                     {"mode": "public", "name": "alice/garden", "seal": sid}
                 ),
             },
-            expected=409,
+            expected=400,
+            error="invalid_input",
         )
         assert alice.api(r + "/mode")["mode"] == "hybrid"
         assert len(alice.api(r + "/spaces")["items"]) == 2

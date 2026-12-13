@@ -43,7 +43,8 @@ def observe():
 
     transport.locked = measure_lock
 
-    def timed(request, owner, name, endpoint):
+    def timed(request, owner, name, endpoint, *, pk=None):
+        assert pk is None, "This benchmark measures ordinary repository pushes."
         if endpoint != "git-receive-pack":
             return original(request, owner, name, endpoint)
         start = time.monotonic()
