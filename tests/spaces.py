@@ -208,6 +208,39 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         assert gp("repo", "mode", "1")["mode"] == "hybrid"
         git(original, "fetch")
         assert objects(original) == baseline
+        # Direct pushes are independent of space names and file selection.
+        git(author, "switch", "-c", "public-notes")
+        (author / "intro").write_text("An ordinary public change\n")
+        git(author, "add", "intro")
+        git(author, "commit", "-m", "Public note")
+        git(author, "push", public, "public-notes", actor="alice", denied=True)
+        store = next((folder / "data/hybrid").glob("*.git"))
+        assert objects(store) == baseline
+        change("scope", branches=["public-notes"], paths=["intro"])
+        git(author, "push", public, "public-notes", actor="alice")
+        git(original, "fetch")
+        assert (
+            git(original, "show", "origin/public-notes:intro")
+            == "An ordinary public change"
+        )
+        baseline = objects(original)
+        (author / "extra").write_text("Outside public scope")
+        git(author, "add", "extra")
+        git(author, "commit", "-m", "Outside the selection")
+        git(author, "rm", "extra")
+        git(author, "commit", "-m", "Back to the original tree")
+        git(author, "push", public, "public-notes", actor="alice", denied=True)
+        assert objects(store) == baseline
+        alice.api(
+            r + "/visibility",
+            {
+                "visibility": "private",
+                "confirm": "alice/garden",
+                "request_id": str(uuid4()),
+            },
+            expected=409,
+            error="mode_transition_required",
+        )
         sid = change("create", name="Release", base="main")
         s = r + "/spaces/" + sid
         change("invite", sid, user="ben", team="", role="contributor")
@@ -490,6 +523,19 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         print(
             "A separate private review, verified upload, revocation and sealed exit passed."
         )
+        for mode in ("private", "public", "hybrid"):
+            name = "empty-" + mode
+            created = gp("repo", "create", name, "--mode", mode)
+            assert gp("repo", "mode", str(created["id"]))["mode"] == mode
+        change("mode", mode="hybrid", name="alice/garden", seal="")
+        assert {
+            item["id"] for item in alice.api(r + "/spaces")["items"] if item["sealed"]
+        } == {sid, target}
+        change("restore", sid)
+        assert [seat["user"] for seat in alice.api(s)["members"]] == ["alice"]
+        assert not any(rule["active"] for rule in alice.api(s)["rules"])
+        ben.api(s, expected=404, error="not_found")
+        print("New repositories kept the chosen mode. Re-entry required fresh sharing.")
 
 
 if __name__ == "__main__":
