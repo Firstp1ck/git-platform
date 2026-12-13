@@ -1,5 +1,44 @@
 handoffs/
 plans/archive/
 
+# Local deployment and worker settings
 .env
+.env.*
+*.env
+!.env.example
+!.env.sample
+!.env.template
 compose.override.yaml
+compose.override.yml
+
+# Installation keys, account settings and integration credentials
+secret_key
+secrets/
+secrets.json
+credentials.json
+service-account.json
+accounts.json
+destinations.json
+mirrors.json
+!/docs/fixtures/mirrors.json
+git-platform-mirror-vault/
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ecdsa
+id_ed25519
+
+# Local data, SQLite journals and backup copies
+.data/
+format-2/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.bak
+*.log
+/backups/
