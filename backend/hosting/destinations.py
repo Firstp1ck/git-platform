@@ -81,8 +81,8 @@ def validate_manifest(data, delivery_path):
         raise ValueError
     if type(data["manifestVersion"]) is not int or data["manifestVersion"] != 1:
         raise ValueError
-    for field, limit in (("title", 80), ("description", 500), ("version", 32)):
-        value = data[field]
+    for key, limit in (("title", 80), ("description", 500), ("version", 32)):
+        value = data[key]
         if (
             not isinstance(value, str)
             or not value.strip()

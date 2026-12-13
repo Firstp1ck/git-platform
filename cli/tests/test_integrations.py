@@ -77,12 +77,12 @@ class IntegrationTests(LoopbackCase):
     def test_discover_extensions_and_reject_untrusted_metadata(self):
         args = ["hook", "extensions", "7"]
         service = json.loads((FIXTURES / "extensions.json").read_text())
-        target = dict(name="builds", revision="a" * 64, manifest=service)
-        catalog = dict(
-            configuration="ready",
-            destinations=[target, dict(target, name="plain", manifest=None)],
-            subscriptions=[dict(name="builds", revision="b" * 64, id=2)],
-        )
+        target = {"name": "builds", "revision": "a" * 64, "manifest": service}
+        catalog = {
+            "configuration": "ready",
+            "destinations": [target, dict(target, name="plain", manifest=None)],
+            "subscriptions": [{"name": "builds", "revision": "b" * 64, "id": 2}],
+        }
         output = self.invoke(args, catalog).stdout
         self.assertEqual(self.server.calls[0][:2], ("GET", ROOT + "/extensions"))
         for part in (
