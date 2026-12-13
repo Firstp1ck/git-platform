@@ -11,7 +11,8 @@ approved documentation changes.
 
 Git Platform is in development.
 
-[Install and start](#install-and-start) ·
+[Set up a server](#install-and-start) · [Sign in](#sign-in) ·
+[Create a repository](#create-a-repository) ·
 [Operator guide](TECHNICAL.md) · [Development guide](DEVELOPMENT.md) ·
 [Compare with GitHub](docs/github-research/feature-comparison.md)
 
@@ -24,31 +25,43 @@ Search by owner or repository name. **Stars** lists projects you follow.
 
 ## Install and start
 
-Already have an account? Sign in at your host and skip to
-[Create a repository](#create-a-repository).
+**Upgrading an existing server?** Follow the
+[backup and upgrade instructions](docs/deployment.md#upgrade-or-switch-deployments)
+before running migrations.
 
-For a new Linux host, choose how you want to run Git Platform.
+On a new Linux server, first
+[configure the data directory and port](docs/deployment.md#before-you-start).
+Then follow one of these guides to create the first account and start
+Git Platform.
 
 | Method | When to use it |
 | --- | --- |
-| [Docker Compose](docs/deployment.md) | Recommended for self-hosting. Build the image from this checkout and keep repositories and accounts in a private host directory. |
-| [Native systemd](docs/deployment.md#native-systemd) | Use Linux user services, schedule jobs per repository or run workflows in the native sandbox. Start with [configuration](docs/deployment.md#before-you-start). |
-| [Foreground server](DEVELOPMENT.md#set-up-a-checkout) | For development, set up the checkout, then [create an account and start the host](TECHNICAL.md#create-the-first-account-and-start-the-host). |
+| [Docker Compose](docs/deployment.md#docker-compose) | Recommended for most self-hosted installations. |
+| [Native systemd](docs/deployment.md#native-systemd) | Choose this to run repository workflows or manage scheduled jobs with systemd timers. |
 
-**Already have data?** [Back up and upgrade the existing installation](docs/deployment.md#upgrade-or-switch-deployments)
-before running migrations.
+For access from another machine, [set up HTTPS](TECHNICAL.md#remote-access)
+before anyone signs in. Keep plain HTTP local.
 
-Sign in at [the local address](http://127.0.0.1:8000) or your configured
-URL. The examples use `alice`. You should see **Repositories** and
-**New repository**.
+For local development, follow the [development setup](DEVELOPMENT.md#set-up-a-checkout)
+and [run the server in the foreground](TECHNICAL.md#create-the-first-account-and-start-the-host).
 
-Keep plain HTTP local. For access from another machine, follow the
-[HTTPS setup](TECHNICAL.md#remote-access) before sending credentials.
+## Sign in
+
+Each Git Platform server has its own accounts.
+
+- **Joining a team?** Open the HTTPS address your administrator gave you.
+  Ask them for an account if you need one.
+- **Running Git Platform locally?** Open [http://127.0.0.1:8000](http://127.0.0.1:8000)
+  or the address you configured.
+
+Sign in with your username and password. On **Repositories**, you should
+see **New repository**.
 
 ## Create a repository
 
-Select **New repository**, enter `relay` and keep **Private** for this
-example. Choose **Create repository** to open the Code page.
+Select **New repository**, enter `relay` and keep **Private** selected.
+Choose **Create repository** to open the **Code** page. The examples
+below use `alice/relay`. Replace `alice` with your username.
 
 | Mode | Who can read the project? |
 | --- | --- |
@@ -65,14 +78,15 @@ clones or downloads.
 ## Push a branch
 
 Select your username to open **Account → Repository tokens**. Choose
-`alice/relay`, select **Write** and confirm with your password. Save the
-token when it appears. Git asks for your username and the token as its
-HTTP password. Keep the token out of URLs and shell history.
+your `relay` repository, select **Write** and confirm with your password.
+Save the token when it appears. When Git prompts you, enter your username
+and use the token as the password. Keep the token out of URLs and shell
+history.
 
 Start outside the Git Platform checkout, **where `relay-demo` does not
 already exist**. The example writes `client.py` and assumes Git knows your
-author name and email. If your host or username differs, use the clone
-URL from **Code** in place of the local URL below.
+author name and email. Copy the clone URL from **Code** and use it in
+the `git remote add origin` command below.
 
 ```bash
 git init -b main relay-demo
