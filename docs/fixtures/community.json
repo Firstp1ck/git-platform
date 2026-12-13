@@ -20,6 +20,7 @@
   "opened": {"number":42,"generation":1,"head_oid":"7777777777777777777777777777777777777777"},
   "pull": {"number":42,"base":"main","head":"bob:main","title":"Document checks","body":"Add a local command.","author":"bob","created_at":"2026-12-13T09:00:00Z","state":"open","comments":[],"fork":{"branch":"main","head_oid":"7777777777777777777777777777777777777777","ref":"refs/git-platform/proposals/42/1","generation":1,"ready":true,"can_comment":true,"can_update":true,"source_id":12}},
   "guest_fork": {"branch":"main","head_oid":"7777777777777777777777777777777777777777","ref":"refs/git-platform/proposals/42/1","generation":1,"ready":true,"can_comment":false,"can_update":false,"source_id":null},
+  "pending_author_fork": {"branch":"main","head_oid":"7777777777777777777777777777777777777777","ref":"refs/git-platform/proposals/42/1","generation":1,"ready":false,"can_comment":true,"can_update":false,"source_id":null},
   "reopened_fork": {"branch":"main","head_oid":"7777777777777777777777777777777777777777","ref":"refs/git-platform/proposals/42/1","generation":2,"ready":true,"can_comment":false,"can_update":false,"source_id":null},
   "update": {"source_id":"12","base":"main","head":"main","base_oid":"3333333333333333333333333333333333333333","head_oid":"8888888888888888888888888888888888888888","visibility_version":"1","source_visibility_version":"0","generation":"2","confirm":"publish-history","request_id":"fcc41396-3d27-4936-8c31-7303d21f24bb"},
   "updated": {"number":42,"generation":3,"head_oid":"8888888888888888888888888888888888888888"},

@@ -64,5 +64,26 @@ hidden and receive-pack rejected deletion. Repeat over real smart HTTP.
 
 ## Problems
 
+Opus was unavailable on both Antigravity and Claude because of quota limits.
+Use the standing Sol fallback and record two inference providers.
+
 The original CLI resolves pull heads only on the target. Preserve its safe
 refusal on fork labels, and verify the exact advertised revision in new clients.
+
+## Design review
+
+Round one at `894a40f` returned 8/10 from Astra, 8/10 from Sol in the Opus
+slot and 7.5/10 from Neon. Reopening keeps the submitted ref, which can
+have a lower suffix than the current generation. The checkout test reopens
+before fetching and updating. The participant descriptor permits scoped
+timeline reads and collaboration within the existing grants. Pending and
+anonymous examples now pin update flags, receipt order and error precedence.
+
+Use the integrated performance fixes at `c51e189` as the implementation
+baseline with the final contract. Branch only after the design recheck.
+Use read_snapshot for SQL-only reads, preserve deferred lifecycle loading
+before reconciliation, and keep exact fallbacks for batched Git ref reads.
+The CLI now builds only the selected parser group. Test new subcommands with
+global flags. The old release at `241bdd6` supplies the 0012 restore fixture.
+Check each older migration refusal at its own immediate successor so a
+successful reversal of an empty newer schema cannot mask the assertion.

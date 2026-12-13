@@ -45,7 +45,7 @@ on repository publication in both clients.
   votes, checks, advice, merge actions or generic thread rights by virtue of
   a contribution. No automated declaration path for fork submissions.
 - Use the existing credential, CSRF, grant and scope checks. Authorize
-  inside a short IMMEDIATE transaction for each SQL-only read and write,
+  inside a short read snapshot for SQL-only reads and IMMEDIATE for writes,
   including before pagination. Recheck after Git reads, even on errors.
   A private interval invalidates a delayed public response. Check both
   repositories' visibility versions where relevant. On change discard the
@@ -143,7 +143,9 @@ generation. Require confirm="publish-history". Check versions for both
 repositories, then expected generation and both exact tips (409
 revision_changed) before taking the snapshot. A changed upstream name
 must not silently retarget a numeric repository ID. An accepted revision
-survives later renames, credential expiry and source deletion or restriction.
+survives later renames, credential expiry and loss of the source branch,
+source access or Git storage. Protect the database fork association against
+deletion. Do not add a repository deletion feature.
 Its author, head branch name, full commit, **all reachable history** including
 deleted files and merged ancestors, and commit metadata can become public
 and remain available after closure, squash, update or a private fork push.
@@ -161,9 +163,29 @@ fork.generation is the current lifecycle generation. The immutable ref
 suffix is the generation when the revision was submitted. It is positive
 and no greater than fork.generation. PR 42 reopened at generation 2
 can still point at proposals/42/1. Updating from 2 publishes proposals/42/3.
-source_id is null except to the author currently eligible to update.
-can_update requires ready and open. can_comment covers existing collaborators
-plus the narrow author exception. A pending import is visible as ready=false.
+The ref suffix must be canonical (1–18 digits, no leading zero). Use the
+resulting generation, 1 on create or previous generation plus one on update.
+An update preview always reports the current lifecycle generation.
+source_id is non-null exactly when can_update. can_update requires the
+eligible original author, valid source ownership, ready, open and can_comment.
+can_comment covers collaborators plus the narrow author exception regardless
+of lifecycle state or readiness. Anonymous readers have both flags false.
+A pending import is visible as ready=false. Disable dependent actions and
+return 503 service_unavailable on new dependent writes while pending.
+
+For update preview and publication, validate the request envelope and
+authenticate before upstream access checks. Require can_propose (403 for
+scoped, 409 community_closed for private or disabled), find the PR (404
+not_found, 409 proposal_unavailable for ordinary PRs), check authorship
+(403 forbidden), then validate direct fork ownership (404 fork_not_found).
+For POST check receipt replay now. Reject changed source identity, base or
+head name with 400 invalid_input. Check supplied visibility versions, then
+pending import on preview (503), then closed or merged (409
+proposal_unavailable). A stale generation or moved pinned tip on POST gives
+409 revision_changed before checking for unchanged content. Missing branches
+on preview give 404 ref_not_found, on POST 409 revision_changed. An unchanged
+submitted head gives 409 proposal_unavailable. Apply the same ordering on
+creation without the PR-specific checks. Recheck under lock and before commit.
 All comparison, patch, review, comment, advice, eligibility, and merge paths
 must use the published ref and verify its expected OID. A missing or different
 ref is unavailable, never an invitation to use a same-named branch.
@@ -265,7 +287,7 @@ Retain existing protection of authorship, activity and related rows.
 Test direct SQL, upgrade from populated 0012 and clean and refused reversal.
 
 Keep old inbox and activity shapes. Add GET /community-inbox with optional
-before, authenticated ordinary accounts only, standard descending 25-row
+before, authenticated ordinary accounts only, descending 25-row
 {items,next} page. A durable personal timeline of contributions, without
 unread state, contains only {id,repo_id,kind,number,actor,created_at}.
 No titles, snippets or source identities. Deliver discussion (new topic)

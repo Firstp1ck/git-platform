@@ -34,6 +34,11 @@ def check_fixtures():
         "can_comment": False,
         "can_update": False,
     }
+    assert rows["pending_author_fork"] == {
+        **rows["guest_fork"],
+        "ready": False,
+        "can_comment": True,
+    }
     assert rows["reopened_fork"] == {**rows["guest_fork"], "generation": 2}
     assert int(rows["update"]["generation"]) == rows["reopened_fork"]["generation"]
     for action, receipt in (("publish", "opened"), ("update", "updated")):
