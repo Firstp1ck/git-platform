@@ -2541,3 +2541,14 @@ and an opt-in browser check at 3588dc5 for an older server. Use the
 same timestamp representation as the existing Django SQLite writes
 for whole seconds and fractional times. Check keyboard focus on opening
 and closing Switch repository, and the Jump to files link.
+
+### Personal discovery CLI and older server
+
+The CLI worker passed 184 tests, Ruff and formatting at 86c3fee. Against
+the unchanged 28b018c server, the old and new CLIs produced equal results
+for repo list, starred, profile show, schema and a projected repository
+list. The seven new reads and the pin replacement each exited 1 with
+404 not_found. The CLI merged at e77b66d without changes. The restore
+suite now covers these older-host responses. Live checks on the new
+host also cover scoped reads, catalog descriptors and hidden estimates
+after an interrupted receive. Those checks await the backend.

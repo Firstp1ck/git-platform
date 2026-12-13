@@ -520,7 +520,13 @@ def personal_upgrade(root, data, env, previous, token, base, password=None):
     with server(isolated, backend=previous) as url:
         cli(old, "repo", "visibility", "1", "public", "--confirm", "alice/relay")
         cli(old, "repo", "star", "1")
-        for args in (("repo", "list"), ("starred",), ("profile", "show", "alice")):
+        for args in (
+            ("repo", "list"),
+            ("starred",),
+            ("profile", "show", "alice"),
+            ("schema",),
+            ("api", "/repos", "--fields", "name"),
+        ):
             assert cli(old, *args) == cli(new, *args)
         if password:
             run(
@@ -530,9 +536,17 @@ def personal_upgrade(root, data, env, previous, token, base, password=None):
                 env=os.environ,
                 timeout=60,
             )
-        cli(new, "library", "stars", "--q", "relay", missing=True)
-        cli(new, "overview", "1", "--ref", "main", missing=True)
-        cli(new, "pins", "show", missing=True)
+        for args in (
+            ("library", "stars", "--q", "relay"),
+            ("library", "repos", "--sort", "name"),
+            ("recent",),
+            ("feed",),
+            ("profile", "pins", "alice"),
+            ("pins", "show"),
+            ("pins", "set", "--version", "0", "--ids", "1", "--confirm-public"),
+            ("overview", "1", "--ref", "main"),
+        ):
+            cli(new, *args, missing=True)
 
     # The six legacy contributions share one instant. Reply wins the tie.
     original = schema(copy)
