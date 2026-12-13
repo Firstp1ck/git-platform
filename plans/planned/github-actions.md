@@ -257,6 +257,7 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 | Current discovery records only a ref digest. The queue command can repeatedly choose the same waiting entry. | M3 worker proves interruption-safe capture. M8 worker updates [merge command selection](../../backend/hosting/management/merge_commands.py) to yield on pending checks, preserve target order and give other eligible targets a turn. | Reliable triggers and queue checks |
 | Actual machine isolation, native OS capacity and trust configuration have no evidence yet. | Operator supplies approved disposable hosts and enforced budgets, later licensed OS images and a local issuer. Record unavailable combinations as unverified. | M0 execution, M2 admission, M7 federation and M9 platform certification |
 | The host has KVM and QEMU, but `dotnet --list-sdks` reported no installed SDK. No Windows or macOS host was linked at preflight. | Use verified, isolated tooling for the experiment. Record actual runtime and image versions. Require evidence from each native pool before certification. | M0 tooling and M9 certification |
+| The first ISO signature check failed with `invalid packet` because the local Arch keyring was ASCII-armored. | Resolved. Converted a temporary copy with `gpg --dearmor` and verified the detached signature with `gpgv`. The installed keyring was unchanged. | M0 installation media verified, guest execution still pending |
 
 ### Product decisions before enablement
 
@@ -305,6 +306,8 @@ Only native JSON workflows run at `8e19250`. The following checks passed on 13 D
 | In `backend`, `GIT_PLATFORM_RUNNER=1 uv run --offline --locked python -B manage.py test hosting.tests.test_automation hosting.tests.test_artifacts hosting.tests.test_runner_limits hosting.tests.test_runner_recovery --noinput` | 62 passed, including the operator sandbox and recovery tests |
 | In `backend`, `uv run --offline --locked python -B manage.py makemigrations --check --dry-run --noinput` | No changes detected |
 | From the root, `backend/.venv/bin/python -B -m unittest discover -s cli/tests -p test_runs.py` | 22 passed |
+
+The [Arch release](https://archlinux.org/download/) selected for the disposable Linux guests is `archlinux-2026.12.01-x86_64.iso`. The downloaded ISO matched SHA-256 `f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468` and the signature validated under `3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C`. Each guest must still report its actual image and enforced limits.
 
 ### Decisions and evidence
 
