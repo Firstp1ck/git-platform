@@ -123,6 +123,31 @@ def discussions(cli, guest, rid, root, version):
     return number
 
 
+def check_runner_exclusion(folder, rid, number, cli, manage):
+    from automation import publish
+    from landing import pin
+
+    step = {"name": "unit", "argv": ["/usr/bin/true"], "seconds": 10}
+    workflow = publish(folder, cli, rid, "unit", ["pull"], [step])
+    rule = ["workflow", "require", rid, "--branch", "main", "--version"]
+    cli(*rule, "1", "--workflows", "unit")
+    review = cli("pr", "review", rid, number)
+    assert "checks_required" in review["blockers"]
+    manage("scan_workflows", rid)
+    cli(
+        "pr",
+        "run",
+        rid,
+        number,
+        str(workflow["id"]),
+        *pin(review),
+        error="run_unavailable",
+    )
+    assert cli("run", "list", rid)["items"] == []
+    cli(*rule, "2", "--workflows", "")
+    print("A required workflow blocked the fork PR without admitting a job.")
+
+
 def exercise_community(
     folder, url, passwords, cli, git, guest_git, manage, browser, screenshots
 ):
@@ -220,14 +245,16 @@ def exercise_community(
     first = commit("Document the checks")
     local("push", remote, "main", actor="bob", denied=True)
     local("push", copy["clone_url"], "main", actor="bob")
-    branches = ["--base", "main", "--head", "main", "--source", fid]
 
-    def preview(*args):
-        return cli("pr", "preview-fork", rid, *branches, *args, actor="bob")
+    def branches(head):
+        return ["--base", "main", "--head", head, "--source", fid]
+
+    def preview(*args, head="main"):
+        return cli("pr", "preview-fork", rid, *branches(head), *args, actor="bob")
 
     def flags(data):
         return [
-            *branches,
+            *branches(data["head"]),
             "--base-oid",
             data["base_oid"],
             "--head-oid",
@@ -283,6 +310,7 @@ def exercise_community(
         "1",
         "--queue-only",
     )
+    check_runner_exclusion(folder, rid, number, cli, manage)
     current = cli("pr", "review", rid, number)
     cli("pr", "decide", rid, number, "approve", *pin(current))
     waiting = cli(
@@ -358,10 +386,57 @@ def exercise_community(
     assert git("-C", upstream, "rev-parse", ref) == first
     assert "refs/git-platform/merges" not in guest_git("ls-remote", remote)
     git("-C", upstream, "cat-file", "-e", secret, denied=True)
+
+    # A second contribution can be squashed even after the author removes
+    # the source branch. Its old revision remains fetchable upstream.
+    local("fetch", remote, "main")
+    parent = local("rev-parse", "FETCH_HEAD")
+    local("merge", "--ff-only", parent)
+    local("switch", "-c", "followup")
+    tip = commit("Explain where to find results")
+    local("push", copy["clone_url"], "followup", actor="bob")
+    followup = preview(head="followup")
+    assert followup["head_oid"] == tip and followup["base_oid"] == parent
+    proposal = cli(
+        "pr",
+        "create-fork",
+        rid,
+        "--title",
+        "Follow up",
+        "--body",
+        "",
+        *flags(followup),
+        actor="bob",
+    )
+    second = str(proposal["number"])
+    local("push", copy["clone_url"], ":refs/heads/followup", actor="bob")
+    revision = cli("pr", "review", rid, second)
+    assert revision["revision"]["head_oid"] == tip
+    cli("pr", "decide", rid, second, "approve", *pin(revision))
+    squash = cli(
+        "pr", "merge", rid, second, *pin(revision), "--method", "squash", "--queue"
+    )
+    manage("process_merge_queue", rid)
+    assert cli("merge", "show", rid, str(squash["id"]))["status"] == "merged"
+    assert git("-C", upstream, "show", "-s", "--format=%P", "main") == parent
+    assert git("-C", upstream, "rev-parse", "main^{tree}") == local(
+        "rev-parse", tip + "^{tree}"
+    )
+    published = guest.api(root + "/pulls/" + second)["fork"]
+    assert (
+        guest_git("ls-remote", remote, published["ref"])
+        == tip + "\t" + published["ref"]
+    )
     manage("reconcile_proposals", rid)
     cli("repo", "visibility", rid, "private", "--confirm", "alice/garden")
     assert cli("community", "inbox", actor="bob")["items"] == []
     cli("discussion", "show", rid, topic, actor="bob", error="repository_not_found")
+    manage("grant", "alice/garden", "bob", "reader")
+    private = cli("community", "show", rid, actor="bob")
+    assert private["can_post"] and not private["can_propose"]
+    cli(*post, actor="bob", error="visibility_changed")
+    cli(*post[:-1], str(private["visibility_version"]), actor="bob")
+    guest.api(root + "/discussions/" + topic, expected=401, error="auth_required")
     print(
         "Private fork history, checkout, explicit update, stale queue and verified merge passed."
     )
