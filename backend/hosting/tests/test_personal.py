@@ -144,12 +144,14 @@ class LibraryTests(DiscoveryCase):
     def test_days_precision_ties_unknowns_and_fork_provenance(self):
         with self.captureOnCommitCallbacks(execute=True):
             self.publish()
-        second = Repository.objects.create(owner=self.lab, name="a", ready=True)
+        second = Repository.objects.create(owner=self.lab, name="a")
         third = Repository.objects.create(owner=self.lab, name="b", ready=True)
         parent = Repository.objects.create(owner=self.alex, name="hidden", ready=True)
         Fork.objects.create(
             target=second, source=parent, owner=self.lab, request_id=uuid4(), staging_id=uuid4()
         )
+        second.ready = True
+        second.save(update_fields=["ready"])
         Star.objects.create(repo=second, user=self.lab)
         Star.objects.create(repo=second, user=self.alex)
         now = datetime(2026, 12, 12, 21, 0, 0, 123456, tzinfo=UTC)

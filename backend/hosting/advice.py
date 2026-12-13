@@ -14,6 +14,7 @@ from .collaboration import cursor, make_submission, positive, record, replay
 from .errors import Limit, Problem, Unavailable, invalid
 from .membership import log
 from .models import Advice, AdvicePolicy
+from .participation import visibility_changed
 from .publication import OID, locked
 from .review_routes import ROUTES, parse_routes
 from .workflows import version
@@ -153,6 +154,8 @@ def pinned(actor, repo, number, data, receipt=None):
             if receipt and (saved := replay(receipt)):
                 return saved
             if not receipt and current.visibility_version != snapshot.visibility_version:
+                if pull.external:
+                    raise visibility_changed()
                 raise Unavailable("Repository visibility check")
             pull = check_target(current, number, data)
             if failure:

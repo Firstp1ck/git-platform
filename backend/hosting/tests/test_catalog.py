@@ -62,6 +62,14 @@ def handler(view):
 
 
 def expected_access(view, method, params):
+    if (
+        view == "community.inbox"
+        or method == "POST"
+        and view in ("community.discussions", "community.answer", "community.replies")
+    ):
+        return "participant"
+    if view.startswith("proposals."):
+        return "account"
     if view == "accounts.session":
         return "recovery" if params["action"] == "login" else "session"
     if method == "GET":
@@ -134,6 +142,7 @@ def expected_access(view, method, params):
                 "membership.requests",
             },
             "push": {
+                "community.control",
                 "api.pulls",
                 "automation.dispatch",
                 "automation.pull_run",
@@ -149,6 +158,7 @@ def expected_access(view, method, params):
                 "projects.change",
             },
             "owner": {
+                "community.settings",
                 "advice.policy",
                 "automation.definitions",
                 "automation.validate",
@@ -235,6 +245,18 @@ class CatalogTests(SimpleTestCase):
         bodies = {row["path"]: row["body"] for row in self.rows if row["method"] == "POST"}
         for contract, cases in (
             (
+                "community",
+                {
+                    "community": "settings",
+                    "discussions": "create",
+                    "discussions/{number}/replies": "reply",
+                    "discussions/{number}/answer": "answer",
+                    "discussions/{number}/moderate": "moderate",
+                    "fork-pulls": "publish",
+                    "pulls/{number}/fork-revisions": "update",
+                },
+            ),
+            (
                 "advice",
                 {
                     "advice-policy": "set",
@@ -303,7 +325,14 @@ class CatalogTests(SimpleTestCase):
                 self.assertEqual(row["response"], "object")
             elif "before" in row["query"]:
                 ranked = path == "/search/code"
-                size = 5 if ranked else 25 if row["fields"] or path.endswith("/advice") else 50
+                size = (
+                    5
+                    if ranked
+                    else 25
+                    if row["fields"]
+                    or path.endswith(("/advice", "/community-inbox", "/discussions"))
+                    else 50
+                )
                 self.assertEqual(
                     row["paging"],
                     {

@@ -73,6 +73,8 @@ def check_source(work, flow, pull, oid, base_oid, generation):
         raise invalid()
     branch = flow.definition["branch"]
     if pull:
+        if pull.external:
+            raise workflows.unavailable()
         # A claimed run can outlive an entire close/reopen cycle.
         lifecycle = PullLifecycle.objects.get(pull=pull)
         if pull.base != branch or lifecycle.state != "open":
@@ -104,6 +106,8 @@ def inputs(work, actor, data, workflow_id=None, number=None, retry=None):
     else:
         pull = base_oid = generation = None
         oid = data["oid"]
+    if pull and pull.external:
+        raise workflows.unavailable()
     trigger = "pull" if pull else "external" if actor.external else "manual"
     flow = workflows.current(repo, workflow_id, trigger)
     check_source(work, flow, pull, oid, base_oid, generation)
@@ -119,6 +123,8 @@ def inputs(work, actor, data, workflow_id=None, number=None, retry=None):
 
 
 def admit(flow, trigger, oid, *, actor=None, pull=None, **pins):
+    if pull and pull.external:
+        raise workflows.unavailable()
     if Run.objects.filter(repo_id=flow.repo_id, status__in=UNFINISHED).count() >= QUEUE_LIMIT:
         raise Limit()
     steps = [

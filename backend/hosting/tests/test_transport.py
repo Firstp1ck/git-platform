@@ -774,3 +774,125 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
         )
         self.assertEqual(self.api("/account/pins", "alex", saved), {"ok": True})
         self.assertEqual(self.api("/account/pins", "alex"), {"version": 2, "items": []})
+
+    def test_abrupt_proposal_exit_and_public_smart_http_recovery(self):
+        repo = self.api("/repos", "lab", {"name": "relay"})
+        upstream = repo["clone_url"]
+        bare = self.root / "repos/1.git"
+        work = self.root / "work"
+        git(self.root, "init", "-b", "main", work)
+        git(work, "commit", "--allow-empty", "-m", "base")
+        base = git(work, "rev-parse", "HEAD")
+        git(work, "push", upstream, "main", env=self.users["lab"])
+
+        def write(path, user="lab", **data):
+            return self.api("/repos/1/" + path, user, {"request_id": str(uuid4()), **data})
+
+        write("visibility", visibility="public", confirm="lab/relay")
+        write("community", outside="true", version="0")
+        write("forks", "alex", name="hidden-copy")
+        remote = self.api("/repos/2", "alex")["clone_url"]
+        # The subprocess uses the same disposable database as the loopback
+        # host. Abrupt exit leaves neither Python cleanup nor transaction hooks.
+        script = """
+import django, json, os
+django.setup()
+from django.test import Client
+from django.contrib.auth.models import User
+from hosting import proposal_store
+from hosting.models import Receipt
+from hosting.publication import Publication
+where=os.environ["BOUNDARY"]
+original=Publication.run
+def run(self,*args,**kwargs):
+    result=original(self,*args,**kwargs)
+    if args[0]==where:
+        os._exit(71)
+    return result
+Publication.run=run
+if where=="receipt":
+    Receipt.save=lambda *args,**kwargs: os._exit(71)
+if where=="import":
+    original_recover=proposal_store.recover
+    def recover(work):
+        if work.repo.proposalrevision_set.filter(pack__isnull=False).exists():
+            os._exit(71)
+        original_recover(work)
+    proposal_store.recover=recover
+client=Client(HTTP_HOST="127.0.0.1")
+client.force_login(User.objects.get(username="alex"))
+client.post("/api/v1/repos/1/fork-pulls",data=os.environ["PAYLOAD"],content_type="application/json")
+"""
+        with closing(sqlite3.connect(self.root / "platform.sqlite3")) as db:
+            for n, boundary in enumerate(("receipt", "import", "index-pack", "update-ref"), 1):
+                (work / "test").write_text(boundary)
+                git(work, "add", "test")
+                git(work, "commit", "-m", boundary)
+                head = git(work, "rev-parse", "HEAD")
+                git(work, "push", remote, "main", env=self.users["alex"])
+                data = dict(
+                    source_id="2",
+                    base="main",
+                    head="main",
+                    base_oid=base,
+                    head_oid=head,
+                    generation="0",
+                    visibility_version="1",
+                    source_visibility_version="0",
+                    title="Contribution",
+                    body="",
+                    confirm="publish-history",
+                    request_id=str(uuid4()),
+                )
+                result = subprocess.run(
+                    [sys.executable, "-c", script],
+                    timeout=15,
+                    env=dict(
+                        self.env,
+                        DJANGO_SETTINGS_MODULE="hosting.settings",
+                        BOUNDARY=boundary,
+                        PAYLOAD=json.dumps(data),
+                    ),
+                )
+                self.assertEqual(result.returncode, 71, boundary)
+                name = f"refs/git-platform/proposals/{n}/1"
+                if boundary in ("receipt", "import"):
+                    git(bare, "cat-file", "-e", head, success=False)
+                if boundary == "receipt":
+                    self.assertEqual(
+                        db.execute("SELECT count(*) FROM hosting_pull").fetchone(), (0,)
+                    )
+                else:
+                    size, digest, pack = db.execute(
+                        "SELECT size,sha256,pack FROM hosting_proposalrevision WHERE pack IS NOT NULL"
+                    ).fetchone()
+                    self.assertEqual(size, len(pack))
+                    self.assertEqual(hashlib.sha256(pack).hexdigest(), digest)
+                    self.assertFalse(self.api(f"/repos/1/pulls/{n}", "alex")["fork"]["ready"])
+                self.assertEqual(
+                    write("fork-pulls", "alex", **data), dict(number=n, generation=1, head_oid=head)
+                )
+                if boundary == "update-ref":
+                    self.assertEqual(git(bare, "rev-parse", name), head)
+                if boundary == "index-pack":
+                    # All writers, including ordinary pushes, must reconcile.
+                    git(work, "push", upstream, f"{base}:refs/heads/another", env=self.users["lab"])
+                else:
+                    self.manage("reconcile_proposals", "1")
+                self.assertEqual(
+                    db.execute(
+                        "SELECT count(*) FROM hosting_proposalrevision WHERE pack IS NOT NULL"
+                    ).fetchone(),
+                    (0,),
+                )
+                self.assertEqual(git(work, "ls-remote", upstream, name), head + "\t" + name)
+                git(work, "push", upstream, ":" + name, env=self.users["lab"], success=False)
+                git(work, "push", upstream, f"+{base}:{name}", env=self.users["lab"], success=False)
+                self.assertEqual(git(bare, "rev-parse", name), head)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+        git(self.root, "init", "-b", "main", "fresh")
+        git(self.root / "fresh", "fetch", upstream, name)
+        self.assertEqual(git(self.root / "fresh", "rev-parse", "FETCH_HEAD"), head)
+        self.assertEqual(git(bare, "rev-parse", "main"), base)
+        self.assertNotIn("hidden-copy", git(work, "ls-remote", upstream))
+        self.assertNotIn("refs/git-platform/merges", git(work, "ls-remote", upstream))

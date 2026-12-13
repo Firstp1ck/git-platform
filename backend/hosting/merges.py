@@ -3,7 +3,7 @@
 from django.db import connection, transaction
 from django.db.models import Q
 
-from . import events, languages, receives
+from . import events, languages, proposal_store, receives
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
 from .git import GitTimeout
@@ -75,7 +75,7 @@ def accept(repo, pull, actor, revision, empty, method, queued):
         method=method,
         queued=queued,
         target_ref="refs/heads/" + pull.base,
-        source_ref="refs/heads/" + pull.head,
+        source_ref=proposal_store.source_ref(pull),
         **credential(actor),
     )
 
@@ -125,6 +125,7 @@ def resolve(work, attempt):
 
 def reconcile(work, *, operator=False):
     receives.reconcile(work)
+    proposal_store.recover(work)
     rows = (
         MergeAttempt.objects.filter(pull__repo=work.repo)
         .filter(

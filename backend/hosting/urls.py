@@ -8,6 +8,7 @@ from . import (
     catalog,
     code_search,
     collaboration,
+    community,
     contributions,
     discovery,
     distribution,
@@ -19,6 +20,7 @@ from . import (
     library,
     membership,
     projects,
+    proposals,
     threads,
     transport,
 )
@@ -31,6 +33,7 @@ handler500 = http.failure
 
 REPO = rf"^api/v1/repos/(?P<pk>{ID})"
 PULL = rf"{REPO}/pulls/(?P<number>{ID})"
+DISCUSSION = rf"{REPO}/discussions/(?P<number>{ID})"
 ISSUE = rf"{REPO}/issues/(?P<number>{ID})"
 THREAD = rf"{PULL}/threads/(?P<thread_id>{ID})"
 
@@ -47,6 +50,17 @@ RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 
 urlpatterns = [
     path("api/v1/schema", catalog.schema),
+    path("api/v1/community-inbox", community.inbox),
+    re_path(REPO + r"/community\Z", community.settings),
+    re_path(REPO + r"/discussions\Z", community.discussions),
+    re_path(DISCUSSION + r"\Z", community.detail),
+    re_path(DISCUSSION + r"/answer\Z", community.answer),
+    re_path(DISCUSSION + r"/replies\Z", community.replies),
+    re_path(DISCUSSION + r"/(?P<action>state|moderate)\Z", community.control),
+    re_path(REPO + r"/fork-sources\Z", proposals.picker),
+    re_path(REPO + r"/fork-preview\Z", proposals.preview),
+    re_path(REPO + r"/fork-pulls\Z", proposals.publish),
+    re_path(PULL + r"/fork-revisions\Z", proposals.publish),
     path("api/v1/account/identity", accounts.identity),
     re_path(REPO + r"/advice-policy\Z", advice.policy),
     re_path(PULL + r"/advice-preview\Z", advice.preview),
@@ -159,7 +173,8 @@ urlpatterns = [
     re_path(THREAD + r"/replies\Z", threads.replies),
     re_path(REPO + r"(?:/(?P<view>branches|tree|blob))?\Z", api.repository),
     re_path(REPO + r"/pulls\Z", api.pulls),
-    re_path(PULL + r"(?:/(?P<view>files|patch))?\Z", api.detail),
+    re_path(PULL + r"\Z", api.detail),
+    re_path(PULL + r"/(?P<view>files|patch)\Z", api.comparison),
     re_path(PULL + r"/comments\Z", api.comments),
     re_path(
         rf"^git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",

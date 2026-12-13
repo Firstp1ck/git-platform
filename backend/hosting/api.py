@@ -9,7 +9,7 @@ from django.db import connection, transaction
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 
-from . import reviews
+from . import proposal_store, reviews
 from .access import (
     SLUG,
     auth_required,
@@ -24,6 +24,7 @@ from .browse import branches, browse
 from .errors import JSON_LIMIT, LIST_LIMIT, Limit, Problem, bounded, invalid, missing
 from .git import initialize
 from .models import Alias, Estimate, Repository
+from .participation import can_comment, eligible, sources, visibility_changed
 
 ID = r"[1-9][0-9]{0,17}"
 PAGE_SIZE = 50
@@ -143,6 +144,7 @@ def endpoint(
     packages=False,
     member=False,
     allow_dispatch=False,
+    manual_repo=False,
 ):
     def decorate(view):
         @wraps(view)
@@ -164,7 +166,7 @@ def endpoint(
             return result if isinstance(result, HttpResponse) else JsonResponse(result)
 
         def respond(request, params):
-            if "pk" in params:
+            if "pk" in params and not manual_repo:
                 capability = post if request.method == "POST" else None
                 if admin:
                     capability = "can_administer"
@@ -192,7 +194,13 @@ def endpoint(
             if actor.token:
                 request.user = actor.user
                 return dispatch(request, **params)
-            public_read = "pk" in params and request.method == "GET" and not admin and not member
+            public_read = (
+                not manual_repo
+                and "pk" in params
+                and request.method == "GET"
+                and not admin
+                and not member
+            )
             if actor.user is None and not (anonymous or public_read):
                 raise auth_required()
             return protected(request, **params)
@@ -392,7 +400,7 @@ def comment_data(comment):
     }
 
 
-@endpoint("GET", "POST", post="can_push")
+@endpoint("GET", "POST", post="can_push", atomic_read=True)
 def pulls(request, repo):
     if request.method == "POST":
         data = fields(request, "title", "body", "base", "head", "request_id")
@@ -402,19 +410,62 @@ def pulls(request, repo):
     return items(repo.pull_set.select_related("author", "lifecycle").order_by("-number"), pull_data)
 
 
-@endpoint("GET")
-def detail(request, repo, number, view=None):
-    pull = reviews.get_pull(repo, number, lifecycle=view is None)
-    if view == "files":
-        revision = reviews.comparison(repo, pull.base, pull.head)
-        return {"revision": revision, "files": list(reviews.changes(repo, revision))}
-    if view == "patch":
-        return reviews.patch(repo, pull, fields(request, "path", "base_oid", "head_oid"))
+@endpoint("GET", atomic_read=True)
+def detail(request, repo, number):
+    pull = reviews.get_pull(repo, number, lifecycle=True)
     comments = pull.comment_set.select_related("author").order_by("pk")
-    return {**pull_data(pull), "comments": items(comments, comment_data)["items"]}
+    result = {**pull_data(pull), "comments": items(comments, comment_data)["items"]}
+    if pin := proposal_store.current(pull, require_ready=False):
+        actor = request.principal
+        ready = pin.ready
+        comment = can_comment(actor, repo, pull)
+        update = (
+            ready
+            and comment
+            and pull.lifecycle.state == "open"
+            and pull.author_id == actor.user.pk
+            and eligible(actor, repo)
+            and sources(repo, actor).filter(pk=pin.fork_id).exists()
+        )
+        result["fork"] = dict(
+            branch=pin.branch,
+            head_oid=pin.head_oid,
+            ref=pin.ref,
+            generation=pull.lifecycle.generation,
+            ready=ready,
+            can_comment=comment,
+            can_update=update,
+            source_id=pin.fork.target_id if update else None,
+        )
+    return result
 
 
-@endpoint("POST")
+@endpoint("GET")
+def comparison(request, repo, number, view):
+    actor = request.principal
+    with read_snapshot():
+        if actor.user:
+            actor.revalidate()
+        snapshot = authorized(actor, pk=repo.pk)
+        pull = reviews.get_pull(snapshot, number)
+        pin = proposal_store.current(pull)
+    try:
+        if view == "files":
+            revision = reviews.pull_comparison(repo, pull)
+            return {"revision": revision, "files": list(reviews.changes(repo, revision))}
+        return reviews.patch(repo, pull, fields(request, "path", "base_oid", "head_oid"))
+    finally:
+        with read_snapshot():
+            if actor.user:
+                actor.revalidate()
+            current = authorized(actor, pk=repo.pk)
+            if current.visibility_version != snapshot.visibility_version:
+                raise visibility_changed()
+            if pin and proposal_store.current(pull) != pin:
+                raise Problem(409, "revision_changed", "Refresh the comparison.")
+
+
+@endpoint("POST", post=None)
 def comments(request, repo, number):
     data = fields(request, "body", "base_oid", "head_oid", "request_id")
     return comment_data(reviews.submit(repo, request.principal, data, number))

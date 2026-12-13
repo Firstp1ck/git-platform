@@ -1,6 +1,6 @@
 """Public API v1 descriptors. No installation or caller data belongs here."""
 
-from . import advice, code_search, issues, landing, library
+from . import advice, code_search, issues, landing, library, proposals
 from .api import (
     PAGE_SIZE,
     PROJECTION_LIMIT,
@@ -73,6 +73,23 @@ def post(path, access, *body, replay="receipt", client=False):
 
 def operations():
     yield get("/schema", "public")
+    topic = REPO + "/discussions/{number}"
+    yield page("/community-inbox", "participant", size=25)
+    yield get(REPO + "/community", "read")
+    yield post(REPO + "/community", "owner", "version", "outside")
+    yield page(REPO + "/discussions", "read", "q", "category", "state", size=25)
+    yield post(
+        REPO + "/discussions", "participant", "category", "title", "body", "visibility_version"
+    )
+    yield get(topic, "read")
+    yield post(topic + "/replies", "participant", "body", "visibility_version")
+    yield post(topic + "/answer", "participant", "reply_id", "version")
+    yield post(topic + "/state", "push", "state", "version")
+    yield post(topic + "/moderate", "push", "reply_id", "hidden", "version")
+    yield get(REPO + "/fork-sources", "account", response="items")
+    yield get(REPO + "/fork-preview", "account", *proposals.SELECTION, "number")
+    yield post(REPO + "/fork-pulls", "account", *proposals.PUBLICATION, "title", "body")
+    yield post(PULL + "/fork-revisions", "account", *proposals.PUBLICATION)
     yield get("/account/identity", "bearer")
     yield get("/session", "session", client=False)
     yield post("/login", "recovery", "username", "password", replay="none")
