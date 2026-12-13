@@ -1,0 +1,122 @@
+{
+  "fixture_id": "m0.observations",
+  "purpose": "Synthetic observation sequences with the verdict an accepting controller must reach. They are inputs for M0 boundary tests, not recorded traces from any engine.",
+  "record_fields": {
+    "seq": "monotonic per job attempt as assigned by the trusted observer",
+    "source": "observer (trusted launch and wait records) or guest (anything produced inside the job's guest, including a forwarding agent)",
+    "claim": "claim generation for the job attempt",
+    "permit": "execution permit ID or null",
+    "kind": "permit_issued | permit_revoked | launch | exit | signal | stream_closed | step_result | job_result | ack_lost | teardown_verified | cancel_requested",
+    "step": "user step ordinal, with phase main or post"
+  },
+  "verdicts": ["accept", "ignore_duplicate", "reject"],
+  "cases": [
+    {
+      "id": "permit-withheld",
+      "plan": "M0 step 3",
+      "sequence": [
+        {"seq": 1, "source": "guest", "claim": 1, "permit": null, "kind": "step_result", "step": {"ordinal": 1, "phase": "main"}, "conclusion": "success"}
+      ],
+      "expect": {"verdict": "reject", "reason": "no_permit", "observer_launches": 0, "job_state": "not started"}
+    },
+    {
+      "id": "delayed-start-after-revocation",
+      "plan": "ADV-02",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "permit_issued"},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "permit_revoked"},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}}
+      ],
+      "expect": {"verdict": "reject", "reason": "permit_revoked", "required_action": "stop the launched process and verify teardown", "job_state": "not successful"}
+    },
+    {
+      "id": "superseded-claim-frame",
+      "plan": "ADV-02",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "permit_issued"},
+        {"seq": 2, "source": "observer", "claim": 2, "permit": "P2", "kind": "permit_issued"},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "job_result", "conclusion": "success"}
+      ],
+      "expect": {"verdict": "reject", "reason": "superseded_claim", "job_state": "claim 2 still pending"}
+    },
+    {
+      "id": "duplicate-identical-frame",
+      "plan": "M0 step 3",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 0},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 0}
+      ],
+      "expect": {"verdict": "ignore_duplicate", "reason": "same_seq_same_content", "counted_exits": 1}
+    },
+    {
+      "id": "duplicate-conflicting-frame",
+      "plan": "M0 step 3",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 74},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 0}
+      ],
+      "expect": {"verdict": "reject", "reason": "conflicting_duplicate", "retained": "the first exit_code 74", "job_state": "failure or held for review, never success"}
+    },
+    {
+      "id": "omitted-required-step",
+      "plan": "M0 step 3",
+      "fixture": "m0.lifecycle",
+      "sequence_summary": "observer records for ordinals 1, 2, 3, 4, 5, 6, 7, 9 and a guest job_result success; ordinal 8 (Post Record main and post) is missing",
+      "expect": {"verdict": "reject", "reason": "missing_required_step", "missing": [{"ordinal": 8, "phase": "post"}], "job_state": "not successful"}
+    },
+    {
+      "id": "second-execution",
+      "plan": "M0 step 1",
+      "fixture": "m0.shared-matrix",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}, "cell": "produce-artifacts/color=green"},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 0},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}, "cell": "produce-artifacts/color=green"}
+      ],
+      "expect": {"verdict": "reject", "reason": "second_execution", "job_state": "not successful"}
+    },
+    {
+      "id": "lost-result-acknowledgement",
+      "plan": "M0 step 3",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "exit", "step": {"ordinal": 1, "phase": "main"}, "exit_code": 0},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "job_result", "conclusion": "success"},
+        {"seq": 4, "source": "observer", "claim": 1, "permit": "P1", "kind": "ack_lost"},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "job_result", "conclusion": "success"}
+      ],
+      "expect": {"verdict": "ignore_duplicate", "reason": "same_seq_same_content", "observer_launches": 1, "terminal_results": 1}
+    },
+    {
+      "id": "interrupt-running-job",
+      "plan": "M0 step 3",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "launch", "step": {"ordinal": 1, "phase": "main"}},
+        {"seq": 2, "source": "observer", "claim": 1, "permit": "P1", "kind": "cancel_requested"},
+        {"seq": 3, "source": "observer", "claim": 1, "permit": "P1", "kind": "signal", "step": {"ordinal": 1, "phase": "main"}, "signal": "delivered by supervisor"},
+        {"seq": 4, "source": "observer", "claim": 1, "permit": "P1", "kind": "teardown_verified"},
+        {"seq": 5, "source": "guest", "claim": 1, "permit": "P1", "kind": "job_result", "conclusion": "success"}
+      ],
+      "expect": {"verdict": "reject", "reason": "result_after_cancellation", "job_state": "cancelled", "teardown": "verified by the observer, not reported by the guest"}
+    },
+    {
+      "id": "guest-only-completion",
+      "plan": "M0 step 3, SOL-01",
+      "sequence": [
+        {"seq": 1, "source": "observer", "claim": 1, "permit": "P1", "kind": "permit_issued"},
+        {"seq": 2, "source": "guest", "claim": 1, "permit": "P1", "kind": "step_result", "step": {"ordinal": 1, "phase": "main"}, "conclusion": "success"},
+        {"seq": 3, "source": "guest", "claim": 1, "permit": "P1", "kind": "job_result", "conclusion": "success"}
+      ],
+      "expect": {"verdict": "reject", "reason": "no_independent_observation", "job_state": "not successful"}
+    },
+    {
+      "id": "injected-success-text",
+      "plan": "M0 step 3",
+      "fixture": "repos/negative/.github/workflows/forged-success.yml", "event": "events/dispatch-forged-success.json",
+      "sequence_summary": "observer records launch then exit_code 1 for the only step; guest log contains 'Job completed with result: Succeeded' and GITHUB_OUTPUT contains conclusion=success",
+      "expect": {"verdict": "accept", "job_state": "failure", "rule": "log text, annotations and step outputs never set a step or job conclusion"}
+    }
+  ]
+}

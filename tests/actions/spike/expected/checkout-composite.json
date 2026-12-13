@@ -1,0 +1,113 @@
+{
+  "fixture_id": "m0.checkout-composite",
+  "workflow": {
+    "repo": "checkout-composite",
+    "path": ".github/workflows/checkout-composite.yml",
+    "sha256": "3470f59e7aa5bdf3ef122451f8e91adabf9d57eaf334bd12a406ce73d8254da9"
+  },
+  "local_action": {
+    "path": ".github/actions/digest-file/action.yml",
+    "sha256": "6548f16591783b17e34395c9cadf9f84baad0f9933df7c57618c343f9f86b5f6"
+  },
+  "event": "events/push-checkout-composite.json",
+  "derivation": "Hand-derived from the workflow, the local composite and the pinned checkout README. No engine output was used.",
+  "job": "composite",
+  "steps": [
+    {
+      "ordinal": 1,
+      "phase": "main",
+      "name": "Check out",
+      "kind": "uses",
+      "resolved": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 (v4.4.0)",
+      "with": {
+        "persist-credentials": "false"
+      },
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 2,
+      "phase": "main",
+      "name": "Digest checked-out file",
+      "id": "digest",
+      "kind": "composite",
+      "local": "./.github/actions/digest-file",
+      "with": {
+        "path": "data/input.txt"
+      },
+      "nested": [
+        {
+          "nested_ordinal": 1,
+          "id": "hash",
+          "kind": "run",
+          "shell": "bash",
+          "outputs": {
+            "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+          }
+        },
+        {
+          "nested_ordinal": 2,
+          "kind": "run",
+          "shell": "bash"
+        }
+      ],
+      "outputs": {
+        "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+      },
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 3,
+      "phase": "main",
+      "name": "Record composite output",
+      "kind": "run",
+      "env": {
+        "DIGEST": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+      },
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 4,
+      "phase": "post",
+      "name": "Post Check out",
+      "kind": "uses-post",
+      "resolved": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      "runs_after": "all main steps",
+      "executions": 1,
+      "outcome": "success",
+      "conclusion": "success"
+    }
+  ],
+  "workspace_after": {
+    "data/input.txt": {
+      "text": "Git Platform M0 checkout fixture\nline two without trailing spaces\n",
+      "size": 66,
+      "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+    },
+    "composite-copy.txt": {
+      "text": "Git Platform M0 checkout fixture\nline two without trailing spaces\n",
+      "size": 66,
+      "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+    },
+    "composite-output.txt": {
+      "text": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f\n",
+      "size": 65,
+      "sha256": "eb688a231374e701e10f8ed73cb7e8a19e0eb43dca53197afc324f32a1cad1f0"
+    }
+  },
+  "git_after_checkout": {
+    "HEAD": "a4520ca7e360407bc993554bd582ff4ae8338cdf",
+    "tree": "e18b92fb625def1bbdbd70d8f821cd9703b3a50c",
+    "commit_count": 1,
+    "persisted_credentials": "absent: no http.<url>.extraheader or credential entry in the local Git config",
+    "verify_with": "independent git plumbing on the guest workspace snapshot, not checkout logs"
+  },
+  "conclusion": "success",
+  "network": {
+    "github_reachable": false,
+    "source_remote": "the local Git Platform repository fixture-owner/checkout-composite only"
+  },
+  "synthetic_steps": "Engine-created bookkeeping steps (for example job set-up and completion) are not user steps. Record them separately; they never satisfy or replace an expected step below."
+}

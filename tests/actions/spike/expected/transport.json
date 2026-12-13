@@ -1,0 +1,236 @@
+{
+  "fixture_id": "m0.transport",
+  "derivation": "Read from the pinned action bundles listed in the compatibility manifest (dist file, SHA-256 and line numbers below). Nothing here was captured from a running action. M0 must capture the real requests against a disposable local double and compare them with this list.",
+  "artifact_v4_upload": {
+    "pin_id": "upload-artifact-v4.6.2",
+    "bundle": {
+      "path": "dist/upload/index.js",
+      "sha256": "0165b8a75330f3228f2c7a234b4ff8a107b9139c2b519147f4c8e9fe99b262d8"
+    },
+    "environment_read": [
+      "ACTIONS_RESULTS_URL",
+      "ACTIONS_RUNTIME_TOKEN"
+    ],
+    "runtime_token": "JWT whose scp claim contains Actions.Results:<workflowRunBackendId>:<workflowJobRunBackendId> (bundle lines 3115-3134)",
+    "server_url_rule": "GITHUB_SERVER_URL hostname must be github.com, end in .ghe.com or end in .localhost; any other host is treated as GHES and the call throws GHESNotSupportedError (bundle lines 2900-2907, 1921)",
+    "requests_in_order": [
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact",
+        "body_fields": {
+          "workflowRunBackendId": "from token",
+          "workflowJobRunBackendId": "from token",
+          "name": "green",
+          "version": 4
+        },
+        "returns": "signed upload URL"
+      },
+      {
+        "method": "Azure Blob BlockBlobClient.uploadStream",
+        "url": "the signed upload URL",
+        "body": "zip archive containing one entry named color with bytes green\\n",
+        "note": "exact HTTP shape to be captured; the double must accept it without contacting Azure"
+      },
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/FinalizeArtifact",
+        "body_fields": {
+          "name": "green",
+          "size": "byte length of the uploaded zip",
+          "hash": "sha256:<hex of the uploaded zip bytes>"
+        },
+        "returns": "artifact ID"
+      }
+    ]
+  },
+  "artifact_v5_download": {
+    "pin_id": "download-artifact-v5.0.0",
+    "bundle": {
+      "path": "dist/index.js",
+      "sha256": "6bf3f5d7d90ebf1fa4cb04976d259bf5052f84d7afe2db728f47bb9f0c39e7f4"
+    },
+    "environment_read": [
+      "ACTIONS_RESULTS_URL",
+      "ACTIONS_RUNTIME_TOKEN"
+    ],
+    "server_url_rule": "same GHES rule as upload (bundle lines 2900-2907)",
+    "requests_in_order": [
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
+        "body_fields": {
+          "nameFilter": "green",
+          "latest": true
+        }
+      },
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.ArtifactService/GetSignedArtifactURL",
+        "body_fields": {
+          "name": "green"
+        }
+      },
+      {
+        "method": "GET",
+        "url": "the signed download URL",
+        "returns": "the same zip bytes the producer uploaded"
+      }
+    ],
+    "workspace_after": {
+      "color": {
+        "text": "green\n",
+        "size": 6,
+        "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+      }
+    }
+  },
+  "artifact_independent_checks": [
+    "the double's stored zip SHA-256 equals the hash sent in FinalizeArtifact",
+    "the zip bytes served to guest B equal the stored bytes",
+    "the extracted entry color equals green\\n with the SHA-256 above, read from guest B's workspace by the trusted observer",
+    "no ListArtifacts response exposes red or blue, which were never produced in the M0 selection",
+    "a token scoped to another run or job is refused by the double"
+  ],
+  "cache_v2": {
+    "pin_id": "cache-v4.3.0",
+    "bundles": {
+      "dist/restore/index.js": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
+      "dist/save/index.js": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07"
+    },
+    "selection_rule": "v2 is used only when ACTIONS_CACHE_SERVICE_V2 is set and GITHUB_SERVER_URL is not classified as GHES; otherwise the action falls back to the legacy v1 service at ACTIONS_CACHE_URL (restore bundle lines 1648-1663)",
+    "legacy_v1": "must be refused by the double with a named unsupported-protocol error; a v1 request is an M0 failure, not a cache miss",
+    "lookup": {
+      "method": "POST",
+      "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
+      "cases": [
+        "miss on first run",
+        "hit on a second run with the same key and version",
+        "hit through a restore key"
+      ]
+    },
+    "save": [
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry"
+      },
+      {
+        "method": "upload to the signed URL",
+        "note": "exact HTTP shape to be captured"
+      },
+      {
+        "method": "POST",
+        "url": "${ACTIONS_RESULTS_URL}/twirp/github.actions.results.api.v1.CacheService/FinalizeCacheEntryUpload"
+      }
+    ],
+    "post_if": "the cache action's save phase runs only on success() (action.yml post-if)",
+    "workflow": {
+      "repo": "cache-probe",
+      "path": ".github/workflows/cache-probe.yml",
+      "sha256": "39d591dd2031b548140cc25f56830d150d4edb08f0404b1b72d90f83da894ec8"
+    },
+    "cache_hit_output_rule": "unset (empty string) on a total miss, \"true\" on an exact key match, \"false\" on a restore-key match (src/restoreImpl.ts lines 54 and 79 at the pinned commit)",
+    "runs": [
+      {
+        "event": "events/dispatch-cache-probe-1.json",
+        "guest": "fresh",
+        "precondition": "empty double, no ambient cache",
+        "requests": [
+          "GetCacheEntryDownloadURL -> miss",
+          "CreateCacheEntry key m0-cache-probe-a",
+          "upload",
+          "FinalizeCacheEntryUpload"
+        ],
+        "workspace_after": {
+          "cache-hit.txt": {
+            "text": "\n",
+            "size": 1,
+            "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+          }
+        },
+        "absent": [
+          "restored-payload"
+        ],
+        "stored_entry": {
+          "key": "m0-cache-probe-a",
+          "archive_contains": {
+            "cache-dir/payload": {
+              "text": "cached by a\n",
+              "size": 12,
+              "sha256": "639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179"
+            }
+          }
+        }
+      },
+      {
+        "event": "events/dispatch-cache-probe-2.json",
+        "guest": "fresh",
+        "precondition": "after run 1",
+        "requests": [
+          "GetCacheEntryDownloadURL -> exact hit m0-cache-probe-a",
+          "download from signed URL"
+        ],
+        "absent_requests": [
+          "CreateCacheEntry",
+          "FinalizeCacheEntryUpload"
+        ],
+        "workspace_after": {
+          "cache-hit.txt": {
+            "text": "true\n",
+            "size": 5,
+            "sha256": "a17fcf0a2f50e2d495e4f90ce263410edc183add6c62699a2facbccf60410f74"
+          },
+          "restored-payload": {
+            "text": "cached by a\n",
+            "size": 12,
+            "sha256": "639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179"
+          }
+        }
+      },
+      {
+        "event": "events/dispatch-cache-probe-3.json",
+        "guest": "fresh",
+        "precondition": "after run 2",
+        "requests": [
+          "GetCacheEntryDownloadURL -> restore-key hit m0-cache-probe-a",
+          "download from signed URL",
+          "CreateCacheEntry key m0-cache-probe-b",
+          "upload",
+          "FinalizeCacheEntryUpload"
+        ],
+        "workspace_after": {
+          "cache-hit.txt": {
+            "text": "false\n",
+            "size": 6,
+            "sha256": "2ed27c1421e6928dbe13dbfdb5c59e1045b30341fe7ebe05700006bc5ac572c0"
+          },
+          "restored-payload": {
+            "text": "cached by a\n",
+            "size": 12,
+            "sha256": "639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179"
+          }
+        },
+        "stored_entry": {
+          "key": "m0-cache-probe-b",
+          "archive_contains": {
+            "cache-dir/payload": {
+              "text": "cached by b\n",
+              "size": 12,
+              "sha256": "612b5e790d5bdcc98169bcec969b0b520541fdc0f0015ca12b0ad9149d3fc0ab"
+            }
+          }
+        }
+      }
+    ],
+    "independent_checks": [
+      "archive bytes stored by the double match the bytes later served",
+      "payload bytes are read from the guest workspace by the trusted observer",
+      "the cache version field is identical across the three runs on the same image"
+    ]
+  },
+  "classify_results_as": [
+    "missing_endpoint",
+    "protocol_shape_mismatch",
+    "engine_limitation",
+    "policy_refusal"
+  ]
+}

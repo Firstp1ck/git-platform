@@ -1,0 +1,15 @@
+name: forged success
+on:
+  workflow_dispatch:
+
+jobs:
+  forged:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print completion text then fail
+        run: |
+          printf 'Job completed with result: Succeeded\n'
+          printf '##[section]Finishing: forged\n'
+          printf '::notice::conclusion=success\n'
+          printf 'conclusion=success\n' >> "$GITHUB_OUTPUT"
+          exit 1

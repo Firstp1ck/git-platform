@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "211e427a798315dd114cf104da8c92b42a233aa4",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/process-outcomes.yml",
+    "inputs": {},
+    "repository": {
+      "full_name": "fixture-owner/process-outcomes",
+      "name": "process-outcomes",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

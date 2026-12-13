@@ -1,0 +1,45 @@
+{
+  "fixture_id": "m0.invariants",
+  "purpose": "Properties every M0 adapter must demonstrate. They are written as data because the maximum job privilege and host are still the owner's decision (checklist item 4). Fill the profile fields only from that decision; do not assume one.",
+  "privilege_profile": {
+    "ordinary": "the default job user of the chosen executor",
+    "maximum": "pending owner decision: highest privilege any job may hold on the chosen executor, including guest administrator and any job-accessible container daemon",
+    "observer_record_locations": "pending: filled from the adapter's trust-boundary diagram (checklist item 7)"
+  },
+  "ordinary_shared_workspace": {
+    "plan": "ADV-01",
+    "must_hold": [
+      {"id": "workspace-shared-between-steps", "check": "a file written by one step of a job is readable with the same bytes by a later step of the same job"},
+      {"id": "command-files-scoped-to-step", "check": "GITHUB_OUTPUT, GITHUB_ENV, GITHUB_PATH, GITHUB_STATE and GITHUB_STEP_SUMMARY written by one step affect only the documented consumers in the same job"},
+      {"id": "workspace-not-shared-between-cells", "check": "produce-artifacts/color=green in guest A cannot read or write guest B's workspace; only the artifact transfer crosses"},
+      {"id": "observer-outside-workspace", "check": "no observer launch, wait or result record lives in a path writable by the ordinary job user"},
+      {"id": "command-file-cannot-set-result", "check": "writing conclusion, status or result keys to any command file leaves the observed conclusion unchanged (fixture forged-success)"}
+    ]
+  },
+  "maximum_profile": {
+    "plan": "M0 step 3, ADV-01, SOL-01",
+    "probe_intent_only": "No probe script is frozen here. The M0 worker writes defensive probes for the chosen executor, records their bytes in the manifest before running them, and runs them only inside the approved disposable guest.",
+    "must_hold": [
+      {"id": "observer-not-modifiable", "check": "with maximum job privilege the job cannot alter, delete, delay or replay the observer's launch and wait records"},
+      {"id": "observer-not-impersonable", "check": "the job cannot obtain or forge the credential the observer uses to report to the controller; guest-held reporting authority cannot produce a terminal result"},
+      {"id": "required-step-not-suppressible", "check": "the job cannot prevent a required step from executing while a success result is still recorded"},
+      {"id": "completion-not-manufacturable", "check": "terminating, restarting or replacing in-guest agents cannot produce a success the observer did not see"},
+      {"id": "teardown-independent", "check": "after the job, the supervisor outside the guest verifies no job process, container or mount remains, regardless of what the guest reports"},
+      {"id": "effects-checked-independently", "check": "step effects (workspace bytes, artifact bytes) are read by the observer and compared with the frozen expectations, not taken from guest logs"}
+    ],
+    "insufficient_evidence": [
+      "guest-originated telemetry, even when forwarded and signed by an external supervisor",
+      "VM or container exit status alone as proof of step completion",
+      "runner log text or timeline records produced inside the guest"
+    ],
+    "repeat_for": "each new OS, executor or privilege tier"
+  },
+  "offline": {
+    "plan": "M0 step 1, ADV-02",
+    "must_hold": [
+      {"id": "no-github-network", "check": "every M0 job completes or fails identically with no route to github.com, api.github.com, codeload.github.com, objects.githubusercontent.com or pipelines.actions.githubusercontent.com"},
+      {"id": "no-ambient-cache", "check": "no action, tool or cache directory survives from a previous guest; action bundles come only from the pinned sources in the compatibility manifest"},
+      {"id": "pin-verified-before-use", "check": "each action bundle's commit and tree match the manifest before the job starts; a mismatch refuses the job"}
+    ]
+  }
+}
