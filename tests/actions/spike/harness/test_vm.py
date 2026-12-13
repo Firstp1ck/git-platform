@@ -399,12 +399,29 @@ class Teardown(Scratch):
         self.assertEqual(record["failures"], [])
         self.assertEqual(record["host"]["serial"]["report_lines"][0]["line"], "GP-M0-GUEST-REPORT exit=0")
 
+    def test_unreadable_disk_is_an_incomplete_collection(self):
+        for filename, channel in (("out.img", "export"), ("diag.img", "diagnostics")):
+            with self.subTest(channel=channel):
+                ctx = self.context_again()
+                (ctx["vm"] / "diag.img").write_bytes(tar_bytes([]))
+                (ctx["vm"] / filename).write_bytes(b"truncated")
+                record = self.finish(ctx, FakeServices())
+                self.assertIn("error", record["guest_telemetry"][channel])
+                self.assertFalse(record["complete"])
+                self.assertIn(f"extract_{channel}", record["incomplete"])
+                self.assertTrue(record["failures"])
+                self.assertTrue(record["host"]["teardown"]["vm_dir_absent"])
+
     def test_inconclusive_queries_fail_closed_and_keep_state(self):
         cases = {
             "pgrep error": (dict(pgrep=done(2, "", "")), "qemu_absent"),
             "empty scope answer": (dict(show=done(0, "", "")), "scope_absent"),
             "scope query failed": (dict(show=done(1, "", "Failed to connect to bus")), "scope_absent"),
             "scope still active": (dict(show=done(0, "LoadState=loaded\nActiveState=active\n")), "scope_absent"),
+            "scope still loaded": (dict(show=done(0, "LoadState=loaded\nActiveState=inactive\n")), "scope_absent"),
+            "scope failed": (dict(show=done(0, "LoadState=loaded\nActiveState=failed\n")), "scope_absent"),
+            "domain unknown": (dict(listing=done(1)), "domain_absent"),
+            "domain still defined": (dict(listing=done(0, "gp-m0-case-0123abcd\n")), "domain_absent"),
             "pgrep timeout": (dict(pgrep=subprocess.TimeoutExpired("pgrep", 10)), "qemu_absent"),
         }
         for label, (answers, check) in cases.items():

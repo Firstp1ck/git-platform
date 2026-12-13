@@ -38,8 +38,11 @@ import shutil
 import sys
 import tempfile
 
+# Isolated Python omits the script directory from its import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from case_args import NAME as LABEL  # noqa: E402
+
 KEEP_DIAG = ("double.jsonl", "profile.txt", "workspace-sha256.txt", "act.jsonl", "act.stderr")
-LABEL = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # Six early runs were renamed after the fact to mark their attempt (ev-r1-1
 # holds record label r1, ev-act-genuine-a1 holds act-genuine). Only this
 # suffix form is accepted; any other label disagreement is ambiguous.
@@ -151,7 +154,7 @@ def load_run(ev):
         raise CurationError(f"{ev.name} is not a directory")
     label = ev.name[3:]
     if not LABEL.fullmatch(label):
-        raise CurationError(f"{ev.name}: label {label!r} is not lowercase words joined by '-'")
+        raise CurationError(f"{ev.name}: label {label!r} must match {LABEL.pattern}")
     record_path = ev / "record.json"
     if not record_path.exists():
         raise CurationError(f"{ev.name}: record.json is missing")

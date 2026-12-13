@@ -136,6 +136,14 @@ class Curation(unittest.TestCase):
         make_run(self.runs, "runner-genuine", record_label="runner-cancel")
         self.assert_rejected(self.root / "out", "disagrees with record label")
 
+    def test_curation_preserves_case_label_characters(self):
+        label = "Runner-po.exit_74"
+        make_run(self.runs, label)
+        out = self.root / "out"
+        result = self.curate(out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((out / "runs" / label / "record.json").is_file())
+
     def test_attempt_suffix_label_is_accepted_and_recorded(self):
         make_run(self.runs, "r1-1", record_label="r1")
         out = self.root / "out"

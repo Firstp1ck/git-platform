@@ -42,6 +42,10 @@ import sys
 import tarfile
 import time
 
+# Isolated Python omits the script directory from its import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from case_args import NAME as LABEL  # noqa: E402
+
 ISO = Path("/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/archlinux-2026.12.01-x86_64.iso")
 ISO_SHA256 = "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468"
 ISO_UUID = "2026-12-01-16-10-24-00"
@@ -62,8 +66,6 @@ OUT_BYTES = 256 * 1024 * 1024
 DIAG_BYTES = 256 * 1024 * 1024
 REPORT_PREFIX = b"GP-M0-GUEST-REPORT"
 
-# Same pattern as case_args.NAME; test_vm checks the two stay equal.
-LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 JOB_BUDGET = 1800
 BOOT_ALLOWANCE = 30
 WAIT_GRACE = 5
@@ -430,13 +432,13 @@ def process_absent(pid, name):
 
 
 def scope_absent(scope):
-    """True when systemd reports the scope inactive or unloaded; raises on an incomplete answer."""
+    """An inactive scope can still be loaded until systemd collects it."""
     result = run(["systemctl", "--user", "show", "--property=LoadState,ActiveState", "--", scope],
                  check=False, timeout=15)
     props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if result.returncode != 0 or "LoadState" not in props or "ActiveState" not in props:
         raise RuntimeError(f"scope query inconclusive: exit {result.returncode} {result.stderr.strip()[:200]!r}")
-    return props["ActiveState"] in ("inactive", "failed")
+    return props["LoadState"] == "not-found" and props["ActiveState"] == "inactive"
 
 
 def domain_absent(name):
@@ -498,11 +500,15 @@ def collect_evidence(vm, evidence, record, steps):
         def extract(path=path, target=target, label=label):
             target.mkdir()
             try:
-                record["guest_telemetry"][label] = safe_extract(path, target)
+                result = safe_extract(path, target)
             except (ArchiveRefused, tarfile.FilterError) as error:
                 record["guest_telemetry"][label] = {"error": f"{type(error).__name__}: {error}",
                                                     "incomplete": True, "members": getattr(error, "members", [])}
                 raise
+            record["guest_telemetry"][label] = result
+            if "error" in result:
+                result["incomplete"] = True
+                raise ArchiveRefused(result["error"])
         steps.attempt(f"extract_{label}", extract)
     return problems
 
@@ -535,10 +541,10 @@ def finish(ctx, steps):
                                               check=True, timeout=30))
     teardown["domain_absent"] = steps.attempt("domain_absent", lambda: domain_absent(name), False)
     if ctx.get("vm_created"):
-        if stopped:
+        if stopped and teardown["domain_absent"]:
             steps.attempt("remove_vm_dir", lambda: shutil.rmtree(vm))
         else:
-            teardown["vm_dir_retained"] = "QEMU, its scope or its cgroup not proven absent"
+            teardown["vm_dir_retained"] = "QEMU, its scope, cgroup or domain not proven absent"
     teardown["vm_dir_absent"] = not os.path.lexists(vm)
     host["teardown"] = teardown
     checks = ("qemu_absent", "scope_absent", "cgroup_absent", "domain_absent", "vm_dir_absent")
