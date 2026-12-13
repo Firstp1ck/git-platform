@@ -1,5 +1,6 @@
 """Upgrade a populated installation, then read the same choices after restart."""
 
+import argparse
 import json
 import os
 import secrets
@@ -13,7 +14,7 @@ from identity import Session
 PATH = "/account/appearance"
 
 
-def exercise(folder):
+def exercise(folder, browser):
     examples = json.loads((ROOT / "wiki/fixtures/appearance.json").read_bytes())
     data = folder / "data"
     catalog = folder / "themes.json"
@@ -55,6 +56,14 @@ def exercise(folder):
             expected=409,
             error="appearance_changed",
         )
+        if browser:
+            run(
+                "node",
+                ROOT / "tests/browser_appearance.mjs",
+                stdin=json.dumps({"url": url, "password": password}),
+                env=os.environ,
+                timeout=45,
+            )
     refused = manage("migrate", "hosting", "0015", "--noinput", denied=True)
     assert "Restore the offline backup to remove saved themes." in refused
     catalog.unlink()
@@ -70,5 +79,8 @@ def exercise(folder):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gp-appearance-") as temp:
-        exercise(Path(temp))
+        exercise(Path(temp), args.browser)
