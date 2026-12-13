@@ -5,8 +5,9 @@ two colleagues. Everyone else, including another writer on the public
 project, should see the same project they saw before. A colleague can
 review a fix without gaining the right to change the public project.
 
-Implementation is in progress after three council rounds. The gateway
-and web client still need integration and live verification.
+Implementation is in progress after three council rounds. The web client
+and CLI are integrated. The gateway still needs integration and live
+verification with both clients.
 The integration target is `feat/research-workflows`. Preserve the work on
 Discussions and PRs from forks. Check its integrated behavior before
 freezing any implementation contract that touches its routes or storage.
@@ -195,11 +196,21 @@ client read an existing public repository and schema on the previous
 release at `8410442`. Explicit Hybrid creation failed there without
 creating a differently configured repository.
 
+The browser client at `9cd10d3` joined at `0631deb`. Sol approved the
+web implementation after checking access loss, draft and receipt binding,
+credential display, private reviews and file transfers. The isolated client
+passed 45 unit tests and 233 browser tests. The integrated build passed
+typecheck and a headless Chromium check on the previous server. It kept
+Private as the default, reported unsupported Hybrid creation, preserved
+the chosen mode and left the original visibility controls available.
+
 The [live checks](../../tests/spaces.py) now compare the complete public
 object set with old and new clones, including authenticated fetches by the
 owner and a space contributor. They also cover co-maintainer delegation,
 mode confirmation retries, a partial sealing decision and the ordinary
-and JSON CLI output. The main check and restore scripts include these
+and JSON CLI output. The browser checks exercise all mode transitions
+and exchange uploads in both directions with the CLI. The main check
+and restore scripts include these
 scenarios. Run them against the integrated gateway and browser client.
 
 ## Problems
