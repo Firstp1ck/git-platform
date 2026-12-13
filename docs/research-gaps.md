@@ -26,8 +26,10 @@ The host now supports [issues, inline reviews and a personal inbox](collaboratio
 and API scripts. The web client and CLI use the same repository
 permissions and revision checks.
 
-The [personal discovery contract](personal-discovery.md) covers the
-additional requests for repository lists, profiles and navigation.
+The web client and CLI also support [personal discovery](personal-discovery.md).
+They search the full repository and star lists, manage 12 ordered public
+pins, explain Feed suggestions and show recent changes. The browser opens
+on Repositories and places the README above the files.
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 

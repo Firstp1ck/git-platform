@@ -13,6 +13,27 @@ and path query parameters for the review. Routes resolve by repository ID.
 Code follows the selected branch and shows the actual returned commit
 on every read. A saved link follows subsequent pushes to that branch.
 
+## Finding a repository
+
+Repositories opens after sign-in. Repositories and Stars keep applied
+filters and the page in the URL. Search, chip removal and page links move
+keyboard focus to the results. Tab reaches the first project or a recovery
+link if an older host cannot apply the query. Keep advanced filters open
+while someone refines a search.
+
+Feed explains which languages a suggestion shares with the user's public
+repositories. From Account, select public pins from owned projects and
+stars, arrange them in profile order and confirm the audience. If another
+edit or a visibility change invalidates that order, let the user compare
+their draft with the saved list.
+
+**Switch repository** searches memberships and stars beyond the 15 recent
+entries. Retry keeps the query and returns focus to search. Escape closes
+the list and returns focus to the button. On Code, show the README above
+the root files and give **Jump to files** a keyboard focus target. Both
+views use the same commit. See [personal discovery](personal-discovery.md)
+for eligibility, ordering and recovery rules.
+
 ## From sign-in to review
 
 After sign-in, show the active account, Sign out, accessible repositories and

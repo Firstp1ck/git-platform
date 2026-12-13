@@ -15,6 +15,21 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The live pin-order test initially compared every field of a guest's
+view with the editor's view. The owner has different permissions.
+Compare the ordered IDs and separately require visitor access with no
+push rights. The repeat passed.
+
+The keyboard regression test for advanced filters initially matched
+both the Exact owner field and its removal link. An exact label now
+checks the field after submitting with Enter.
+
+Running the upgrade check without an archived integrations server
+started the current server at migration 0010. It could not check
+pending receives. At 509f94d only the downgrade assertion needs the
+old schema in that mode. The standalone check and all nine archived
+upgrades with Chromium passed.
+
 The first nine-release restore run passed the discovery upgrade but
 failed the older advice guard check. The test compared the schema
 before a valid 0012 reversal with the schema after 0011 refused to
@@ -2597,3 +2612,60 @@ the operator sandbox enabled for the full run. Ruff, formatting and
 migration drift checks passed. The interrupted-push and long-history
 tests passed again after the fixes, including the expected 503 while
 a surviving writer held the lock.
+
+### Client review decisions
+
+1. Applying filters and paging, retrying a failed switcher search and
+   opening a regular README in an older encoding are ordinary paths.
+2. Losing focus forces keyboard users to retrace navigation. The wrong
+   README reason sends maintainers looking for a file type problem.
+3. These are reversible costs. None writes data.
+4. The focus loss is immediate. The encoding diagnosis looks plausible.
+5. Use the existing result area, search input and overview tree. Expect
+   about 30 production lines in the affected components, no new dependencies.
+6. Every keyboard search loses focus. The other cases are less frequent.
+7. No input validation can prevent a read outage or a supported Git blob
+   whose contents are not UTF-8.
+8. Keep the URL authoritative, preserve history and avoid a second Git read.
+9. Targeted focus changes and one conditional explanation suffice.
+
+### Final integration and verification
+
+The web client merged at 6e5f37b. Headless Chromium reproduced all three
+client findings before 8640ff0. The fix keeps advanced filters open,
+moves focus to the search results and restores the switcher input on
+retry. The README now distinguishes a regular file with invalid UTF-8
+from a non-regular entry using the tree at the same commit.
+
+The fresh Sol review confirmed the current-host paths, README and
+switcher fixes and found that an older server's 404 still removed the
+focused region. Reproduced it from a saved Stars cursor. At a0837e7 the
+region stays mounted through that response. Enter submits the search,
+Tab reaches the link to the unfiltered list and Enter restores the
+project. Verified with fixtures and the actual 28b018c server.
+
+All 37 web unit tests and 192 Chromium tests passed on the final build.
+The production build and typecheck passed with the known Vite bundle
+and module directive warnings. All 184 CLI tests passed on the integrated
+CLI source. The backend result above covers the final backend source.
+Reused those results after the browser-only fixes. All nine archive
+upgrades and offline restores passed with browser checks. The standalone
+upgrade path also passed. The existing live collaboration, review,
+distribution, automation, integrations, advice and tooling checks passed
+after integration.
+
+On the final build a signed-in user found a project outside the first
+25 stars and 15 recent entries. A guest lost access to the biography
+when the last pin disappeared between reads. At 320px the user added
+an owned project and a star, moved the star first and confirmed public
+visibility. Both the owner and guest read that order with their own
+permissions. Saved searches, Feed, README position, keyboard switching,
+push and tag deletion passed against the live host.
+
+All 31 implementation and repair tips are in feat/research-workflows.
+Only the primary checkout remains. No external deployment, provider
+request with real credentials or publication was part of acceptance.
+Browser coverage used headless Chromium, simulated phone widths and
+CSS zoom. Physical touch, screen readers and other browser engines
+remain unverified. The existing branch dropdown can clip the last
+character of main in Chromium. Its title retains the full name.
