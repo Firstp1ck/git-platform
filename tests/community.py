@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 
 def check_fixtures():
-    path = Path(__file__).resolve().parents[1] / "docs/fixtures/community.json"
+    path = Path(__file__).resolve().parents[1] / "wiki/fixtures/community.json"
     rows = json.loads(path.read_bytes())
     keys = [row["request_id"] for row in rows.values() if "request_id" in row]
     assert len(keys) == len({UUID(key) for key in keys})

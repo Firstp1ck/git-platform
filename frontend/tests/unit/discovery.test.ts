@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/discovery.json";
+import sample from "../../../wiki/fixtures/discovery.json";
 import { activity, pendingForks } from "../../src/api";
 import { matches, profile, project, social, symbols } from "../../src/discovery";
 import { readQuery, queryError, resultLink, searchLink, searchParams } from "../../src/code-query";

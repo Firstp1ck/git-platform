@@ -1,8 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import sample from "../../docs/fixtures/mirrors.json" with { type: "json" };
-import f from "../../docs/fixtures/responses.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
-import discovery from "../../docs/fixtures/discovery.json" with { type: "json" };
+import sample from "../../wiki/fixtures/mirrors.json" with { type: "json" };
+import f from "../../wiki/fixtures/responses.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
+import discovery from "../../wiki/fixtures/discovery.json" with { type: "json" };
 import { capture, failure, fits, open, repo } from "./fixtures";
 
 const settings = repo + "/settings?tab=mirrors";

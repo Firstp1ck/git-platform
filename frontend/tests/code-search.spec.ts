@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import d from "../../docs/fixtures/discovery.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import d from "../../wiki/fixtures/discovery.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { open, capture, failure, fits } from "./fixtures";
 const path = "/search/code";
 const first = d.symbols.items[0]!;

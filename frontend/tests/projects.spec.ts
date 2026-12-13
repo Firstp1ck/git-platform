@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import landing from "../../docs/fixtures/landing.json" with { type: "json" };
-import d from "../../docs/fixtures/discovery.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import landing from "../../wiki/fixtures/landing.json" with { type: "json" };
+import d from "../../wiki/fixtures/discovery.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { open, repo, capture, fits, failure } from "./fixtures";
 const projects = repo + "/projects",
   board = projects + "/15",

@@ -25,7 +25,7 @@ from .base import git
 from .test_reviews import ReviewCase, key
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/landing.json").read_text()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/landing.json").read_text()
 )
 
 

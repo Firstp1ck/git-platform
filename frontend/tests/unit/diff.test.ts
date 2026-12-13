@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import fixtures from "../../../docs/fixtures/responses.json";
+import fixtures from "../../../wiki/fixtures/responses.json";
 import { annotated, findLine, parsePatch } from "../../src/diff";
 import { validLength } from "../../src/api";
 
 test("Git headers are metadata and each side advances independently", () => {
-  const text = readFileSync("../docs/fixtures/change.diff", "utf8");
+  const text = readFileSync("../wiki/fixtures/change.diff", "utf8");
   expect(text).toBe(fixtures.patch.text);
   const { blocks } = parsePatch(text);
   expect(blocks.map((block) => [block.tone, block.old, block.next])).toEqual([

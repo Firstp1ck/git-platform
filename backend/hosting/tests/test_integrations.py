@@ -37,7 +37,7 @@ from .test_automation import AutomationCase
 from .test_reviews import key
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/integrations.json").read_text()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/integrations.json").read_text()
 )
 
 

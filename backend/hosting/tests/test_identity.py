@@ -12,7 +12,7 @@ from hosting.models import AccessRequest, Grant, Repository, Team, TeamMember
 from .base import BackendCase
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/identity.json").read_text()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/identity.json").read_text()
 )
 
 

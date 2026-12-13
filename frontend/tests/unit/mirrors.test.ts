@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/mirrors.json";
+import sample from "../../../wiki/fixtures/mirrors.json";
 import { responseFailure } from "../../src/api";
 import { mirrorURL, mirrors, validSelection, reconnect } from "../../src/mirrors";
 

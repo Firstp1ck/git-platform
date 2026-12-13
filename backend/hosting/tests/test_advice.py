@@ -28,7 +28,7 @@ from .test_accounts import TOKENS, bearer, issuance, sign_in
 from .test_reviews import ReviewCase, key
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/advice.json").read_bytes()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/advice.json").read_bytes()
 )
 ROUTES = sorted([*EXAMPLES["providers"], *EXAMPLES["handoff"]])
 

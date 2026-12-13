@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
-import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
+import collab from "../../wiki/fixtures/collaboration.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, discussion, failure, open, pull, repo } from "./fixtures";
 
 const guest = { ...identity.explore.items[0]!, id: 7 };

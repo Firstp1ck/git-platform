@@ -1,8 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import s from "../../docs/fixtures/runs.json" with { type: "json" };
-import f from "../../docs/fixtures/responses.json" with { type: "json" };
-import landing from "../../docs/fixtures/landing.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
+import s from "../../wiki/fixtures/runs.json" with { type: "json" };
+import f from "../../wiki/fixtures/responses.json" with { type: "json" };
+import landing from "../../wiki/fixtures/landing.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
 import { open, pull, repo, capture, fits, failure } from "./fixtures";
 
 const api = repo + "/automation";

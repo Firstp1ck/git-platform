@@ -1,9 +1,9 @@
 import { test, expect, type Route, type Page } from "@playwright/test";
 import type { Fork } from "../src/api";
-import c from "../../docs/fixtures/community.json" with { type: "json" };
-import f from "../../docs/fixtures/responses.json" with { type: "json" };
-import landing from "../../docs/fixtures/landing.json" with { type: "json" };
-import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
+import c from "../../wiki/fixtures/community.json" with { type: "json" };
+import f from "../../wiki/fixtures/responses.json" with { type: "json" };
+import landing from "../../wiki/fixtures/landing.json" with { type: "json" };
+import collab from "../../wiki/fixtures/collaboration.json" with { type: "json" };
 import { capture, failure, fits, open, pull, repo, discussion } from "./fixtures";
 
 const send = (json: unknown) => (r: Route) => r.fulfill({ json });

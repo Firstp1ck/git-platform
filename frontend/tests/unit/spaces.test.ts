@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/spaces.json";
+import sample from "../../../wiki/fixtures/spaces.json";
 import { responseFailure } from "../../src/api";
 import { returnTarget } from "../../src/routes";
 import {

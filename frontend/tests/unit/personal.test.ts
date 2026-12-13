@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { returnTarget, signIn } from "../../src/routes";
-import sample from "../../../docs/fixtures/personal-discovery.json";
+import sample from "../../../wiki/fixtures/personal-discovery.json";
 import { editor, feed, libraryPage, pins, queryProblem, recent } from "../../src/library";
 import { overview } from "../../src/readme";
 

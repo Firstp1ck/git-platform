@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
-FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "wiki/fixtures"
 
 
 def fixture(name):

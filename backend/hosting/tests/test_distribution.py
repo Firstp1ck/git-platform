@@ -26,7 +26,7 @@ from .test_accounts import (
 from .test_reviews import ReviewCase, key
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/distribution.json").read_text()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/distribution.json").read_text()
 )
 PACKAGE_TOKENS = "/api/v1/account/package-tokens"
 BODY = base64.b64decode(EXAMPLES["body_base64"])

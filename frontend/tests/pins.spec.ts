@@ -1,6 +1,6 @@
 import { expect, test, type Route } from "@playwright/test";
-import sample from "../../docs/fixtures/personal-discovery.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import sample from "../../wiki/fixtures/personal-discovery.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, failure, fits, open } from "./fixtures";
 const send = (json: unknown) => (r: Route) => r.fulfill({ json });
 const profile = "/people/lab";

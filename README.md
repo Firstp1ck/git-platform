@@ -13,12 +13,12 @@ Git Platform is in development.
 
 [Set up a server](#install-and-start) · [Sign in](#sign-in) ·
 [Create a repository](#create-a-repository) ·
-[Operator guide](TECHNICAL.md) · [Development guide](DEVELOPMENT.md) ·
-[Compare with GitHub](docs/github-research/feature-comparison.md)
+[Wiki](wiki/README.md) · [Operator guide](TECHNICAL.md) · [Development guide](DEVELOPMENT.md) ·
+[Compare with GitHub](wiki/github-research/feature-comparison.md)
 
 ## Main Window
 
-![Repositories sorted by last change, showing each project's owner, visibility, languages and latest activity](docs/screenshots/repositories.png)
+![Repositories sorted by last change, showing each project's owner, visibility, languages and latest activity](wiki/screenshots/repositories.png)
 
 Search by owner or repository name. **Stars** lists projects you follow.
 **Feed** suggests projects that share languages with your public repositories.
@@ -26,14 +26,14 @@ Search by owner or repository name. **Stars** lists projects you follow.
 ## Install and start
 
 To install Git Platform on Linux, first
-[configure the data directory and port](docs/deployment.md#before-you-start).
+[configure the data directory and port](wiki/deployment.md#before-you-start).
 Then follow one of these guides to create the first account and start
 Git Platform.
 
 | Method | When to use it |
 | --- | --- |
-| [Docker Compose](docs/deployment.md#docker-compose) | Recommended for most self-hosted installations. |
-| [Native systemd](docs/deployment.md#native-systemd) | Choose this to run repository workflows or manage scheduled jobs with systemd timers. |
+| [Docker Compose](wiki/deployment.md#docker-compose) | Recommended for most self-hosted installations. |
+| [Native systemd](wiki/deployment.md#native-systemd) | Choose this to run repository workflows or manage scheduled jobs with systemd timers. |
 
 For access from another machine, [set up HTTPS](TECHNICAL.md#remote-access)
 before anyone signs in. Keep plain HTTP local.
@@ -107,7 +107,7 @@ set **From** to `fix/http` and **Into** to `main`, enter a title and choose
 
 ## Review and merge a pull request
 
-![Pull request comparing fix/http with main, showing the new retry condition for HTTP 429 in client.py](docs/screenshots/pull-request.png)
+![Pull request comparing fix/http with main, showing the new retry condition for HTTP 429 in client.py](wiki/screenshots/pull-request.png)
 
 Select line 2 in **Changed files** to discuss the new retry condition.
 The thread stays attached to that revision. If either branch moves,
@@ -135,7 +135,7 @@ before submitting again after a lost response.
 
 ## Share private work in a public project
 
-![The private Release review space with two members, shared files and automatic publication turned off](docs/screenshots/private-space.png)
+![The private Release review space with two members, shared files and automatic publication turned off](wiki/screenshots/private-space.png)
 
 In a Hybrid project, open **Spaces** and invite named accounts or a team.
 Everyone invited can read the space's retained history. For a single file,
@@ -152,7 +152,7 @@ work without publishing it.
 Use **Settings → Access** to change repository mode. New Hybrid projects
 block direct public pushes until you set the allowed branches and paths.
 Hybrid projects cannot receive fork pull requests.
-Read the [sharing guide and limits](docs/hybrid-guide.md) before switching
+Read the [sharing guide and limits](wiki/hybrid-guide.md) before switching
 an existing project to Hybrid.
 
 ## Invite questions and fixes
@@ -202,7 +202,7 @@ It requires a separate new, empty destination. Keep the old copy.
 
 A preview contacts the HTTPS server. Approval covers future transfers
 of the selected history, including commits reachable only through tags.
-Hybrid supports outgoing public history only. [Mirror setup](docs/mirrors.md)
+Hybrid supports outgoing public history only. [Mirror setup](wiki/mirrors.md)
 explains connections, schedules, the operator timer and recovery.
 
 ## Share a build or a discussion file

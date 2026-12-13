@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/distribution.json";
+import sample from "../../../wiki/fixtures/distribution.json";
 import { issuedPackage, packageTokens, responseFailure } from "../../src/api";
 import {
   tags,

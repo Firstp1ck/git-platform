@@ -8,12 +8,12 @@ Use this guide to run a single Linux installation. For daily work, see
 After setup, plan how you'll [back up the installation](#back-up-the-installation)
 and [restore it offline](#restore-an-offline-copy).
 
-For a persistent host, follow the [Docker Compose and systemd guide](docs/deployment.md).
-It covers [first setup](docs/deployment.md#before-you-start),
-[repository timers](docs/deployment.md#repository-timers) and
-[switching deployment methods](docs/deployment.md#upgrade-or-switch-deployments).
+For a persistent host, follow the [Docker Compose and systemd guide](wiki/deployment.md).
+It covers [first setup](wiki/deployment.md#before-you-start),
+[repository timers](wiki/deployment.md#repository-timers) and
+[switching deployment methods](wiki/deployment.md#upgrade-or-switch-deployments).
 The foreground commands below assume a native checkout. For Compose, use
-the [container equivalents](docs/deployment.md#docker-compose).
+the [container equivalents](wiki/deployment.md#docker-compose).
 
 ## Select the installation
 
@@ -53,7 +53,7 @@ names with the ones you intend to manage.
 Keep plain HTTP on `127.0.0.1`. For remote use, put a TLS proxy on the
 same trusted host. Set `GIT_PLATFORM_HTTPS_ORIGIN` to its HTTPS origin in
 the server and each CLI shell. Unset `GIT_PLATFORM_URL` on those clients.
-Use the [proxy checklist](docs/identity.md#operator-checklist) before
+Use the [proxy checklist](wiki/identity.md#operator-checklist) before
 opening access. Preserve the original host and port, allow Git request
 bodies up to 64 MiB and keep credentials out of logs.
 
@@ -239,7 +239,7 @@ forked it keeps their independent copy.
 ## Run the queue
 
 An operator can run the queue manually or enable a
-[merge timer](docs/deployment.md#repository-timers). From `backend/` with
+[merge timer](wiki/deployment.md#repository-timers). From `backend/` with
 the same data directory as the server, process up to ten waiting
 attempts in repository 7.
 
@@ -254,7 +254,7 @@ stale request and submit it again after review.
 
 ## Run a mirror
 
-Enable [operator connections or owner-entered HTTPS URLs](docs/mirrors.md#network-and-configuration)
+Enable [operator connections or owner-entered HTTPS URLs](wiki/mirrors.md#network-and-configuration)
 in both the web service and worker. Keep the operator file and the private
 credential directory outside the installation backup.
 
@@ -271,7 +271,7 @@ and sync after push wait for the next scan. Check **Settings → Mirrors**
 or `gp mirror list 7`. For an interrupted transfer the next run checks
 the original destination. Other links due for a sync can also run.
 If the result is uncertain, compare both copies before approving a
-fresh preview. See [mirror recovery](docs/mirrors.md#storage-and-recovery).
+fresh preview. See [mirror recovery](wiki/mirrors.md#storage-and-recovery).
 
 ## Run checks on a branch or pull request
 
@@ -303,7 +303,7 @@ uv run --locked python manage.py scan_workflows 7
 GIT_PLATFORM_RUNNER=1 uv run --locked python manage.py process_automation 7 --limit 1
 ```
 
-Only members can read [run details and logs](docs/runs.md#results).
+Only members can read [run details and logs](wiki/runs.md#results).
 Output appears after cleanup and final access checks. The host keeps
 the first 256 KiB for up to 30 days. Keep secrets out of commands and logs.
 
@@ -341,7 +341,7 @@ cancellation before execution. The receiver gets IDs, event time and
 a revision when applicable. Even these fields can disclose activity
 in a private repository.
 
-1. As operator, prepare the [destination file](docs/integrations.md#selecting-a-destination)
+1. As operator, prepare the [destination file](wiki/integrations.md#selecting-a-destination)
    outside the data directory, web build and backups. Use mode 0600,
    a pinned address, a verified TLS hostname and a separate signing key
    per receiver. Set `GIT_PLATFORM_DESTINATIONS` to its absolute path
@@ -350,7 +350,7 @@ in a private repository.
    **Settings → Integrations**. Check the first waiting event after a matching change.
    A visibility change or destination rotation requires removing the
    old subscription and confirming a new one.
-3. Verify [signatures, timestamp freshness and duplicate IDs](docs/integrations.md#delivering-an-event)
+3. Verify [signatures, timestamp freshness and duplicate IDs](wiki/integrations.md#delivering-an-event)
    at the receiver. Only when ready to transmit, run one batch from
    `backend/` for the chosen repository. For example, repository 7 uses
    `GIT_PLATFORM_DELIVERY=1 uv run --locked python manage.py deliver_events 7 --limit 10`.
@@ -371,7 +371,7 @@ Review agents start disabled. To offer a signed-in tool and a direct
 API, for example, start the server with
 `GIT_PLATFORM_REVIEW_ROUTES=openai-codex,google-api`. The repository
 owner then enables the desired choices in **Settings → Integrations**.
-The [review guide](docs/review-agents.md#choosing-a-route) lists all six
+The [review guide](wiki/review-agents.md#choosing-a-route) lists all six
 choices. Keep provider keys off the server.
 
 In **Review and merge**, open **Ask a review agent** and choose a route
@@ -449,7 +449,7 @@ Investigate a mismatch before reopening access.
 ## Upgrade an existing host
 
 When you install a future update with Compose or systemd, use the
-[deployment upgrade steps](docs/deployment.md#upgrade-or-switch-deployments)
+[deployment upgrade steps](wiki/deployment.md#upgrade-or-switch-deployments)
 with the checks below.
 
 Start with a verified [offline backup](#back-up-the-installation). Keep
@@ -498,7 +498,7 @@ you have checked the restored state.
    uv run --locked python manage.py disarm_deliveries
    ```
 
-3. For each affected repository, follow the [Hybrid checklist](docs/hybrid-guide.md#operator-checklist)
+3. For each affected repository, follow the [Hybrid checklist](wiki/hybrid-guide.md#operator-checklist)
    and run `uv run --locked python manage.py reconcile_spaces 7`.
    Treat any previously authorized export as potentially public.
    Run `uv run --locked python manage.py reconcile_automation 7 --cancel-waiting`
@@ -544,7 +544,7 @@ After checking merge recovery, run
 `uv run --locked python manage.py refresh_discovery --all` from `backend/`.
 This rebuilds language estimates and checks for interrupted pushes.
 Repeat it periodically to catch missed scans. A scan that exceeds the
-[filename limits](docs/personal-discovery.md#language-coverage-when-a-scan-stops)
+[filename limits](wiki/personal-discovery.md#language-coverage-when-a-scan-stops)
 leaves the estimate unknown. A busy repository or an operational failure
 returns a nonzero exit status. Retry one repository by replacing `--all`
 with its ID.

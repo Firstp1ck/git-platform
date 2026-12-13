@@ -20,7 +20,7 @@ service-account.json
 accounts.json
 destinations.json
 mirrors.json
-!/docs/fixtures/mirrors.json
+!/wiki/fixtures/mirrors.json
 git-platform-mirror-vault/
 *.key
 *.pem

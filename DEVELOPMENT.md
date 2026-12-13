@@ -1,6 +1,6 @@
 # Developing Git Platform
 
-[First use](README.md) · [Operating a host](TECHNICAL.md) · [Architecture](docs/architecture.md)
+[First use](README.md) · [Operating a host](TECHNICAL.md) · [Architecture](wiki/architecture.md)
 
 The website and the `gp` command both use the versioned HTTP API. When
 changing a workflow, check what both clients send, what Git records and
@@ -43,12 +43,12 @@ to sign in. For later web changes, rebuild with
 
 | If you change | Start here |
 | --- | --- |
-| HTTP routes, permissions or errors | [Routes](backend/hosting/urls.py), [request handling](backend/hosting/api.py), [HTTP contract and limits](docs/contract.md) and [access decisions](docs/identity.md) |
+| HTTP routes, permissions or errors | [Routes](backend/hosting/urls.py), [request handling](backend/hosting/api.py), [HTTP contract and limits](wiki/contract.md) and [access decisions](wiki/identity.md) |
 | Storage, migrations or operator commands | [Models](backend/hosting/models.py), [migrations](backend/hosting/migrations), [management commands](backend/hosting/management/commands) and [installation layout](backend/hosting/layout.py) |
-| A Git read, push or merge | [Git adapter](backend/hosting/git.py), [Smart HTTP](backend/hosting/transport.py), [writer locks and publication](backend/hosting/publication.py) and [merge rules](docs/landing.md) |
-| Browser navigation or forms | [Web client](frontend/src), [design guide](docs/frontend.md) and [browser and unit tests](frontend/tests) |
-| A terminal command | [Command dispatcher](cli/gp.py), [CLI tests](cli/tests), [tooling contract](docs/tooling.md) and [CLI guide](cli/README.md) |
-| Behavior shared by clients | [Wire examples](docs/fixtures), [backend tests](backend/hosting/tests) and [cross-client scenarios](tests) |
+| A Git read, push or merge | [Git adapter](backend/hosting/git.py), [Smart HTTP](backend/hosting/transport.py), [writer locks and publication](backend/hosting/publication.py) and [merge rules](wiki/landing.md) |
+| Browser navigation or forms | [Web client](frontend/src), [design guide](wiki/frontend.md) and [browser and unit tests](frontend/tests) |
+| A terminal command | [Command dispatcher](cli/gp.py), [CLI tests](cli/tests), [tooling contract](wiki/tooling.md) and [CLI guide](cli/README.md) |
+| Behavior shared by clients | [Wire examples](wiki/fixtures), [backend tests](backend/hosting/tests) and [cross-client scenarios](tests) |
 
 Django serves the built React client and API on the same origin.
 SQLite holds account and review records. Git owns objects and refs.
@@ -58,7 +58,7 @@ tip cannot stand in for the revision the user approved.
 
 ## Read a list from a script
 
-The public [API catalog](docs/tooling.md#api-access-from-scripts) at
+The public [API catalog](wiki/tooling.md#api-access-from-scripts) at
 `GET /api/v1/schema` lists operations, permissions, accepted fields and
 paging rules. With an ordinary bearer token, `GET /api/v1/account/identity`
 returns the username, scope and repository ID when restricted to one repository.
@@ -75,10 +75,10 @@ an earlier action even if someone has since changed the result.
 
 ## Workflow contracts
 
-- [Collaboration](docs/collaboration.md), [discussions and fork proposals](docs/community.md), [discovery and forks](docs/discovery.md) and [filters, pins and Feed](docs/personal-discovery.md)
-- [Private spaces](docs/private-spaces.md), [space API](docs/space-api.md) and [repository mirrors](docs/mirrors.md)
-- [File distribution](docs/distribution.md), [automation](docs/automation.md), [run results](docs/runs.md), [events and declared contributions](docs/integrations.md) and [review agents](docs/review-agents.md)
-- [GitHub research](docs/github-research/README.md) and [research gaps](docs/research-gaps.md)
+- [Collaboration](wiki/collaboration.md), [discussions and fork proposals](wiki/community.md), [discovery and forks](wiki/discovery.md) and [filters, pins and Feed](wiki/personal-discovery.md)
+- [Private spaces](wiki/private-spaces.md), [space API](wiki/space-api.md) and [repository mirrors](wiki/mirrors.md)
+- [File distribution](wiki/distribution.md), [automation](wiki/automation.md), [run results](wiki/runs.md), [events and declared contributions](wiki/integrations.md) and [review agents](wiki/review-agents.md)
+- [GitHub research](wiki/github-research/README.md) and [research gaps](wiki/research-gaps.md)
 
 ## Verification
 
@@ -122,7 +122,7 @@ backend/.venv/bin/python -B tests/deployment.py --compose-image git-platform:smo
 ```
 
 The systemd check needs a user manager. To check scheduling, use a
-disposable account with the [native deployment](docs/deployment.md#native-systemd).
+disposable account with the [native deployment](wiki/deployment.md#native-systemd).
 Enable the merge timer for a test repository, check the journal for a
 completed attempt scan, then disable the timer and stop the service.
 
@@ -142,7 +142,7 @@ the optional runner sandbox tests.
 | `backend/.venv/bin/python -B tests/https_origin.py --tooling` | Git and a named CLI account through a loopback proxy. Requires Nginx and OpenSSL. |
 | `backend/.venv/bin/python -B tests/acceptance.py --automation --runner --browser` | Isolated jobs and required merge checks on a [configured Linux worker](TECHNICAL.md#run-checks-on-a-branch-or-pull-request) |
 
-See [performance measurements](docs/performance.md) for the reproducible
+See [performance measurements](wiki/performance.md) for the reproducible
 CLI, Git and HTTP workloads and the two installation sizes.
 
 ## Upgrade and rollback checks

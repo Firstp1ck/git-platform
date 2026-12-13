@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import identity from "../../../docs/fixtures/identity.json";
+import identity from "../../../wiki/fixtures/identity.json";
 import { repo, tokens, issued, grants, audit, explore } from "../../src/api";
 import { returnTarget, signIn } from "../../src/routes";
 

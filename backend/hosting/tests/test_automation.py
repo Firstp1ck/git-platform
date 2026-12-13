@@ -28,7 +28,7 @@ from .base import client_for, git
 from .test_landing import LandingCase
 from .test_reviews import key
 
-EXAMPLES = json.loads((Path(__file__).resolve().parents[3] / "docs/fixtures/runs.json").read_text())
+EXAMPLES = json.loads((Path(__file__).resolve().parents[3] / "wiki/fixtures/runs.json").read_text())
 
 
 class AutomationCase(LandingCase):

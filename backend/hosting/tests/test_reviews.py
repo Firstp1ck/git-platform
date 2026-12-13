@@ -78,7 +78,7 @@ class ReviewTests(ReviewCase):
             {"revision": {**self.tips, "merge_base_oid": self.base}, "files": ["notes.txt"]},
         )
         patch = self.patch().json()
-        expected = (Path(__file__).resolve().parents[3] / "docs/fixtures/change.diff").read_text()
+        expected = (Path(__file__).resolve().parents[3] / "wiki/fixtures/change.diff").read_text()
         self.assertEqual(patch["kind"], "text")
         self.assertEqual(
             "".join(

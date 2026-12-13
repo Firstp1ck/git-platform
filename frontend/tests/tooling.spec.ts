@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import sample from "../../docs/fixtures/tooling.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
-import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
+import sample from "../../wiki/fixtures/tooling.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
+import collab from "../../wiki/fixtures/collaboration.json" with { type: "json" };
 import { capture, failure, open, pull, repo } from "./fixtures";
 
 test("file links report a moved branch with or without a line", async ({ page }) => {

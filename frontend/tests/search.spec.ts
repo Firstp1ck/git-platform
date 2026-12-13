@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import sample from "../../docs/fixtures/collaboration.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import sample from "../../wiki/fixtures/collaboration.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, failure, fits, open, repo } from "./fixtures";
 
 const search = repo + "/search";

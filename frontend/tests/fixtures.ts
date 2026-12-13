@@ -1,8 +1,8 @@
 import { expect, type Page, type Route } from "@playwright/test";
-import landing from "../../docs/fixtures/landing.json" with { type: "json" };
-import discovery from "../../docs/fixtures/discovery.json" with { type: "json" };
-import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import landing from "../../wiki/fixtures/landing.json" with { type: "json" };
+import discovery from "../../wiki/fixtures/discovery.json" with { type: "json" };
+import collab from "../../wiki/fixtures/collaboration.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 
 export const repo = "/repos/7";
 export const pull = repo + "/pulls/42";

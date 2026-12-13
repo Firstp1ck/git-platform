@@ -502,7 +502,7 @@ payload as data. A malformed or oversize generic response fails the
 whole operation with exit 3.
 
 The tests use the fixture as an independent expectation. Ship no runtime
-dependency on the checkout's docs directory. For unsupported operations
+dependency on the checkout's `wiki/` directory. For unsupported operations
 and bad command syntax return exit 2 before the target request. If the
 server lacks the schema route, return its 404 and a compatibility hint.
 Catalog reads do not count toward the 100 data pages. Preserve plain

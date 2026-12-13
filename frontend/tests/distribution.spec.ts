@@ -1,9 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
-import sample from "../../docs/fixtures/distribution.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
-import collab from "../../docs/fixtures/collaboration.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import sample from "../../wiki/fixtures/distribution.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
+import collab from "../../wiki/fixtures/collaboration.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, discussion, failure, fits, open, pull, repo } from "./fixtures";
 
 const releases = repo + "/releases";

@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from identity import Session
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "docs/fixtures/integrations.json"
+EXAMPLES = Path(__file__).resolve().parents[1] / "wiki/fixtures/integrations.json"
 
 
 def verify_event(body, headers, key):

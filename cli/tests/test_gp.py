@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "cli/gp.py"
-FIXTURES = ROOT / "docs/fixtures"
+FIXTURES = ROOT / "wiki/fixtures"
 EXAMPLE = json.loads((FIXTURES / "responses.json").read_text())
 TOKEN = "fixture-bearer-only"
 REPOS = "/api/v1/repos"

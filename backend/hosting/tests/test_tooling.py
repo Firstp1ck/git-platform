@@ -15,7 +15,7 @@ from .base import BackendCase
 from .test_accounts import TOKENS, bearer, issuance, sign_in
 
 EXAMPLES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/fixtures/tooling.json").read_bytes()
+    (Path(__file__).resolve().parents[3] / "wiki/fixtures/tooling.json").read_bytes()
 )
 IDENTITY = "/api/v1/account/identity"
 SCHEMA = "/api/v1/schema"

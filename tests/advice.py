@@ -7,7 +7,7 @@ import shlex
 from pathlib import Path
 from uuid import uuid4
 
-FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "wiki/fixtures"
 
 
 def compact(value):

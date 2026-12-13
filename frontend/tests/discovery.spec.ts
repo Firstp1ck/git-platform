@@ -1,7 +1,7 @@
 import { expect, test, type Route } from "@playwright/test";
-import d from "../../docs/fixtures/discovery.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import d from "../../wiki/fixtures/discovery.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { open, repo, capture, fits, failure } from "./fixtures";
 
 const root = "/repos/8";

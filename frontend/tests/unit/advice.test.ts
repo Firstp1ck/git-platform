@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/advice.json";
+import sample from "../../../wiki/fixtures/advice.json";
 import { advice, advicePolicy, previewCommand, shellOrigin } from "../../src/advice";
 
 test("members can read shared advice after the operator withdraws a saved route", () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import fixtures from "../../docs/fixtures/responses.json" with { type: "json" };
+import fixtures from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, discussion, failure, fits, open, pull, repo } from "./fixtures";
 
 test("keyboard sign-in, conflict, empty repository, refresh, sign out", async ({ page }) => {

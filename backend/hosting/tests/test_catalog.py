@@ -249,7 +249,7 @@ class CatalogTests(SimpleTestCase):
             )
 
     def test_write_fields_against_workflow_examples(self):
-        fixtures = Path(__file__).resolve().parents[3] / "docs/fixtures"
+        fixtures = Path(__file__).resolve().parents[3] / "wiki/fixtures"
         bodies = {row["path"]: row["body"] for row in self.rows if row["method"] == "POST"}
         for contract, cases in (
             (

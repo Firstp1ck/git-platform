@@ -9,7 +9,7 @@ import {
   policies,
   review,
 } from "../../src/landing";
-import sample from "../../../docs/fixtures/landing.json";
+import sample from "../../../wiki/fixtures/landing.json";
 import { pull } from "../../src/api";
 import { project, targets } from "../../src/discovery";
 

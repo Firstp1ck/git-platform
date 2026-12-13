@@ -254,7 +254,7 @@ filters on either list. The host applies them before selecting 25 rows.
 | `--role` | Effective `owner`, `writer`, `reader`, `visitor` or `all` |
 | `--visibility` | `public`, `private` or `all` |
 | `--kind` | `fork`, `original` or `all`, with Explore's parent visibility rule |
-| `--language` | One [filename language key](../docs/personal-discovery.md#language-estimates) |
+| `--language` | One [filename language key](../wiki/personal-discovery.md#language-estimates) |
 | `--min-stars` | Minimum star count, zero or a positive decimal of up to 18 digits |
 | `--days` | Repository changed within the last 7, 30 or 90 days, regardless of when you starred it |
 
@@ -398,7 +398,7 @@ After a lost reply, check the list first. To replay any write, including
 `mirror preview`, repeat the exact command with `--request-id UUID`,
 the original reviewed flags and the same account and stdin token. A
 replay can return the original receipt even after removal. With `--json`,
-stdout contains only the [API response](../docs/mirrors.md). Warnings
+stdout contains only the [API response](../wiki/mirrors.md). Warnings
 and request IDs go to stderr.
 
 ## Share private work in a Hybrid project
@@ -785,7 +785,7 @@ While outside participation is enabled, a nonmember author with
 resolve or reopen their own threads on this public PR. This grants no
 general member permissions. Updates invalidate prior votes, checks and
 queued merges. Fork PRs cannot run workflows, so required runner checks
-can block a merge. Review the [shared contract](../docs/community.md)
+can block a merge. Review the [shared contract](../wiki/community.md)
 for limits and recovery details.
 
 ## Stars, profiles and activity
@@ -1003,7 +1003,7 @@ displays the discussion and each comment's original tips.
 `pr list` and `pr show` display the recorded state, or `unknown` if the
 server omits it. A replay of `pr create` still describes the PR at creation.
 Use `pr review` for current blockers, permissions, effective votes and checks.
-The [review API](../docs/landing.md) can show earlier merge evidence even
+The [review API](../wiki/landing.md) can show earlier merge evidence even
 when a missing branch prevents a new comparison.
 
 ```bash
@@ -1239,7 +1239,7 @@ names of at most 255 UTF-8 bytes.
 
 ## Publish a workflow
 
-Repository members can inspect [workflows and runs](../docs/runs.md),
+Repository members can inspect [workflows and runs](../wiki/runs.md),
 including logs. Use the owner's unrestricted account token to validate,
 publish or disable a workflow. These examples use repository 7. Replace
 8 with the workflow revision ID returned by publication.
@@ -1513,7 +1513,7 @@ advisory. Closing a parent leaves its children unchanged.
 Use the same path and branch tips as `pr patch`. Select the line number
 in the file on the chosen side of a text hunk. The old side counts context
 and deletions from the merge base. The new side counts context and additions
-from the head. For the [sample patch](../docs/fixtures/change.diff), old
+from the head. For the [sample patch](../wiki/fixtures/change.diff), old
 line 2 reads `before` and new line 2 reads `after`.
 
 ```bash
@@ -1683,7 +1683,7 @@ download returns `file_removed` and leaves no partial file.
 
 Attachment, release, asset and package lists use the same `--before ID`
 pagination as `auth package-tokens`. For the full wire format, see the
-[distribution contract](../docs/distribution.md).
+[distribution contract](../wiki/distribution.md).
 
 ## Page through notifications
 
@@ -1720,7 +1720,7 @@ replay. Refresh with
 to see current state. Use a new UUID for every new action. After an
 uncertain `repo create` without `--mode`, check `repo list` before retrying the same name.
 
-Put `--json` before the command to receive the [API response](../docs/contract.md)
+Put `--json` before the command to receive the [API response](../wiki/contract.md)
 on stdout. Human output escapes control characters and preserves line breaks
 in previews and discussion bodies. Use JSON for exact text. Treat decoded
 values as untrusted. A failed request leaves stdout empty. If a follow-up
@@ -1749,7 +1749,7 @@ without leading zeroes. The API allows 200 characters per title, 16,000
 per PR description or general comment, 1,000 list entries or general
 comments, 500 changed paths and 512 KiB per preview.
 Binary, unsupported and oversized previews report their kind without text.
-The [collaboration API](../docs/collaboration.md) allows 4,000 characters
+The [collaboration API](../wiki/collaboration.md) allows 4,000 characters
 per issue description, issue comment, thread or reply, 1,000 issues per
 repository, 100 comments per issue and 100 thread messages per PR including
 replies. Anchors allow 1,024 UTF-8 bytes per path and 1,000 characters per line.

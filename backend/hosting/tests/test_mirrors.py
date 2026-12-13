@@ -38,7 +38,7 @@ from .base import BackendCase, client_for, git
 from .test_accounts import TOKENS, bearer, issuance, sign_in
 
 ROOT = Path(__file__).resolve().parents[3]
-EXAMPLES = json.loads((ROOT / "docs/fixtures/mirrors.json").read_text())
+EXAMPLES = json.loads((ROOT / "wiki/fixtures/mirrors.json").read_text())
 with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
     import mirror_peer
 

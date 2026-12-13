@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import s from "../../docs/fixtures/landing.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
+import s from "../../wiki/fixtures/landing.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
 import { capture, failure, open, repo, fits } from "./fixtures";
 
 const path = repo + "/merge-policy";

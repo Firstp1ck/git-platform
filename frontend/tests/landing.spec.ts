@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
-import s from "../../docs/fixtures/landing.json" with { type: "json" };
-import f from "../../docs/fixtures/responses.json" with { type: "json" };
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
+import s from "../../wiki/fixtures/landing.json" with { type: "json" };
+import f from "../../wiki/fixtures/responses.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
 import { open, pull, repo, capture, failure, fits } from "./fixtures";
 
 const tab = pull + "?tab=merge";

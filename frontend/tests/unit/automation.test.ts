@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/runs.json";
+import sample from "../../../wiki/fixtures/runs.json";
 import { dispatchTokens, issuedDispatch, responseFailure } from "../../src/api";
 import {
   history,

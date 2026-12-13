@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import sample from "../../docs/fixtures/collaboration.json" with { type: "json" };
+import sample from "../../wiki/fixtures/collaboration.json" with { type: "json" };
 import { capture, discussion, failure, open, pull } from "./fixtures";
 
 const inbox = "/notifications";

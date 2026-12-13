@@ -1,6 +1,6 @@
 import { test, expect, type Route, type Page } from "@playwright/test";
-import c from "../../docs/fixtures/community.json" with { type: "json" };
-import f from "../../docs/fixtures/responses.json" with { type: "json" };
+import c from "../../wiki/fixtures/community.json" with { type: "json" };
+import f from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { capture, failure, fits, open, repo, pull } from "./fixtures";
 
 const access = repo + "/community";

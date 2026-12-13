@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import sample from "../../../docs/fixtures/community.json";
+import sample from "../../../wiki/fixtures/community.json";
 import { detail } from "../../src/api";
 import {
   community,

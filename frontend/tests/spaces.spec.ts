@@ -1,6 +1,6 @@
 import { test, expect, type Route, type Page } from "@playwright/test";
-import sample from "../../docs/fixtures/spaces.json" with { type: "json" };
-import ordinary from "../../docs/fixtures/responses.json" with { type: "json" };
+import sample from "../../wiki/fixtures/spaces.json" with { type: "json" };
+import ordinary from "../../wiki/fixtures/responses.json" with { type: "json" };
 import { open, repo, failure, capture, fits } from "./fixtures";
 
 const list = repo + "/spaces",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/integrations.json";
+import sample from "../../../wiki/fixtures/integrations.json";
 import {
   attribution,
   canRetry,

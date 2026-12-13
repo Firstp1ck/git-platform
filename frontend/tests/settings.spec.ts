@@ -1,5 +1,5 @@
 import { expect, test, type Route } from "@playwright/test";
-import identity from "../../docs/fixtures/identity.json" with { type: "json" };
+import identity from "../../wiki/fixtures/identity.json" with { type: "json" };
 import { capture, failure, fits, open, repo } from "./fixtures";
 
 const settings = repo + "/settings",

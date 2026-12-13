@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import sample from "../../../docs/fixtures/tooling.json";
+import sample from "../../../wiki/fixtures/tooling.json";
 import { repo } from "../../src/api";
 import { checkoutCommand, gitRemote } from "../../src/checkout";
 import { returnTarget, signIn } from "../../src/routes";
