@@ -99,6 +99,7 @@ urlpatterns = [
         + rf"/mirrors/(?P<mirror_id>{ID})/(?P<action>approve|reconnect|preview|sync|pause|remove)\Z",
         mirrors.actions,
     ),
+    re_path(INTEGRATIONS + r"/extensions\Z", integrations.extensions),
     re_path(INTEGRATIONS + r"/hooks\Z", integrations.hooks),
     re_path(INTEGRATIONS + rf"/hooks/(?P<hook_id>{ID})/remove\Z", integrations.remove),
     re_path(INTEGRATIONS + r"/deliveries\Z", integrations.deliveries),

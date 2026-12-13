@@ -195,6 +195,56 @@ def hooks(data):
     return True
 
 
+def manifest(data):
+    required = {"manifestVersion", "title", "version", "description", "allowedEvents"}
+    if not isinstance(data, dict) or data.keys() - {"helpPath"} != required:
+        return False
+    if "helpPath" in data:
+        path = data["helpPath"]
+        if (
+            not isinstance(path, str)
+            or not re.fullmatch(r"/[a-zA-Z0-9/._-]{0,255}", path)
+            or "//" in path
+            or set(path.split("/")) & {".", ".."}
+        ):
+            return False
+    return (
+        type(data["manifestVersion"]) is int
+        and data["manifestVersion"] == 1
+        and event_set(data["allowedEvents"])
+        and all(
+            text(data[k], limit) and data[k].isprintable()
+            for k, limit in (("title", 80), ("description", 500), ("version", 32))
+        )
+    )
+
+
+def extensions(data):
+    def binding(row, field):
+        return (
+            isinstance(row, dict)
+            and row.keys() == {"name", "revision", field}
+            and check_name(row["name"])
+            and revision(row["revision"])
+        )
+
+    def service(row):
+        return binding(row, "manifest") and (row["manifest"] is None or manifest(row["manifest"]))
+
+    def installed(row):
+        return binding(row, "id") and positive(row["id"])
+
+    return (
+        data.keys() == {"configuration", "destinations", "subscriptions"}
+        and data["configuration"] in ("ready", "absent", "invalid")
+        and ordered(data["destinations"], "name", service)
+        and len(data["destinations"]) <= 32
+        and (data["configuration"] == "ready" or not data["destinations"])
+        and ordered(data["subscriptions"], "id", installed)
+        and len({row["name"] for row in data["subscriptions"]}) == len(data["subscriptions"]) <= 32
+    )
+
+
 def attempt(row, number):
     if not (
         isinstance(row, dict)
@@ -302,6 +352,8 @@ def validate(args, data):
         return False
     try:
         match args.action:
+            case "hook_extensions":
+                return extensions(data)
             case "hook_list":
                 return hooks(data)
             case "hook_deliveries" | "contribution_list":
@@ -375,6 +427,8 @@ def warning(args):
 
 def advice(args, status, code):
     if status == 404 and code == "not_found":
+        if args.action == "hook_extensions":
+            return " This server may not support extensions. Check gp hook list."
         if args.action == "contribution_attribution":
             return " Attribution unknown. This server may not support declared contributions."
         if args.action in (
@@ -407,6 +461,25 @@ def advice(args, status, code):
     if code in ("ref_not_found", "revision_changed"):
         return f" Review both tips with gp branches {args.id} and use a new request ID for changed inputs."
     return ""
+
+
+def extension_block(data):
+    lines = [f"Destination configuration {data['configuration']}"]
+    if data["configuration"] != "ready":
+        lines.append("New subscriptions and sends are paused. Check with the operator.")
+    elif not data["destinations"]:
+        lines.append("No destinations configured.")
+    for target in data["destinations"]:
+        lines.append(f"{target['name']}  revision {target['revision']}")
+        service = target["manifest"]
+        if service:
+            lines.append(f"  {service['title']}  version {service['version']}")
+            lines.append(f"  {service['description']}")
+        else:
+            lines.append("  Plain destination")
+        allowed = service["allowedEvents"] if service else EVENTS
+        lines.append("  Permitted events  " + ",".join(allowed))
+    return "\n".join(lines)
 
 
 def hook_block(data):
@@ -485,6 +558,8 @@ def contribution_block(args, row):
 
 def human(args, data):
     match args.action:
+        case "hook_extensions":
+            return extension_block(data)
         case "hook_list":
             return hook_block(data)
         case "hook_deliveries" | "contribution_list":

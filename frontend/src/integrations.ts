@@ -15,11 +15,16 @@ export const events = [
   "run.completed",
 ] as const;
 const event = z.enum(events);
-const target = { name: label, generation: id, origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/) };
+const target = {
+  name: label,
+  generation: id,
+  origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/),
+};
+const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const hooks = z.object({
   ...audience,
   configuration: z.enum(["ready", "absent", "invalid"]),
-  destinations: z.array(z.object({ ...target, revision: z.string().regex(/^[a-f0-9]{64}$/) })),
+  destinations: z.array(z.object({ ...target, revision })),
   items: z.array(
     z.object({
       ...target,
@@ -33,6 +38,64 @@ export const hooks = z.object({
   ),
 });
 export type Hooks = z.infer<typeof hooks>;
+const plainText = (limit: number) =>
+  name.refine(
+    (value) =>
+      !!value.trim() && Array.from(value).length <= limit && !/[\p{C}\u2028\u2029]/u.test(value),
+  );
+const manifest = z.object({
+  manifestVersion: z.literal(1),
+  title: plainText(80),
+  description: plainText(500),
+  version: plainText(32),
+  allowedEvents: z
+    .array(event)
+    .min(1)
+    .max(events.length)
+    .refine((values) => new Set(values).size === values.length),
+  helpPath: z
+    .string()
+    .regex(/^\/[a-zA-Z0-9/._-]{0,255}$/)
+    .refine(
+      (path) =>
+        !path.includes("//") && !path.split("/").some((part) => part === "." || part === ".."),
+    )
+    .optional(),
+});
+export type Manifest = z.infer<typeof manifest>;
+const binding = { name: label, revision };
+export const extensions = z
+  .object({
+    configuration: hooks.shape.configuration,
+    destinations: z.array(z.object({ ...binding, manifest: manifest.nullable() })).max(32),
+    subscriptions: z.array(z.object({ ...binding, id })).max(32),
+  })
+  .refine(
+    ({ destinations, subscriptions }) =>
+      new Set(destinations.map((d) => d.name)).size === destinations.length &&
+      new Set(subscriptions.map((s) => s.id)).size === subscriptions.length &&
+      new Set(subscriptions.map((s) => s.name)).size === subscriptions.length,
+  );
+export type Extensions = z.infer<typeof extensions>;
+
+export function matchesCatalog(data: Hooks, catalog: Extensions) {
+  return (
+    data.configuration === catalog.configuration &&
+    data.destinations.length === catalog.destinations.length &&
+    data.destinations.every((d, index) => {
+      const entry = catalog.destinations[index];
+      return entry?.name === d.name && entry.revision === d.revision;
+    })
+  );
+}
+
+export function installedManifest(item: Hooks["items"][number], catalog?: Extensions) {
+  const approved = catalog?.subscriptions.find((s) => s.id === item.id && s.name === item.name);
+  return catalog?.destinations.find(
+    (d) => d.name === item.name && d.revision === approved?.revision,
+  )?.manifest;
+}
+
 export const statuses = ["waiting", "sending", "delivered", "failed", "stopped"] as const;
 const attempt = z.object({
   number: id.max(4),
@@ -56,7 +119,10 @@ const summary = z.object({
   last: attempt.nullable(),
   next_at: name.nullable(),
 });
-export const deliveries = z.object({ items: z.array(summary), next: id.nullable() });
+export const deliveries = z.object({
+  items: z.array(summary),
+  next: id.nullable(),
+});
 export const delivery = summary.extend({ attempts: z.array(attempt).max(4) });
 export type Delivery = z.infer<typeof delivery>;
 export function retryDeadline(item: Delivery) {
@@ -100,7 +166,10 @@ const proposal = z.object({
   number: id.nullable(),
   created_at: name,
 });
-export const contributions = z.object({ items: z.array(proposal), next: id.nullable() });
+export const contributions = z.object({
+  items: z.array(proposal),
+  next: id.nullable(),
+});
 export const contribution = proposal.extend({
   body: z.string(),
   base: name.nullable(),

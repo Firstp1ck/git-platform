@@ -1,0 +1,8 @@
+{
+  "manifestVersion": 1,
+  "title": "Release notifier",
+  "description": "Notify the release team when this repository publishes a release.",
+  "version": "1.0",
+  "allowedEvents": ["release.published"],
+  "helpPath": "/help/releases"
+}

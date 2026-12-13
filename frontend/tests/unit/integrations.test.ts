@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import manifest from "../../../wiki/fixtures/extensions.json";
 import sample from "../../../wiki/fixtures/integrations.json";
 import {
   attribution,
@@ -8,6 +9,9 @@ import {
   deliveries,
   delivery,
   hooks,
+  extensions,
+  installedManifest,
+  matchesCatalog,
   policy,
 } from "../../src/integrations";
 import { returnTarget } from "../../src/routes";
@@ -61,4 +65,37 @@ test("only positive contribution links survive sign-in", () => {
     expect(returnTarget("?next=" + encodeURIComponent(path))).toBe(path);
   for (const id of ["0", "001", "new", "27/28", "1234567890123456789"])
     expect(returnTarget("?next=/repos/7/contributions/" + id)).toBe("/");
+});
+
+test("installed details require the original ID, name and revision even with a matching generation", () => {
+  const list = hooks.parse(sample.hooks);
+  const item = list.items[0]!;
+  const binding = { name: item.name, revision: list.destinations[0]!.revision };
+  const approved = { ...binding, id: item.id };
+  const catalog = extensions.parse({
+    configuration: "ready",
+    destinations: [{ ...binding, manifest }],
+    subscriptions: [approved],
+  });
+  expect(matchesCatalog(list, catalog)).toBe(true);
+  expect(matchesCatalog(list, { ...catalog, configuration: "invalid" })).toBe(false);
+  expect<unknown>(installedManifest(item, catalog)).toEqual(manifest);
+  for (const change of [{ id: 4 }, { revision: "c".repeat(64) }, { name: "other" }]) {
+    const rotated = { ...catalog, subscriptions: [{ ...approved, ...change }] };
+    expect(installedManifest(item, rotated)).toBeUndefined();
+  }
+  for (const change of [
+    { helpPath: "//other.invalid" },
+    { helpPath: "/help/../events" },
+    { allowedEvents: ["issue.opened", "issue.opened"] },
+    { allowedEvents: [] },
+    { manifestVersion: 2 },
+  ]) {
+    expect(
+      extensions.safeParse({
+        ...catalog,
+        destinations: [{ ...binding, manifest: { ...manifest, ...change } }],
+      }).success,
+    ).toBe(false);
+  }
 });

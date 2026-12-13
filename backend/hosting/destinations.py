@@ -1,4 +1,4 @@
-"""Operator-only receiver configuration. Expose only the approval fields to owners."""
+"""Operator receiver configuration and the approval and manifest fields visible to owners."""
 
 import hmac
 import ipaddress
@@ -13,6 +13,7 @@ from django.conf import settings
 
 from .api import unique_fields
 from .errors import Problem
+from .models import EVENTS
 from .origin import normalize
 from .workflows import NAME
 
@@ -29,6 +30,7 @@ class Destination:
     address: str = field(repr=False)
     path: str = field(repr=False)
     key: bytes = field(repr=False)
+    manifest: dict | None = None
 
     @property
     def approval(self):
@@ -39,8 +41,20 @@ class Destination:
             revision=self.revision,
         )
 
-    def matches(self, hook):
-        return all(getattr(hook, key) == value for key, value in self.approval.items())
+    @property
+    def metadata(self):
+        return dict(name=self.name, revision=self.revision, manifest=self.manifest)
+
+    @property
+    def allowed_events(self):
+        return self.manifest["allowedEvents"] if self.manifest else EVENTS
+
+    def matches(self, hook, event=None):
+        return (
+            all(getattr(hook, key) == value for key, value in self.approval.items())
+            and set(hook.events).issubset(self.allowed_events)
+            and (event is None or event in hook.events)
+        )
 
 
 def global_address(address):
@@ -54,16 +68,47 @@ def global_address(address):
     )
 
 
+def simple_path(value):
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"/[a-zA-Z0-9/._-]{0,255}", value)
+        and "//" not in value
+        and not set(value.split("/")) & {".", ".."}
+    )
+
+
+def validate_manifest(data, delivery_path):
+    required = {"manifestVersion", "title", "description", "version", "allowedEvents"}
+    if not isinstance(data, dict) or data.keys() - {"helpPath"} != required:
+        raise ValueError
+    if type(data["manifestVersion"]) is not int or data["manifestVersion"] != 1:
+        raise ValueError
+    for field, limit in (("title", 80), ("description", 500), ("version", 32)):
+        value = data[field]
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > limit
+            or not value.isprintable()
+        ):
+            raise ValueError
+    events = data["allowedEvents"]
+    if (
+        not isinstance(events, list)
+        or not 1 <= len(events) <= len(EVENTS)
+        or any(event not in EVENTS for event in events)
+        or len(set(events)) != len(events)
+    ):
+        raise ValueError
+    if "helpPath" in data and (
+        not simple_path(data["helpPath"]) or data["helpPath"] == delivery_path
+    ):
+        raise ValueError
+
+
 def parse(row):
-    if not isinstance(row, dict) or set(row) != {
-        "name",
-        "generation",
-        "host",
-        "port",
-        "address",
-        "path",
-        "key",
-    }:
+    required = {"name", "generation", "host", "port", "address", "path", "key"}
+    if not isinstance(row, dict) or row.keys() - {"manifest"} != required:
         raise ValueError
     name, generation, host, port, address, path, key = (
         row[k] for k in ("name", "generation", "host", "port", "address", "path", "key")
@@ -79,17 +124,19 @@ def parse(row):
         or normalize("https://" + host) != "https://" + host
         or ":" in host
         or not global_address(address)
-        or not re.fullmatch(r"/[a-zA-Z0-9/._-]{0,255}", path)
-        or "//" in path
-        or set(path.split("/")) & {".", ".."}
+        or not simple_path(path)
         or not re.fullmatch("[a-f0-9]{64}", key)
     ):
         raise ValueError
+    if "manifest" in row:
+        validate_manifest(row["manifest"], path)
     encoded = json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
     revision = hmac.new(
         settings.SECRET_KEY.encode(), b"gp-destination-v1." + encoded, "sha256"
     ).hexdigest()
-    return Destination(name, generation, host, revision, address, path, bytes.fromhex(key))
+    return Destination(
+        name, generation, host, revision, address, path, bytes.fromhex(key), row.get("manifest")
+    )
 
 
 def read_config(path, key):
@@ -134,8 +181,9 @@ def read(path):
     return targets
 
 
-def configuration():
-    path = os.environ.get("GIT_PLATFORM_DESTINATIONS")
+def configuration(path=None):
+    if path is None:
+        path = os.environ.get("GIT_PLATFORM_DESTINATIONS")
     if path is None:
         return "absent", {}
     try:
