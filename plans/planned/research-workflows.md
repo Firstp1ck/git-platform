@@ -2208,3 +2208,31 @@ with different local numbers and table IDs. The CLI worker should use
 a disposable service for Retry-After, a future descriptor and a known
 route in one catalog, oversized responses and manual paging after
 the hundred-page cap. No real credential or provider is necessary.
+
+### Stage 7 browser and scripting review
+
+Neon confirmed the account selector and GET exclusions identified by
+Astra and Opus. The expanded example also exposed a real checker error.
+All four binary uploads put their replay ID in X-Upload-Metadata and
+the initial assertion required it in the body. The new fixture failed
+that assertion before the correction. Code search pages rank original
+repositories before forks, so give them a distinct ranked order and
+keep automatic aggregation for strictly descending lists.
+
+The remaining questions affect the proposed client contract.
+
+1. A developer adds a second account, pages through policy data, creates
+   a PR via the API or follows a verified push with a new PR link.
+2. Overly strict home permissions block setup. Incorrect replay labels
+   or branch results make recovery ambiguous. A different port risks
+   sending credentials to the wrong service.
+3. Credential exposure is irreversible. Incorrect status can be checked
+   manually at the cost of repeating work.
+4. A wrong port can be silent. An unavailable optional link is visible.
+5. Clarify the draft and examples with no production code or dependency.
+6. These are ordinary commands on workstations and hosted installations.
+7. No existing shortcut validates every destination or models a failed
+   optional lookup. The current general Repo parser allows another port.
+8. Keep the exact-origin rule at the new transfer boundary. Defer any
+   broader change to the previous parser outside that boundary.
+9. For an optional link failure a clear warning and null URL suffice.

@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 
@@ -27,6 +27,10 @@ def check_catalog(document, *, excerpt=False):
     assert keys == sorted(set(keys))
     allowed = examples["generic_writes"]
     excluded = examples["generic_read_exclusions"]
+    uploads = {
+        row["path"] for row in expected["operations"] if row["body"] == ["$bytes"]
+    }
+    assert len(uploads) == 4
     assert allowed == sorted(set(allowed))
     assert excluded == sorted(set(excluded))
     if not excerpt:
@@ -65,13 +69,20 @@ def check_catalog(document, *, excerpt=False):
             assert row["client"] == (row["path"] not in excluded)
         elif row["client"]:
             assert row["path"] in allowed and "request_id" in row["body"]
-        if row["replay"] in ("receipt", "pull", "comment"):
+        if "$bytes" in row["body"]:
+            assert row["path"] in uploads and row["body"] == ["$bytes"]
+            assert row["method"] == "POST" and row["replay"] == "receipt"
+            assert not row["client"]
+        elif row["replay"] in ("receipt", "pull", "comment"):
             assert "request_id" in row["body"]
         if row["paging"] is not None:
             paging = row["paging"]
             assert set(paging) == {"cursor", "order", "max", "opt_in"}
             assert paging["cursor"] in row["query"]
-            assert paging["order"] in {"ascending", "descending"}
+            if row["path"] == "/search/code":
+                assert paging["order"] == "ranked"
+            else:
+                assert paging["order"] in {"ascending", "descending"}
             assert type(paging["max"]) is int and paging["max"] > 0
             assert isinstance(paging["opt_in"], bool)
         if row["fields"]:
@@ -82,6 +93,14 @@ def check_fixtures():
     examples = fixture("tooling")
     catalog = examples["schema_example"]
     check_catalog(catalog, excerpt=True)
+    distribution = fixture("distribution")
+    for kind in ("upload", "package_upload"):
+        encoded = distribution[kind + "_header"]
+        metadata = json.loads(
+            base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        )
+        assert metadata == distribution[kind]
+        assert str(UUID(metadata["request_id"])) == metadata["request_id"]
     shapes = {
         "/repos": fixture("responses")["repo"],
         "/repos/{id}/issues": fixture("collaboration")["issues"]["items"][0],

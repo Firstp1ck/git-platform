@@ -95,8 +95,14 @@
       {"method":"GET","path":"/repos","access":"member","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["can_administer","can_collaborate","can_push","can_request_access","clone_url","id","name","owner","role","visibility"],"replay":"none","client":true},
       {"method":"GET","path":"/repos/{id}/issues","access":"read","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["author","created_at","number","parent","state","title"],"replay":"none","client":true},
       {"method":"POST","path":"/repos/{id}/issues","access":"collaborate","query":[],"body":["body","request_id","title"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":true},
+      {"method":"POST","path":"/repos/{id}/issues/{number}/attachments","access":"collaborate","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
+      {"method":"GET","path":"/repos/{id}/merge-policy","access":"owner","query":["branch"],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true},
+      {"method":"POST","path":"/repos/{id}/packages","access":"push","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
       {"method":"GET","path":"/repos/{id}/pulls","access":"read","query":["before","fields","limit"],"body":[],"response":"items","paging":{"cursor":"before","order":"descending","max":25,"opt_in":true},"fields":["author","base","body","created_at","head","number","state","title"],"replay":"none","client":true},
-      {"method":"GET","path":"/schema","access":"public","query":[],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true}
+      {"method":"POST","path":"/repos/{id}/pulls/{number}/attachments","access":"collaborate","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
+      {"method":"POST","path":"/repos/{id}/releases/{release_id}/assets","access":"push","query":[],"body":["$bytes"],"response":"object","paging":null,"fields":[],"replay":"receipt","client":false},
+      {"method":"GET","path":"/schema","access":"public","query":[],"body":[],"response":"object","paging":null,"fields":[],"replay":"none","client":true},
+      {"method":"GET","path":"/search/code","access":"public","query":["before","mode","q","ref","repo"],"body":[],"response":"items","paging":{"cursor":"before","order":"ranked","max":5,"opt_in":false},"fields":[],"replay":"none","client":true}
     ]
   },
   "throttled":{"code":"rate_limited","detail":"Try again later.","status":429,"retry_after":35}

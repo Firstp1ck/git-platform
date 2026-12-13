@@ -45,8 +45,11 @@ gp doctor [REPO]
   the identity request. Preserve dedicated dispatch and package credentials
   through the existing unbound environment.
 - Use a private file at ~/.config/git-platform/accounts.json. Write a
-  versioned document atomically under a per-user lock. Enforce ownership,
-  0700 directory and 0600 regular file, no symlinks and 256 KiB maximum.
+  versioned document atomically under a per-user lock. Require a 0700
+  git-platform directory and a 0600 regular file of at most 256 KiB.
+  Check caller ownership and reject symlinks at each of HOME, .config,
+  git-platform and accounts.json. HOME and .config may be 0755 but
+  must have no group or other write bits. Never change their permissions.
   Never silently replace an unrecognized or damaged file. Avoid accessing
   this file in help and version output. Make listing and removal usable
   offline with no credentials. A missing configuration must never create
@@ -235,15 +238,18 @@ invalid explicit credential even on an anonymous read.
   administrative settings need owner, and star and profile edits need
   account. Check these against handlers as well as decorator flags.
 - Query, body and fields are sorted distinct arrays. Include optional
-  keys in query and body. Binary content uses body ["$bytes"] with its
-  existing metadata header. Response is object, items for a collection
-  with an items key, or bytes. A non-null paging descriptor states the
-  cursor parameter, ascending or descending order, maximum row count
+  keys in query and body. The four binary uploads have body `["$bytes"]`,
+  replay receipt and client false. Their request_id is part of
+  X-Upload-Metadata. Response is object, items for an invariant collection
+  with an items key, or bytes. Use object and null paging for the
+  merge-policy read since a branch query returns a single object.
+  A non-null paging descriptor states the
+  cursor parameter, ascending, descending or ranked order, maximum row count
   and whether paging requires an explicit query. Describe paging even
   if the generic client cannot combine that route. For example, grants
-  use ascending after, while code search uses descending before for the
-  scanned repositories even when the displayed results have a different
-  order. Fields is empty
+  use ascending after. Only /search/code uses ranked with cursor before
+  and max 5. The scan moves toward smaller IDs and each page ranks
+  originals before forks. Fields is empty
   except on the three projected collections. Return exactly the selected
   keys on each row, including null and false values.
 - Replay is none, receipt, pull, comment or issuance. Mark the ordinary
@@ -259,7 +265,7 @@ invalid explicit credential even on an anonymous read.
   claims a sensitive operation is available.
 
 Fetch and validate the catalog once per generic invocation. Both
-`gp schema` and `gp --anonymous api /schema` make one unauthenticated
+`gp schema` (also with --anonymous) and `gp --anonymous api /schema` make one unauthenticated
 GET, including with a named origin. For `gp api /schema`, perform the
 usual identity check first if a named account applies, then make one
 authenticated catalog GET. Return that catalog directly.
@@ -276,7 +282,8 @@ Report a missing route on an old server as an unsupported operation.
 Preserve commands that did not
 previously need the catalog. Never treat a path template as a URL.
 
-For each receipt-backed POST require --request-id, insert its canonical
+For every allowed generic POST (replay receipt, pull or comment)
+require --request-id, insert its canonical
 UUID into a copy of the body and reject a request_id in the input file.
 Refuse the flag for an operation without a receipt. Require a UTF-8 JSON
 object with distinct keys, using the ordinary body limit both before and
@@ -285,8 +292,10 @@ server's validation errors. Use the existing exit codes. When present,
 include Retry-After as retry_after in JSON diagnostics only for an
 unsigned decimal value of 1 to 86,400 seconds. Never sleep or resubmit.
 
-Automatic pagination requires an envelope with exactly items and next
-and a single descending integer before cursor. Preserve every query
+Automatic pagination requires response items, order descending, cursor
+before and an envelope with exactly items and next. Require a positive
+integer cursor when next is non-null. Reject --paginate on ranked
+search even when its first page contains no forks. Preserve every query
 except the cursor. For opt-in collections send limit=25 when the user
 omits it. Require a nonempty page for any non-null next. Reject a cursor
 that fails to decrease, extra envelope fields and inconsistent projected
@@ -383,7 +392,8 @@ the origin prefix, actor and confirmation digest from the existing
 [review flow](review-agents.md#cli-flow). A missing or changed profile
 must stop the command before sending any token to a different host.
 Keep the existing environment commands when no account was selected.
-Name the original selector in retry guidance for named writes. Test
+Name the original selector and token variable in retry guidance and
+actor_changed errors for named writes. Test
 both commands outside the bound worktree with a different default
 credential and verify which credential the original host received.
 
@@ -398,6 +408,12 @@ respectively, even if a different writer moved the tip after a successful
 push. Do not print a success link in either case.
 
 ## Verifying the Git destination
+
+Check the scheme, host, effective port and canonical path of each Git
+URL independently of general Repo parsing. For loopback, accept an
+omitted HTTP port only on the configured port 80. Reject a different
+explicit port before any Git request. Apply this to doctor, clone, PR
+checkout and push, including a saved origin using an old repository name.
 
 Doctor and Git shortcuts with authentication check identity even for
 an environment token. Use the verified username with the selected token
@@ -421,6 +437,11 @@ After Git returns success, read the exact remote branch again through
 the authenticated API and compare the oid. Return a new PR link if the
 branch differs from main and main exists. A matching tip alone cannot
 prove an unacknowledged push succeeded.
+Treat a porcelain rejection for the requested branch as push_rejected.
+If Git acknowledged the push but verification failed, say so explicitly
+in push_unverified. Once the requested commit is verified, failure to
+check main affects only the optional link. Return success with new_pull
+null and warn on stderr if the check failed unexpectedly.
 
 For PR checkout the relevant tip is the pull's current head branch.
 Read the pull and resolve that branch by name, fetch it into a clean
@@ -440,7 +461,8 @@ tab. Confirm the thread belongs to the requested pull. With --ref alone
 return the branch root. For --path require a file at that branch and
 include the blob's own oid field, which identifies the observed commit.
 A line requires a text preview and an existing line. Count from one and
-ignore a trailing empty part after the last newline. A URL carrying an
+split on LF only and ignore a trailing empty part after the last LF.
+A URL carrying an
 oid must indicate a changed revision even without a line or search query.
 No link implies continuing authorization.
 
