@@ -287,11 +287,13 @@ def exercise_tooling(
         assert parse_qs(urlsplit(file["url"]).query) == query
         for address in (file["url"], blob["url"], raw["new_pull"]):
             assert address.startswith(url + f"/repos/{rid}")
-        for moved in (False, True):
-            if moved:
+        for phase in ("current", "moved", "missing"):
+            if phase == "moved":
                 (source / name).write_text("first\nchanged\n")
                 local("commit", "-am", "Move the topic")
                 gp(*push, topic, "--oid", local("rev-parse", "HEAD"), cwd=source)
+            elif phase == "missing":
+                local("push", "origin", ":refs/heads/" + topic)
             run(
                 "node",
                 ROOT / "tests/browser_tooling.mjs",
@@ -302,14 +304,18 @@ def exercise_tooling(
                         "blob": blob["url"],
                         "file": file["url"],
                         "newPull": raw["new_pull"],
-                        "moved": moved,
+                        "phase": phase,
+                        "rid": rid,
+                        "number": number,
                         "password": password,
                         "screenshots": str(screenshots) if screenshots else None,
                     }
                 ),
                 timeout=45,
             )
-        print("Sign-in kept the file link. Both old links reported the new branch tip.")
+        print(
+            "Sign-in preserved the links. Moved and deleted branches showed warnings."
+        )
 
     data = Path(env["GIT_PLATFORM_DATA"])
     local("switch", "-c", "lost-reply")

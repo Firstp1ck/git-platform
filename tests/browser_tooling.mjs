@@ -6,13 +6,12 @@ import { join } from "node:path";
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
 )("@playwright/test");
-const { url, blob, file, newPull, password, moved, screenshots } = JSON.parse(
-  readFileSync(0, "utf8"),
-);
+const { url, blob, file, newPull, password, phase, screenshots, rid, number } =
+  JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({
-    viewport: { width: moved ? 1280 : 320, height: 900 },
+    viewport: { width: phase === "moved" ? 1280 : 320, height: 900 },
   });
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -43,7 +42,7 @@ try {
     });
   }
 
-  const link = moved ? file : blob;
+  const link = phase === "missing" ? newPull : phase === "moved" ? file : blob;
   await page.goto(link);
   await expect(page.getByLabel("Username")).toBeVisible();
   assert.equal(
@@ -54,7 +53,17 @@ try {
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(link);
-  if (moved) {
+  if (phase === "missing") {
+    const alert = page.getByRole("alert").filter({ hasText: "fix/http" });
+    await expect(alert).toContainText(/no longer exists/i);
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue(
+      "fix/http",
+    );
+    await expect(
+      page.getByRole("button", { name: "Create pull request" }),
+    ).toBeDisabled();
+    await capture("tooling-missing-phone", alert);
+  } else if (phase === "moved") {
     const warning = page.getByText(/branch moved/i).first();
     await expect(warning).toBeVisible();
     await capture("tooling-moved", warning);
@@ -65,6 +74,30 @@ try {
     const target = page.locator("mark#L2");
     await expect(target).toHaveText("second");
     await capture("tooling-line-phone", target);
+    const prefix =
+      "env -u GIT_PLATFORM_HTTPS_ORIGIN GIT_PLATFORM_URL='" +
+      url +
+      "' python3.13 cli/gp.py ";
+    await page.getByText("Clone with gp", { exact: true }).click();
+    await expect(page.locator(".checkout .copy code")).toHaveText(
+      prefix + "repo clone '" + rid + "' './repo-" + rid + "'",
+    );
+    await page.goto(url + "/repos/" + rid + "/pulls/" + number);
+    await page.getByText("Check out with gp", { exact: true }).click();
+    const checkout = page.locator(".checkout .copy code");
+    await expect(checkout).toHaveText(
+      prefix +
+        "pr checkout '" +
+        rid +
+        "' '" +
+        number +
+        "' './repo-" +
+        rid +
+        "-pr-" +
+        number +
+        "'",
+    );
+    await capture("tooling-checkout-phone", page.locator(".checkout"));
     await page.goto(newPull);
     await expect(page.getByLabel("From", { exact: true })).toHaveValue(
       "fix/http",

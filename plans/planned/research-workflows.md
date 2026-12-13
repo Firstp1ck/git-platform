@@ -2306,3 +2306,21 @@ the 15-row switcher, case-insensitive language detection, README choice,
 Check that a private source yields no Feed signals, publishing it adds
 the expected suggestion, starring it removes the suggestion and a tag
 deletion updates the switcher.
+
+### Web links on the pre-tooling server
+
+Integrated the isolated web commit 0e48abc at c4a4368 after verifying
+the base, scope and clean branch. Removed its merged worktree and
+branch. The worker passed all 170 Chromium scenarios. The integrated
+checkout passed typechecking, 34 unit tests and the production build.
+The existing module directive and bundle size warnings remain.
+
+I served that build from the unchanged a3b507d backend with a private
+repository, the branch fix/http and a filename containing a space and
+a Greek letter. In headless Chromium, sign-in preserved the link and
+highlighted line 2. The clone and PR commands matched the test origin,
+IDs and destination. After a push, links with and without a line
+showed a branch movement notice and no stale highlight. Deleting the
+branch preserved the missing selection and disabled submission.
+I inspected the desktop notice and 320px checkout, line and missing
+branch captures. The integrated CLI still has to generate these links.
