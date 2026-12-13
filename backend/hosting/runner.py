@@ -1,26 +1,38 @@
 """Single-repository operator queue. Never hold the publication lock across a command."""
 
+import ctypes
 import fcntl
 import os
 import re
 import secrets
-import shutil
 import stat
+import subprocess
+import sys
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from . import admission, merges, sandbox, workflows
+from . import admission, launcher, merges, sandbox, workflows
 from .errors import Problem, Unavailable
 from .export import export
 from .models import EXECUTING, Repository, Run, RunLog
 from .publication import Busy, locked
 
 RUN_SECONDS = 180
+CLEANUP_SECONDS = 5
 LAUNCH = ("unit", "cgroup", "launch", "step_index", "invocation")
+execution_lock = ContextVar("execution_lock", default=None)
+
+
+@dataclass
+class Capture:
+    chunks: list[dict[str, str]] = field(default_factory=list)
+    truncated: bool = False
 
 
 @contextmanager
@@ -40,7 +52,11 @@ def exclusive(repo):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Busy() from None
-        yield
+        token = execution_lock.set((repo.pk, fd))
+        try:
+            yield
+        finally:
+            execution_lock.reset(token)
 
 
 def workspace(run):
@@ -49,26 +65,63 @@ def workspace(run):
     return settings.DATA / f".run-{run.repo_id}-{run.claim}"
 
 
-def identity(path):
-    info = path.lstat()
-    if (
-        not stat.S_ISDIR(info.st_mode)
-        or info.st_mode & 0o777 != 0o700
-        or info.st_uid != os.geteuid()
-    ):
+def prepare(run, path):
+    stage = launcher.staging(path)
+    stage.mkdir(mode=0o700)
+    update(run, workspace=launcher.identity(stage))
+    if launcher.identity(stage) != run.workspace or any(stage.iterdir()):
         raise sandbox.Uncertain()
-    return f"{info.st_dev}:{info.st_ino}"
+    # Linux rename(2) would silently replace an unrelated empty directory.
+    # The no-replace operation keeps the absence check atomic with publication.
+    rename = getattr(ctypes.CDLL(None), "renameat2", None)
+    at_fdcwd, no_replace = -100, 1
+    if not rename or rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(path), no_replace):
+        raise sandbox.Uncertain()
+    if launcher.identity(path) != run.workspace:
+        raise sandbox.Uncertain()
 
 
-def remove(run):
-    path = workspace(run)
+def remove(run, deadline):
+    lock = execution_lock.get()
+    if not lock or lock[0] != run.repo_id:
+        raise sandbox.Uncertain()
+    deadline = min(deadline, time.monotonic() + CLEANUP_SECONDS)
+    # Leave time to reap a stalled helper. A surviving helper must continue to
+    # exclude reconciliation even after the worker has closed its descriptor.
+    until = deadline - 0.25
+    if time.monotonic() >= until:
+        raise sandbox.Uncertain()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-S",
+            launcher.__file__,
+            "--remove",
+            str(workspace(run)),
+            run.workspace or "",
+            str(until),
+        ],
+        pass_fds=(lock[1],),
+        cwd="/",
+        env={},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
-        actual = identity(path)
-    except FileNotFoundError:
-        return
-    if actual != run.workspace:
+        if process.wait(timeout=until - time.monotonic()) != 0:
+            raise sandbox.Uncertain()
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=deadline - time.monotonic())
+        except subprocess.TimeoutExpired:
+            pass
+        raise sandbox.Uncertain() from None
+    if time.monotonic() >= deadline:
         raise sandbox.Uncertain()
-    shutil.rmtree(path)
 
 
 def owned(run):
@@ -76,6 +129,7 @@ def owned(run):
         pk=run.pk,
         repo_id=run.repo_id,
         claim=run.claim,
+        workspace=run.workspace,
         unit=run.unit,
         launch=run.launch,
         invocation=run.invocation,
@@ -90,8 +144,8 @@ def update(run, **changes):
         if owned(run).filter(status="cancelling").exists():
             raise sandbox.Stopped("cancelled")
         raise sandbox.Uncertain()
-    for field, value in changes.items():
-        setattr(run, field, value)
+    for name, value in changes.items():
+        setattr(run, name, value)
 
 
 def blocked(run, current):
@@ -114,12 +168,12 @@ def source(work, run):
     return None
 
 
-def finish(run, status, reason, chunks=()):
+def finish(run, status, reason, capture=None):
     admission.end_steps(run.steps, status == "cancelled")
     run.status, run.reason, run.finished_at = status, reason, timezone.now()
     run.save(update_fields=["steps", "status", "reason", "finished_at"])
-    if chunks:
-        RunLog.objects.create(run=run, chunks=chunks, truncated=reason == "output_limit")
+    if capture and capture.chunks:
+        RunLog.objects.create(run=run, chunks=capture.chunks, truncated=capture.truncated)
 
 
 def repository(repo):
@@ -156,7 +210,9 @@ def claim(repo):
             return run
 
 
-def publish(run, reason, chunks, deadline):
+def publish(run, reason, capture, deadline):
+    if time.monotonic() >= deadline:
+        raise sandbox.Uncertain()
     with locked(run.repo) as work:
         work.deadline = min(work.deadline, deadline)
         merges.ensure_resolved(work)
@@ -170,20 +226,22 @@ def publish(run, reason, chunks, deadline):
             current = repository(run.repo)
             denied = blocked(run, current) or denied
             admission.visibility(current, snapshot)
+            if time.monotonic() >= deadline:
+                raise sandbox.Uncertain()
             if owned(run).filter(cancel_requested=True).exists():
-                finish(run, "cancelled", "cancelled", () if denied or stale else chunks)
+                finish(run, "cancelled", "cancelled", None if denied or stale else capture)
             elif denied or stale:
                 finish(run, *(denied or stale))
             else:
-                finish(run, "failed" if reason else "success", reason, chunks)
+                finish(run, "failed" if reason else "success", reason, capture)
+            if time.monotonic() >= deadline:
+                raise sandbox.Uncertain()
 
 
-def execute(run, deadline, chunks):
+def execute(run, deadline, capture):
     path = workspace(run)
     try:
-        path.mkdir(mode=0o700)
-        run.workspace = identity(path)
-        update(run, workspace=run.workspace)
+        prepare(run, path)
         export(run, path, deadline - 10)
     except (Problem, OSError, ValueError):
         return "export"
@@ -213,11 +271,11 @@ def execute(run, deadline, chunks):
             unit, cgroup = sandbox.location(run, index, deadline)
         except sandbox.ISOLATION_ERRORS:
             return "isolation"
-        step = run.steps[index]
-        step["status"] = "running"
+        steps = run.steps.copy()
+        step = steps[index] = steps[index] | {"status": "running"}
         update(
             run,
-            steps=run.steps,
+            steps=steps,
             unit=unit,
             cgroup=cgroup,
             step_index=index,
@@ -234,11 +292,12 @@ def execute(run, deadline, chunks):
             reason = "exit" if code else None
         except sandbox.Stopped as error:
             reason = error.reason
+            capture.truncated = reason == "output_limit"
         finally:
-            sandbox.cleanup(run, deadline - 5)
+            sandbox.cleanup(run, deadline - CLEANUP_SECONDS)
         step["duration_ms"] = int((time.monotonic() - started) * 1000)
         step["status"] = "cancelled" if reason == "cancelled" else "failed" if reason else "success"
-        chunks.append(dict(step=step["name"], text=output.decode(errors="replace")))
+        capture.chunks.append(dict(step=step["name"], text=output.decode(errors="replace")))
         capacity -= len(output)
         if reason == "cancelled":
             return reason
@@ -258,14 +317,14 @@ def process(repo):
     run = claim(repo)
     if not run or run.status != "running":
         return run
-    chunks = []
+    capture = Capture()
     try:
         try:
-            reason = execute(run, deadline, chunks)
+            reason = execute(run, deadline, capture)
         except sandbox.Stopped as error:
             reason = error.reason
-        remove(run)
-        publish(run, reason, chunks, deadline)
+        remove(run, deadline)
+        publish(run, reason, capture, deadline)
     except (Problem, OSError, DatabaseError, sandbox.Uncertain):
         uncertain(run)
     return run
@@ -275,8 +334,9 @@ def reconcile(repo, cancel_waiting):
     run = Run.objects.filter(repo=repo, status__in=EXECUTING).first()
     if run:
         try:
-            sandbox.cleanup(run, time.monotonic() + 8)
-            remove(run)
+            deadline = time.monotonic() + 8
+            sandbox.cleanup(run, deadline)
+            remove(run, deadline)
         except (OSError, sandbox.Uncertain):
             uncertain(run)
     with locked(repo) as work:

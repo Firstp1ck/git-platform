@@ -2,6 +2,9 @@
 
 import os
 import select
+import shutil
+import signal
+import stat
 import sys
 from pathlib import Path
 from time import monotonic
@@ -42,16 +45,22 @@ def permitted():
     return False
 
 
-# Keep isolation diagnostics off the output pipe until inside the new namespaces.
-ENTRY = """import os,sys
-if not os.path.isfile(sys.argv[1]) or not os.access(sys.argv[1],os.X_OK):
-    os._exit(74)
-os.dup2(1,2)
-os.write(1,b'J')
+# Popen waits for exec's close-on-exec pipe. Buffer job output separately until
+# that handshake succeeds, so even a real exit 74 differs from launcher failure.
+ENTRY = """import os,subprocess,sys
 try:
-    os.execve(sys.argv[1],sys.argv[1:],{'PATH':'/usr/bin','HOME':'/tmp','LANG':'C.UTF-8'})
+    job = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env={'PATH':'/usr/bin','HOME':'/tmp','LANG':'C.UTF-8'})
 except OSError:
     os._exit(74)
+os.write(1,b'J')
+while chunk := os.read(job.stdout.fileno(), 65536):
+    sys.stdout.buffer.write(chunk)
+    sys.stdout.buffer.flush()
+code = job.wait()
+if code < 0:
+    os.kill(os.getpid(), -code)
+sys.exit(code)
 """
 
 
@@ -119,5 +128,48 @@ def launch(expected, workspace, *argv):
     os.execve(args[0], args, {})
 
 
+def identity(path):
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o700
+        or info.st_uid != os.geteuid()
+    ):
+        raise ValueError("Unexpected workspace")
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def staging(path):
+    return path.with_name(path.name + ".stage")
+
+
+def remove(path, expected, deadline):
+    # Bound cleanup even if the supervising worker dies while we hold its lock.
+    left = deadline - monotonic()
+    if left <= 0:
+        raise TimeoutError()
+    signal.setitimer(signal.ITIMER_REAL, left)
+    stage = staging(path)
+    try:
+        actual = identity(stage)
+    except FileNotFoundError:
+        pass
+    else:
+        if expected and actual != expected:
+            raise ValueError("Unexpected staging directory")
+        # The only path allowed before registration can never contain an export.
+        stage.rmdir()
+    try:
+        actual = identity(path)
+    except FileNotFoundError:
+        return
+    if actual != expected:
+        raise ValueError("Unexpected workspace")
+    shutil.rmtree(path)
+
+
 if __name__ == "__main__":
-    sys.exit(launch(*sys.argv[1:]))
+    if sys.argv[1] == "--remove":
+        remove(Path(sys.argv[2]), sys.argv[3], float(sys.argv[4]))
+    else:
+        sys.exit(launch(*sys.argv[1:]))
