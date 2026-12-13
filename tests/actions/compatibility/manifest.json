@@ -1,7 +1,7 @@
 {
   "schema": "git-platform/actions-compatibility",
   "schema_version": 1,
-  "manifest_version": "m0-freeze-3",
+  "manifest_version": "m0-freeze-4",
   "frozen": "2026-12-13",
   "plan": {
     "path": "plans/planned/github-actions.md",
@@ -13,7 +13,7 @@
       "Review decisions ADV-01, ADV-02"
     ]
   },
-  "scope": "M0 pre-code freeze, revision 2. Data only. The privilege profile, host, budgets, runtime, origin and spike ownership are decided; the engine candidate is not. No fixture has been run.",
+  "scope": "M0 fixtures and unsupported compatibility entries. The captures used revision 2. Revision 3 added expectations after the runs. Revision 4 corrects the documentation without changing test inputs or expected outcomes.",
   "upstream_sources": {
     "shared-matrix": {
       "title": "Using an output to define two matrices",
@@ -545,8 +545,8 @@
       "size": 1637
     },
     "spike/README.md": {
-      "sha256": "a008351be698beee76d9a663d539529b994a515b9d24d6e77854d137174bf136",
-      "size": 8457
+      "sha256": "2b794eb3fd11f7a8637577685f1bf9b9f4dca01a6f8192fe867cdc903e67e907",
+      "size": 9751
     },
     "spike/events/dispatch-boundary.json": {
       "sha256": "c827cabf13647ed3e3aa3b0ec8be201366984495049dde641373d78e344223e3",
@@ -950,18 +950,25 @@
       "pending_decisions": [
         "engine candidate: M0 outcome, see trust-boundaries.md and the decision record under spike/evidence/"
       ]
+    },
+    {
+      "manifest_version": "m0-freeze-3",
+      "commit": "0fbd265bb5e3e5e25b04ed0a8683f96d9e0c8b6b",
+      "changes": [
+        "round-one fixture review corrections added as new files; freeze-2 fixture files are unchanged and keep their hashes",
+        "negative/observations-r3.json (F3, F5, F7, F8): per-claim sequence scope, stale collision after fencing and cleanup, out-of-band transport loss with identical and changed retries, non-reusable slot until verified teardown, missing post step on a passing checkout-composite, late trusted result after cancel, conflict 0 then 74 then success",
+        "negative/dispatch-ids.json (F4): cache-run occurrence IDs and concurrency dispatch IDs outside the payload",
+        "negative/refusals-r3.json (F6): single-key isolation for each ignored key, permissions {} against default contents read, combined refusal must name every key",
+        "expected/process-outcomes-r3.json (F1): step 2 output only after step 1 success; open handle at 120 s with EOF wait is a timeout failure with no step 2 launch",
+        "expected/transport-r3.json (SOL-F1, Neon F2, F10): artifact allow and refuse lists for A, B, C and other runs; fresh guest per cache run and fresh double per trilogy, payload absent before restore",
+        "expected/checkout-composite-r3.json (F9): synthetic cleanliness checks after checkout and after post cleanup",
+        "fixtures (F12): every fixture names machine-resolvable repo keys per event; m0.observations names its forged-success event; transport no longer uses a comma-joined repo",
+        "README.md: freeze-3 note and M0 run instructions"
+      ]
     }
   ],
   "changes": [
-    "round-one fixture review corrections added as new files; freeze-2 fixture files are unchanged and keep their hashes",
-    "negative/observations-r3.json (F3, F5, F7, F8): per-claim sequence scope, stale collision after fencing and cleanup, out-of-band transport loss with identical and changed retries, non-reusable slot until verified teardown, missing post step on a passing checkout-composite, late trusted result after cancel, conflict 0 then 74 then success",
-    "negative/dispatch-ids.json (F4): cache-run occurrence IDs and concurrency dispatch IDs outside the payload",
-    "negative/refusals-r3.json (F6): single-key isolation for each ignored key, permissions {} against default contents read, combined refusal must name every key",
-    "expected/process-outcomes-r3.json (F1): step 2 output only after step 1 success; open handle at 120 s with EOF wait is a timeout failure with no step 2 launch",
-    "expected/transport-r3.json (SOL-F1, Neon F2, F10): artifact allow and refuse lists for A, B, C and other runs; fresh guest per cache run and fresh double per trilogy, payload absent before restore",
-    "expected/checkout-composite-r3.json (F9): synthetic cleanliness checks after checkout and after post cleanup",
-    "fixtures (F12): every fixture names machine-resolvable repo keys per event; m0.observations names its forged-success event; transport no longer uses a comma-joined repo",
-    "README.md: freeze-3 note and M0 run instructions"
+    "README.md: offline verification, monitored channels, preflight, exact job IDs and append-only state transfer. Only the README digest changed."
   ],
   "resolved_decisions": [
     {
@@ -1000,6 +1007,21 @@
       ],
       "declared": "node20",
       "used": "node24 (exact version recorded with each run)"
+    },
+    {
+      "id": "loopback-http",
+      "declared": "HTTPS for both test origins",
+      "used": "HTTP on guest loopback port 8080 for both origins"
+    },
+    {
+      "id": "extra-diagnostic-disk",
+      "declared": "one writable output disk",
+      "used": "separate writable export and diagnostic disks"
+    },
+    {
+      "id": "matrix-selection",
+      "declared": "recorded defining output and one green producer and consumer",
+      "used": "run 500 also included the defining job and a producer retry"
     }
   ],
   "privilege_profile": {
