@@ -196,7 +196,7 @@ def runner_plan(argv):
     plan["needs"] = json_value("needs", values["needs"], (dict,))
     plan["workspace"] = workspace_dir(run, values["workspace"]) if "workspace" in given else ""
     for key in INTEGER_BOUNDS:
-        plan[key] = integer(key, values[key]) if values[key] else ""
+        plan[key] = integer(key, values[key]) if values[key] or key in ("deadline", "runtime") else ""
     if not ORIGIN.fullmatch(values["origin"]):
         raise Refused(f"origin must match {ORIGIN.pattern}")
     plan["origin"] = values["origin"]

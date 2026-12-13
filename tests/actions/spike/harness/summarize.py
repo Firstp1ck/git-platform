@@ -168,6 +168,13 @@ def load_run(ev):
     missing = [k for k in REQUIRED_KEYS if k not in record] + [f"host.{k}" for k in REQUIRED_HOST if k not in record["host"]]
     if missing:
         raise CurationError(f"{ev.name}: record.json is incomplete, missing {', '.join(missing)}")
+    # The original captures predate the launcher's explicit completeness flags.
+    serial = record["host"]["serial"]
+    if record.get("complete", True) is not True:
+        raise CurationError(f"{ev.name}: launcher marked record.json incomplete")
+    if (not isinstance(serial, dict) or serial.get("hash_complete", True) is not True
+            or serial.get("report_lines_truncated", False) is not False):
+        raise CurationError(f"{ev.name}: serial hash or report lines incomplete")
     recorded = record["label"]
     if not isinstance(recorded, str) or not (
             label == recorded or (label.startswith(recorded + "-") and ATTEMPT_SUFFIX.fullmatch(label[len(recorded):]))):

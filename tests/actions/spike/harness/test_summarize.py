@@ -129,6 +129,17 @@ class Curation(unittest.TestCase):
         (ev / "record.json").write_text(json.dumps(record))
         self.assert_rejected(self.root / "out", "incomplete")
 
+    def test_incomplete_runs_or_truncated_serial_cannot_enter_a_comparison(self):
+        path = make_run(self.runs, "runner-genuine") / "record.json"
+        original = path.read_bytes()
+        for key, value in (("complete", False), ("hash_complete", False), ("report_lines_truncated", True)):
+            with self.subTest(key=key):
+                record = json.loads(original)
+                target = record if key == "complete" else record["host"]["serial"]
+                target[key] = value
+                path.write_text(json.dumps(record))
+                self.assert_rejected(self.root / key, "incomplete")
+
     def test_empty_input_is_rejected(self):
         self.assert_rejected(self.root / "out", "no ev-* directories")
 

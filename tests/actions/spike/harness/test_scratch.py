@@ -102,6 +102,7 @@ class PreflightArguments(unittest.TestCase):
     def test_malformed_and_repeated_options_are_refused(self):
         for options in (["runid"], ["runid=1", "runid=2"], ["inputs=[]"], ["inputs={"], ["matrix=[1]"],
                         ["needs=null"], ["inputs=" + json.dumps({"x": "y" * 70000})], ["cancel=0"],
+                        ["deadline="], ["runtime="], ["deadline=1766"], ["runtime=1766"],
                         ["deadline=-1"], ["runtime=7201"], ["runid=1e3"], ["cancel= 5"],
                         ["origin=http://h/x"], ["origin=http://h:8080/\nx"], ["origin=file:///etc/"],
                         ["git=../repos/lifecycle"], ["git=nope"]):
@@ -353,6 +354,15 @@ class SeedAssembly(unittest.TestCase):
         self.assertIn("--deadline", self.main("--scenario", str(HERE / "scenarios/runner"), "--out",
                                               str(self.root / "new"), "--deadline", "0"))
         self.assertFalse((self.root / "new").exists())
+
+    def test_seed_and_guest_share_the_deadline_limit(self):
+        out = self.root / "fresh"
+        args = ["--scenario", str(HERE / "scenarios/runner"), "--out", str(out), "--deadline"]
+        self.assertIn("--deadline", self.main(*args, "1766"))
+        self.assertFalse(out.exists())
+        with mock.patch.object(seed, "build") as build, contextlib.redirect_stdout(io.StringIO()):
+            seed.main([*args, "1765"])
+        self.assertEqual(build.call_args.args[0].deadline, 1765)
 
     def test_failed_build_removes_only_the_seed_it_created(self):
         (self.root / "sibling").write_text("keep")

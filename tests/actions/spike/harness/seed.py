@@ -31,6 +31,9 @@ import subprocess
 import sys
 
 HARNESS = Path(__file__).resolve().parent
+sys.path.insert(0, str(HARNESS))
+from case_args import INTEGER_BOUNDS  # noqa: E402
+
 SPIKE = HARNESS.parent
 CACHE = Path("/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions")
 DEPS = Path("/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps")
@@ -168,8 +171,9 @@ def main(argv=None):
     p.add_argument("--deadline", type=int, default=240)
     o = p.parse_args(argv)
     try:
-        if not 1 <= o.deadline <= 7200:
-            raise Refused("--deadline must be from 1 to 7200 seconds")
+        low, high = INTEGER_BOUNDS["deadline"]
+        if not low <= o.deadline <= high:
+            raise Refused(f"--deadline must be from {low} to {high} seconds")
         if o.file and not o.allow_root:
             raise Refused("--file needs at least one --allow-root")
         o.allow_root = [Path(os.path.realpath(root)) for root in o.allow_root]
