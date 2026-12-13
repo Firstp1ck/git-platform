@@ -151,7 +151,7 @@ def observations(folder, repo, manage, git, cli, step, head):
     print("Duplicate scans skipped unchanged tips and observed a recreated source.")
 
 
-def runner_limits(folder, rid, base, owner, cli, process):
+def runner_limits(folder, rid, base, owner, cli, process, manage):
     def command(name, code, seconds):
         return {
             "name": name,
@@ -159,9 +159,11 @@ def runner_limits(folder, rid, base, owner, cli, process):
             "seconds": seconds,
         }
 
-    def submit(name, steps):
+    def submit(name, steps, actor="alice"):
         revision = publish(folder, cli, rid, name, ["manual"], steps)
-        receipt = cli("workflow", "dispatch", rid, str(revision["id"]), "--oid", base)
+        receipt = cli(
+            "workflow", "dispatch", rid, str(revision["id"]), "--oid", base, actor=actor
+        )
         return str(receipt["id"])
 
     for reason, code, seconds in (
@@ -180,34 +182,49 @@ def runner_limits(folder, rid, base, owner, cli, process):
         elif reason == "exit":
             assert row["steps"][0]["exit_code"] == 7
 
-    job = submit(
-        "cancel",
-        [
-            command("first", "print('not yet published')", 10),
-            command("second", "import time; time.sleep(25)", 30),
-        ],
+    def interrupt(name, actor, delay, action):
+        job = submit(
+            name,
+            [
+                command("first", "print('not yet published')", 10),
+                command("second", f"import time; time.sleep({delay})", 30),
+            ],
+            actor,
+        )
+        path = f"/repos/{rid}/automation/runs/{job}"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(process, rid)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                state = owner.api(path)
+                if state["steps"][1]["status"] == "running":
+                    break
+                if worker.done():
+                    worker.result()
+                    raise AssertionError(state)
+                time.sleep(0.1)
+            else:
+                raise AssertionError("The second step never started")
+            assert state["steps"][0]["status"] == "success"
+            assert owner.api(path + "/log")["chunks"] == []
+            action(job)
+            worker.result(timeout=12)
+        return job
+
+    cancelled = interrupt(
+        "cancel", "alice", 25, lambda job: cli("run", "cancel", rid, job)
     )
-    path = f"/repos/{rid}/automation/runs/{job}"
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        worker = pool.submit(process, rid)
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            state = owner.api(path)
-            if state["steps"][1]["status"] == "running":
-                break
-            if worker.done():
-                worker.result()
-                raise AssertionError(state)
-            time.sleep(0.1)
-        else:
-            raise AssertionError("The second step never started")
-        assert state["steps"][0]["status"] == "success"
-        assert owner.api(path + "/log")["chunks"] == []
-        cli("run", "cancel", rid, job)
-        worker.result(timeout=12)
-    assert cli("run", "show", rid, job)["status"] == "cancelled"
+    assert cli("run", "show", rid, cancelled)["status"] == "cancelled"
+    manage("grant", "alice/automation", "bob", "writer")
+    blocked = interrupt(
+        "lost-access", "bob", 4, lambda _: manage("revoke", "alice/automation", "bob")
+    )
+    result = cli("run", "show", rid, blocked)
+    assert (result["status"], result["reason"]) == ("blocked", "permission_changed")
+    assert not cli("run", "logs", rid, blocked)["chunks"]
+    cli("run", "logs", rid, blocked, actor="bob", error="repository_not_found")
     print(
-        "Timeout, output cap, exit failure, withheld logs and active cancellation passed."
+        "Timeout, output cap, exit failure, cancellation and mid-run access loss passed."
     )
 
 
@@ -359,7 +376,7 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process):
     )
     observations(folder, repo, manage, git, cli, step, head)
     if process:
-        runner_limits(folder, rid, base, owner, cli, process)
+        runner_limits(folder, rid, base, owner, cli, process, manage)
         queue_after_revision_change(
             folder, repo, number, step, manage, git, cli, process
         )
