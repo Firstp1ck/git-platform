@@ -36,8 +36,10 @@ JSON_LIMIT = 65536
 STATE_ENTRY_LIMIT = 10000
 STATE_BYTE_LIMIT = 1 << 30
 ACT_ARG_LIMIT = 64
+# runtime matches vm.MAX_RUNTIME (the 1800 s job budget minus vm.py's boot
+# and wait allowances); the guest scenario deadline cannot exceed it.
 INTEGER_BOUNDS = {"cancel": (1, 600000), "runid": (1, 2**31 - 1),
-                  "deadline": (1, 3600), "runtime": (1, 7200)}
+                  "deadline": (1, 1765), "runtime": (1, 1765)}
 RUNNER_DEFAULTS = {"git": "", "inputs": "{}", "matrix": "null", "needs": "{}", "workspace": "",
                    "cancel": "", "runid": "", "deadline": "180", "runtime": "240",
                    "origin": "http://actions.localhost:8080/", "state": ""}

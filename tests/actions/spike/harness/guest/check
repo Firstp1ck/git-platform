@@ -22,8 +22,15 @@ if [ -d /mnt/node ]; then
 fi
 printf '127.0.0.1 actions.localhost git.fixture.invalid\n' >> /etc/hosts
 
+# The scenario deadline bounds the run; the daemon must outlive it plus the
+# startup, profile and kill-after time instead of expiring on a fixed timer.
+deadline=$(cat /mnt/scenario/deadline 2>/dev/null)
+case $deadline in ''|*[!0-9]*) deadline=240 ;; esac
+if [ "$deadline" -lt 1 ] || [ "$deadline" -gt 1765 ]; then deadline=240; fi
+docker_seconds=$((deadline + 60))
+
 start_docker() {
-  systemd-run --unit=gp-docker -p TasksMax=512 -p RuntimeMaxSec="${GP_DOCKER_SECONDS:-60}s" \
+  systemd-run --unit=gp-docker -p TasksMax=512 -p RuntimeMaxSec="${docker_seconds}s" \
     /usr/bin/dockerd --host=unix:///run/docker.sock --storage-driver=vfs --iptables=false \
     --ip6tables=false --ip-forward=false --ip-masq=false --bridge=none >/dev/null 2>&1
   for _ in $(seq 1 100); do
@@ -65,11 +72,27 @@ fi
 say "phase=profile docker=$docker_ok"
 profile
 
-say "phase=scenario start=$(date +%s.%N)"
-deadline=$(cat /mnt/scenario/deadline 2>/dev/null || echo 240)
+say "phase=scenario start=$(date +%s.%N) deadline=$deadline docker_seconds=$docker_seconds"
 timeout --kill-after=5 "$deadline" bash /mnt/scenario/run.sh > "$DIAG/scenario.log" 2>&1
 rc=$?
 say "phase=scenario end=$(date +%s.%N) rc=$rc"
+
+# Harness helpers left by a timed-out scenario would keep writing while the
+# export and diagnostics are archived; stop them first, with a bounded wait.
+stop_helpers() {
+  pkill -TERM -f '^node /mnt/harness/' 2>/dev/null || return 0
+  for _ in $(seq 1 50); do
+    pgrep -f '^node /mnt/harness/' >/dev/null || return 0
+    sleep 0.1
+  done
+  pkill -KILL -f '^node /mnt/harness/' 2>/dev/null
+  sleep 0.2
+  pgrep -f '^node /mnt/harness/' >/dev/null && return 1
+  return 0
+}
+stop_helpers && helpers=stopped || helpers=alive
+say "phase=helpers state=$helpers"
+ps -eo pid,ppid,stat,etimes,cmd > "$DIAG/ps-before-export.txt"
 
 # Export contract: the scenario leaves the job workspace path in /tmp/export-root.
 root=$(cat /tmp/export-root 2>/dev/null || echo /tmp/work)
