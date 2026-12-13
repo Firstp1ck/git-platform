@@ -95,21 +95,24 @@ def exercise_personal(folder, url, passwords, cli, git, manage):
     def ids(page):
         return [item["repo"]["id"] for item in page["items"]]
 
-    # The first item alphabetically is also the oldest repository and star.
+    # Put the oldest repository on the first Stars page and its neighbor on page two.
     repos = []
     for i in range(26):
         repo = alice.api("/repos", {"name": f"guide-{i:02}"})
         visibility(repo, "public")
-        write(bob, f"/repos/{repo['id']}/star", state="starred")
         repos.append(repo)
     all_ids = [r["id"] for r in repos]
+    starred = all_ids[1:] + all_ids[:1]
+    for key in starred:
+        write(bob, f"/repos/{key}/star", state="starred")
     first = cli("library", "stars", actor="bob")
     second = cli("library", "stars", "--page", "2", actor="bob")
     assert first["total"] == 26 and first["next"] == 2 and second["next"] is None
-    assert ids(first) + ids(second) == all_ids[::-1]
+    assert ids(first) + ids(second) == starred[::-1]
     assert cli("api", "/library/stars", "--query", "page=2", actor="bob") == second
     assert cli("api", "/library") == alice.api("/library")
     assert ids(cli("library", "repos", "--sort", "name", "--page", "2")) == all_ids[-1:]
+    assert ids(cli("library", "stars", "--q", "guide-01", actor="bob")) == all_ids[1:2]
     assert ids(cli("recent", actor="bob")) == all_ids[::-1][:15]
     assert bob.api("/recent")["more"] is True
     assert ids(cli("recent", "--q", "GUIDE-00", actor="bob")) == all_ids[:1]

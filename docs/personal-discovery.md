@@ -188,8 +188,10 @@ languages. Use null change when the time is unknown.
 Sort by newest change first on Repositories and by newest star ID first
 on Stars. Name sorts by owner then repository name in ascending ASCII
 order. Star count sorts descending. Put unknown dates last. Break
-remaining ties by descending repository ID. Recheck filters and counts
-on every navigation. Preserve the selected query when changing pages.
+remaining ties by descending repository ID. Star IDs stay private.
+Verify the star order on the server and in live acceptance. Clients
+preserve that order without inferring it from repository IDs.
+Recheck filters and counts on every navigation. Preserve the selected query when changing pages.
 
 ## Language estimates
 
@@ -252,11 +254,13 @@ on the biography editor. A private repository cannot be published from
 this screen.
 
 Check unrestricted authority and exact receipt replay before validating
-a new submission. Reject malformed fields and missing confirmation with
-400 invalid_input. A thirteenth ID gets 413 limit_exceeded. In one write
-transaction compare version before checking the current selection.
-Return 409 pins_changed for stale edits. A missing, inaccessible, private
-or otherwise ineligible selection gets the same 409 pin_unavailable
+a new submission. Reject malformed fields with 400 invalid_input.
+A thirteenth ID gets 413 limit_exceeded. In one write transaction
+compare version first. Return 409 pins_changed for stale edits, even
+when automatic removal of the last pin now requires confirmation.
+Then check required confirmation (400 invalid_input on omission) and
+eligibility. A missing, inaccessible, private or otherwise ineligible
+selection gets the same 409 pin_unavailable
 without identifying the failed ID. Save the order and increment version
 once if it changed. A valid no-op keeps the version. Both return
 {ok:true} and record a receipt. Refetch the editor after success or
@@ -445,7 +449,11 @@ recency unchanged except for the first recovery of an actual ref change.
 ### Upgrade and rollback
 
 Migration 0012 follows 0011. Keep the existing tables and triggers
-intact. Backfill the latest known changes from Activity source rows,
+intact. A legacy merge in publishing or recovery_required lacks a
+reliable publication start time. Before changing the schema, refuse
+the upgrade and identify affected repository IDs. With the old release
+and writers stopped, resolve each with reconcile_merges and rerun the
+upgrade. Backfill the latest known changes from Activity source rows,
 releases and the existing verified “Merge pull request” audit events.
 Leave all other change times unknown. Never read Git from the migration.
 Run the refresh command after upgrade. Include this step on an offline
@@ -464,9 +472,14 @@ grammar. Reject duplicate IDs and embedded spaces.
 A clean reverse and reapply must preserve the older guards. Refuse
 reversal with any saved pin order or version, pin receipt including a
 no-op, pending receive, unresolved publication time or recorded push
-time that cannot be backfilled. Disposable language counts can be
-rebuilt. Restore the matching offline database and repositories together
-to roll back an installation with new state.
+time that cannot be backfilled. Compare the current latest change
+with the same historical backfill a fresh migration would compute.
+Refuse reversal if any kind or timestamp would differ, including a
+merge whose later audit entry would displace a more recent discussion.
+Use “Removing personal discovery would discard” in the refusal.
+Disposable language counts can be rebuilt. Restore the matching offline
+database and repositories together to roll back an installation with
+new state.
 
 ## CLI
 
@@ -546,6 +559,15 @@ Show pins above the repository and activity tabs on /people/{user}.
 Fetch the profile and pins independently. A profile with zero owned
 repositories and zero contributions can still have public pins. Keep
 the ability to read a profile when an older host lacks the pins route.
+
+A pins 404 can also mean the person just lost their last public pin.
+Immediately hide the biography, pins and profile lists. Ignore older
+in-flight replies and request the profile again. Only a fresh success
+can redisplay the profile. A 404 on that read means the person is
+unavailable. On success check the public catalog for the pins route
+to distinguish an older host from a transient change. Offer a manual
+retry when support is present or uncertain. Avoid automatic retry loops.
+A 404 from any profile tab likewise clears stale profile details.
 
 Keep unsaved pin order in memory across picker searches and temporary
 failures. On a conflict show the current order separately, remove names
