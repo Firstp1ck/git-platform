@@ -34,7 +34,7 @@ def examples():
     assert str(row["version"]) == data["approve"]["version"]
     assert set(add) == set(data["custom"])
     seen = set()
-    for key in ("create", "custom", "approve", "control"):
+    for key in ("create", "custom", "approve", "reconnect", "control"):
         request = data[key]
         assert all(type(field) is str for field in request.values())
         identity = UUID(request["request_id"])

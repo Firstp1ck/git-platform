@@ -51,6 +51,7 @@
   },
   "created":{"id":7},
   "approve":{"request_id":"2db72d94-063a-4515-a06e-af9101702927","version":"3","digest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","confirm":"exact"},
+  "reconnect":{"request_id":"d7f83d65-6b40-41d9-ad3b-067a66fdd53b","version":"6","url":"https://git.example.org/org/relay.git","revision":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","username":"","token":"","confirm":"preview"},
   "control":{"request_id":"848f0d2d-2bcd-45ce-a93d-48860f9d5710","version":"4"},
   "ok":{"ok":true},
   "conflict":{"code":"mirror_changed","detail":"Refresh the mirror and review the latest changes."}

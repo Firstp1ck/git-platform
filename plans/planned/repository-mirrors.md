@@ -79,3 +79,14 @@ batch left the independent branch alone and excluded the unselected commit
 and blob. This tests local Git primitives only. The live owner-control
 check in [mirrors.py](../../tests/mirrors.py) fails on the old server at
 GET /repos/1/mirrors with 404 as expected. Its fixture check passes.
+
+Neon (5.5/10) held implementation. Accepted the drift table, source
+deletion after a successful baseline, HEAD discovery, same path across
+different hosts, pinned network boundary, rotation without losing the
+baseline, credential and wire details, mode and local-writer fencing,
+recovery, limits and compatibility checks. Rejected a blanket claim that
+GitHub lacks atomic pushes. [GitHub's own stack tool](https://github.com/github/gh-stack)
+describes atomic pushes. Check actual capabilities per connection.
+Require atomic support for multiple ref changes, and allow individual
+updates with an expected ID. Do not fall back to sequential writes.
+A busy link rejects removal until recovery has made its outcome visible.

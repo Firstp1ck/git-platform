@@ -40,36 +40,46 @@ remote and may send a credential. Require separate approval to transfer.
   submodule repositories or LFS payload transfer.
 - The local repository stays usable. Allow one pull or up to eight pushes
   per repo, including paused links, without combining directions. Keep
-  configured HTTPS paths unique per repo. Operator avoids chains and self
+  canonical HTTPS URLs unique per repo (host plus path, ignoring a final
+  .git for duplicate detection). Operator avoids chains and self
   destinations. New mirrors start in preview. Approval covers future changes
   within the displayed selection. Pause stops future runs. Resume requires
   a fresh preview and approval. Remove and recreate to change the selection,
   recipient, approval identity or repository mode.
-- Default **Preserve** allows creation and branch fast-forwards only. A
-  changed tag, divergent tip or source deletion leaves the whole batch
-  untouched and reports conflicts. Ignore destination-only refs never seen
-  at the source. A missing destination ref previously synchronized counts as
-  drift. A missing source branch explicitly requested but never found must
-  be reported. Never treat a failed or incomplete listing as an empty source.
-- Optional **Exact** follows source rewrites and deletions only on refs
-  already synchronized by this link. Require a separate destructive
-  confirmation. Protect unrelated destination-only refs, pre-existing
-  divergent history, and changes made independently at the destination,
-  even in Exact. A newly selected destination may already match the source
-  or be its ancestor in Preserve. Exact starts empty. Save the last verified
-  source map on success including no-ops. Keep tombstones for previously
-  synchronized deletions so later scans distinguish a removed branch
-  from a misspelling. If destination differs from both the saved value and the current
-  source, stop for inspection. To resolve, align manually or remove the
-  link and review a replacement. Never delete main or the remote default
-  branch as advertised at admission. For automatic Exact push deletions
-  require confirmation that the remote itself protects its current default
-  branch against deletion, including concurrent default changes. Exact pull
-  requires explicit confirmation that the source account sees every branch
-  and tag, since a server can hide a ref without deleting it. The source
-  advertisement defines the mirrored set. If either condition cannot be
-  guaranteed, use Preserve. Reject a destructive empty-source sync.
-  Never override local protected branches or remote receive policy.
+
+### How the worker chooses updates
+
+Count every nonremoved link against the limit. Compare the union of
+selected source refs and saved refs, including tombstones for deletions.
+Ignore other destination refs after the initial Exact emptiness check.
+Apply this table from top to bottom. One conflict blocks the entire batch.
+
+| First match | Preserve | Exact |
+| --- | --- | --- |
+| Explicitly requested branch absent, never synced | Stop with missing_source | Same |
+| Both ends identical, including both absent after manual alignment | Record convergence | Same |
+| Saved entry exists and destination differs from it | Stop for independent changes, even a rollback | Same |
+| Source exists, destination absent | Create | Create |
+| Source absent, destination matches saved | Stop for deletion | Delete subject to safeguards |
+| Branch advances by fast-forward | Advance | Advance |
+| Divergence or changed tag | Stop for conflict | Rewrite only if destination equals a previously verified non-null saved ID |
+
+Save the verified selection only on whole-batch success, including no-ops.
+If a new destination ref appears after a tombstone, apply the same drift
+rule. To resolve a conflict, inspect and align the two copies manually
+before requesting another preview. Manual alignment never treats a ref
+that vanished on just one side as converged.
+
+Reject a destructive empty-source sync. Protect main and the destination
+default branch from deletion. For push, also read upload-pack discovery
+to determine HEAD. Hold branch deletions if that default is unknown.
+Require the owner to confirm that the remote itself protects its current
+default against deletion, including concurrent default changes. Exact pull
+requires explicit confirmation that the source account sees every branch
+and tag, since a server can hide a ref without deleting it. The source
+advertisement defines the mirrored set. If either condition cannot be
+guaranteed, use Preserve. Never override local protected branches
+(including absent protected branches) or remote receive policy.
 
 Example. A first sync to a new empty destination has succeeded. Both main
 branches are at A and both release branches at R.
@@ -132,14 +142,16 @@ construct only the permitted object closure. Keep remote credentials away
 from local Git. Never use blanket mirror refspecs. Take the project writer
 lock for consistent local snapshots and final local writes, reusing merge,
 proposal and pending receive reconciliation. Recheck owner, repository ID,
-name, visibility and mode generations, configuration revision, approval,
+visibility generation, mode, store, configuration revision, approval,
 selection, current refs and protections at final admission. No Git or network
 work under a SQL transaction.
 
 Before any mutation commit an attempt with immutable before/after ref IDs
 and authority. Once admitted, an attempt may finish even after a stop.
 Reject controls while a mutation is in progress. Use one atomic update with explicit old IDs
-locally and atomic push with expected destination IDs remotely. See
+locally and expected destination IDs on push. A single changed ref needs
+only its individual old-ID check. For multiple changed refs require the
+remote atomic capability. See
 [Git's push options](https://git-scm.com/docs/git-push). If unsupported,
 fail without falling back to partial writes. Integrate local updates with
 pending receive observations and language invalidation. Verify the result
@@ -172,8 +184,8 @@ with generic access, writes are owner receipt operations with client false.
   indicates owner connection support. Remotes are scoped to the repository,
   sorted by name. Include only push choices on Hybrid. Show nonremoved
   links by ascending ID. Empty lists are valid. For a custom link remote is
-  an empty string. Available means the saved binding, repository name,
-  visibility version, mode and mode version still match and the connection
+  an empty string. Available means the saved binding, owner,
+  visibility version, mode and store still match and the connection
   configuration is usable. It makes no claim about network reachability.
 - POST M creates a link and queues a read-only preview. Return 200 {id}.
   Bind repository owner/name and current generations as shown. Supply
@@ -198,6 +210,15 @@ with generic access, writes are owner receipt operations with client false.
   Recompute the reviewed plan before the first admitted write. On changes,
   return to review with a new digest or pause on conflict. Approval covers
   later eligible updates until interrupted.
+- POST M/{mirror_id}/reconnect for paused links only. Send version,
+  url, revision, username, token and confirm=preview plus request_id.
+  Require the same URL, owner, repository ID, mode, store, visibility
+  generation, direction and connection type. Operator links must keep
+  their name and present the new matching revision, with credentials
+  empty. For custom connections revision stays empty. Bind the new
+  credentials, queue a fresh preview, keep the baseline and invalidate
+  all prior approvals. Never restore old credentials by replay. Return
+  {ok:true}. A changed URL requires a new link.
 - POST M/{mirror_id}/preview queues a fresh read-only preview from review
   or paused. POST M/{mirror_id}/sync queues an active mirror now. POST
   M/{mirror_id}/pause cancels pending work, discards approval and holds
@@ -209,8 +230,8 @@ with generic access, writes are owner receipt operations with client false.
   repository identity, generation or link version and review digest (409
   mirror_changed), state and direction (409 mirror_unavailable), binding
   (409 destination_changed), duplicate URL (409 mirror_exists), then
-  link cap (413). Unknown child gets 404 not_found. Only pause/remove
-  survive an unavailable binding. Reject controls during checking or
+  link cap (413). Unknown child gets 404 not_found. Pause and removal always work for idle links.
+  A paused link can also reconnect after credential rotation. Reject controls during checking or
   syncing with 409 mirror_busy. Tell the owner to let the worker finish
   or run recovery before retrying. A timeout may have changed the other
   server. Do not convert it into a successful pause or removal.
@@ -258,6 +279,13 @@ link IDs, states and static results, never URLs, credentials or Git output.
 
 ### Storage and recovery
 
+Bind name and mode version at creation only. A rename keeps the same
+repository ID and owner. Editing direct Hybrid write rules preserves the
+public store. Neither changes an established transfer. Other mode or
+visibility changes invalidate authority, even across a round trip. Block
+entry to Hybrid until all incoming mirrors are removed. Enforce that
+exclusion in SQL and at admission. A stale outgoing link can be removed.
+Keep the latest 20 completed attempts per link and any pending attempt.
 Use additive migration 0015 after 0014. Guard reversal on retained links,
 attempts or mirror receipts. Enforce repo and owner foreign keys, enum
 checks, positive versions, unique active URL per repo and at most one
@@ -273,7 +301,12 @@ The worker claims a queued or due row under a short transaction and
 retains the mirror lock through result recording. Only after final
 validation may it record an admitted mutation. For pull, also insert
 PendingReceive under the project lock before local publication. Internal
-mode transitions must wait for unresolved admitted local writes. A push
+mode transitions must wait for unresolved admitted local writes.
+Fence other repo writers at the shared merge reconciliation entry while
+an admitted local mutation is unresolved. Recovery holds the writer
+lock, repairs the observation, then resolves the attempt. Standard push
+observation, language refresh and later workflow scans apply. Do not
+synthesize other webhook or automation events. A push
 uses only the isolated selected snapshot after admission. It can finish
 through later mode changes, without reading more from the project.
 Inherit applicable locks in mutating Git children. Avoid retaining a
@@ -325,7 +358,18 @@ Git service requests, including when a peer offers other URLs. Never
 follow dumb HTTP fallbacks, alternates or redirects. Limit to SHA-1,
 1,000 advertised branches and tags on each side, 1 MiB listings and
 64 MiB packs. Refuse overflow without applying a truncated selection.
-Tests may inject a local address and trust root in process only.
+Use Git Smart HTTP v0 over direct, pinned TLS with bounded requests
+to info/refs and upload-pack or receive-pack only. Python owns the
+network boundary. Use Git plumbing for pack construction, indexing and
+verification. Never disclose unrelated local tips as haves. Request only
+selected history. Allow previous verified tips as incremental bases when
+both sides have them. Reject symbolic local branches or tags, non-UTF-8
+or invalid ref names, names over 255 bytes after the namespace, and tags
+that do not point directly to a commit. Treat advertised remote refs as
+direct IDs. Test-only code may inject an address and trust root in process.
+No mirror work or project writer lock for an empty queue without active
+triggers. An operator who changes a pinned address must update the file
+and ask the owner to reconnect.
 
 ### CLI and web
 
@@ -341,10 +385,14 @@ gp mirror list ID
 gp mirror add ID (pull|push) (--remote NAME | --url URL [--username USER --token-stdin])
     (--all-branches | --branches LIST) [--tags] [--interval SECONDS] [--on-push]
     [--exact --new-destination] --confirm-preview
+gp mirror reconnect ID LINK --version N --url URL [--username USER --token-stdin] --confirm-preview
 gp mirror approve ID LINK --version N --digest SHA256 (--confirm-sync | --confirm-exact)
 gp mirror (preview|sync|pause|remove) ID LINK --version N
 ```
 
+Offer the same reconnect workflow in Settings. For an operator link
+use the matching revision from GET and refuse a changed URL. Warn that
+all branches on Hybrid includes published review branches before merge.
 Use noninteractive bounded stdin for the remote token, stripping a single
 line ending. Never read it from arguments. Default to Preserve, manual,
 no tags and no trigger. Exact and new-destination require each other.
