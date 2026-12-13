@@ -32,13 +32,12 @@ that require a public parent until there is one.
   public refs, grants and links. A newly protected path cannot retroactively
   hide those copies. Existing clones keep fetching public changes from
   the same URL. Even a newly invited user must select an authorized
-  private remote for private history. Reject conflicting public paths or branch names and
-  help the owner choose a new private destination. Enable enforcement
+  private remote for private history. Set a public write scope independent of all
+  private branch and file names. Enable enforcement
   before accepting private writes. Do not auto-create rules.
 - **Private → Hybrid.** The current store may contain years of confidential
   history, issues and uploads. Offer the existing, explicit whole-project
-  publication confirmation with a clear list of consequences, followed
-  by gateway activation. Alternatively create a fresh Hybrid project and
+  publication confirmation as part of the transition. Alternatively create a fresh Hybrid project and
   keep the existing Private project untouched. Never automatically copy
   the old contents into either the public view or a new audience.
 - **Hybrid → Public or Private.** Stop new private writes and pause rules.
@@ -50,26 +49,63 @@ that require a public parent until there is one.
   separate rule confirmation. A change to Private cannot recall public
   clones. Preserve ordinary Private ↔ Public behavior for other projects.
 
-### Compatibility decision for the council
+### Compatibility and transitions
 
-Existing clients and SQLite constraints use `visibility=private|public`.
-Keep it describing the audience of the ordinary repository. Represent
-Hybrid separately with a versioned, server-owned mode record. Expose
-the mode on a new read and use a separate owner-only command to preview
-and confirm transitions. Make a new Hybrid repository atomically or leave
-it inaccessible. Never implement creation with successive public API
-calls that leave a normal write window.
+Keep the existing `visibility=private|public` contract describing ordinary
+readability. Add a mode read and a versioned mode record for every project.
+An absent or inconsistent record stops access. Load it with the existing
+project lookup. A normal Private or Public push needs no staging, additional
+Git command or history traversal. Older clients can use the ordinary view.
+Old visibility writes against Hybrid return 409 `mode_transition_required`.
+The SQL guard also rejects a direct visibility edit while Hybrid or in
+transition. Record a separate monotonic mode version, including changes
+that keep the same public audience. Do not repurpose visibility versions.
 
-Recheck the mode version for each admission under the same writer lock
-as the transition. Fence queued operations, active transfers, aliases,
-legacy visibility edits and old server binaries. A missing, unreadable
-or inconsistent mode record during recovery must not select ordinary
-transport for a Hybrid project. Evaluate a separate on-disk location
-for its public store and a version marker in the installation. Refuse
-unsupported routes until they enforce the same decision. In particular
-an older client cannot turn off Hybrid by calling the visibility API.
-The compatibility tests must prove that a normal Public or Private push
-does no staging, rule evaluation or additional history traversal.
+Keep the project writer lock at the existing stable location in `DATA/repos`
+for **all** modes. Always lock projects in ascending numeric order, then
+spaces in ascending ID order, then start a short SQL write. Never acquire
+a project lock while holding a space lock. Active deliveries and transitions
+follow the same order. A transition requires the owner's exact reviewed
+project name, destination, version and disposition for every space.
+Reauthorize before committing it. Stop new admissions first, settle
+accepted writes and already authorized disclosures, hold all remaining
+exports, and invalidate queued work against the old mode. Block on any
+unresolved receive, proposal import or merge. Keep current public access
+through the old view only before the barrier. Return 503 during a move.
+
+A Hybrid repository's public data lives at `DATA/hybrid/ID.git`, private
+data at `DATA/spaces/OPAQUE.git`. Neither uses a symlink or leaves a
+writable copy at `DATA/repos/ID.git`. Preserve the ordinary clone URL.
+Record the move intent and expected refs, rename on one filesystem without
+replacement, sync the directories and verify the destination before
+activating it in SQL. Resume exactly that move after interruption. Both
+locations populated, neither present or mismatched evidence require
+operator recovery. On exit only the public store moves back. Sealed
+spaces stay inaccessible with grants, credentials and rules suspended.
+
+Provision a new Hybrid store under an opaque reservation outside the
+ordinary project table. Insert the ready project and mode atomically once
+the store is prepared. Never leave a pending non-fork project that an
+older create request can complete. Unsupported binaries cannot rely on a
+new version marker. Deploy the upgraded database under a new installation
+format and restrict its service account and storage to the upgraded host.
+Before first enabling Hybrid, stop services, checkpoint SQLite and move
+the database to a versioned subdirectory. Reserve the old database
+filename as a directory so older executables cannot open or create it.
+Block restart on incomplete moves. Keep the existing layout available
+to installations that have never opted in. Verify
+this barrier by launching the previous binary against a disposable
+installation. Only an offline pre-upgrade backup supports rollback.
+Protect administrative credentials and backups separately.
+
+Private → Hybrid requires typing the canonical owner/name and confirming
+that **the ordinary Git history, issues, reviews, releases and packages
+will become public**, subject to existing member-only restrictions.
+Make creating a fresh Hybrid project the prominent safe alternative.
+Carry out the change as one transition without an intermediate Public
+state. Require writers to acknowledge the new public destination before
+their first write there. An old private credential must not silently
+publish an outstanding push.
 
 ## What the lock means
 
@@ -178,8 +214,11 @@ proposed commands for discussion. IDs and digests stand for values printed
 by the previous operation.
 
 ```sh
-gp space create 7 --name Release --team release --role reviewer
-gp space invite 7 SPACE --user ben --role contributor
+gp space create 7 --name Release
+gp space invite preview 7 SPACE --team release --role reviewer
+gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
+gp space invite preview 7 SPACE --user ben --role contributor
+gp space invite confirm 7 SPACE --plan PLAN --sha256 DIGEST
 gp space access 7 SPACE
 gp space clone 7 SPACE ./release
 cd release
@@ -188,6 +227,8 @@ git push -u origin candidate
 # An owner previews and confirms the rule before Ben's first shared edit.
 gp space rule preview 7 SPACE --branch candidate --base main --path README.md --pusher ben
 gp space rule confirm 7 SPACE --plan PLAN --sha256 DIGEST
+# Ben acknowledges the new automatic sharing policy once.
+gp space access 7 SPACE --accept-policy DIGEST
 # Ben commits changes locally. This preview is optional.
 gp space preview 7 SPACE --branch candidate
 git push
@@ -241,15 +282,49 @@ grants they can manage. Suspend all grants and publication rules on exit
 from Hybrid. Revocations and grants must cover web, CLI, Git,
 downloads and outstanding retries together.
 
+A new invitation expands access to every retained tree, even trees with
+files since deleted. Record the intersection of applicable reader limits
+for the full retained history, including uploads and archived reviews.
+Do not allow an audience change that exceeds that intersection. Removing
+a path or changing today's policy cannot relax a retained limit. An
+explicit member grant expands the general audience only after a preview
+of who would gain all prior work. Team grants import current seats and
+follow removals only. Identify each seat by its membership lifetime.
+Check every path to membership when roles, memberships or owners change.
+Only owners and delegated current co-maintainers create spaces. Managers
+can invite lower roles to assigned spaces. Owners and managers alone
+merge private PRs, and only into private targets without a publishing rule.
+
+Offer **Spaces** to eligible members, owners and delegated creators. In a
+space expose **Files**, **Code**, **Pull requests** and **Who has access**.
+For a single upload, create an empty audience inline. To share a stored
+upload separately, a manager of the source with destination management
+rights must approve a new independent copy. Bind both audience versions,
+target, filename, digest and original file ID. Apply retained restrictions,
+charge both copies and audit each side without exposing the other space.
+If the caller lacks permission to create a space, offer an existing eligible
+destination or ask an owner. A branch or private PR never follows that copy.
+
 Use authenticated sessions with CSRF protection or unrestricted account
-credentials for the management API. Require a fresh account check for
-audience expansion and publication. No parent-scoped token gains private
-access. Prefer separate revocable credentials bound to one space and a
-read or write cap for Git. A valid credential still needs current rights.
-Bind it to its grant lifetime so reinstating a user cannot revive a token.
-Keep the private remote and saved credentials distinct from the public
-remote, including when both use the same host. Verify actual credential
-selection with two accounts and Git helpers before settling the CLI.
+credentials for management. Require a fresh account check for audience
+expansion and publication. Require a dedicated space credential for private
+Git. Reject repository tokens and unrestricted tokens on that remote.
+Reject space credentials on the ordinary remote, including discovery.
+Bind the credential to an active user, one space, grant lifetime, read
+or write cap, and acknowledged policy version. Revoke on account recovery
+or removal. Adding readers, activating a rule or broadening publication
+invalidates existing write consent before it can apply. Show the new
+audience, complete file rules and destination in web or `gp`. Issue a
+replacement write credential after acknowledgment. No per-push prompt.
+
+Use a stable URL containing the project and space IDs at a distinct
+private Git path. Set `credential.useHttpPath=true` locally on a fresh
+clone, including the plain Git recipe. A misconfigured helper can cause
+a refusal, never a change of destination. No token in a URL or command.
+Allow `gp` to infer IDs only from a verified checkout and selected account.
+For a missing or mismatched binding require explicit selection. Keep
+machine-readable status, one exact retry identity per write and clear
+advice on checking the outcome after losing Git's reply.
 
 ## One project on screen, separate data underneath
 
@@ -269,11 +344,10 @@ Use the same host, SQLite database, Git supervisor and clients. Keep
 private data behind one server-side access check. Resolve opaque space IDs
 under the requested parent and never accept a filesystem path or remote URL.
 A private space must be unrepresentable as an ordinary public fork source.
-Prefer dedicated space records and storage outside the ordinary repository
+Require dedicated space records and storage outside the ordinary repository
 root. A normal repository with a hidden flag risks accidental inclusion in
-old queries, command-line tooling and older server versions. Compare the
-cost of separate private PR tables with sharing review logic over explicit
-storage and authorization inputs. Never duplicate the merge engine just
+old queries, command-line tooling and older server versions. Use private PR tables and share pure review logic with
+explicit storage and authorization inputs. Never duplicate the merge engine just
 to change its source selector.
 
 - Provision on demand. A one-off upload needs no Git store. For a private
@@ -321,8 +395,10 @@ For reads, check before expensive work and again immediately before
 releasing buffered data. Treat already admitted responses as potentially
 delivered. An in-flight Git writer must either complete under the old
 authority before revocation takes effect or fail without publishing.
-Define how team removals, account recovery, expiry and visibility edits
-coordinate with that rule. A busy lock must never produce a false
+Team removals, account recovery and expiry invalidate authority in
+SQL. Recheck it at the serialized receive decision and again at the
+independent disclosure decision. Finish an already accepted private
+write only for its recorded audience. Block new invites until settled. A busy lock must never produce a false
 revocation confirmation. Fence surviving Git writers on process death.
 If a definitive outcome is unavailable, retain the intent, block additional
 writes and report recovery separately from ordinary contention.
@@ -340,8 +416,8 @@ that would discard grants, audit history, receipts, pending jobs or data.
 The maintainer confirms a rule once. Each eligible push then publishes the
 matching content automatically. Ordinary Git works without `gp`. A private
 review, a push to another branch or an upload outside the rule has no
-publication effect. Public visibility begins when the generated commit
-becomes fetchable, even if nobody has merged the public PR.
+publication effect. Treat disclosure as final at the authorization step,
+before any bytes enter public storage or anyone merges the public PR.
 
 ### What a maintainer approves
 
@@ -366,34 +442,61 @@ cannot predict future bytes.
   types, public metadata and destination behavior. Store an immutable
   reviewed rule revision and an audit entry. Never accept configuration
   from a pushed commit. Recheck the owner's delegation and current pusher
-  eligibility on every delivery. A newly invited contributor must not
-  smuggle their work through a later authorized push. Discuss restricting
-  triggering branches to approved writers and requiring explicit review
-  after a merge from another source.
-- Activation records a baseline and previews pre-existing differences.
-  Do not publish a backlog by enabling a rule. For each subsequent update,
-  derive additions and edits from the previous accepted private tip to
-  the new tip. Read bytes from the final tree, never intermediate commits.
-  Permit only regular reviewable files initially. Require separate opt-in
-  for deletions. Treat a rename as a removal and an addition. Hold a
-  cross-boundary move for review. Git stores snapshots, so rename detection
-  is heuristic. Withhold ambiguous changes rather than relying on a score.
-  Reject symlinks, submodules, unexpected mode changes, path ambiguity,
-  unsupported content and excessive sizes in the proposed export.
-- Use a protected, server-managed public review ref and a new public PR as
-  the proposed default destination. Subsequent eligible pushes update that
-  PR while open. Never write directly to a protected target or transfer
-  private votes. Keep the public title, message and author independent of
-  private metadata. Generate the next public tree by applying only approved
-  changes to the previous public state. Preserve unrelated public edits.
-  Refuse drift in the affected public paths, a changed target, rewritten
-  source history or an unexpected PR state. Define explicit rebase and
-  resume behavior for a closed or merged PR before implementation.
-- No change to published content means no public commit, event, counter
-  or timestamp. A private-only push still advances the private comparison
-  baseline. A missed or withheld update must not slip into a later export.
-  Pause that rule until an authorized person reviews a fresh baseline.
-  Preserve the private work and explain the hold privately.
+  eligibility on every delivery. While active, the source branch admits
+  only named current writers, including an owner only when named. Their
+  push accepts responsibility for all selected bytes. Git authorship
+  does not prove who wrote them. Keep all other private work on different
+  branches. Hold publication on merges, imports or non-linear updates.
+- Require byte-for-byte equality of every selected file and mode between
+  the public base and private baseline. A differing baseline blocks
+  activation, even if only punctuation will be edited later. Show the
+  complete difference privately. Start a clean branch from the public
+  revision to publish a reviewed edit. No automatic backlog or silent
+  reset. An unborn source can instead pin the existing public base as
+  its initial parent. Its first push must descend linearly from that base.
+- Start with one branch update per push, no force, branch deletion or tags.
+  Restrict automatic delivery to regular text files with unchanged modes
+  under exact paths or segment-bounded prefixes. Allow additions explicitly.
+  Check every incoming commit against the recorded source tip, including
+  intermediate trees. Read only final bytes for publication. A selected
+  removal needs explicit deletion permission. Any removal on one side of
+  the selection with an addition or edit on the other side holds the whole
+  delivery. This includes ambiguous renames. A copy leaving its source
+  intact is an ordinary edit and may publish the complete file. Explain
+  that limitation during confirmation. Hold unexpected types or mode changes.
+- Use a server-managed public review branch with an independent random
+  name. Generate commits with only public parents and predefined public
+  metadata. Normal public merge requirements and integrations apply.
+  Update the same PR while open. Preserve unrelated public edits by
+  leaving them on the target branch. Check the expected public review
+  tip and all selected target paths against their approved baseline.
+  On conflict, closed or merged PR, missing tip, lost authority or withheld
+  change, pause. To resume, preview a fresh matching baseline and confirm
+  a new rule and destination. Never silently overwrite a target edit.
+- A private-only push advances the comparison baseline without touching
+  public objects, refs, events or timestamps. A repeated projection of
+  identical bytes is a no-op. A previously withheld change cannot be
+  included in a subsequent update unless separately reviewed.
+
+### Protecting the public URL
+
+Reserve the public branch patterns and writable file paths explicitly at
+Hybrid setup. The default allows no direct public pushes until the owner
+confirms the public scope. Facts about these restrictions are available to
+public writers. Never derive them from secret branch or file names. A
+private space can have the same branch name as an unrelated public one.
+Check every introduced commit against the public scope. Reject known
+private-only commits even on another ref. Public seed objects and already
+published files remain public. The gateway cannot prevent a person with
+both rights from manually copying confidential text onto an allowed path.
+A refusal must not identify another space or which member can read it.
+
+Reject unsupported imports, incoming fork proposals and server-side
+writes in Hybrid until they use isolated validation and the same policy.
+Preserve ordinary Public and Private functionality. Support normal merge
+checks on managed public PRs by preparing objects outside served storage
+and rechecking the approved tree at admission. Prevent direct writes to
+managed refs, including pushes through aliases and old clients.
 
 ### Durable result and recovery
 
@@ -422,6 +525,31 @@ No private head may be an input to the public fork publication route.
 Opening the PR triggers the normal public rules and can trigger external
 integrations. Never put unapproved objects in public storage, even briefly.
 
+Each authenticated receive stages a single command in a fresh, unserved
+store under the project lock. Validate its exact old and new tips,
+ref name and reachable closure. Admit only a newly built pack. Buffer
+the Git response. No successful reply until the original private ref is
+verified and any publication work is durable. The normal discovery
+timestamp record cannot substitute for a receive journal.
+
+| Durable point | What recovery may do |
+| --- | --- |
+| Verified staging only | Discard the stage. No acceptance, publication or public evidence. |
+| Receive authorized | Replay the recorded verified pack, old and new ref, actor, credential ID, policy and mode versions and monotonic sequence. Reject conflicting refs. |
+| Private ref verified | Record acceptance and unique work for this receive and rule revision together. Return the buffered Git result. A lost reply never creates another job. |
+| Export prepared | Keep immutable tree, commit bytes and public pack outside served storage. Before disclosure check both tips, grants and every version again. Pause if revoked. |
+| Disclosure authorized | This SQL decision is irreversible. Install only the recorded public objects and exact ref under the same lock. Report that the bytes may already be public even if the PR is missing. |
+| Public ref verified | Complete the matching public PR and public events once. Record the private outcome and release the writer barrier. |
+
+Use SQL uniqueness for receive sequence, delivery identity, public PR
+association and event keys. Never reconstruct the commit from the current
+clock. Reconcile an earlier receive before the next one, including a
+return to an earlier tree. Report private acceptance and public delivery
+separately in web and CLI. Never report “still private” after disclosure
+authorization. Seal unresolved conflicts for operator recovery. Reconcile
+the journal and stores offline after restore with credentials invalid,
+memberships suspended and automatic delivery disarmed.
+
 ### Git experiment
 
 The [Git experiment](../tests/private_history.py) uses two test hooks on
@@ -442,6 +570,18 @@ by ID from the public remote failed. All stores passed strict Git integrity chec
 This tests local Git with a fixed rule and a known fixture. Production
 still needs the gateway, identity checks, isolation of incoming packs,
 durable rule decisions, smart HTTP, private PRs and recovery.
+
+The [Smart HTTP experiment](../tests/private_http.py) also ran against
+Waitress with the platform Git adapter and a test-only staging wrapper.
+A disposable private project stood in for a space. The public clone
+predated it. A refused staged receive left both stores unchanged. Plain
+`git push` retained the private tip, excluded an unrelated staged object
+and projected only the guide. Installing the identical public pack twice
+created one commit. The original clone could fetch that change but could
+not fetch private tips or blobs by ID. The server observed both anonymous
+and authenticated owner requests. The test uses two separate repositories
+and one fixed rule. It does not implement mode transitions, real space
+permissions, a journal, crash recovery or PR creation.
 
 ## Acceptance gates
 

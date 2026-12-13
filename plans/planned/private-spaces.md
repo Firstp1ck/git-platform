@@ -50,12 +50,12 @@ the rules and inspect each result.
   members can read **everything already in that space**, including earlier
   commits, deleted Git files and review conversations. Offer **Start a
   separate space** when the intent is to share only something new.
-- Example: Ana owns a public project. She creates a space with Ben as
-  manager and Eve as reviewer. Ben can share a test build there. Dan, a
+- Example: Ana owns a public project. She appoints Ben as a co-maintainer
+  and creates a space with him as manager and Eve as reviewer. Ben can share a test build there. Dan, a
   public writer omitted from the list, sees no private titles or badges.
   To send just that build to Lee, Ben chooses a new audience and sees
   which bytes and filename will be copied. Lee gets no branch history.
-  Decide whether copying from another space needs its own approval.
+  Require an explicit copy decision covering both audiences.
 - Support a fresh private checkout, branch pushes, file browsing and
   review from the CLI and web. In a private context, creation stays
   private. Losing access must never fall back to a public write. A public
@@ -135,9 +135,26 @@ the revised proposal with fresh readers before parallel implementation.
    Update the feature comparison and user guide only for verified behavior.
    Archive the plan after integration and verification.
 
+## Council and prototype record
+
+Round one at `5c59c88` agreed on separate stores and held implementation.
+Astra scored the design 6/10, Sol 7/10 and Neon 6.5/10. The revision
+specifies a durable receive decision separate from public disclosure,
+private Git credentials, explicit audience expansion, named publishing
+writers, lock order, offline upgrade protection and sealed exits.
+Whole-file release starts only from matching selected bytes and modes.
+Anyone viewing the public URL continues to see only the public store.
+
+The two disposable experiments in [private_history.py](../../tests/private_history.py)
+and [private_http.py](../../tests/private_http.py) passed with real Git.
+The latter used Waitress, the host adapter and a test staging wrapper.
+Neither proves production recovery or permission handling. Exercise these
+with the actual implementation and a populated upgrade before release.
+
 ## Problems
 
-The shared contribution workers finished. Complete the independent
-reviews and integrate their changes before freezing the platform contract.
-The preceding council reached Opus quotas on both providers. Verify
-availability for this council and record any fallback separately.
+- Both Claude Code and Antigravity refused Opus due to usage limits.
+  Sol took the storage slot. This is a degraded two-provider council.
+- The community integration and two review rounds finished at `8410442`.
+  The complete check script passed, including the enabled runner. Focused
+  checks covered the final review fixes. Use that release for compatibility.
