@@ -96,5 +96,6 @@ USE_TZ = True
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "loggers": {"django.request": {"level": "ERROR"}},
+    "filters": {"private_path": {"()": "hosting.spaces.logging.RedactPrivatePath"}},
+    "loggers": {"django.request": {"level": "ERROR", "filters": ["private_path"]}},
 }

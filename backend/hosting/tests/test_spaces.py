@@ -321,3 +321,16 @@ class SpaceTests(BackendCase):
         SpaceToken.objects.filter(pk=token.pk).update(revoked=True)
         with self.assertRaises(IntegrityError), transaction.atomic():
             SpaceToken.objects.filter(pk=token.pk).update(revoked=False)
+
+    def test_error_logs_omit_private_path(self):
+        from unittest.mock import patch
+
+        from hosting.errors import Unavailable
+
+        with (
+            self.assertLogs("django.request", level="ERROR") as logs,
+            patch("hosting.spaces.views.access.members", side_effect=Unavailable("Storage")),
+        ):
+            self.error(self.owner.get(self.space), 503, "service_unavailable")
+        self.assertNotIn(self.sid, str(logs.output))
+        self.assertIn("503", str(logs.output))
