@@ -94,3 +94,19 @@ This was a degraded council with two inference providers. After review we
 passed the environment to the browser harness, isolated the pin downgrade
 check and preserved historical merge evidence for unreadable target refs.
 Use the integrated tip containing those fixes for all three workers.
+
+## Implementation and verification record
+
+All three Astra workers started at `aa3867a` in separate checkouts.
+The parent owns the user and operator guides, the comparison, upgrade
+scenarios and live tests. The pre-integration suites passed for 313
+backend and 187 CLI cases, all eight existing live browser modes, the
+sandbox, HTTPS, interrupted pushes, large forks and concurrent uploads.
+The community fixture and browser syntax checks passed. Live verification
+still needs the integrated clients and service. The parent scenario also
+checks workflow exclusion, approval after a return to the original
+commit, squash after source loss and fetching a superseded revision.
+
+Integrate the clients and verify legacy behavior before bringing in the
+backend. Run the complete checks and `scripts/check-restore.sh --browser`
+on the integrated branch, plus independent implementation review.
