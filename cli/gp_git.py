@@ -392,8 +392,20 @@ def fetch(git, client, repo, cwd, branch=None, *, fork=None):
         advertised = git.run("ls-remote", "--refs", "origin", ref, cwd=cwd, client=client)
         if f"{oid}\t{ref}\n".encode() not in advertised.splitlines(keepends=True):
             raise Failure("revision_changed", "The published proposal is missing or changed.")
+        # Git also tries prefixed names if the advertised ref disappears
+        # between connections. Exclude those in the fetch itself.
         git.run(
-            "fetch", "--no-recurse-submodules", "--no-tags", "origin", ref, cwd=cwd, client=client
+            "fetch",
+            "--no-recurse-submodules",
+            "--no-tags",
+            "origin",
+            ref,
+            "^refs/heads/*",
+            "^refs/tags/*",
+            "^refs/remotes/*",
+            "^refs/refs/*",
+            cwd=cwd,
+            client=client,
         )
         expected = (oid + "\n").encode()
         if (

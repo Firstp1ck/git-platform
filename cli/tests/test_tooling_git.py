@@ -395,6 +395,9 @@ class SmartHTTPTests(unittest.TestCase):
         self.git(bare, "update-ref", "-d", fork["ref"])
         self.git(bare, "update-ref", "refs/heads/" + fork["ref"], fork["head_oid"])
         refuse()
+        self.git(bare, "update-ref", fork["ref"], fork["head_oid"])
+        self.host.after_discovery = lambda: self.git(bare, "update-ref", "-d", fork["ref"])
+        refuse()
 
     def test_https_clone_push_and_anonymous_read(self):
         self.start(tls=True)
