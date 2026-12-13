@@ -75,6 +75,15 @@ class WorkflowTests(AutomationCase):
         self.assertEqual(row["version"], 1)
         self.assertTrue(row["next_at"])
 
+    def test_preserve_command_order_across_nested_reuse(self):
+        shared = step("print('é')", "shared")
+        library = self.publish("library", triggers=[], interval=0, steps=[shared])
+        nested = self.publish("nested", triggers=[], interval=0, steps=[{"uses": library}])
+        start, end = step("pass", "start"), step("pass", "end")
+        pk = self.publish(steps=[start, {"uses": nested}, end])
+        row = self.member.get(f"{self.flows}/{pk}").json()
+        self.assertEqual(row["expanded"], [start, shared, end])
+
     def test_waiting(self):
         pk = self.publish()
         run = self.dispatch(pk)
@@ -544,10 +553,15 @@ class WorkflowTests(AutomationCase):
             Run.objects.update(status="waiting", finished_at=None)
 
     def test_incomplete_workflows_and_skipped_success_are_rejected(self):
-        for definition, commands in (
-            ({}, [{}]),
-            (self.definition, [{}]),
-            (dict(self.definition, steps=[]), self.definition["steps"]),
+        commands = self.definition["steps"]
+        for index, (definition, expansion) in enumerate(
+            (
+                ({}, [{}]),
+                (self.definition, [{}]),
+                (dict(self.definition, steps=[]), commands),
+                (dict(self.definition, branch="bad\0name"), commands),
+                (dict(self.definition, steps=[*commands, step("pass", "extra")]), commands),
+            )
         ):
             with (
                 self.subTest(definition=definition),
@@ -557,15 +571,37 @@ class WorkflowTests(AutomationCase):
                 Workflow.objects.create(
                     repo=self.repo_row,
                     author=self.repo_row.owner,
-                    name="broken",
+                    name=f"broken-{index}",
                     definition=definition,
-                    expanded=commands,
+                    expanded=expansion,
                     version=1,
                 )
         self.pr(self.publish())
         row = runner.claim(self.repo_row)
         with self.assertRaises(IntegrityError), transaction.atomic():
             runner.finish(row, "success", None)
+
+    def test_success_cannot_clear_an_outstanding_launch(self):
+        self.dispatch(self.publish())
+        row = runner.claim(self.repo_row)
+        runner.update(
+            row,
+            workspace="1:2",
+            launch="pending",
+            unit=f"gp-{row.claim}-0.scope",
+            cgroup="test",
+            step_index=0,
+        )
+        steps = [
+            dict(command, status="success", exit_code=0, duration_ms=1) for command in row.steps
+        ]
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Run.objects.filter(pk=row.pk).update(
+                status="success",
+                finished_at=timezone.now(),
+                steps=steps,
+                **dict.fromkeys(runner.LAUNCH),
+            )
 
 
 def step(code, name="one", seconds=5):
