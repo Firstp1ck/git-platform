@@ -5,10 +5,9 @@ machine. They need to know who will push, where a link goes and which
 commit will be checked out. A script needs to discover the same routes
 and limits and distinguish an empty response from a failed read.
 
-This proposal extends the [CLI](../cli/README.md) and the
-[identity contract](identity.md) on Linux. It preserves normal commands
-when no account has been configured. Git and browser sessions remain
-independent of the CLI. No new database tables are needed.
+The [CLI](../cli/README.md) extends the [identity contract](identity.md)
+on Linux. Existing commands still work without a named account. Git and
+browser sessions remain independent of the CLI.
 
 ## Picking an account
 

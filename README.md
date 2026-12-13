@@ -55,6 +55,13 @@ backend/.venv/bin/python cli/gp.py repo list
 The [CLI guide](cli/README.md) covers browsing, issue tracking, reviewing
 patches, notifications and retrying a submission after a lost response.
 
+To check which account and host will receive a push, run
+`backend/.venv/bin/python cli/gp.py auth status`. For a read-only check
+of repository access and Git connectivity, run
+`backend/.venv/bin/python cli/gp.py doctor alice/relay`. If you use
+several accounts, [bind a checkout to a named account](cli/README.md#pick-an-account)
+to keep work and personal credentials separate.
+
 From a local repository with a main branch, push directly to the URL shown
 on the Code page. Include a branch with at least one change relative to main.
 
@@ -414,8 +421,9 @@ measure peak server memory.
 Run `backend/.venv/bin/python -B tests/receive.py` separately on Linux
 to check a long protected history, a large pack and a forced restart
 during a push. The test terminates its own disposable host and Git writer.
-Run `backend/.venv/bin/python -B tests/https_origin.py` separately with
-Nginx and OpenSSL installed to test HTTPS on loopback.
+Run `backend/.venv/bin/python -B tests/https_origin.py --tooling` separately
+with Nginx and OpenSSL installed. It checks HTTPS on loopback, including
+a named account that clones and pushes through the proxy.
 On a configured Linux worker, run
 `backend/.venv/bin/python -B tests/acceptance.py --automation --runner --browser`
 to exercise real isolated jobs and merge checks against a disposable host.

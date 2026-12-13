@@ -20,12 +20,13 @@ The host now supports [issues, inline reviews and a personal inbox](collaboratio
 [review decisions, branch protection and verified merges](landing.md),
 [attachments, tags, releases and packages](distribution.md),
 [versioned workflows, isolated runs and required PR checks](runs.md),
-[signed events and declared contributions](integrations.md) and
-[optional review agents](review-agents.md). The web
-client and CLI use the same repository permissions and revision checks.
+[signed events and declared contributions](integrations.md),
+[optional review agents](review-agents.md) and
+[developer tooling](tooling.md) for named accounts, Git transfers
+and API scripts. The web client and CLI use the same repository
+permissions and revision checks.
 
-[Developer tooling](tooling.md) and
-[personal discovery](personal-discovery.md) follow in the [delivery plan](../plans/planned/research-workflows.md).
+[Personal discovery](personal-discovery.md) follows in the [delivery plan](../plans/planned/research-workflows.md).
 The table below keeps the original baseline so completed work can be
 checked against the requests that motivated it.
 

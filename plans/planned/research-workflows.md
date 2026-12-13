@@ -2359,3 +2359,58 @@ deletion to a disposable live server and inspected the resulting warning.
 Sign-in, branch selection, command text, line highlighting and handling
 of a deleted branch passed against the integrated web and backend with
 the earlier CLI supplying the test setup.
+
+### Stage 7 client review
+
+Merged the clean CLI commit 1254126 at c580a1f after checking ancestry
+and scope. Removed its merged branch and checkout. The integrated 163
+CLI tests, offline upgrade and restore checks, live Git and browser
+tooling checks and Nginx HTTPS checks passed. The real server recorded
+Bob's push to Alice's renamed repository. A dropped response left the
+commit reachable but the client withheld the new PR link. The advice
+checks passed with three local TLS stand-ins and three manual handoffs.
+
+Sol identified three paths to reproduce. A hashed CA directory can
+authenticate doctor while a clone fails. A malformed single-page search
+cursor can reach scripts as success. Interrupting pagination loses the
+restart point and scripted diagnostics. Expect consistent HTTPS trust,
+a rejected malformed cursor and JSON with the original restart point.
+
+Reproduced the CA and cursor defects with a disposable HTTPS Git
+service and a ranked response containing next=false. The reviewer
+also identified an ambiguous Git remote failure, a launch interrupt
+and replacement of a staging name during cleanup.
+
+1. A user can cancel while Git starts, or clone under a shared parent.
+2. The process could still push, or cleanup could delete another tree.
+3. Published changes and deleted files can cause irreversible damage.
+4. Neither outcome is evident from an interrupted command.
+5. The fixes stay within the Git adapter and add no dependencies.
+6. Timing is rare but carries a high cost.
+7. Name checks leave a gap before removal and process setup.
+8. A pinned checkout and deferred signal keep normal behavior intact.
+9. A warning cannot prevent either operation.
+
+The CLI now carries private trust directories into Git, distinguishes
+unconfirmed pushes from explicit rejections, registers process cleanup
+before acting on cancellation and only removes checkout contents through
+the open private directory. Single-page reads validate numeric cursors.
+Interrupted aggregation keeps its initial cursor and emits JSON.
+
+After these changes 169 CLI tests, the tooling and advice Chromium
+checks, HTTPS and offline restore passed. The second Sol review found
+that a decreasing search cursor could still skip a repository and an
+output error could lose the restart point. Both tests failed before the
+fix. General and dedicated search now use the same last-scanned ID
+check. Flushing the complete output stays inside error handling. A
+pending cancellation also wins if launching Git fails.
+
+This host uses OpenSSL for Git. Tested a hashed directory and a PEM file
+separately. Other TLS backends may handle directory lists differently.
+Documented the portable setup. Combining certificates ourselves risks
+changing which certificates an operator trusts.
+
+After the final corrections, 24 tooling tests and 20 discovery tests
+passed. Formatting, lint, integrated headless Chromium, Git, named
+account HTTPS, package transfer and session checks passed again.
+Added the tooling browser scenario to the standard check script.
