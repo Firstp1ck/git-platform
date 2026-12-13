@@ -2324,3 +2324,20 @@ showed a branch movement notice and no stale highlight. Deleting the
 branch preserved the missing selection and disabled submission.
 I inspected the desktop notice and 320px checkout, line and missing
 branch captures. The integrated CLI still has to generate these links.
+
+### Stage 7 catalog and legacy client results
+
+Integrated the backend commit 7e4fc31 at 3d4f481 after checking its
+base and scope. Removed the clean merged worktree and branch. All 13
+focused Django tests and migration drift checks passed in the parent
+checkout. The worker reported 246 passing tests and 25 optional skips.
+
+An independent resolver check expanded 100 URL patterns into 121 paths.
+The 32,891-byte public catalog matched all 82 GET and 62 POST operations,
+including the nine general read exclusions and 14 general writes. The
+checker rejected five malformed descriptors. I ran the pre-tooling CLI
+against the new local host with two private repositories, a real branch
+comparison and an issue. All three plain lists matched. Projecting one
+field on each returned the same values, with the documented reverse
+repository order. Revoking the token denied identity, repository and PR
+list requests. Combined acceptance awaits the new CLI.

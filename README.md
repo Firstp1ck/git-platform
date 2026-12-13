@@ -67,6 +67,20 @@ fix/http as the source and main as the target. Review the files, then use
 Discussion to leave a comment. If either tip moves, refresh the comparison
 and review the new changes before posting.
 
+## Read a list from a script
+
+The [API catalog](docs/tooling.md#api-access-from-scripts) at
+`GET /api/v1/schema` lists the operations, permissions, accepted fields
+and paging rules. Anyone can read it. With an ordinary bearer token,
+`GET /api/v1/account/identity` returns the username, scope and repository
+ID if the token is restricted to one repository.
+
+For example, `GET /api/v1/repos?fields=id,name&limit=10` returns up to
+ten memberships, newest ID first. If `next` is 27, add `&before=27`
+to the next request. Stop when `next` is null. Issues and pull requests
+use their local numbers as cursors. A cursor still works if you omit
+the number from the selected fields. Each page checks access again.
+
 ## Trace a change from an issue to a line
 
 Search a branch for a literal string. Results include the commit, path,
@@ -391,8 +405,8 @@ and the CLI, drops a comment response, revokes access and tests a restore.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
-the review, identity, discovery, merge, distribution, workflow and
-integration versions of the server.
+the review, identity, discovery, merge, distribution, workflow,
+integration and review agent versions of the server.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and
