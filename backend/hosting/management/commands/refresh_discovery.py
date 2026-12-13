@@ -41,7 +41,7 @@ class Command(BaseCommand):
                     gap = receives.reconcile(work, accept_gap=accept_gap, refresh=False)
                     if gap:
                         self.stdout.write(f"Repository {pk} push time is unknown.")
-                    if gap and accept_gap:
+                    if gap == "accepted_timeout":
                         state = "incomplete"
                     else:
                         languages.rebuild(work)

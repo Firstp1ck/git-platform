@@ -112,7 +112,11 @@ def rebuild(work):
         raise Unavailable("Unresolved writer or changed repository")
     try:
         tip = branch(repo)
-        counts = scan(repo, tip)
+        try:
+            counts = scan(repo, tip)
+        except GitTimeout as error:
+            # Only the filename scan deadline is an incomplete estimate.
+            raise Limit() from error
     except (Problem, OSError):
         invalidate(repo)
         raise

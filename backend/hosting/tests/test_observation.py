@@ -105,6 +105,10 @@ class EstimateTests(DiscoveryCase):
         with patch.object(languages, "TREE_BYTES", 10):
             self.assertIn("1 incomplete", refresh("--all"))
         self.assertIsNone(self.row()["languages"])
+        refresh("1")
+        with patch.object(languages, "scan", side_effect=GitTimeout):
+            self.assertIn("1 incomplete", refresh("1"))
+        self.assertIsNone(self.row()["languages"])
         with patch.object(languages, "SECONDS", 0), self.assertRaises(CommandError):
             refresh("1")
         self.assertIsNone(self.row()["languages"])
@@ -270,7 +274,10 @@ class ReceiveTests(AutomationCase):
             patch.object(receives, "snapshot", side_effect=AssertionError),
             self.assertLogs("hosting.receives"),
         ):
-            self.assertIn("push time is unknown", refresh("1"))
+            output = refresh("1", "--accept-gap")
+            self.assertIn("push time is unknown", output)
+            self.assertIn("1 refreshed", output)
+        self.assertTrue(Estimate.objects.exists())
         self.assertEqual(LatestChange.objects.get().at, self.previous)
         self.assertFalse(PendingReceive.objects.exists())
 
@@ -379,7 +386,9 @@ class ReceiveTests(AutomationCase):
         self.assertEqual(self.owner.get(API + "/recent").json()["items"][0]["languages"], [])
         self.pending()
         with patch.object(receives, "GIT_LIMIT", 10), self.assertLogs("hosting.receives"):
-            self.assertIn("push time is unknown", refresh("1"))
+            output = refresh("1", "--accept-gap")
+            self.assertIn("push time is unknown", output)
+            self.assertIn("1 refreshed", output)
         self.assertFalse(PendingReceive.objects.exists())
         self.assertEqual(LatestChange.objects.get().at, self.previous)
 

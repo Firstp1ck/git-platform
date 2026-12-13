@@ -63,6 +63,7 @@ def reconcile(work, *, accept_gap=False, refresh=True):
         if not pending:
             return
         final = None
+        accepted_timeout = False
         if pending.baseline is not None:
             try:
                 final = snapshot(repo)
@@ -71,6 +72,7 @@ def reconcile(work, *, accept_gap=False, refresh=True):
             except GitTimeout:
                 if not accept_gap:
                     raise
+                accepted_timeout = True
         changed = final is not None and pending.baseline != final
         with transaction.atomic():
             if changed:
@@ -88,7 +90,7 @@ def reconcile(work, *, accept_gap=False, refresh=True):
             repo.pk,
             repo.pk,
         )
-        return "gap"
+        return "accepted_timeout" if accepted_timeout else "gap"
     if changed and refresh:
         languages.refresh(repo, work=work)
 
