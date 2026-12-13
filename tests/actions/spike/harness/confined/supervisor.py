@@ -502,6 +502,13 @@ class Supervisor:
             rc, _, err = run(["bsdtar", "-xf", f"{SEED}/packages/{name}", "-C", DOCKER_ROOT, "usr"], timeout=120)
             if rc != 0:
                 raise RuntimeError(f"extract {name}: {err}")
+        # runc re-executes itself for container init without LD_LIBRARY_PATH,
+        # so libpathrs must be found through the outer ld.so cache. The
+        # workload's /etc copy was taken before this point.
+        write("/etc/ld.so.conf.d/gp-docker.conf", DOCKER_ROOT + "/usr/lib\n")
+        rc, _, err = run(["ldconfig"], timeout=60)
+        if rc != 0:
+            raise RuntimeError("ldconfig: " + err)
         os.symlink(DOCKER_ROOT + "/usr/lib/docker/cli-plugins/docker-buildx",
                    DOCKER_ROOT + "/config/cli-plugins/docker-buildx")
         with open("/etc/passwd", "a") as handle:
@@ -927,6 +934,8 @@ class Supervisor:
         except Exception as error:
             self.rec.emit("supervisor_error", error=f"{type(error).__name__}: {error}"[:500],
                           trace=traceback.format_exc()[-1500:])
+            _, journal, _ = run(["journalctl", "-q", "-o", "cat", "-n", "40", "-u", "gp-docker"], timeout=20)
+            self.rec.emit("diagnostic", source="gp-docker journal", tail=journal[-3000:])
         try:
             self.teardown()
         except Exception as error:
