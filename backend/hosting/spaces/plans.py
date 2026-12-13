@@ -167,6 +167,12 @@ def sql(actor, repo, action, name, values):
         if values["seal"] != ",".join(row.pk for row in spaces):
             raise invalid("List every active space to seal, in ID order.")
         result["seal"] = [[row.pk, row.version, row.name] for row in spaces]
+        result["scope"] = [mode.branches, mode.paths]
+        result["delegates"] = list(
+            repo.hybridwriter_set.filter(delegated=True)
+            .order_by("user_id")
+            .values_list("user_id", flat=True)
+        )
         details.extend(
             f"Seal {row.name} ({row.pk}). Keep its private data and suspend all grants."
             for row in spaces
@@ -287,6 +293,8 @@ def sql(actor, repo, action, name, values):
         details.append(
             "Restore retained history to the owner alone. Grants and automatic publication remain off."
         )
+    if action in ("invite", "remove", "consent", "rule", "restore"):
+        details.append("Current seats: " + json.dumps(state["members"], sort_keys=True))
     result["readers"] = sorted(readers)
     return result
 
@@ -296,8 +304,11 @@ def evidence(repo, decision):
     values = decision["input"]
     result = {}
     if action == "mode":
-        result["refs"] = storage.refs(repository_path(repo))
-    if action in ("create", "publisher", "rule") and values["base"]:
+        public = repository_path(repo)
+        result["refs"] = storage.refs(public)
+        if len(result["refs"]) > LIST_LIMIT:
+            raise Limit()
+    if action in ("create", "publisher", "rule") and values["base"] and values.get("enabled", True):
         target = result["target"] = storage.tip(repository_path(repo), values["base"])
         if not target:
             raise policy.conflict("Choose an existing public branch.")
@@ -312,6 +323,8 @@ def evidence(repo, decision):
             result["selection"] = policy.review_baseline(
                 private, repository_path(repo), source, target, values["paths"]
             )
+            if not result["selection"] and not values["additions"]:
+                raise policy.conflict("No selected file exists and additions are disabled.")
     return result
 
 
@@ -372,6 +385,7 @@ def confirm(request, repo):
     repo = access.project(actor, repo.pk)
     plan = get_plan(actor, repo, data["plan"])
     if plan.sha256 != data["sha256"]:
+        replay(attempt)
         raise changed()
     decision = plan.decision
     return process(
@@ -385,9 +399,22 @@ def process(actor, repo, action, name, values, plan=None, attempt=None):
         repo = access.project(actor, repo.pk)
         authority(repo, actor.user, action, name, values)
         if attempt and (saved := replay(attempt)):
+            if action == "create":
+                access.require(access.lookup(repo, saved["space"]), actor.user, "manager")
             return saved
+        if plan and repo.mode_record.mode != plan.decision["mode"]:
+            raise Problem(409, "mode_changed", "Review the current mode.")
         if plan and (plan.receipt_id or plan.expires_at <= timezone.now()):
             raise changed()
+        transitioning = action == "mode" and plan is not None
+        if transitioning:
+            stack.enter_context(modes.fence(repo, plan))
+
+        def refresh():
+            if transitioning:
+                return modes.draining_project(actor, repo, plan)
+            return access.project(actor, repo.pk)
+
         ids = [name] if name else []
         if action == "copy":
             ids.append(values["destination"])
@@ -398,7 +425,7 @@ def process(actor, repo, action, name, values, plan=None, attempt=None):
             fds.append(stack.enter_context(locked(space)).fd)
         stack.enter_context(budget(time.monotonic() + HTTP_TIMEOUT, tuple(fds)))
         with read_snapshot():
-            repo = access.project(actor, repo.pk)
+            repo = refresh()
             base = sql(actor, repo, action, name, values)
         decision = dict(
             **base, git=evidence(repo, base), nonce=plan.pk if plan else storage.opaque()
@@ -415,14 +442,14 @@ def process(actor, repo, action, name, values, plan=None, attempt=None):
             )
             storage.sync_tree(seed)
         with transaction.atomic():
-            repo = access.project(actor, repo.pk)
+            repo = refresh()
             if sql(actor, repo, action, name, values) != base:
                 raise changed()
             now = timezone.now()
             if not plan:
                 rows = SpacePlan.objects.filter(actor=actor.user, receipt=None)
-                rows.filter(expires_at__lte=now).delete()
-                if rows.count() >= 64:
+                rows.filter(expires_at__lte=now, repo__mode_record__move__isnull=True).delete()
+                if rows.filter(expires_at__gt=now).count() >= 64:
                     raise Limit()
                 return preview_data(
                     rows.create(

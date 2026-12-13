@@ -1,16 +1,27 @@
 """Durable merge admission and recovery. All callers hold the repository lock."""
 
+import hashlib
+
 from django.db import connection, transaction
 from django.db.models import Q
 
 from . import events, languages, proposal_store, receives
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
-from .git import GitTimeout
+from .git import GitTimeout, budget, repository_path
 from .membership import log
-from .models import ACTIVE, MergeAttempt, PublicationStart, PullLifecycle, Token
+from .models import (
+    ACTIVE,
+    HybridMerge,
+    MergeAttempt,
+    PublicationStart,
+    PullLifecycle,
+    SpaceRule,
+    Token,
+)
 from .publication import Conflict
 from .review_rules import effective, immediate_blockers, pinned, policy, requirements
+from .spaces import journal, storage
 
 RECOVERY = "Ask the operator to reconcile this attempt."
 INTERRUPTED = "Publication was interrupted. Review the comparison and submit again."
@@ -63,6 +74,12 @@ def eligible(repo, pull, revision, queued):
 
 
 def accept(repo, pull, actor, revision, empty, method, queued):
+    if repo.mode_record.mode == "hybrid":
+        journal.public_clear(repo)
+        if not SpaceRule.objects.filter(
+            pull=pull, space__repo=repo, base=pull.base, review=pull.head
+        ).exists():
+            raise Problem(409, "policy_conflict", "Hybrid merges require a managed public review.")
     if (
         empty
         or pull.mergeattempt_set.filter(status__in=ACTIVE).exists()
@@ -94,6 +111,15 @@ def cancel(attempt):
 
 def resolve(work, attempt):
     try:
+        if work.repo.mode_record.mode == "hybrid":
+            evidence = HybridMerge.objects.filter(attempt=attempt).first()
+            if not evidence or hashlib.sha256(evidence.pack).hexdigest() != evidence.digest:
+                raise Unavailable("Hybrid merge evidence")
+            with budget(work.deadline, (work.fd,)):
+                storage.unpack(repository_path(work.repo), evidence.pack)
+            work.verify_commit(attempt)
+            if work.ref(attempt.target_ref) == attempt.base_oid:
+                work.publish(attempt)
         outcome = work.outcome(attempt)
     except GitTimeout:
         # Keep the durable intent. A fresh lock holder can retry verification
@@ -119,11 +145,15 @@ def resolve(work, attempt):
             transition(attempt, "recovery_required", RECOVERY)
         if outcome in ("merged", "failed"):
             PublicationStart.objects.filter(attempt=attempt).delete()
+            if work.repo.mode_record.mode == "hybrid":
+                HybridMerge.objects.filter(attempt=attempt).delete()
     if outcome == "merged":
         languages.refresh(work.repo, work=work)
 
 
 def reconcile(work, *, operator=False):
+    if work.repo.mode_record.mode == "hybrid":
+        journal.public_clear(work.repo)
     receives.reconcile(work)
     proposal_store.recover(work)
     rows = (
@@ -192,7 +222,14 @@ def dispatch(work, attempt):
         with transaction.atomic():
             if not authorize(work, attempt, revision):
                 return
-        work.prepare(attempt, revision)
+        body = None
+        if work.repo.mode_record.mode == "hybrid":
+            rule = SpaceRule.objects.filter(pull=attempt.pull).first()
+            if not rule:
+                raise Unavailable("Missing managed review")
+            body = journal.merge_pack(work, attempt, revision, rule=rule)
+        else:
+            work.prepare(attempt, revision)
     except Conflict:
         transition(attempt, "conflict", "Resolve the merge conflict and review the new comparison.")
         return
@@ -206,9 +243,17 @@ def dispatch(work, attempt):
     with transaction.atomic():
         if not authorize(work, attempt, revision):
             return
+        if body is not None:
+            journal.public_clear(work.repo)
+            HybridMerge.objects.create(
+                attempt=attempt, pack=body, digest=hashlib.sha256(body).hexdigest()
+            )
         PublicationStart.objects.create(attempt=attempt)
         attempt.status = "publishing"
         attempt.save(update_fields=["status", "candidate_oid", "tree_oid"])
+    if body is not None:
+        resolve(work, attempt)
+        return
     try:
         work.publish(attempt)
     except (Problem, OSError):

@@ -26,7 +26,7 @@ class Preparation(Publication):
         )
 
 
-def merge_pack(work, attempt, revision):
+def merge_pack(work, attempt, revision, *, rule=None):
     with storage.stage(work.fd) as stage:
         storage.seed(
             repository_path(work.repo),
@@ -34,7 +34,14 @@ def merge_pack(work, attempt, revision):
             {"refs/heads/base": attempt.base_oid, "refs/heads/head": attempt.head_oid},
         )
         Preparation(stage, work.fd).prepare(attempt, revision)
-        policy.tree(stage, attempt.candidate_oid)
+        merged = policy.tree(stage, attempt.candidate_oid)
+        if rule:
+            base = policy.tree(stage, attempt.base_oid)
+            head = policy.tree(stage, attempt.head_oid)
+            if any(
+                not policy.matches(key, rule.paths) for key in policy.changed(base, merged)
+            ) or policy.selected(merged, rule.paths) != policy.selected(head, rule.paths):
+                raise policy.conflict("The public merge would change the approved projection.")
         return storage.pack(stage, [attempt.candidate_oid], [attempt.base_oid, attempt.head_oid])
 
 

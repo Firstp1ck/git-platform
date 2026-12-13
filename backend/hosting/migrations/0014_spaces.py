@@ -13,6 +13,22 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.CreateModel(
+            name="HybridMerge",
+            fields=[
+                (
+                    "attempt",
+                    models.OneToOneField(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        primary_key=True,
+                        serialize=False,
+                        to="hosting.mergeattempt",
+                    ),
+                ),
+                ("digest", models.CharField(max_length=64)),
+                ("pack", models.BinaryField()),
+            ],
+        ),
+        migrations.CreateModel(
             name="RepositoryMode",
             fields=[
                 (
@@ -799,7 +815,35 @@ def guards():
         "BEFORE UPDATE ON hosting_repositorymode",
         """NEW.repo_id!=OLD.repo_id OR NEW.version<OLD.version OR
           ((OLD.mode!=NEW.mode OR NEW.store IS NOT OLD.store OR NEW.paths!=OLD.paths OR NEW.branches!=OLD.branches)
-          AND NEW.version<=OLD.version) OR (OLD.move IS NOT NULL AND NEW.move IS NOT NULL AND OLD.move!=NEW.move)""",
+          AND NEW.version<=OLD.version) OR (OLD.move IS NOT NULL AND NEW.move IS NOT NULL AND OLD.move!=NEW.move AND
+          json_extract(OLD.move,'$.draining') IS NOT json_extract(NEW.move,'$.plan'))""",
+    )
+    yield reject(
+        "mode_no_replace",
+        "BEFORE INSERT ON hosting_repositorymode",
+        "EXISTS(SELECT 1 FROM hosting_repositorymode WHERE repo_id=NEW.repo_id OR store=NEW.store)",
+    )
+    yield reject(
+        "mode_storage_id",
+        "BEFORE UPDATE ON hosting_repositorymode",
+        "NEW.store IS NOT NULL AND (length(NEW.store)!=32 OR NEW.store GLOB '*[^a-f0-9]*')",
+    )
+    yield reject(
+        "space_parent",
+        "BEFORE INSERT ON hosting_space",
+        """length(NEW.id)!=32 OR NEW.id GLOB '*[^a-f0-9]*' OR NOT EXISTS(
+            SELECT 1 FROM hosting_repositorymode WHERE repo_id=NEW.repo_id AND mode='hybrid' AND move IS NULL)""",
+    )
+    yield reject(
+        "valid_delivery_evidence",
+        "BEFORE UPDATE ON hosting_gatewayupdate",
+        """(NEW.state IN ('authorized','installed','published') AND
+            (NEW.public_oid IS NULL OR NEW.public_digest IS NULL OR NEW.parent IS NULL))
+            OR (NEW.state IN ('authorized','installed') AND NEW.public_pack IS NULL)
+            OR (NEW.state='published' AND NOT EXISTS(SELECT 1 FROM hosting_spacerule
+                WHERE id=NEW.rule_id AND pull_id IS NOT NULL))
+            OR (NEW.state='direct' AND NEW.space_id IS NOT NULL)
+            OR (NEW.state='private' AND (NEW.space_id IS NULL OR NEW.rule_id IS NOT NULL))""",
     )
     immutable = {
         "space": "id repo_id name",
@@ -817,10 +861,13 @@ def guards():
     }
     extra = {
         "space": "NEW.version<OLD.version OR NEW.provisioned<OLD.provisioned",
-        "spaceplan": "OLD.receipt_id IS NOT NULL",
+        "spaceplan": """OLD.receipt_id IS NOT NULL OR NOT EXISTS(
+            SELECT 1 FROM hosting_receipt WHERE id=NEW.receipt_id AND author_id=NEW.actor_id
+            AND endpoint='/api/v1/repos/'||NEW.repo_id||'/space-confirm')""",
         "spacetoken": "NEW.version<OLD.version OR NEW.revoked<OLD.revoked",
         "spacefile": "OLD.removed_at IS NOT NULL OR NEW.removed_at IS NULL",
-        "spacepull": "NEW.generation<OLD.generation OR OLD.state='merged'",
+        "spacepull": """NOT ((OLD.state='open' AND NEW.state IN ('merged','closed') AND NEW.generation=OLD.generation)
+            OR (OLD.state='closed' AND NEW.state='open' AND NEW.generation=OLD.generation+1))""",
         "spacerule": "NEW.active>OLD.active OR (OLD.pull_id IS NOT NULL AND NEW.pull_id IS NOT OLD.pull_id) OR (NEW.pull_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM hosting_pull p JOIN hosting_space s ON s.repo_id=p.repo_id WHERE s.id=NEW.space_id AND p.id=NEW.pull_id AND p.head=NEW.review AND p.base=NEW.base))",
         "gatewayupdate": """(NEW.pack IS NOT NULL AND NEW.pack IS NOT OLD.pack)
             OR (OLD.public_oid IS NOT NULL AND (NEW.public_oid IS NOT OLD.public_oid OR
@@ -832,6 +879,8 @@ def guards():
             OR (OLD.state='installed' AND NEW.state='published'))""",
     }
     collisions = {
+        "spaceseat": "(space_id=NEW.space_id AND user_id=NEW.user_id AND source=NEW.source)",
+        "spacepublisher": "(seat_id=NEW.seat_id AND base=NEW.base)",
         "spacetoken": "digest=NEW.digest OR issuance_id=NEW.issuance_id",
         "spacerule": "review=NEW.review OR pull_id=NEW.pull_id OR (NEW.active AND active AND space_id=NEW.space_id AND branch=NEW.branch)",
         "spaceplan": "receipt_id=NEW.receipt_id",
@@ -951,6 +1000,30 @@ def guards():
            DELETE FROM hosting_spaceseat WHERE user_id=NEW.id;
            UPDATE hosting_spacetoken SET revoked=1 WHERE user_id=NEW.id;
            UPDATE hosting_spacerule SET active=0 WHERE publisher_id=NEW.id AND active""",
+    )
+    yield reject(
+        "hybrid_writer_identity",
+        "BEFORE UPDATE ON hosting_hybridwriter",
+        "NEW.repo_id!=OLD.repo_id OR NEW.user_id!=OLD.user_id OR NEW.id!=OLD.id",
+    )
+    yield trigger(
+        "withdraw_delegation",
+        "AFTER UPDATE OF delegated ON hosting_hybridwriter WHEN OLD.delegated AND NOT NEW.delegated",
+        """DELETE FROM hosting_spaceseat WHERE user_id=OLD.user_id AND role='manager'
+           AND space_id IN (SELECT id FROM hosting_space WHERE repo_id=OLD.repo_id)""",
+    )
+    yield reject("immutable_hybrid_merge", "BEFORE UPDATE ON hosting_hybridmerge", "1")
+    yield reject(
+        "no_replace_hybrid_merge",
+        "BEFORE INSERT ON hosting_hybridmerge",
+        "EXISTS(SELECT 1 FROM hosting_hybridmerge WHERE attempt_id=NEW.attempt_id)",
+    )
+    yield trigger(
+        "pause_review",
+        "AFTER UPDATE OF state ON hosting_pulllifecycle WHEN NEW.state!='open'",
+        """UPDATE hosting_space SET version=version+1 WHERE id IN
+            (SELECT space_id FROM hosting_spacerule WHERE pull_id=NEW.pull_id AND active);
+           UPDATE hosting_spacerule SET active=0 WHERE pull_id=NEW.pull_id AND active""",
     )
     yield migrations.RunPython(migrations.RunPython.noop, protect)
 

@@ -14,6 +14,7 @@ from .merges import ensure_resolved
 from .models import PendingReceive
 from .participation import visibility_changed
 from .publication import locked
+from .spaces import gateway, storage
 
 SERVICES = ("git-upload-pack", "git-receive-pack")
 
@@ -40,9 +41,9 @@ def protect_branches(work, protected, args, env):
 
 
 @csrf_exempt
-def remote(request, owner, name, endpoint):
+def remote(request, name, endpoint, owner=None, pk=None):
     try:
-        return smart_http(request, owner, name, endpoint)
+        return smart_http(request, owner, name, endpoint, pk=pk)
     except Problem as error:
         response = error.response()
         if error.status == 401:
@@ -50,8 +51,8 @@ def remote(request, owner, name, endpoint):
         return response
 
 
-def smart_http(request, owner, name, endpoint):
-    actor = principal(request, "Basic")
+def smart_http(request, owner, name, endpoint, *, pk=None):
+    actor = principal(request, "Basic") if not pk else None
     query = request.META["QUERY_STRING"]
     uri = request.path + ("?" + query if query else "")
     if request.META.get("REQUEST_URI", uri) != uri:
@@ -66,11 +67,23 @@ def smart_http(request, owner, name, endpoint):
             raise missing()
         service = endpoint
     capability = "can_push" if service == "git-receive-pack" else None
-    repo = authorized(actor, named(owner, name), capability=capability)
+    token = None
+    if pk:
+        with read_snapshot():
+            token = gateway.private(request, pk, name, capability)
+            repo = token.space.repo
+        if not token.space.provisioned:
+            with locked(token.space) as work:
+                space = gateway.private(request, pk, name, capability).space
+                storage.provision(space, work.fd)
+    else:
+        repo = authorized(actor, named(owner, name), capability=capability)
+        if capability and repo.mode_record.mode == "hybrid":
+            gateway.direct(actor, repo)
     request_type = f"application/x-{service}-request"
     if not discovery and request.headers.get("Content-Type") != request_type:
         raise invalid("Expected a smart HTTP request.")
-    root = repository_path(repo)
+    root = repository_path(token.space if token else repo)
     env = {
         "GIT_HTTP_MAX_REQUEST_BUFFER": str(GIT_LIMIT),
         "GIT_PROJECT_ROOT": str(root.parent),
@@ -80,8 +93,8 @@ def smart_http(request, owner, name, endpoint):
         "REQUEST_METHOD": request.method,
         "REMOTE_ADDR": "127.0.0.1",
     }
-    if actor.user:
-        env["REMOTE_USER"] = actor.user.username
+    if token or actor.user:
+        env["REMOTE_USER"] = token.user.username if token else actor.user.username
     protocol = request.headers.get("Git-Protocol")
     if protocol in ("version=1", "version=2"):
         env["HTTP_GIT_PROTOCOL"] = protocol
@@ -98,10 +111,14 @@ def smart_http(request, owner, name, endpoint):
     args = ["-c", "transfer.hideRefs=refs/git-platform"]
     if not capability:
         args.extend(["-c", "uploadpack.hideRefs=!refs/git-platform/proposals"])
-    if capability and not discovery:
+    if capability and not discovery and repo.mode_record.mode == "hybrid":
+        result = gateway.receive(request, actor, repo, args, options, token=token)
+    elif capability and not discovery:
         with locked(repo) as work:
             with transaction.atomic():
-                reauthorize(actor, repo, capability)
+                current = reauthorize(actor, repo, capability)
+                if current.mode_record.version != repo.mode_record.version:
+                    raise Problem(409, "mode_changed", "Review the current destination.")
             ensure_resolved(work)
             with transaction.atomic():
                 current = reauthorize(actor, repo, capability)
@@ -130,10 +147,21 @@ def smart_http(request, owner, name, endpoint):
             result = git(*args, "http-backend", **options)
         finally:
             with read_snapshot():
-                if actor.user:
-                    actor.revalidate()
-                current = authorized(actor, named(owner, name), pk=repo.pk, capability=capability)
-                if current.visibility_version != repo.visibility_version:
+                if token:
+                    latest = gateway.private(request, pk, name, capability)
+                    if latest.pk != token.pk or latest.space.version != token.space.version:
+                        raise Problem(409, "space_changed", "Review the current audience.")
+                    current = latest.space.repo
+                else:
+                    if actor.user:
+                        actor.revalidate()
+                    current = authorized(
+                        actor, named(owner, name), pk=repo.pk, capability=capability
+                    )
+                if (
+                    current.visibility_version != repo.visibility_version
+                    or current.mode_record.version != repo.mode_record.version
+                ):
                     raise visibility_changed()
     headers, delimiter, payload = result.partition(b"\r\n\r\n")
     kind = "advertisement" if discovery else "result"

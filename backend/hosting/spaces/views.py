@@ -152,6 +152,7 @@ def activity(request, repo, name, view):
                 for row in rows
             ]
         }
+    access.settled(space)
     rows = (
         space.gatewayupdate_set.exclude(state="receiving")
         .select_related("rule__pull")

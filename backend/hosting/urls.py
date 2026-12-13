@@ -55,6 +55,10 @@ RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
+    re_path(
+        rf"^git/spaces/(?P<pk>{ID})/(?P<name>[0-9a-f]{{32}})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
+        transport.remote,
+    ),
     path("api/v1/repositories", modes.create),
     re_path(REPO + r"/mode\Z", spaces.mode),
     re_path(REPO + r"/spaces\Z", spaces.collection),

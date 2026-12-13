@@ -7,6 +7,7 @@ import secrets
 import tempfile
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from django.conf import settings
 
@@ -64,8 +65,6 @@ def stage(*fds, branch="main"):
         budget(time.monotonic() + HTTP_TIMEOUT, fds),
         tempfile.TemporaryDirectory(dir=staging) as tmp,
     ):
-        from pathlib import Path
-
         path = Path(tmp) / "store.git"
         empty(path, branch)
         yield path
@@ -146,8 +145,11 @@ def install(path, branch, old, new, body, digest):
     if not body or hashlib.sha256(body).hexdigest() != digest:
         raise Unavailable("Journal evidence")
     before = tip(path, branch)
+    if before not in (old, new):
+        raise Unavailable("Conflicting branch")
+    # A previous writer may have installed the ref before losing object data.
+    unpack(path, body)
     if before == old:
-        unpack(path, body)
         run(
             path,
             "-c",
@@ -158,8 +160,6 @@ def install(path, branch, old, new, body, digest):
             new,
             old or "0" * 40,
         )
-    elif before != new:
-        raise Unavailable("Conflicting branch")
     if tip(path, branch) != new or run(path, "cat-file", "-t", new) != b"commit\n":
         raise Unavailable("Ref installation")
 

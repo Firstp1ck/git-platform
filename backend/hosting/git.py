@@ -143,6 +143,9 @@ _budget = ContextVar("git_budget", default=None)
 def budget(deadline, pass_fds):
     # Reconciliation can itself perform Git reads (including language
     # refreshes). All descendants must share both locks and the cutoff.
+    if outer := _budget.get():
+        deadline = min(deadline, outer[0])
+        pass_fds = tuple(set(pass_fds).union(outer[1]))
     token = _budget.set((deadline, pass_fds))
     try:
         yield

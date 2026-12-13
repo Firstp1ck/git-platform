@@ -530,7 +530,7 @@ class UpgradeTests(unittest.TestCase):
 
             def reject():
                 before = list(db.iterdump())
-                failure = self.migrate(check=False)
+                failure = self.migrate("hosting", "0013", check=False)
                 self.assertIn(b"proposals", failure.stderr)
                 self.assertIn(b"repository IDs [1]", failure.stderr)
                 self.assertEqual(before, list(db.iterdump()))
@@ -549,7 +549,7 @@ class UpgradeTests(unittest.TestCase):
             (path / "broken").write_text("invalid")
             reject()
             (path / "broken").unlink()
-            self.migrate()
+            self.migrate("hosting", "0013")
             upgraded = schema()
             self.assertEqual(
                 {k for k in original if original[k] != upgraded[k]},
@@ -558,7 +558,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(git(bare, "rev-parse", evidence), tree)
             self.migrate("hosting", "0012")
             self.assertEqual(schema(), original)
-            self.migrate()
+            self.migrate("hosting", "0013")
             self.assertEqual(schema(), upgraded)
             db.execute("""INSERT INTO hosting_receipt(author_id,request_id,endpoint,payload_digest,response)
               VALUES(1,lower(hex(randomblob(16))),'/api/v1/repos/1/community',lower(hex(randomblob(32))),'{"ok":true}')""")
@@ -566,5 +566,45 @@ class UpgradeTests(unittest.TestCase):
             before = list(db.iterdump())
             result = self.migrate("hosting", "0012", check=False)
             self.assertIn(b"Removing community would discard", result.stderr)
+            self.assertEqual(before, list(db.iterdump()))
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_hybrid_populated_roundtrip_and_unsafe_reversal(self):
+        self.migrate("hosting", "0013")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+            VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+            VALUES(1,1,'legacy',1,'public',7),(2,1,'work',1,'private',3);
+            """)
+
+            def schema():
+                return dict(db.execute("SELECT name,sql FROM sqlite_master"))
+
+            original = schema()
+            self.migrate("hosting", "0014")
+            self.assertEqual(
+                db.execute(
+                    "SELECT repo_id,mode,version FROM hosting_repositorymode ORDER BY repo_id"
+                ).fetchall(),
+                [(1, "public", 1), (2, "private", 1)],
+            )
+            self.migrate("hosting", "0013")
+            self.assertEqual(schema(), original)
+            self.migrate("hosting", "0014")
+            self.assertEqual(
+                db.execute(
+                    "SELECT visibility_version FROM hosting_repository ORDER BY id"
+                ).fetchall(),
+                [(7,), (3,)],
+            )
+            db.execute("""INSERT INTO hosting_receipt(author_id,request_id,endpoint,payload_digest,response)
+                VALUES(1,lower(hex(randomblob(16))),'/api/v1/repositories',lower(hex(randomblob(32))),'{"id":1}')""")
+            db.commit()
+            before = list(db.iterdump())
+            result = self.migrate("hosting", "0013", check=False)
+            self.assertIn(b"Restore the offline backup", result.stderr)
             self.assertEqual(before, list(db.iterdump()))
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

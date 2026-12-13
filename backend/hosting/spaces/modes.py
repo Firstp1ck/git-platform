@@ -1,6 +1,7 @@
 """Offline-compatible creation and resumable moves of the ordinary Git view."""
 
 import os
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.db import transaction
@@ -87,6 +88,34 @@ def clear(repo):
         raise Unavailable("Unresolved repository work")
 
 
+@contextmanager
+def fence(repo, plan):
+    """The project writer is held. Stop admissions before draining space writers."""
+    marker = {"draining": plan.pk}
+    if not RepositoryMode.objects.filter(
+        repo=repo, version=repo.mode_record.version, move__isnull=True
+    ).update(move=marker):
+        raise Unavailable("Repository transition")
+    try:
+        yield
+    finally:
+        # A committed move owns the barrier until its recorded refs are verified.
+        RepositoryMode.objects.filter(repo=repo, move=marker).update(move=None)
+
+
+def draining_project(actor, repo, plan):
+    actor.revalidate()
+    current = (
+        Repository.objects.select_related("owner", "mode_record")
+        .filter(pk=repo.pk, owner=actor.user, ready=True, mode_record__move={"draining": plan.pk})
+        .first()
+    )
+    if not current:
+        raise Unavailable("Transition barrier")
+    current.mode_record.move = None
+    return current
+
+
 def begin(repo, plan, attempt):
     clear(repo)
     mode = repo.mode_record
@@ -106,6 +135,10 @@ def finish(repo):
     mode = RepositoryMode.objects.get(repo=repo)
     move = mode.move
     if not move:
+        return
+    if "draining" in move:
+        # No move was authorized. Leave every store and grant untouched.
+        RepositoryMode.objects.filter(repo=repo, move=move).update(move=None)
         return
     ordinary = settings.DATA / "repos" / f"{repo.pk}.git"
     destination = move["destination"]

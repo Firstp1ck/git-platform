@@ -93,6 +93,8 @@ def review_baseline(private, public, source, target, paths):
     right = selected(tree(public, target), paths)
     if left != right:
         raise conflict("Different baseline: " + ", ".join(sorted(changed(left, right))[:20]))
+    if len(left) > LIST_LIMIT:
+        raise Limit()
     for _, blob in set(left.values()):
         text(private, blob)
     return sorted(left)

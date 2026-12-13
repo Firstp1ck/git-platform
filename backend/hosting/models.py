@@ -1350,3 +1350,9 @@ class GatewayUpdate(models.Model):
                 name="gateway_has_rule",
             ),
         ]
+
+
+class HybridMerge(models.Model):
+    attempt = models.OneToOneField(MergeAttempt, primary_key=True, on_delete=models.PROTECT)
+    digest = models.CharField(max_length=64)
+    pack = models.BinaryField()

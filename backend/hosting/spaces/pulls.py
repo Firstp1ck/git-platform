@@ -1,3 +1,4 @@
+import time
 from types import SimpleNamespace
 
 from django.db import transaction
@@ -8,7 +9,7 @@ from ..api import endpoint, fields, positive, read_snapshot
 from ..browse import decode
 from ..collaboration import replay, submission
 from ..errors import LIST_LIMIT, PREVIEW_LIMIT, Limit, Problem, bounded, invalid, missing
-from ..git import git
+from ..git import HTTP_TIMEOUT, budget, git
 from ..publication import Conflict, locked
 from . import access, journal, policy
 
@@ -144,7 +145,7 @@ def mergeable(space, pull, data):
 def write(actor, repo, name, number, attempt, data):
     action = data.get("action", "create")
     space, pull = authorize(actor, repo, name, number, action)
-    with locked(space) as work:
+    with locked(space) as work, budget(time.monotonic() + HTTP_TIMEOUT, (work.fd,)):
         with read_snapshot():
             space, pull = authorize(actor, repo, name, number, action)
             if saved := replay(attempt):
