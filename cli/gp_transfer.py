@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import signal
 import stat
 from contextlib import contextmanager
 
@@ -13,6 +14,20 @@ from gp_response import MAX_FILE_SIZE, filename
 
 class UsageError(Exception):
     pass
+
+
+@contextmanager
+def deadline(seconds):
+    def expired(signum, frame):
+        raise TimeoutError
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.alarm(seconds)
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 @contextmanager

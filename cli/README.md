@@ -357,6 +357,116 @@ revision in `pr review`. Refresh both if they differ.
 python3.13 cli/gp.py pr check 7 42 tests success "${pin[@]}"
 ```
 
+## Ask for advice on a pull request
+
+Run gp from a trusted installation outside the checkout under review.
+Members can read shared advice. Only a collaborator can prepare a review
+or share text. Advice never changes a vote, check or merge requirement.
+
+```bash
+python3.13 cli/gp.py advice policy 7
+python3.13 cli/gp.py advice list 7 42
+```
+
+The operator lists available routes. The owner enables a subset with an
+unrestricted account token. Only routes on both lists work. For example,
+at policy version 0 the owner could enable two routes with
+`python3.13 cli/gp.py advice set-policy 7 --version 0 --routes openai-api,openai-codex`.
+Use the current version and `--routes ''` to disable all routes. Existing
+advice remains readable in pages of 25. Use `--before ID` to continue.
+Compare the generation and both tips with the current open PR before
+relying on an entry. Reopening a PR changes its generation.
+
+### Check what will leave your machine
+
+Copy the preview command from **Review and merge** or use the `pin` array
+above with the current policy version, route and model. Keep the same
+trusted Git host configured throughout.
+
+```bash
+review=(7 42 "${pin[@]}" --version "$VERSION" --route "$ROUTE" --model "$MODEL")
+python3.13 cli/gp.py advice preview "${review[@]}"
+```
+
+Check the origin, account, audience, destination, instructions and patches.
+The host examines up to 20 paths and selects up to 64 KiB of patch data.
+Omitted paths stay out of the prompt. With no selected patches, stop here.
+If you can send this code, set `CONFIRM` to the displayed SHA-256. A run
+checks a fresh preview against that digest. If anything changes, inspect a
+new preview. Choose the command for the route you previewed.
+
+### Send one API request
+
+Supply only the selected key in the local command's environment. Keep
+keys out of arguments, shell history and the Git host.
+
+| Route | Destination | Key |
+| --- | --- | --- |
+| `openai-api` | api.openai.com | `OPENAI_API_KEY` |
+| `google-api` | generativelanguage.googleapis.com | `GEMINI_API_KEY` |
+| `anthropic-api` | api.anthropic.com | `ANTHROPIC_API_KEY` |
+
+Check the provider's data terms. Google may use unpaid requests to
+improve its products depending on your tier and region. Each run may
+cost money, even if the provider times out or hits the 8,192-token limit.
+The request has a 300-second deadline and a 1 MiB response limit.
+
+```bash
+private=$(mktemp -d)
+python3.13 cli/gp.py advice run "${review[@]}" --confirm "$CONFIRM" --output "$private/answer"
+```
+
+gp reserves a new mode 0600 file before sending. You must own its parent
+directory and only you may have write access. Avoid symlinks anywhere in
+the path. gp saves the complete answer before printing it. If stdout
+fails, check the file. A failed run can leave an empty or partial file.
+gp refuses to reuse it and never retries a provider request. Check your
+usage before choosing another path.
+
+### Export a prompt for a signed-in tool
+
+```bash
+private=$(mktemp -d)
+python3.13 cli/gp.py advice run "${review[@]}" --confirm "$CONFIRM" --handoff > "$private/prompt"
+```
+
+Redirection captures the exact prompt. A terminal shows escaped text.
+gp leaves the session, account, billing and model selection to you.
+Use an empty workspace outside the checkout. Start without Git credentials,
+provider overrides, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Disable
+tools, extensions and unrelated context. Stop if you cannot isolate the
+session. Check your model and billing, then paste the prompt as review data.
+
+- For `openai-codex`, verify ChatGPT sign-in in Codex.
+- For `google-antigravity`, check the Google account and plan in Antigravity.
+- For `anthropic-claude-code`, check subscription sign-in with `/status` in Claude Code.
+  An approved API key can change billing.
+
+### Share only the text you reviewed
+
+Save or edit the answer in a regular UTF-8 file. Use the origin, actor
+and visibility version from the preview. Members will see the text under
+your name with your declared route and model.
+
+```bash
+python3.13 cli/gp.py advice share "${review[@]}" --origin "$ORIGIN" --actor "$ACTOR" \
+  --visibility-version "$VISIBILITY_VERSION" --body-file "$private/reviewed.txt"
+```
+
+Use `--body-file -` for piped input. The limit is 16,000 characters,
+64,000 bytes and 30 seconds. gp preserves final newlines and prints
+the body SHA-256 and request UUID before sending. To recover a lost
+acknowledgment, repeat the same **share** with `--request-id UUID` and
+`--sha256 BODY_DIGEST`. Keep the original bytes, account and origin.
+On `actor_changed`, restore the original account token. Sharing and
+replaying a share never contact the provider.
+
+With `--json`, preview returns `origin`, `preview` and `sha256`. Run
+returns `route`, `model`, `sha256`, `kind` (`answer` or `handoff`) and
+`text`. Both digests confirm the preview. The share digest covers only
+the reviewed text. Keep stdout private and treat the content as untrusted.
+
 ## Submit and verify a merge
 
 Writers with `can_manage` can merge, queue, cancel waiting work, close or
@@ -905,7 +1015,7 @@ Every write except `repo create` prints its UUID to stderr before sending.
 If the outcome is unknown, repeat the **identical** command as the same
 account with `--request-id UUID` using that UUID, even after a push.
 For workflow dispatch, keep the exact credential. You can also supply
-a fresh UUID on the first attempt. File uploads and `workflow publish`
+a fresh UUID on the first attempt. File uploads, `advice share` and `workflow publish`
 require the matching `--sha256` with an explicit UUID. Changing the target
 or payload of a saved submission gives `request_id_conflict`. Omitting the
 flag generates a new UUID and can create a duplicate. The client never
