@@ -24,6 +24,7 @@ COMMUNITY = json.loads((FIXTURES / "community.json").read_bytes())
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
+    remote = "/git/lab/relay.git"
 
     def reply(self, status, body, kind="application/json"):
         self.send_response(status)
@@ -66,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.reply(503, b"{}")
             return self.reply(404 if "code" in data else 200, json.dumps(data).encode())
-        if not url.path.startswith("/git/lab/relay.git/") or auth != host.expected:
+        if not url.path.startswith(self.remote + "/") or auth != host.expected:
             return self.reply(401, b"{}")
         if host.block:
             host.ready.set()
@@ -79,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
                 host.env,
                 GIT_PROJECT_ROOT=str(host.root),
                 GIT_HTTP_EXPORT_ALL="1",
-                PATH_INFO=url.path.removeprefix("/git/lab"),
+                PATH_INFO="/relay.git" + url.path.removeprefix(self.remote),
                 QUERY_STRING=url.query,
                 REQUEST_METHOD=self.command,
                 REMOTE_USER="lab",
@@ -113,14 +114,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class SmartHTTPTests(unittest.TestCase):
-    def start(self, tls=False):
+class SmartHTTPCase(unittest.TestCase):
+    def start(self, tls=False, handler=Handler):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.env = dict(
             HOME=str(self.root), TMPDIR=str(self.root), PATH=os.defpath, GIT_CONFIG_NOSYSTEM="1"
         )
         self.git(self.root, "init", "--bare", "-b", "main", "relay.git")
-        host = self.host = HTTPServer(("127.0.0.1", 0), Handler)
+        host = self.host = HTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(host.server_close)
         self.origin = f"http://127.0.0.1:{host.server_port}"
         self.gp_env = dict(GIT_PLATFORM_URL=self.origin)
@@ -210,6 +211,8 @@ class SmartHTTPTests(unittest.TestCase):
         oid = self.git(source, "rev-parse", "HEAD")
         return self.gp("repo", "push", "7", "--branch", branch, "--oid", oid, cwd=source, **kwargs)
 
+
+class SmartHTTPTests(SmartHTTPCase):
     def test_real_git_with_named_account_linked_checkout_and_alias(self):
         self.start()
         self.gp(

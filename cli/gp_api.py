@@ -36,6 +36,19 @@ EXCLUDED = (
     "/repos/{id}/pulls/{number}/advice-preview",
     "/repos/{id}/pulls/{number}/attachments/{file_id}/content",
     "/repos/{id}/releases/{release_id}/assets/{file_id}/content",
+    "/repos/{id}/space-plans/{name}",
+    "/repos/{id}/spaces",
+    "/repos/{id}/spaces/{name}",
+    "/repos/{id}/spaces/{name}/audit",
+    "/repos/{id}/spaces/{name}/blob",
+    "/repos/{id}/spaces/{name}/branches",
+    "/repos/{id}/spaces/{name}/files",
+    "/repos/{id}/spaces/{name}/files/{file_id}",
+    "/repos/{id}/spaces/{name}/files/{file_id}/content",
+    "/repos/{id}/spaces/{name}/pulls",
+    "/repos/{id}/spaces/{name}/pulls/{number}",
+    "/repos/{id}/spaces/{name}/status",
+    "/repos/{id}/spaces/{name}/tree",
     "/session",
 )
 WRITES = (
@@ -145,14 +158,14 @@ def catalog(client):
     return data
 
 
-def input_object(args):
-    if args.input == "-":
+def read_object(path):
+    if path == "-":
         if sys.stdin is None or sys.stdin.isatty():
             raise UsageError("Pipe a JSON object to --input -.")
         with deadline(15):
             raw = sys.stdin.buffer.read(JSON_LIMIT + 1)
     else:
-        raw = read_upload(args.input, JSON_LIMIT)
+        raw = read_upload(path, JSON_LIMIT)
     if len(raw) > JSON_LIMIT:
         raise UsageError("JSON input exceeds 1 MiB.")
     try:
@@ -161,6 +174,14 @@ def input_object(args):
             raise ValueError
         if any(key.lower() in CREDENTIAL_FIELDS for key in data):
             raise UsageError("Use a dedicated command for credentials.")
+        return data
+    except (ValueError, RecursionError) as error:
+        raise UsageError("Use a UTF-8 JSON object with distinct keys and no request_id.") from error
+
+
+def input_object(args):
+    data = read_object(args.input)
+    try:
         body = json.dumps(
             dict(data, request_id=args.request_id), ensure_ascii=False, separators=(",", ":")
         ).encode()

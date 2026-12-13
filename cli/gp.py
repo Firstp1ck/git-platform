@@ -75,6 +75,8 @@ gp_community = _Lazy("gp_community")
 gp_integrations = _Lazy("gp_integrations")
 gp_personal = _Lazy("gp_personal")
 gp_runs = _Lazy("gp_runs")
+gp_spaces = _Lazy("gp_spaces")
+gp_space_git = _Lazy("gp_space_git")
 gp_tools = _Lazy("gp_tools")
 http_client = _Lazy("http.client")
 shlex = _Lazy("shlex")
@@ -111,6 +113,7 @@ PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 SHORTCUTS = {"doctor", "browse", "clone", "checkout", "push", "status"}
 PUBLIC_READS = {
+    "space_mode",
     "community_show",
     "discussion_list",
     "discussion_show",
@@ -537,9 +540,12 @@ def repository_commands(commands):
     push.option("--branch", required=True, type=git_branch)
     push.option("--oid", required=True, type=pinned_oid)
     repos.add_parser("list").set_defaults(action="repos")
-    create = repos.add_parser("create")
+    create = repos.add_parser("create", allow_abbrev=False)
     create.set_defaults(action="repo")
     create.add_argument("name", metavar="NAME")
+    create.option("--mode", choices=("private", "hybrid", "public"))
+    retryable(create, canonical=True)
+    command(repos, "mode", "space_mode")
     command(repos, "show", "repo_show")
     resolve = repos.add_parser("resolve")
     resolve.set_defaults(action="resolve")
@@ -590,6 +596,101 @@ def repository_commands(commands):
     member.add_argument("user", type=identifier)
     member.add_argument("operation", choices=("add", "remove"))
     retryable(member)
+
+
+def opaque(value):
+    if not gp_spaces.wire.opaque(value):
+        raise argparse.ArgumentTypeError("expected a 32-digit lowercase hex ID")
+    return value
+
+
+def space_commands(commands):
+    group = commands.add_parser("space", help="Manage private work in a Hybrid project")
+    spaces = group.add_subparsers(required=True)
+
+    def sub(group, name, action=None):
+        parser = command(group, name, "space_" + (action or name))
+        parser.add_argument("space", metavar="SPACE", type=opaque)
+        return parser
+
+    def confirm(parser, kind=None):
+        parser.set_defaults(kind=kind)
+        parser.option("--plan", required=True, type=opaque)
+        parser.option("--sha256", required=True)
+        retryable(parser, canonical=True)
+
+    def versioned(parser):
+        parser.option("--version", required=True, type=positive, help="version from space show")
+        retryable(parser, canonical=True)
+
+    command(spaces, "list", "space_list")
+    for name in ("show", "access", "branches", "files", "audit"):
+        sub(spaces, name)
+    plan = command(spaces, "plan", "space_plan")
+    plan.add_argument(
+        "kind", metavar="ACTION", choices=gp_spaces.ACTIONS, help=", ".join(gp_spaces.ACTIONS)
+    )
+    plan.option("--space", type=opaque)
+    plan.option("--input", required=True, help="JSON object file or - for stdin")
+    confirm(command(spaces, "confirm", "space_confirm"))
+    create = command(spaces, "create", "space_create")
+    create.option("--name", required=True)
+    create.option("--base", type=branch)
+    invite = spaces.add_parser("invite").add_subparsers(required=True)
+    preview = sub(invite, "preview", "invite")
+    preview.option("--team", type=identifier)
+    preview.option("--user", type=identifier)
+    preview.option("--role", required=True, choices=gp_spaces.ROLES[1:])
+    confirm(sub(invite, "confirm", "confirm"), "invite")
+    rule = spaces.add_parser("rule").add_subparsers(required=True)
+    preview = sub(rule, "preview", "rule")
+    for flag in ("--branch", "--base"):
+        preview.option(flag, required=True, type=branch)
+    preview.add_argument("--path", required=True, action="append")
+    preview.add_argument("--pusher", required=True, action="append", type=identifier)
+    for flag in ("--additions", "--deletions"):
+        preview.option(flag, nargs=0, default=False)
+    confirm(sub(rule, "confirm", "confirm"), "rule")
+    sub(rule, "pause", "pause").add_argument("rule_id", type=positive)
+    sub(spaces, "consent").option("--token-id", required=True, type=positive)
+    revoke = sub(spaces, "revoke")
+    revoke.add_argument("token_id", type=positive)
+    versioned(revoke)
+    sub(spaces, "clone").add_argument("directory")
+    for name in ("preview", "push", "status"):
+        sub(spaces, name).option("--branch", type=branch, required=name != "status")
+    for name in ("tree", "blob"):
+        parser = sub(spaces, name)
+        parser.option("--ref", required=True, type=branch)
+        parser.option("--path", required=name == "blob", default="")
+    upload = sub(spaces, "upload")
+    upload.set_defaults(filename=None)
+    upload.add_argument("file")
+    upload.option("--sha256")
+    versioned(upload)
+    download = sub(spaces, "download")
+    download.add_argument("file_id", type=positive)
+    download.option("--output", required=True)
+    withdraw = sub(spaces, "withdraw")
+    withdraw.add_argument("file_id", type=positive)
+    versioned(withdraw)
+    pulls = spaces.add_parser("pr").add_subparsers(required=True)
+    sub(pulls, "list", "pulls")
+    sub(pulls, "show", "pull").add_argument("number", type=positive)
+    for name in ("create", "comment", "approve", "request-changes", "close", "reopen", "merge"):
+        parser = sub(pulls, name, "pr_create" if name == "create" else "pr_action")
+        if name == "create":
+            parser.option("--base", required=True, type=branch)
+            parser.option("--head", required=True, type=branch)
+            parser.option("--title", required=True, type=short_text)
+        else:
+            parser.set_defaults(decision=name.replace("-", "_"))
+            parser.add_argument("number", type=positive)
+            parser.option("--generation", type=positive, required=True)
+        parser.option("--base-oid", required=True, type=pinned_oid)
+        parser.option("--head-oid", required=True, type=pinned_oid)
+        parser.option("--body", default="")
+        versioned(parser)
 
 
 def library_page(value):
@@ -951,6 +1052,7 @@ TOP_LEVEL_COMMANDS = (
     ("search", "search", None),
     ("issue", "issue", None),
     ("community", "community", "Manage outside participation and read your timeline"),
+    ("space", "space", "Manage private work in a Hybrid project"),
     ("discussion", "discussion", "Ask questions, reply and moderate repository discussions"),
     ("notifications", "notifications", None),
     ("pr", "pr", None),
@@ -1007,6 +1109,8 @@ def _build_command(commands, selected):
         paged(explore)
     elif group in ("repo", "access", "team"):
         repository_commands(commands)
+    elif group == "space":
+        space_commands(commands)
     elif group == "library":
         library = commands.add_parser("library").add_subparsers(required=True)
         for collection in ("repos", "stars"):
@@ -1119,6 +1223,8 @@ def arguments(argv):
     root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
     commands = root.add_subparsers(required=True)
     selected = _selected_command(argv)
+    if selected == "space" and any(gp_accounts.SPACE_TOKEN.search(value) for value in argv):
+        raise UsageError("Keep space Git credentials out of command arguments.")
     if selected is not None:
         _build_command(commands, selected)
     else:
@@ -1127,7 +1233,19 @@ def arguments(argv):
                 commands.add_parser(name, help=help_text)
             else:
                 commands.add_parser(name)
-    args = root.parse_args(argv)
+    try:
+        args = root.parse_args(argv)
+    except UsageError:
+        if selected == "space":
+            raise UsageError("Invalid private command or arguments. See gp space --help.") from None
+        raise
+    if args.action == "repo":
+        if args.mode:
+            args.action = "space_repository"
+        elif args.request_id:
+            raise UsageError("Repository creation with --request-id requires --mode.")
+        else:
+            del args.request_id
     if args.anonymous and args.action not in PUBLIC_READS:
         raise UsageError("--anonymous is only available for public reads.")
     if args.action == "pins_set" and args.clear and args.confirm_public:
@@ -1261,6 +1379,8 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if args.action.startswith("space_"):
+        return gp_spaces.endpoint(args)
     if is_community(args.action):
         return gp_community.endpoint(args)
     if args.action == "library":
@@ -1652,6 +1772,8 @@ def report(
             )
         elif action == "workflow_publish":
             detail += " Keep the original definition bytes, name and version."
+        elif action == "space_upload":
+            detail += " Keep the original bytes, filename, space and version."
         else:
             detail += " Keep the original bytes, filename, target, visibility and source."
     elif uncertain and request_id:
@@ -1713,12 +1835,13 @@ def request(
     expected=None,
     client=None,
 ):
-    write = body is not None and args.action != "workflow_validate"
+    space = args.action.startswith("space_")
+    write = body is not None and args.action not in ("workflow_validate", "space_plan")
     automation = is_automation(args.action)
     community = is_community(args.action)
     integration = is_integration(args.action)
     advice = args.action.startswith("advice_")
-    digest = getattr(args, "sha256", None)
+    digest = None if args.action == "space_confirm" else getattr(args, "sha256", None)
     try:
         status, data = exchange(
             origin,
@@ -1764,6 +1887,8 @@ def request(
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if space:
+            code, detail = gp_spaces.problem(status, code)
         if args.action in ("search", "code_search") and status == 413:
             detail += " Narrow the query and search again."
         if dispatch_credential(token):
@@ -1827,6 +1952,7 @@ def request(
             request_id
             and (
                 automation
+                or space
                 or community
                 or integration
                 or advice
@@ -1868,7 +1994,9 @@ def request(
             status=status,
         )
         return 3, None
-    if community:
+    if space:
+        valid = status == 200 and gp_spaces.validate(args, data, origin)
+    elif community:
         valid = status == 200 and gp_community.validate(args, data)
     elif args.action in PERSONAL_ACTIONS:
         valid = status == 200 and gp_personal.validate(args, data, origin)
@@ -1971,7 +2099,9 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if is_community(args.action):
+    if args.action.startswith("space_"):
+        warning = gp_spaces.warning(args)
+    elif is_community(args.action):
         warning = gp_community.warning(args)
     elif args.action == "advice_share":
         warning = f"Share reviewed text with repository members as {args.actor} on {args.origin}."
@@ -2015,7 +2145,7 @@ def announce_write(args, request_id):
     notice = {"request_id": request_id}
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
-    elif args.action in ("workflow_publish", "advice_share"):
+    elif args.action in ("workflow_publish", "advice_share", "space_upload"):
         notice["sha256"] = args.sha256
     if warning:
         notice["warning"] = warning
@@ -2026,7 +2156,7 @@ def announce_write(args, request_id):
             print(warning, file=sys.stderr)
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
-        elif args.action in ("workflow_publish", "advice_share"):
+        elif args.action in ("workflow_publish", "advice_share", "space_upload"):
             print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
@@ -2142,6 +2272,11 @@ def main(argv):
             data = gp_tools.run(args, client)
             print(json.dumps(data) if args.json else gp_tools.human(args, data))
             return 0
+        if args.action in ("space_clone", "space_preview", "space_push"):
+            gp_spaces.authorize(args, client)
+            data = gp_space_git.run(args, client)
+            print(json.dumps(data) if args.json else gp_space_git.human(args, data))
+            return 0
         if args.action == "advice_share" and args.origin != origin:
             raise gp_advice.Changed("Restore the exact configured origin from advice preview.")
         path, payload = endpoint(args)
@@ -2150,13 +2285,15 @@ def main(argv):
             request_id = str(args.request_id or uuid.uuid4())
             payload["request_id"] = request_id
         upload = None
-        if args.action in UPLOADS:
+        if args.action in UPLOADS or args.action == "space_upload":
             body, upload = prepare_upload(args, payload)
         else:
             body = json.dumps(payload).encode() if payload is not None else None
             if body and len(body) > 1024 * 1024:
                 raise UsageError("JSON request exceeds 1 MiB.")
-        if args.account and token and args.action not in DOWNLOADS:
+        if args.action.startswith("space_"):
+            gp_spaces.authorize(args, client)
+        elif args.account and token and args.action not in DOWNLOADS:
             client.verify()
         if args.action in PERSONAL_ACTIONS or is_community(args.action) or args.action == "detail":
             args.identity = client.identity
@@ -2164,7 +2301,7 @@ def main(argv):
             result = preview_visibility(args, origin, token)
             if result:
                 return result
-        if args.action in DOWNLOADS:
+        if args.action in DOWNLOADS or args.action == "space_download":
             result, data = download(args, client, path)
         else:
             if request_id:
@@ -2218,6 +2355,8 @@ def main(argv):
 
     if result:
         return result
+    if args.action == "space_status" and args.branch:
+        data["items"] = [row for row in data["items"] if row["branch"] == args.branch]
     if args.action == "issues":
         data["items"] = [
             row
@@ -2231,7 +2370,9 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        if is_community(args.action):
+        if args.action.startswith("space_"):
+            output = gp_spaces.human(args, data, origin)
+        elif is_community(args.action):
             output = gp_community.human(args, data, origin)
         elif args.action in PERSONAL_ACTIONS:
             output = gp_personal.human(args, data)

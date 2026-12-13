@@ -285,7 +285,7 @@ never silently drops a filter.
 
 ## Publish or restrict a repository
 
-New repositories are private. Publishing exposes every reachable branch
+Repositories default to private. Publishing exposes every reachable branch
 and its history, tags, issues, reviews, visible discussions and the history of
 published fork revisions, including old proposals. Anyone can clone the repository,
 read releases and download assets and packages. Discussion attachments stay
@@ -302,6 +302,223 @@ python3.13 cli/gp.py repo show 7
 python3.13 cli/gp.py repo visibility 7 public --confirm lab/relay
 python3.13 cli/gp.py repo visibility 7 private --confirm lab/relay
 ```
+
+## Share private work in a Hybrid project
+
+A Hybrid repository has a public Git remote and a separate private remote
+for each space. A space shares its branches, uploads and PRs with one
+audience. **An invitation opens all retained history**, including deleted
+Git files and old review conversations. Create a separate space for a
+smaller audience. Removing a member cannot recall an existing clone.
+
+Use an unrestricted account token with the [account selector](#pick-an-account)
+or a worktree binding. Anyone who can read the project can check its
+mode with `gp repo mode` or `gp api`, including `--anonymous` on a public
+project. Use the dedicated commands for private operations.
+
+```bash
+gp repo create garden --mode hybrid
+gp repo mode 7
+gp space list 7
+gp space create 7 --name Release
+gp space confirm 7 --plan "$PLAN" --sha256 "$DIGEST"
+gp space show 7 "$SPACE"
+gp space access 7 "$SPACE"
+```
+
+Replace 7 with the returned repository ID. Explicit modes are `private`,
+`hybrid` and `public`. Omitting `--mode` keeps the original private creation
+request on older hosts. An unavailable Hybrid operation stops there.
+A new Hybrid repository blocks direct public pushes until its owner sets
+the public scope. Each writer must acknowledge the current destination
+and scope. The owner's scope confirmation counts as their acknowledgment.
+
+`space create` previews an empty space. Add `--base main` to seed one
+from an existing public branch. Review the actor, project, readers,
+history and effects before using the plan ID and SHA-256 printed together.
+Plans expire after 15 minutes. Use the same account credential to
+confirm. The creation receipt contains the new space ID for `$SPACE`.
+
+### Invite people or change a policy
+
+```bash
+gp space invite preview 7 "$SPACE" --user ben --role contributor
+gp space invite confirm 7 "$SPACE" --plan "$PLAN" --sha256 "$DIGEST"
+gp space invite preview 7 "$SPACE" --team release --role reviewer
+gp space invite confirm 7 "$SPACE" --plan "$PLAN" --sha256 "$DIGEST"
+gp space access 7 "$SPACE"
+```
+
+Use each preview's own plan and digest. A team invitation covers the
+people you reviewed. Leaving the team removes that seat. Joining or
+rejoining requires another invitation. The owner can delegate space
+creation to a current project writer, then appoint that co-maintainer as
+manager of a particular space. Authorizing automatic publication requires
+a separate grant for a public target branch.
+
+Every management action accepts a JSON object. Use a regular UTF-8 file
+or pipe it to `--input -`. Keep the input and encoded request within 1 MiB.
+Use distinct keys. Omit `--space` for project actions.
+
+```bash
+gp space plan 7 scope --input scope.json
+printf '%s\n' '{"user":"ben","enabled":true}' | gp space plan 7 delegate --input -
+gp space plan 7 publisher --space "$SPACE" --input publisher.json
+gp space confirm 7 --plan "$PLAN" --sha256 "$DIGEST"
+```
+
+| Project action | Example input |
+| --- | --- |
+| `mode` | `{"mode":"hybrid","name":"alice/garden","seal":""}` |
+| `scope` | `{"branches":["main"],"paths":["README.md","docs/"]}` |
+| `acknowledge` | `{}` |
+| `delegate` | `{"user":"ben","enabled":true}` |
+| `create` | `{"name":"Release","base":"main"}` |
+
+| Action with `--space "$SPACE"` | Example input |
+| --- | --- |
+| `invite` | `{"user":"ben","team":"","role":"manager"}` |
+| `remove` | `{"user":"ben"}` |
+| `publisher` | `{"user":"ben","base":"main","enabled":true}` |
+| `consent` | `{"token_id":"7"}` |
+| `copy` | `{"file_id":"1","destination":"dddddddddddddddddddddddddddddddd"}` |
+| `restore` | `{}` |
+| `rule` | `{"branch":"candidate","base":"main","paths":["README.md"],"pushers":["ben"],"additions":false,"deletions":false}` |
+| `pause` | `{"rule_id":"1"}` |
+
+Use `mode` to enter or leave Hybrid. **Switching from Private exposes the
+ordinary project and its history publicly.** Check the exact owner/name.
+On exit set `seal` to the sorted, comma-separated active space IDs.
+Re-entering Hybrid leaves those spaces sealed. Restoring one grants
+access to the owner alone. A copy shares only the named upload in a
+different space of the same project. Check both audiences and the digest.
+
+### Clone, preview and push
+
+Use the link from `gp space access` to issue a dedicated read or write
+Git token in the browser. Check the account, space and publishing rules.
+The secret appears once. If lost, revoke it and issue another. Keep the
+ordinary API token selected. gp reads the Git token only from the
+environment and never saves it.
+
+```bash
+read -rs -p 'Space Git token: ' GIT_PLATFORM_SPACE_TOKEN
+echo
+export GIT_PLATFORM_SPACE_TOKEN
+gp space clone 7 "$SPACE" ./release
+cd release
+gp space branches 7 "$SPACE"
+gp space tree 7 "$SPACE" --ref main
+gp space blob 7 "$SPACE" --ref main --path README.md
+git switch -c candidate
+gp space push 7 "$SPACE" --branch candidate
+```
+
+This example starts with a space seeded from public `main`. Use a new
+directory. If the space is empty, commit a file before pushing. gp
+checks the exact private origin, selected account and current branch.
+It pushes the committed branch and verifies the remote tip. Use a separate
+checkout for each space. A different origin or push URL stops the push.
+
+Plain Git works independently with a path-aware credential helper.
+Copy the private URL from `space show` and verify its origin and exact
+`/git/spaces/7/SPACE.git` path. Use your account username and dedicated
+Git token when Git asks. Never embed the token in the URL.
+
+```bash
+git clone -c credential.useHttpPath=true "$PRIVATE_URL" ./another-checkout
+cd another-checkout
+git switch candidate
+git push -u origin candidate
+```
+
+### Publish selected files automatically
+
+First push the private branch with the selected files identical to the
+public base, including modes. The owner or a delegated publisher can
+then review and activate a rule. Repeat `--path` and `--pusher` as needed.
+Match literal files or directory prefixes ending in `/`. Additions and
+deletions each need explicit permission via `--additions` or `--deletions`.
+
+```bash
+gp space rule preview 7 "$SPACE" --branch candidate --base main \
+  --path README.md --pusher ben
+gp space rule confirm 7 "$SPACE" --plan "$PLAN" --sha256 "$DIGEST"
+```
+
+After an audience or policy change, each writer reviews the new terms
+for their own write token. Use the numeric token ID from `access`.
+Confirming consent updates the existing token in place.
+
+```bash
+gp space access 7 "$SPACE"
+gp space consent 7 "$SPACE" --token-id 7
+gp space confirm 7 --plan "$PLAN" --sha256 "$DIGEST"
+```
+
+As Ben, commit the public README edit and private notes in your private
+checkout. **The whole selected file can become public on the next push,
+without another prompt.** The optional preview reads the current audience,
+rule and remote tip, then compares committed files locally. It lists the
+other changed paths without their contents. Fetch first if the remote
+tip is missing locally. The preview refuses incomplete output, including
+selected binary files or more than 1 MiB of selected text.
+
+```bash
+gp space preview 7 "$SPACE" --branch candidate
+gp space push 7 "$SPACE" --branch candidate
+gp space status 7 "$SPACE" --branch candidate
+unset GIT_PLATFORM_SPACE_TOKEN
+```
+
+Ordinary `git push` uses the same gateway. A successful private push can
+leave publication pending or held. The gateway creates a separate public
+commit and PR for eligible edits. Public visibility can start before merge.
+Check `status` for the outcome. The branch filter selects from the latest
+50 updates across the space. For an uncertain push, compare `git rev-parse
+HEAD` with `space branches` and check `status` before retrying. Treat
+`authorized`, `installed` and recovery states as possible disclosure.
+Managers can inspect the latest 50 audit events with
+`gp space audit 7 "$SPACE"`. A held rule needs a fresh matching baseline
+and confirmation. To pause a rule, review and confirm the pause plan.
+To retire your own token, use its numeric ID and the current space version.
+
+```bash
+gp space rule pause 7 "$SPACE" 1
+gp space confirm 7 --plan "$PLAN" --sha256 "$DIGEST"
+gp space revoke 7 "$SPACE" 7 --version "$VERSION"
+```
+
+### Share an upload or review a private branch
+
+Use the current version from `space show`. Upload regular files up to
+16 MiB. Downloads verify size and SHA-256 before publishing a new file.
+Withdrawal leaves metadata and previously downloaded copies intact.
+
+```bash
+gp space upload 7 "$SPACE" build.bin --version "$VERSION"
+gp space files 7 "$SPACE"
+gp space download 7 "$SPACE" 1 --output ./received.bin
+gp space withdraw 7 "$SPACE" 1 --version "$VERSION"
+```
+
+For a new private PR, take both full commit IDs from `space branches`.
+Reviewers use the generation and tips from `space pr show`. A private
+merge never publishes. A destination with an active rule blocks merging.
+
+```bash
+gp space pr create 7 "$SPACE" --version "$VERSION" --base main --head candidate \
+  --base-oid "$BASE_OID" --head-oid "$HEAD_OID" --title 'Update the guide'
+gp space pr list 7 "$SPACE"
+gp space pr show 7 "$SPACE" 1
+gp space pr comment 7 "$SPACE" 1 --version "$VERSION" --generation "$GENERATION" \
+  --base-oid "$BASE_OID" --head-oid "$HEAD_OID" --body 'Please check the heading.'
+```
+
+Replace `comment` with `approve`, `request-changes`, `close`, `reopen` or
+`merge`. Comments and change requests require a message. Omit `--body`
+for close, reopen and merge. Review changes to the audience, policy,
+generation or tips before making a fresh decision with a new UUID.
 
 ## Rename a repository or fork a public one
 
@@ -1389,9 +1606,10 @@ identify the discussion.
 
 ## Recovery and automation
 
-Every write except `repo create` prints its UUID to stderr before sending.
-If the outcome is unknown, repeat the **identical** command as the same
-account with `--request-id UUID` using that UUID, even after a push.
+Receipt-based writes print their UUID to stderr before sending.
+Legacy `repo create` without `--mode`, previews and Git pushes have no UUID.
+If a receipt is missing, repeat the **identical** command as the same
+account with `--request-id UUID` using the original UUID.
 For workflow dispatch, keep the exact credential. You can also supply
 a fresh UUID on the first attempt. File uploads, `advice share` and `workflow publish`
 require the matching `--sha256` with an explicit UUID. Changing the target
@@ -1402,7 +1620,7 @@ even after another change. The server checks current permissions before
 replay. Refresh with
 `repo show`, `access list`, `issue show`, `pr threads` or `notifications list`
 to see current state. Use a new UUID for every new action. After an
-uncertain `repo create`, check `repo list` before retrying the same name.
+uncertain `repo create` without `--mode`, check `repo list` before retrying the same name.
 
 Put `--json` before the command to receive the [API response](../docs/contract.md)
 on stdout. Human output escapes control characters and preserves line breaks
@@ -1414,7 +1632,7 @@ when applicable, the `request_id` notice and any error with `code`,
 `detail` and, when available, HTTP `status`. The notice includes a
 `warning` for stars, confirmed public pins, biography changes, renames, forks, attachments and
 publications. Hook and contribution writes also carry a warning. File uploads
-also include `filename` and `sha256`.
+also include `sha256`. Private space notices omit the filename.
 
 | Exit | Meaning |
 | --- | --- |
