@@ -364,6 +364,17 @@ Neon reviewed the offline verifier at `0e150ff`. The integration owner reproduce
 
 **Performance suggestions.** Adopted one forward pass. The integration owner alternated `f13356e` and `0ae2894` on the same 225 cached archives, one warm-up and ten timed invocations per revision. Median elapsed time fell from 372 to 351 ms and median CPU time from 369 to 350 ms. Median peak resident memory rose from 33.3 to 35.3 MiB. This measures the offline verifier on one Linux host. Workflow performance remains unmeasured. Defer parallel downloads and a verification thread pool. Initial acquisition is infrequent and reusable, and additional concurrent requests or buffers would raise resource use. Measure again if the inventory grows.
 
+### M0 engine dependencies
+
+On 13 December 2026 the integration owner checked the [original engine archives](../../tests/actions/spike/evidence/pins.json) against the recorded SHA-256 digests. These inventories describe the inputs used for the first trials. They confer no redistribution approval.
+
+- The [parser lock](../../tests/actions/spike/evidence/engine-pins/package-lock.json) matched the installed lock. The integration owner fetched the four pinned registry archives, checked their SHA-512 integrity, package identity, version and license field, and compared every regular file to the installed tree. All 820 files matched. Both Actions packages at 0.3.62 and cronstrue 2.59.0 declared MIT. yaml 2.9.1 declared ISC. All four included a LICENSE file.
+- The [runner library list](../../tests/actions/spike/evidence/engine-pins/runner-libraries.jsonl) combines the `libraries` maps of the seven `bin/*.deps.json` files in the runner archive, sorted by library and version. Each file matched its installed copy. The seven maps contained 150 distinct package entries with SHA-512 values, ten project entries and the Linux x64 .NET 8.0.34 runtime pack. The `worker` field means the entry occurs in `Runner.Worker.deps.json`, which lists 148 packages. This does not show which code ran. The standalone and runner-bundled Node 24 LICENSE files matched, SHA-256 `0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b`.
+- The [act module list](../../tests/actions/spike/evidence/engine-pins/act-modules.jsonl) records the 88 dependencies and module checksums from `go version -m -json` on the pinned executable. It identifies Go 1.26.11 and act v0.2.99 at `9ae6f10002ba61c3af7112d2a2df1458e22d872a`. Reading build metadata did not execute act.
+- For the separate confined prototype the integration owner verified Arch's x86_64 Docker Buildx 0.39.1-1 package against the repository digest `e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388`. The detached signature validated against the Arch keyring with fingerprint `F00B96D15228013FFC9C9D0393B11DAA4C197E3D`. No package was installed on the host.
+
+The .NET and Go dependency hashes above come from upstream metadata. The individual dependency archives, their notices, the full image inventory and the contents of distributed action bundles still need review. Check 6 stays open.
+
 ### M0 fixture review
 
 The initial fixture review at `48893bc` covers data only. This is a simple preparatory unit. The engine review covers the execution boundary separately.
