@@ -1999,3 +1999,30 @@ this decision. The backend downgrade guard should explain that
 no-op. The parent will check the restored copy with every route disabled,
 the copied web command against the live CLI, and the absence of any
 provider traffic outside disposable local tests.
+
+### Stage 7 client boundaries for the next council
+
+A named selector validates the expected username before a repository
+request. An old host must still work with existing unbound commands.
+Doctor distinguishes the selected gp credential from credentials
+managed separately by Git. A browser link carries a numeric repository
+ID and, for a file, the observed revision. Recheck links after a push
+and through sign-in. Keep copied CLI commands independent of browser
+credentials. See the [proposal](../../docs/tooling.md#resolving-the-account-before-a-request).
+
+I checked the 14 proposed general write paths against the current Django
+resolver with numeric example IDs. Each reached its intended handler.
+The standalone fixture check passed for doctor, account selection,
+projection and links. The backend must separately verify method, body,
+permission and retry metadata across all routes. Both clients must
+retain the normal confirmation flows for sensitive operations.
+
+For live acceptance, mix two accounts in one disposable checkout, then
+rename the remote and push using the old URL. Verify the actual owner,
+topic tip, untouched local refs and canonical PR link. Test the same
+checkout with a reader, a revoked credential and a changed origin.
+Check a fresh clone, detached checkout and private file link with
+Unicode and a space. Request a projection that omits its paging key
+and compare complete results against ordinary lists. Reuse a request
+ID on a general issue write and assert one issue. Keep this separate
+from the review agent integration tests.

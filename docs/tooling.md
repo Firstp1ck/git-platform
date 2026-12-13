@@ -21,7 +21,7 @@ Use the same HTTPS or loopback origin rules as existing commands.
 ```text
 gp account add WORK --user alice --origin https://git.example.org
 gp account list
-gp account bind WORK
+gp account bind WORK [--replace]
 gp account unbind
 gp account remove WORK
 gp --account WORK auth status
@@ -96,7 +96,7 @@ source must leave the destination absent. Do not update a user's branch.
 On push require the current symbolic branch, the confirmed full 40-digit
 lowercase commit ID and a local origin that resolves to this repository
 on the same host. Verify the effective server permission. Require exactly
-one ordinary fetch URL, with no distinct push target. Use the canonical
+one ordinary fetch URL and no pushurl. Use the canonical
 server URL for the transfer. A stale local branch, an untrusted remote,
 an unavailable object or an unverified identity stops the operation.
 Name the user, destination, branch and captured commit on stderr before
@@ -182,7 +182,8 @@ Use --fields and --paginate only for compatible routes. Keep existing
 cursor formats for older paged collections. Fetch serially, preserving
 filters and selected fields. Require cursor progress. Cap aggregation at
 100 pages, 8 MiB total and 120 seconds. Never report a partial collection
-as complete. Include a usable resume cursor in bounded diagnostics.
+as complete. Identify the starting cursor in bounded diagnostics so
+a restart includes discarded rows.
 
 POST requires a catalogued ordinary-token JSON write, a bounded JSON
 object from a regular file or stdin and explicit request ID when used
@@ -317,3 +318,128 @@ Git diagnostics and machine output. Transfer packs directly through
 Git within the host's existing limits. A lost push response, a partial
 update or an inability to verify is an error. Give the user the branch
 and oid to verify before attempting another push.
+
+## Resolving the account before a request
+
+Account administration takes its selector as a positional argument.
+Reject global --account and --anonymous on these commands. Add uses
+only its explicit --origin and the named token. This lets somebody
+configure a second host without changing a working shell. Bind requires
+an existing selector and a worktree. Binding replacement uses
+`gp account bind WORK --replace`. Listing, binding, unbinding and removal
+are local operations. A binding to a deleted checkout remains
+removable by absolute path. Validate the entire document before any
+edit, including that each selector names a saved account. Reject concurrent changes instead of
+overwriting a newer document.
+
+When a saved binding might apply, resolve the real current directory
+and nearest worktree root. Ignore Git directory overrides in the
+environment. An inner checkout cannot inherit an enclosing binding.
+An unreadable or damaged applicable binding is a configuration error.
+Do not require Git just to use an environment token with no bindings.
+Show the selected source in status. A checkout binding controls gp
+commands only. Cloning, PR checkout and browser sign-in never persist a
+new binding. Do not infer a binding from a matching repository name.
+
+For an authenticated command with a named account, validate the origin
+and local arguments first.
+Check the expected username with one authenticated identity request
+before any other host operation, including original CLI commands.
+A changed account gets exit 2 with account_mismatch. Never print the
+unexpected username or fall back to the environment. A direct identity
+read reuses that result. If the server lacks the identity endpoint, stop
+with the ordinary 404 not_found and explain named accounts require a
+newer host. Existing unbound commands keep working. For a confirmed
+review share check --origin before this request. Anonymous operations
+skip identity and all token handling. Account selection must never
+change the caller's environment.
+
+Use exit 2 usage for bad local arguments, unsafe files or origins and
+unknown selectors. Bad credentials and other host errors retain status,
+code and exit 1. Malformed successes, timeouts, local I/O failures and
+failed Git transport use exit 3. Preserve exit 130 on interruption.
+Reject a changed push source locally with exit 2. Once transmission
+might have started, distinguish a confirmed Git rejection from an
+unknown outcome. Use exit 3 with push_rejected or push_unverified
+respectively, even if a different writer moved the tip after a successful
+push. Do not print a success link in either case.
+
+## Verifying the Git destination
+
+Doctor and Git shortcuts with authentication check identity even for
+an environment token. Use the verified username with the selected token
+for Git Basic authentication. For doctor, check the selected remote's
+upload-pack advertisement over the canonical smart HTTP URL. Require
+HTTP 200, the upload-pack advertisement content type, the service
+packet, its flush and a valid bounded ref advertisement. Handle an
+empty repository. Report the Git version and the result of this probe.
+This checks gp's own credential. A developer's separate Git helper may
+still select another account. The alias flag in doctor describes the
+REPO argument, independent of the current directory's remotes.
+
+For push read the local origin without applying URL rewrites or following
+configuration includes. Require one credential-free URL matching the
+selected origin and /git/OWNER/NAME.git exactly. Reject a pushurl, even
+if equal, and multiple URLs. Resolve its owner/name independently and
+compare repository IDs. A permanent alias resolving to the same ID
+is safe. Show the old and canonical names to the user. Require the
+requested branch and oid to match HEAD before starting the transfer.
+After Git returns success, read the exact remote branch again through
+the authenticated API and compare the oid. Return a new PR link if the
+branch differs from main and main exists. A matching tip alone cannot
+prove an unacknowledged push succeeded.
+
+For PR checkout the relevant tip is the pull's current head branch.
+Read the pull and resolve that branch by name, fetch it into a clean
+repository, then verify the exact branch and repository identity again.
+This works even if the base was deleted. Never run code or recursively
+initialize submodules in fetched content. Clone and checkout must
+leave a usable origin and ordinary Git object database independent of
+temporary files. No tokens or provider variables may reach checkout
+steps, credential helpers or Git config.
+
+## Link and scripting examples
+
+The plain browse command returns /repos/{id}. For a pull request use
+/pulls/{number} below that root. Accept files, discussion or merge for
+--tab. A thread sets discussion when omitted and rejects a conflicting
+tab. Confirm the thread belongs to the requested pull. With --ref alone
+return the branch root. For --path require a file at that branch and
+include the blob's own oid field, which identifies the observed commit.
+A line requires a text preview and an existing line. Count from one and
+ignore a trailing empty part after the last newline. A URL carrying an
+oid must indicate a changed revision even without a line or search query.
+No link implies continuing authorization.
+
+Offer copyable clone and PR checkout commands on Code and PR pages.
+Use the [review command origin rules](review-agents.md#ui-and-compatibility)
+and a safe suggested relative directory. Include --anonymous only for
+a signed-out public read. Explain that the directory must be new and
+the user should check `gp auth status` for a private checkout. Commands
+use the numeric repository ID. Keep the ordinary Git clone URL available.
+
+For scripts, `gp schema` reads the public catalog without a credential.
+`gp api` uses normal authentication unless --anonymous is explicit.
+Anonymous mode allows a single GET or compatible paginated GET on a
+public or read operation. Accept --input - for bounded noninteractive
+stdin. Reject --input on GET or --query, --fields and --paginate on POST.
+Use --fields as shorthand for the fields query and reject both together.
+Only accept canonical positive decimal cursors on the three new lists.
+Invalid or repeated supplied values get 400 invalid_input at the host,
+including a limit above 25. No silent clamping.
+
+For this catalog version, both the backend and the CLI use the
+[generic_writes list](fixtures/tooling.json) for general POST access.
+It covers discussions, issues, PR creation, projects, profile, stars
+and inbox changes. These all need a request ID. For every other POST
+keep client false. GET is available unless excluded above. Never use
+the server's description to bypass local restrictions. Preserve the
+payload as data. A malformed or oversize generic response fails the
+whole operation with exit 3.
+
+The tests use the fixture as an independent expectation. Ship no runtime
+dependency on the checkout's docs directory. For unsupported operations
+and bad command syntax return exit 2 before the target request. If an
+old host has no schema return its ordinary 404 and an upgrade hint.
+Catalog reads do not count toward the 100 data pages. Preserve plain
+single-page results up to 8 MiB and terminal-safe JSON even on a TTY.

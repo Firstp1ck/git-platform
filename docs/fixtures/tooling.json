@@ -21,6 +21,60 @@
   "checkout":{"id":7,"directory":"/work/check","branch":null,"oid":"7777777777777777777777777777777777777777"},
   "clone":{"id":7,"directory":"/work/relay","branch":"main","oid":"3333333333333333333333333333333333333333"},
   "push":{"id":7,"branch":"fix/http","oid":"7777777777777777777777777777777777777777","new_pull":"http://127.0.0.1:8000/repos/7/pulls/new?ref=fix%2Fhttp"},
+  "doctor": {
+    "status": {
+      "name": "WORK",
+      "source": "binding",
+      "origin": "http://127.0.0.1:8000",
+      "identity": {
+        "user": "lab",
+        "scope": "account",
+        "repo_id": null
+      }
+    },
+    "git": "git version 2.56.1",
+    "repo": {
+      "id": 7,
+      "owner": "lab",
+      "name": "relay",
+      "role": "owner",
+      "visibility": "private",
+      "can_collaborate": true,
+      "can_push": true,
+      "can_administer": true,
+      "can_request_access": false,
+      "clone_url": "http://127.0.0.1:8000/git/lab/relay.git"
+    },
+    "alias": true,
+    "upload_pack": true
+  },
+  "blob_link": {
+    "url": "http://127.0.0.1:8000/repos/7?ref=fix%2Fhttp&path=notes.txt&view=blob&oid=7777777777777777777777777777777777777777&line=2"
+  },
+  "generic_writes": [
+    "/account/profile",
+    "/notifications/{notice_id}/state",
+    "/repos/{id}/issues",
+    "/repos/{id}/issues/{number}/comments",
+    "/repos/{id}/issues/{number}/links",
+    "/repos/{id}/issues/{number}/state",
+    "/repos/{id}/projects",
+    "/repos/{id}/projects/{project_id}/items",
+    "/repos/{id}/pulls",
+    "/repos/{id}/pulls/{number}/comments",
+    "/repos/{id}/pulls/{number}/threads",
+    "/repos/{id}/pulls/{number}/threads/{thread_id}/replies",
+    "/repos/{id}/pulls/{number}/threads/{thread_id}/state",
+    "/repos/{id}/star"
+  ],
+  "wrong_user": {
+    "code": "account_mismatch",
+    "detail": "Check the token for the selected account."
+  },
+  "unknown_push": {
+    "code": "push_unverified",
+    "detail": "Check the remote branch and commit before another push."
+  },
   "schema_example":{
     "version":1,
     "base":"/api/v1",
