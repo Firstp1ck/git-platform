@@ -412,6 +412,77 @@ def distribution_upgrade(root, data, backend, env, token, base):
     )
 
 
+def tooling_compatibility(root, data, env, previous, token):
+    # Keep a separate installation for the two server versions so neither
+    # writes to the upgrade test's original data directory.
+    copy = shutil.copytree(data, root / "before-tooling")
+    old = previous.parent / "cli/gp.py"
+    new = ROOT / "cli/gp.py"
+    isolated = dict(env, GIT_PLATFORM_DATA=str(copy), GIT_PLATFORM_TOKEN=token)
+    run(
+        sys.executable,
+        previous / "manage.py",
+        "migrate",
+        "--noinput",
+        env=isolated,
+        cwd=previous,
+    )
+
+    def cli(program, *args, missing=False):
+        result = run(
+            sys.executable,
+            program,
+            "--json",
+            *args,
+            cwd=root,
+            env=dict(isolated, GIT_PLATFORM_URL=url),
+            denied=missing,
+        )
+        if missing:
+            error = json.loads(result.splitlines()[-1])
+            assert error.get("status") == 404 and error["code"] == "not_found", (
+                args[:2],
+                error["code"],
+            )
+            return
+        return json.loads(result)
+
+    commands = (("repo", "list"), ("issue", "list", "1"), ("pr", "list", "1"))
+    with server(isolated, backend=previous) as url:
+        for command in commands:
+            assert cli(old, *command) == cli(new, *command)
+        cli(new, "schema", missing=True)
+        cli(new, "api", "/repos", missing=True)
+        isolated["GIT_PLATFORM_TOKEN_WORK"] = token
+        cli(
+            new,
+            "account",
+            "add",
+            "WORK",
+            "--user",
+            "alice",
+            "--origin",
+            url,
+            missing=True,
+        )
+        assert not (root / ".config/git-platform/accounts.json").exists()
+        assert cli(new, "repo", "show", "1")["owner"] == "alice"
+    run(*MANAGE, "migrate", "--noinput", env=isolated, cwd=BACKEND)
+    with server(isolated) as url:
+        for command in commands:
+            assert cli(old, *command) == cli(new, *command)
+        for path, field, value in (
+            ("/repos", "name", "relay"),
+            ("/repos/1/issues", "title", "Old issue"),
+            ("/repos/1/pulls", "title", "Old pull"),
+        ):
+            assert cli(new, "api", path, "--fields", field) == {
+                "items": [{field: value}],
+                "next": None,
+            }
+    print("Both clients read all three lists before and after the catalog upgrade.")
+
+
 def upgrade(
     root,
     previous_backend=None,
@@ -421,6 +492,7 @@ def upgrade(
     distribution_backend=None,
     automation_backend=None,
     integrations_backend=None,
+    advice_backend=None,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -523,6 +595,8 @@ def upgrade(
         landing_upgrade(root, data, landing_backend, env, git, owner_last, base, head)
     if distribution_backend:
         distribution_upgrade(root, data, distribution_backend, env, owner_last, base)
+    if advice_backend:
+        tooling_compatibility(root, data, env, advice_backend, owner_last)
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()

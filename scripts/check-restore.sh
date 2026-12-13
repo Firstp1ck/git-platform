@@ -14,6 +14,9 @@ git archive 1b96dd931768ec89e29527cd52d09e97989db782 backend cli | tar -xC "$tem
 git archive e0387cbf2985dbaf316f846ddf19de4f0ff803f8 backend cli | tar -xC "$temp/distribution"
 git archive 5b8497edec33588199bc18d0063acbcd832f5d09 backend cli | tar -xC "$temp/automation"
 git archive 5734086dd807dbe0118dffe73c1ac821147fb3f0 backend | tar -xC "$temp/integrations"
+mkdir "$temp/advice"
+git archive a3b507df3f9f9fad570559f16e158b5699e44b16 backend cli | tar -xC "$temp/advice"
 backend/.venv/bin/python -B tests/upgrade.py "$temp/review/backend" \
     "$temp/identity/backend" "$temp/discovery/backend" "$temp/landing/backend" \
-    "$temp/distribution/backend" "$temp/automation/backend" "$temp/integrations/backend"
+    "$temp/distribution/backend" "$temp/automation/backend" "$temp/integrations/backend" \
+    "$temp/advice/backend"
