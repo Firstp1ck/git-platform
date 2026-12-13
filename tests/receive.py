@@ -267,6 +267,13 @@ def interrupted_observation(folder, data, env, git, password):
     bare = data / "repos" / (rid + ".git")
     assert git("-C", bare, "rev-parse", "main") == head
     before = time.time()
+    with server(env) as url:
+        session = Session(url)
+        session.login("alice", password)
+        (pending,) = session.api("/recent?q=alice/changed")["items"]
+        assert pending["languages"] is None and pending["change"] is None
+        library = session.api("/library?q=alice/changed")
+        assert library["unknown"] == 1 and library["items"] == [pending]
     recovered = []
     for _ in range(2):
         run(*MANAGE, "refresh_discovery", rid, cwd=BACKEND, env=env)
