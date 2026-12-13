@@ -1926,3 +1926,25 @@ and optional content suffixes. Keep confirmation-sensitive actions in
 their dedicated commands. Account selection, local binding removal,
 diagnostics and Git return values have examples in the same proposal.
 This is design input for the later council. No tooling route is live yet.
+
+### Review-agent client compatibility
+
+At e495ecc Astra scored 8, Opus 6 and Neon 7. All requested changes
+before fan-out. In addition to the revisions above, use 409 policy_changed
+for a removed route before testing a policy no-op. Distinguish disabled
+advice from lost membership. Keep older Integrations and Review controls
+available. The command prefix removes the conflicting origin variable,
+restores the default loopback port and refuses unsupported origins.
+Only an open matching comparison can have current advice. Provider
+responses now exercise decimal metadata and ignored reasoning sections.
+Bound stdin independently of the regular file path.
+
+The backend worker should test stale policy and permission changes during
+preview, SQL replacement, a no-op receipt on downgrade, long and binary
+files, moved tips and same-tip lifecycle changes. The CLI worker should
+exercise every failure example, validate complete private output before
+printing success and reject accidental repeats. The web worker should
+test access transitions, pending edits, old servers, qualified historical
+labels and copied commands at each supported origin. Parent acceptance
+uses the seven restore baselines, three local TLS services, three exact
+handoffs, ordinary human review checks and browser-to-CLI comparisons.

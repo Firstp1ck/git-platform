@@ -13,7 +13,10 @@ can read shared advice without configuring an account with a provider.
 Show the provider, route, model, sponsor, time, base, head and whether
 the advice still applies. A pull request that was closed and reopened
 has a new generation, even if neither branch moved. Label earlier advice
-as historical and keep it available if a branch disappears.
+as historical and keep it available if a branch disappears. An entry
+applies only to an open PR with a confirmed current comparison matching
+its generation, base_oid and head_oid. Closed and merged PRs always
+show historical advice. While refreshing, withhold any current label.
 
 A member with collaboration rights can select an enabled provider and
 route, enter a model identifier and copy a local preview command. Include
@@ -126,8 +129,13 @@ already read a repository from sharing their own copy independently.
 - POST R/advice-policy takes {version,routes,request_id}. Require an
   unrestricted owner. Use string fields. The empty string disables all
   routes. Otherwise accept a comma-separated subset of current choices.
-  Check the version before no-op. Return 409 policy_changed on stale
-  versions. Increment and audit actual changes, return {ok:true}.
+  After owner authorization, envelope validation and receipt replay,
+  reject unknown route names, duplicates, whitespace or malformed
+  versions with 400 invalid_input. Check version, then check that all
+  proposed routes remain available, then check for a no-op. A stale
+  version or unavailable choice gets 409 policy_changed, even if the
+  saved list is unchanged. Allow clearing obsolete choices. Increment
+  and audit actual changes, return {ok:true}.
 - GET P/advice-preview requires collaboration rights. It takes route,
   model, version, generation, base_oid and head_oid. Model must match
   [A-Za-z0-9][A-Za-z0-9._-]{0,99}. Use a fixed instruction with the
@@ -226,10 +234,14 @@ commands share the same positional R N and required flags `--route ROUTE
   handoff only exports the prompt. No result is published. Never fall
   back to a different provider, payment method or handoff.
   Require `--output FILE` for a direct API and forbid it for handoffs.
-- `gp advice share --origin ORIGIN --actor USER --visibility-version V --body-file FILE [--request-id UUID]`
-  reads reviewed UTF-8 text from a file or stdin with a byte cap of
-  64,000. Preserve exact text including final newline. Report the digest
-  of those bytes and require a matching `--sha256` whenever --request-id is supplied.
+- `gp advice share --origin ORIGIN --actor USER --visibility-version V --body-file FILE [--sha256 SHA256] [--request-id UUID]`
+  reads reviewed UTF-8 text from a regular file without following
+  symlinks. Require --body-file. Use - for noninteractive stdin.
+  Read at most 64,001 bytes with a 30-second deadline. Reject more
+  than 64,000 bytes. Preserve exact text including final newline.
+  Report the digest of those bytes. Accept --sha256 on first share,
+  require it whenever --request-id is supplied, and verify any supplied
+  digest before transmission.
   Require the same trusted canonical origin and actor from preview on
   every attempt. Reject a different configured origin locally with exit 2
   and confirmation_changed before reading the file or making a request.
@@ -268,7 +280,10 @@ with the single prompt string and MODEL with the selected model.
 Accept HTTP 200 JSON only. Enforce a 300-second wall clock limit including
 DNS, connection, TLS and read. Give the Git host its own existing CLI
 deadline. Bound provider responses to 1 MiB, refuse compressed content
-and ignore extra metadata. Reject duplicate keys, tool calls, partial
+and ignore extra metadata. Allow finite JSON decimals in provider
+metadata. Reject duplicate keys at any depth, NaN, infinities and
+numeric overflow. Keep the host's integer-only JSON parser unchanged.
+Reject tool calls, partial
 results, blocked prompts and empty answers. Ignore separate OpenAI
 reasoning items, Google thought parts and Anthropic thinking blocks.
 Concatenate visible text in order without intermediate separators.
@@ -341,7 +356,9 @@ unexpected flag, an invalid digest, invalid file, absent API credential
 or changed confirmation with exit 2 before disclosure. Use local codes
 usage for invalid input and confirmation_changed for digest mismatch.
 For an entirely omitted preview run returns exit 2 with nothing_to_review.
-Provider errors get exit 3 and provider_unavailable or invalid_response.
+Use exit 3 with provider_unavailable for transport, timeout and
+non-200 responses, provider_incomplete for the output limits above,
+and invalid_response for other invalid 200 responses.
 Handle host errors as usual. Never send a request to a provider from
 preview, list, policy, set-policy or share. On run there is only one fresh
 host preview. Check every returned field, including instruction, echoed
@@ -349,6 +366,16 @@ pins, model, route, file kinds, unique paths, size limits and format,
 before computing the digest or sending. Reject unknown preview fields.
 
 ## UI and compatibility
+
+On 404 not_found from advice-policy show a section-level unavailable
+notice. Keep existing subscriptions, contribution policy, delivery
+history and human reviews usable. On this code give human CLI users
+an older-server hint while preserving JSON codes and exit status.
+Do not interpret repository_not_found as a version mismatch. Handle
+403 advice_disabled as an unavailable route, refresh the policy and
+preserve unrelated work. Only a confirmed permission loss should
+disable other controls. On 409 policy_changed keep the owner's edits
+visible for comparison and require a fresh confirmation.
 
 Add owner controls to Settings → Integrations. Show operator availability
 and saved choices separately. Allow a user to clear obsolete choices.
@@ -366,9 +393,16 @@ Keep provider output and credentials out of web forms, URLs and storage.
 Generate a copyable Linux shell command using the configured web origin
 and `python3.13 cli/gp.py advice preview` from the trusted installation
 directory. Warn against running a script in the checkout under review.
-Unset the other origin variable for that command. Validate every
-interpolated value and quote it as one
-argument. Never copy an executable command supplied by an API response.
+Use the actual page origin. For loopback use the Linux prefix
+`env -u GIT_PLATFORM_HTTPS_ORIGIN GIT_PLATFORM_URL='http://127.0.0.1:8000'`
+with the actual port, restoring :80 if implicit. For a trusted HTTPS DNS
+origin use `env -u GIT_PLATFORM_URL GIT_PLATFORM_HTTPS_ORIGIN='https://git.example.org'`
+with its actual normalized host and nondefault port. Never set the
+other variable to an empty string. On unsupported origins, including
+HTTP localhost, withhold the command and explain how to reopen the
+canonical loopback or HTTPS address. Never rewrite the origin silently.
+Validate every interpolated value and quote it as one argument.
+Never copy an executable command supplied by an API response.
 Offer a selectable fallback on clipboard failure. Clear the command on
 access, policy, model, route, tips or generation changes. Never transfer
 an account secret between the browser and CLI. The CLI preview identifies
