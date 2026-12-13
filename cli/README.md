@@ -268,10 +268,10 @@ Account before issuing another one. Repository and scope alone can match
 several tokens. Credential changes and recovery stay on the website or
 with the local operator.
 
-`auth tokens`, `auth package-tokens`, `access audit` and `explore` return
-up to 50 items, newest first. Use the last page's `next` ID as the
-exclusive `--before ID`. Stop
-when `next` is null. Keep the same credentials or `--anonymous` setting.
+`auth tokens`, `auth package-tokens`, `auth dispatch-tokens`, `access audit`
+and `explore` return up to 50 items, newest first. Use the previous page's
+`next` ID as the exclusive `--before ID`. Stop when `next` is null. Keep
+the same credentials or `--anonymous` setting.
 
 ## Browse and review
 
@@ -348,7 +348,10 @@ unchanged.
 
 Only the owner using an account token can report a manual check
 (`can_report`). Choose `pending`, `success`, `failure` or `cancelled`.
-The latest report for each required name must be `success`.
+The latest report for each required manual check must be `success`.
+The `checks_required` blocker also covers missing or unsuccessful runner
+checks. Members can compare `pr runner-checks` with the generation and
+revision in `pr review`. Refresh both if they differ.
 
 ```bash
 python3.13 cli/gp.py pr check 7 42 tests success "${pin[@]}"
@@ -424,11 +427,128 @@ survives removal. On `policy_changed`, read the rule again before editing.
 Human output refreshes it once after acknowledgement. With `--json`, run
 `policy show` separately since a replay can acknowledge an older edit.
 
-`policy set` replaces the whole rule for an existing branch. Supply 0 to 10 approvals
-and up to 16 unique check names matching `[a-z0-9][a-z0-9_-]{0,31}`, separated
-by commas without spaces. Omitting `--checks` clears the list. Omitting
+`policy set` replaces the manual settings and keeps any required workflows.
+Supply 0 to 10 approvals and up to 16 unique manual check names matching
+`[a-z0-9][a-z0-9_-]{0,31}`, separated by commas without spaces.
+Omitting `--checks` clears the list. Omitting
 `--queue-only` allows direct merges. You can protect up to 32 branches with
 names of at most 255 UTF-8 bytes.
+
+## Publish a workflow
+
+Repository members can inspect [workflows and runs](../docs/runs.md),
+including logs. Use the owner's unrestricted account token to validate,
+publish or disable a workflow. These examples use repository 7. Replace
+8 with the workflow revision ID returned by publication.
+
+Save a UTF-8 definition as `tests.json`. This example runs the test suite
+on demand on `main` and on pull requests targeting `main`.
+
+```json
+{
+  "branch": "main",
+  "triggers": ["manual", "pull"],
+  "interval": 0,
+  "steps": [
+    {"name": "unit", "argv": ["/usr/bin/python3", "-B", "-m", "unittest"], "seconds": 30}
+  ]
+}
+```
+
+Use version 0 for a new name. For a replacement, use its latest version
+from `workflow list`. Review the target, triggers, expanded commands and
+time budget from validation before publishing. Validation reserves nothing.
+
+```bash
+python3.13 cli/gp.py workflow list 7
+python3.13 cli/gp.py workflow validate 7 tests --version 0 --file tests.json
+python3.13 cli/gp.py workflow publish 7 tests --version 0 --file tests.json
+python3.13 cli/gp.py workflow show 7 8
+python3.13 cli/gp.py workflow history 7 8
+```
+
+gp reads the file once and sends its exact contents. The 16 KiB limit
+includes whitespace. Before publication gp prints the request UUID and
+SHA-256 to stderr. To recover a lost response, repeat the same command
+with `--request-id "$UUID" --sha256 "$DIGEST"` from that notice.
+Even a change to the line endings causes exit 2 before transmission.
+
+A step such as `{"uses":6}` pins a published revision with no triggers.
+While revision 6 is current, `python3.13 cli/gp.py workflow disable 7 6`
+disables the workflow and blocks its callers. Publishing a replacement
+leaves callers pinned. Update and republish the callers to use it.
+Branch and PR scans observe the latest tips and can miss intermediate
+changes. Scheduled workflows use UTC.
+
+## Request a run and inspect its output
+
+Writers can submit the current branch tip or an open PR. For a branch,
+set `OID` to the full lowercase commit ID on the workflow's branch.
+For a PR, take the generation and both tips from the same
+[`pr review` response](#review-a-specific-comparison). The runner tests
+the PR head. A moved tip requires a new review and submission.
+
+```bash
+python3.13 cli/gp.py workflow dispatch 7 8 --oid "$OID"
+python3.13 cli/gp.py pr run 7 42 8 --generation "$G" --base-oid "$BASE" --head-oid "$HEAD"
+python3.13 cli/gp.py pr runner-checks 7 42
+python3.13 cli/gp.py run list 7 --name tests --trigger pull --ref fix/http --status waiting
+python3.13 cli/gp.py run show 7 51
+python3.13 cli/gp.py run logs 7 51 --step unit --find 'AssertionError' --context 3
+python3.13 cli/gp.py --json run logs 7 51
+```
+
+A receipt confirms admission. Use its run ID in place of 51 to check
+progress. An operator must enable the worker. Run filters combine exact
+matches. For PRs `--ref` selects the head branch. Pass `--before ID` to
+`run list` or `workflow history` with the previous page's `next` value.
+
+Logs appear after cleanup and final permission and source checks. gp
+searches locally for a case-sensitive literal of 1 to 200 characters.
+Line numbers start at 1 within each step. Matches link to the selected
+line and show two lines of context on each side by default. Choose 0 to
+10 with `--context`. Human output escapes controls and marks truncated
+or expired logs. With `--json` omit all log filters to get the complete
+response. Treat the decoded text as untrusted. Logs expire after 30 days.
+
+Use `python3.13 cli/gp.py run cancel 7 51` to request cancellation. Check
+`run show` until the worker stops. Only the operator can resolve
+`recovery_required`. After a terminal result, `python3.13 cli/gp.py run rerun 7 51`
+requests a new attempt on the same revision and source. Both must still
+be current. Branch reruns require the manual trigger even after a scan,
+schedule or external dispatch.
+
+### Require runner checks before merging
+
+Use the owner's account token. Read the current version before each edit.
+The policy and workflow requirements share that version.
+
+```bash
+python3.13 cli/gp.py workflow requirements 7 --branch main
+python3.13 cli/gp.py workflow require 7 --branch main --version 4 --workflows tests
+```
+
+Choose up to 16 distinct enabled pull workflows for the protected branch,
+separated by commas. Only the latest applicable PR run for each name
+counts. A new waiting attempt immediately supersedes an older success.
+Manual reports cannot satisfy a runner requirement. To remove protection,
+first clear the list with `--workflows ''`, then read the updated version
+for `policy remove`. Older servers may return `404 not_found` for automation
+routes. Existing review, policy and token commands work independently.
+
+### Dispatch from another system
+
+The owner creates and revokes dispatch tokens in the browser on Account.
+With an unrestricted account token, `python3.13 cli/gp.py auth dispatch-tokens`
+lists token IDs, repository IDs, workflow revisions and issuance UUIDs.
+The secret appears only once in the browser.
+
+Set `GIT_PLATFORM_TOKEN` to a dedicated dispatch token only for
+`workflow dispatch`. Supply the commit separately. The token requires
+the external trigger and works only for its repository and revision.
+It cannot read runs or logs. **Retry dispatch with the original credential.**
+The same request UUID with another dispatch token or an account credential
+can admit a separate run.
 
 ## Search a branch and track a fix
 
@@ -671,10 +791,11 @@ identify the discussion.
 
 Every write except `repo create` prints its UUID to stderr before sending.
 If the outcome is unknown, repeat the **identical** command as the same
-account with `--request-id UUID` using that UUID, even after a push. You
-can also supply a fresh UUID on the first attempt. File uploads also
-require the matching `--sha256` with an explicit UUID. Changing the target or
-payload of a saved submission gives `request_id_conflict`. Omitting the
+account with `--request-id UUID` using that UUID, even after a push.
+For workflow dispatch, keep the exact credential. You can also supply
+a fresh UUID on the first attempt. File uploads and `workflow publish`
+require the matching `--sha256` with an explicit UUID. Changing the target
+or payload of a saved submission gives `request_id_conflict`. Omitting the
 flag generates a new UUID and can create a duplicate. The client never
 retries a write automatically. A replay acknowledges the original request,
 even after another change. The server checks current permissions before
