@@ -1,6 +1,6 @@
 # GitHub Actions compatibility for Git Platform
 
-**Implementation preparation, 13 December 2026.** A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
+**M0 in progress, 13 December 2026.** A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
 
 The [implementation checklist](#implementation-checklist) tracks the evidence for each milestone. Execution remains unapproved until the M0 experiment passes.
 
@@ -261,15 +261,16 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 
 ### Product decisions before enablement
 
-The following defaults are recommendations. They do not authorize deployment, purchases, external access or migration of user data.
+The product owner approved the following policies and verification limits on 13 December 2026. The first Linux pool must provide guest administrator privileges and access to Docker inside the guest. M0 must demonstrate the observation boundary with both available. The host Docker socket stays inaccessible. Production activation, purchases, real deployments and migration of user data remain outside this approval.
 
-| Decision owner | Proposed default | Decide before |
+| Decision owner | Policy | Applies at |
 | --- | --- | --- |
 | Product owner | Preserve owner approval of YAML and dependency changes, immutable rerun pins and private automation reads even on public repositories. Expose differences from hosted behavior. | M1 policy contract |
 | Product owner and repository owners | Allow reviewed local action mirrors, no implicit internet or organization-wide secret inheritance. Keep repositories with the same owner isolated until an explicit organization model exists. | M4 external dependencies and M7 sharing |
 | Product owner and operator | Keep secrets and deploys limited to reviewed inputs, independent approval and approved destinations. Restrict failed-run artifact retention to explicitly approved diagnostics. | M6 retention and M7 deployment |
 | Product owner | Opt in to isolated fork checks separately, require actual success on protected jobs and preserve single-change queue candidates. | M8 enablement |
-| Operator | Choose local pool sizes, supported labels, storage and egress ceilings, permitted image sources and issuer domain. Revisit distributed storage only if measured pressure warrants it. | Each pool's activation and M10 tuning |
+| Product owner and operator | Verify with fresh local KVM guests, the M2 limits and verified public dependencies. Disable external services. Missing native Windows and macOS pools block certification. | M0 onward |
+| Operator | Configure live pool sizes, supported labels, storage and egress ceilings, permitted image sources and issuer domain before activation. Revisit distributed storage only if measured pressure warrants it. | Each pool's activation and M10 tuning |
 
 ## Implementation handoff and completion
 
@@ -312,9 +313,9 @@ The [Arch release](https://archlinux.org/download/) selected for the disposable 
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
-2. [ ] Record the owner's decisions on workflow approval, rerun pins, privacy, mirrors and secret sharing.
-3. [ ] Record deployment approval, artifact retention, fork and queue policy.
-4. [ ] Record maximum job privileges and the verification pools, budgets and network policy.
+2. [x] Owner approval covers YAML and dependency changes. Keep rerun pins immutable, run details private, mirrors reviewed and repositories isolated. No implicit internet access or secret sharing.
+3. [x] Require independent approval and approved deployment targets. Keep only approved diagnostics after failure. Fork checks are opt-in and isolated. Every required job must pass. Test one change per queue candidate.
+4. [x] Require guest administrator and guest Docker access from the first Linux job. Verify under the [approved KVM conditions](#product-decisions-before-enablement). Treat unavailable native pools as blockers.
 5. [x] Verify the plan edge cases. The [review decisions](#review-decisions) below extend the numbered checks. Before each wave, freeze its upstream examples, substitutions, companion repositories, payloads, dependencies, licenses, images and independent expected outcomes. Keep separate negative cases.
 
 ### M0. One authorized job
