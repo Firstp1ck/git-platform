@@ -4,7 +4,7 @@
 
 The action pins live only in [`../compatibility/manifest.json`](../compatibility/manifest.json) under `action_pins`. The verifier reads each commit, tree and `package_lock_sha256` from there. This directory vendors no package or action code, and the inventory does not clear anything for redistribution. Licenses and gaps are listed below.
 
-Recorded 2026-12-13. Maintenance owner: the integration owner, who maintains the M0 pins according to the plan's M0 fixture handoff. No named person has been assigned yet. A pin change in the manifest requires a new inventory, and the verifier fails until that inventory exists.
+The integration owner maintains the M0 pins. This inventory was recorded on 2026-12-13. Review each new pin and regenerate the inventory if its dependency records change. A different commit with the same lockfile can pass this check. Review the new action bundle and its notices separately.
 
 ## How the entries were selected and checked
 
@@ -18,15 +18,15 @@ Recorded 2026-12-13. Maintenance owner: the integration owner, who maintains the
 
 | `license` field | Packages | What redistribution has to carry |
 | --- | --- | --- |
-| `MIT` | 176 | Copyright and permission notice |
-| `ISC` | 22 | Copyright and permission notice |
-| `Apache-2.0` | 12 | License text. None of the 12 tarballs has a `NOTICE` file. |
-| `(Apache-2.0 AND BSD-3-Clause)` | 3: `@protobuf-ts/plugin-framework@2.9.4`, `@protobuf-ts/runtime@2.9.4`, `@protobuf-ts/runtime@2.11.1` | Both licenses apply at the same time, not either one |
-| `0BSD` | 5 (`tslib`) | No notice requirement. The tarballs still ship `LICENSE.txt` and `CopyrightNotice.txt`. |
-| `BlueOak-1.0.0` | 2: `jackspeak@2.3.6`, `path-scurry@1.10.2` | License text or a link to it |
-| `MIT/X11` | 2: `chainsaw@0.1.0`, `traverse@0.3.9` | Not an SPDX identifier. Read as MIT, but that reading is an inference. |
-| `BSD-3-Clause`, `BSD-2-Clause` | 1 each: `ieee754@1.2.1`, `webidl-conversions@3.0.1` | Copyright notice, conditions and disclaimer |
-| none | 1: `buffers@0.1.1` | Unresolved. See below. |
+| [`MIT`](https://spdx.org/licenses/MIT.html) | 176 | Copyright and permission notice |
+| [`ISC`](https://spdx.org/licenses/ISC.html) | 22 | Copyright and permission notice |
+| [`Apache-2.0`](https://www.apache.org/licenses/LICENSE-2.0) | 12 | Include the license. Preserve applicable notices and mark modified files. None of the 12 tarballs has a `NOTICE` file. |
+| `(Apache-2.0 AND BSD-3-Clause)` | 3 (`@protobuf-ts/plugin-framework@2.9.4`, `@protobuf-ts/runtime@2.9.4`, `@protobuf-ts/runtime@2.11.1`) | Both licenses apply |
+| [`0BSD`](https://spdx.org/licenses/0BSD.html) | 5 (`tslib`) | No notice requirement. The tarballs still ship `LICENSE.txt` and `CopyrightNotice.txt`. |
+| [`BlueOak-1.0.0`](https://blueoakcouncil.org/license/1.0.0) | 2 (`jackspeak@2.3.6`, `path-scurry@1.10.2`) | License text or a link to it |
+| `MIT/X11` | 2 (`chainsaw@0.1.0`, `traverse@0.3.9`) | [MIT](https://spdx.org/licenses/MIT.html) and [X11](https://spdx.org/licenses/X11.html) have distinct texts. Review the actual notices before distribution. |
+| [`BSD-3-Clause`](https://spdx.org/licenses/BSD-3-Clause.html), [`BSD-2-Clause`](https://spdx.org/licenses/BSD-2-Clause.html) | 1 each for `ieee754@1.2.1` and `webidl-conversions@3.0.1` | Copyright notice, conditions and disclaimer |
+| none | 1 (`buffers@0.1.1`) | Unresolved. See below. |
 
 The actions' own MIT license covers the action source. It does not license this transitive code. Upstream's `.licenses/npm/*.dep.yml` records do not track the locks exactly. Comparing exact `name@version` pairs, upload has 6 lock entries without a record and 23 records not in its lock. Download has 55 without a record and 44 extra records. Cache has 3 without a record, the three `form-data` versions. Checkout matches. None of the action trees ships a third-party license file in `dist/`.
 
@@ -69,12 +69,15 @@ The verifier uses only Python's standard library and Git. It reads the manifest 
 3. Optionally check the tarballs as well: all lock integrity values, tarball SHA-256, `package.json` identity and license, and notice file digests. `--urls` prints the 225 file names and registry URLs, which have already passed the URL check. Fetch them into an empty directory:
 
    ```sh
-   tgz=$(mktemp -d)
-   python3 -I -B tests/actions/dependencies/verify.py --pins "$pins" --urls |
-   while read -r file url; do
-     curl -fsS --proto =https --max-redirs 0 --max-time 60 --max-filesize 20000000 -o "$tgz/$file" "$url"
-   done
-   python3 -I -B tests/actions/dependencies/verify.py --pins "$pins" --tarballs "$tgz"
+   (
+     set -e
+     tgz=$(mktemp -d)
+     python3 -I -B tests/actions/dependencies/verify.py --pins "$pins" --urls > "$tgz/urls"
+     while read -r file url; do
+       curl -q -fsS --proto =https --max-redirs 0 --max-time 60 --max-filesize 20000000 -o "$tgz/$file" "$url"
+     done < "$tgz/urls"
+     python3 -I -B tests/actions/dependencies/verify.py --pins "$pins" --tarballs "$tgz"
+   )
    ```
 
    The download is about 20 MB. Tarballs are read in memory and never extracted.

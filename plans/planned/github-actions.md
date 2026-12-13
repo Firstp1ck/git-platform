@@ -336,6 +336,12 @@ On 13 December 2026 the integration owner checked the four pinned lockfiles with
 
 The upstream notice directories miss some locked versions. Both artifact bundles include all 7,057 bytes of the `buffers@0.1.1` implementation. The [action notice](https://github.com/actions/download-artifact/blob/634f93cb2916e3fdff6788551b99b062d0335ce0/.licenses/npm/buffers.dep.yml) lists no license. The [author's later MIT/X11 declaration](https://github.com/bitpay/node-buffers/commit/1b745ee35d33eb166e15ef1866073a07c6d7de87) accompanies a byte-identical `index.js`, SHA-256 `97801e296ba5f3c32242f647e1daac5917e300367fed7935ab1e62f40adb1b8a`. This evidence covers the source match. Checklist item 6 remains open for the complete notices, bundle contents, runtimes and redistribution review.
 
+Opus committed the [dependency inventory and offline verifier](../../tests/actions/dependencies/README.md) at `66c0ace`, integrated at `0e150ff`. This is a simple test-only unit. At that revision the integration owner ran `python3 -IB -m unittest discover -s tests/actions/dependencies` and `verify.py --pins DIR` with and without `--tarballs DIR` under `t3-build`. Eight tests passed. All 225 records matched independent package checks. Five warm runs gave median times of 51 ms for lockfiles and 377 ms with archives on the development host. These timings cover only the verifier.
+
+**SOL-D1, accepted.** A new synthetic commit with an identical tree passed the archive check. The recipe now requires a fresh review of each action pin and describes when its dependency records change. Updating a license field and its flags consistently also passed the lock-only check, but failed with archives supplied. Require archive evidence for notice and license claims.
+
+**Download recipe, corrected.** With a mismatched checkout lock digest, `--urls` exited 1 after printing 208 rows. The recipe must check the command's exit status before using any row. An offline replay of the revised example with a local file source made zero reads with incomplete pins and verified all 225 packages with complete pins.
+
 ### M0 fixture review
 
 The initial fixture review at `48893bc` covers data only. This is a simple preparatory unit. The engine review covers the execution boundary separately.
