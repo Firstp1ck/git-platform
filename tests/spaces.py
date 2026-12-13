@@ -114,7 +114,7 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         session.login(user, passwords[user])
         return session
 
-    def gp(*args, actor="alice", **extra):
+    def gp(*args, actor="alice", cwd=folder, **extra):
         return json.loads(
             run(
                 sys.executable,
@@ -122,6 +122,7 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
                 ROOT / "cli/gp.py",
                 "--json",
                 *args,
+                cwd=cwd,
                 env=dict(
                     env,
                     GIT_PLATFORM_URL=url,
@@ -351,6 +352,58 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
             "Old public clone, staged push, consent renewal and automatic publication passed."
         )
 
+        def public_objects(oid):
+            return {
+                oid,
+                git(original, "rev-parse", oid + "^{tree}"),
+                git(original, "rev-parse", oid + ":guide"),
+            }
+
+        allowed = baseline | public_objects(released)
+        assert objects(original) == objects(store) == allowed
+        for remote_ref in ("refs/heads/candidate", tip, draft):
+            git(original, "fetch", "origin", remote_ref, denied=True)
+        clone = folder / "second-private"
+        gp(
+            "space",
+            "clone",
+            "1",
+            sid,
+            clone,
+            actor="ben",
+            GIT_PLATFORM_SPACE_TOKEN=token,
+        )
+        assert git(clone, "rev-parse", "origin/candidate") == tip
+        (path / "guide").write_text("Second public edit\n")
+        (path / "budget").write_text("Internal revision\n")
+        git(path, "commit", "-am", "Internal revisions")
+        tip = git(path, "rev-parse", "HEAD")
+        hidden.update((tip, git(path, "rev-parse", "HEAD:budget")))
+        for action in ("preview", "push"):
+            gp(
+                "space",
+                action,
+                "1",
+                sid,
+                "--branch",
+                "candidate",
+                actor="ben",
+                cwd=path,
+                GIT_PLATFORM_SPACE_TOKEN=token,
+            )
+        update = gp("space", "status", "1", sid, "--branch", "candidate")["items"][0]
+        assert update["state"] == "published" and update["oid"] == tip
+        assert update["pull"] == status["pull"]
+        git(original, "fetch")
+        assert git(original, "rev-parse", update["public_oid"] + "^") == released
+        released = update["public_oid"]
+        allowed |= public_objects(released)
+        assert git(original, "show", released + ":guide") == "Second public edit"
+        assert objects(original) == objects(store) == allowed
+        print(
+            "Plain Git and gp retained both private commits and updated the same public PR."
+        )
+
         version = str(ben.api(s)["version"])
         payload = folder / "notes.txt"
         payload.write_bytes(b"Private handout")
@@ -447,7 +500,7 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         assert alice.api(s + "/status")["items"][0]["state"] == "held"
         assert not alice.api(s)["rules"][0]["active"]
         git(original, "fetch")
-        assert git(original, "show", released + ":guide") == "Approved edit"
+        assert objects(original) == objects(store) == allowed
         assert git(path, "rev-parse", "HEAD") not in objects(original)
         old_remote = git(path, "remote", "get-url", "origin")
     restored = shutil.copytree(folder / "data", folder / "restored")
