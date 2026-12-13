@@ -15,6 +15,31 @@ switches between them. Pick the installation default in either slot to
 follow the operator's choice. An explicit choice of Git Platform keeps
 the original violet palette even if the operator changes the default.
 
+## Make a personal theme
+
+1. In **Theme library**, select a palette and choose **Duplicate** to
+   start from its colors. **Create** starts a new palette. Use HTTPS or
+   a loopback address so the browser can generate a personal ID.
+2. Give it a name and adjust the colors. Use the sample diff to check
+   additions, deletions and focus. Follow any contrast warnings before
+   saving. The rest of the page keeps its saved colors while you edit.
+3. Check the **Light theme** and **Dark theme** selections. A theme only
+   appears in the modes it supports. Choose **Save appearance** to save
+   both selections and the library together. **Cancel** discards the draft.
+
+**Reset selections** follows the installation defaults and keeps your
+library. **Delete theme** asks for confirmation and resets any selection
+using that theme. Save to apply either change.
+
+Use **Export** to share the palette as JSON without your account ID.
+**Import** also accepts compatible T3 Code version 1 files. The importer
+keeps matching color roles and lists skipped roles, such as toolbar and
+terminal colors. It drops collection and management metadata. Use opaque
+`#RRGGBB` values even for skipped colors. Check the sample before saving.
+
+If another tab saved first, your draft stays open. Export any palette
+you want to keep before reloading the saved version.
+
 ## Publish a shared theme
 
 Anyone who can reach the site can read the shared names and colors.

@@ -56,6 +56,7 @@ def exercise(folder, browser):
             expected=409,
             error="appearance_changed",
         )
+        expected = examples["saved"]
         if browser:
             run(
                 "node",
@@ -64,6 +65,11 @@ def exercise(folder, browser):
                 env=os.environ,
                 timeout=45,
             )
+            settings = expected["settings"]
+            expected = dict(
+                expected, version=2, settings=dict(settings, light=settings["dark"])
+            )
+            assert second.api(PATH) == expected
     refused = manage("migrate", "hosting", "0015", "--noinput", denied=True)
     assert "Restore the offline backup to remove saved themes." in refused
     catalog.unlink()
@@ -72,7 +78,7 @@ def exercise(folder, browser):
         assert client.api("/themes")["configuration"] == "invalid"
         client.login("lab", password)
         assert client.api(PATH, write) == examples["ack"]
-        assert client.api(PATH) == examples["saved"]
+        assert client.api(PATH) == expected
     print(
         "Appearance upgrade, two sessions, downgrade refusal and receipt replay passed."
     )

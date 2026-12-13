@@ -34,13 +34,34 @@ try {
   const first = await device();
   const root = first.locator("html");
   await expect(root).toHaveCSS("background-color", "rgb(22, 28, 38)");
-  await first.getByRole("radio", { name: "Light", exact: true }).check();
-  await expect(root).not.toHaveCSS("background-color", "rgb(22, 28, 38)");
+  const lightMode = (page) =>
+    page
+      .getByRole("radiogroup", { name: "Theme", exact: true })
+      .getByRole("radio", { name: "Light", exact: true });
+  await lightMode(first).check();
+  const lightSlot = first.getByRole("combobox", {
+    name: "Light theme",
+    exact: true,
+  });
+  await expect(lightSlot).toHaveValue("builtin:paper");
+  await lightSlot.selectOption({ label: "Fjord" });
+  await expect(root).not.toHaveCSS("background-color", "rgb(236, 239, 244)");
+  await first.getByRole("button", { name: "Save appearance" }).click();
+  await expect(root).toHaveCSS("background-color", "rgb(236, 239, 244)");
   const second = await device();
   await expect(second.locator("html")).toHaveCSS(
     "background-color",
     "rgb(22, 28, 38)",
   );
+  await lightMode(second).check();
+  await expect(second.locator("html")).toHaveCSS(
+    "background-color",
+    "rgb(236, 239, 244)",
+  );
+  await second
+    .getByRole("radiogroup", { name: "Theme", exact: true })
+    .getByRole("radio", { name: "System" })
+    .check();
   await second.getByRole("button", { name: "Sign out" }).click();
   await expect(second.getByLabel("Username")).toBeVisible();
   await expect(second.locator("html")).toHaveCSS(
