@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -75,7 +76,7 @@ def check_fixtures():
 
 
 def exercise_personal(
-    folder, url, passwords, cli, git, manage, *, browser, screenshots
+    folder, url, passwords, cli, git, manage, *, browser_token, screenshots
 ):
     from acceptance import ROOT, run
     from identity import Session
@@ -248,7 +249,26 @@ def exercise_personal(
 
     cli("pins", "set", "--version", "5", "--ids", rid, "--confirm-public", actor="bob")
     assert guest.api("/people/bob")["bio"] == "I collect guides."
-    cli("repo", "unstar", rid, actor="bob")
+    if browser_token:
+        run(
+            "node",
+            ROOT / "tests/browser_pins.mjs",
+            env=os.environ,
+            stdin=json.dumps(
+                {
+                    "url": url,
+                    "rid": rid,
+                    "python": sys.executable,
+                    "script": str(ROOT / "cli/gp.py"),
+                    "token": browser_token,
+                    "home": str(folder),
+                }
+            ),
+            timeout=35,
+        )
+        print("A guest lost the biography when the last pin disappeared between reads.")
+    else:
+        cli("repo", "unstar", rid, actor="bob")
     assert bob.api("/account/pins") == {"version": 7, "items": []}
     bob.api(
         "/account/pins",
@@ -273,7 +293,7 @@ def exercise_personal(
     feed = cli("feed", actor="bob")
     assert feed["signals"] == ["python", "typescript"]
     assert ids(feed) == [int(rid)] and feed["items"][0]["overlap"] == feed["signals"]
-    if browser:
+    if browser_token:
         run(
             "node",
             ROOT / "tests/browser_personal.mjs",

@@ -280,7 +280,7 @@ def exercise(
                 cli,
                 git,
                 manage,
-                browser=browser,
+                browser_token=tokens["bob"] if browser else None,
                 screenshots=screenshots,
             )
             return
