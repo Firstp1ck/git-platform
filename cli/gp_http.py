@@ -156,7 +156,7 @@ def exchange(
             if expected is not None and status == 200:
                 return status, verified_content(response, expected)
             # A discussion can include 1,000 comments of 16k escaped code points.
-            if action in ("detail", "pulls"):
+            if action in ("detail", "pulls", "space_pull"):
                 limit = 224 * 1024 * 1024
             if status >= 400:
                 limit = 64 * 1024

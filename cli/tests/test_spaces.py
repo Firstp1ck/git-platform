@@ -68,6 +68,13 @@ class SpaceTests(LoopbackCase):
         self.assertEqual(json.loads(mode.stdout), DATA["mode"])
         self.assertNotIn("Authorization", self.server.calls[0][3])
 
+    def test_private_review_can_exceed_the_default_response_limit(self):
+        template = DATA["pull"]["comments"][0]
+        comments = [dict(template, id=i, action="comment", body="x" * 16000) for i in range(1, 551)]
+        response = dict(DATA["pull"], comments=comments)
+        result = self.private(["space", "pr", "show", *SPACE, "1"], response, machine=True)
+        self.assertEqual(json.loads(result.stdout), response)
+
     def test_read_examples_and_local_status_filter(self):
         detail = dict(
             DATA["detail"],
