@@ -190,6 +190,7 @@ def exercise(
     automation=False,
     integrations=False,
     advice=False,
+    tooling=False,
     runner=False,
 ):
     env = {
@@ -267,6 +268,11 @@ def exercise(
         review_agents.check_fixtures()
         review_agents.configure_routes(env)
     with server(env) as url:
+        if tooling:
+            from tooling import exercise_tooling
+
+            exercise_tooling(folder, url, env, tokens, manage, cli, git)
+            return
         if advice:
             review_agents.exercise_advice(
                 folder,
@@ -772,6 +778,11 @@ if __name__ == "__main__":
         action="store_true",
         help="exercise review handoff without a provider",
     )
+    mode.add_argument(
+        "--tooling",
+        action="store_true",
+        help="exercise accounts, scripting and Git shortcuts",
+    )
     parser.add_argument(
         "--runner",
         action="store_true",
@@ -796,5 +807,6 @@ if __name__ == "__main__":
             automation=args.automation,
             integrations=args.integrations,
             advice=args.advice,
+            tooling=args.tooling,
             runner=args.runner,
         )

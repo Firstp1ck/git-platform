@@ -1,8 +1,10 @@
 """Cross-check the scripting catalog against existing public row shapes."""
 
 import json
+import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 
@@ -84,6 +86,154 @@ def check_fixtures():
         assert url.path.startswith("/repos/7/")
     print(
         "Account selection, schema examples and all three projection field sets agree."
+    )
+
+
+def exercise_tooling(folder, url, env, tokens, manage, cli, git):
+    from acceptance import ROOT, run
+
+    client = (sys.executable, ROOT / "cli/gp.py", "--json")
+    aliases = dict(
+        env,
+        GIT_PLATFORM_URL=url,
+        GIT_PLATFORM_TOKEN=tokens["bob"],
+        GIT_PLATFORM_TOKEN_WORK=tokens["alice"],
+        GIT_PLATFORM_TOKEN_READ=tokens["bob"],
+    )
+
+    def gp(*args, cwd=folder, config=aliases, error=None):
+        output = run(
+            *client, *args, env=config, cwd=cwd, denied=error is not None, timeout=135
+        )
+        assert not any(value in output for value in tokens.values())
+        if error is not None:
+            assert json.loads(output.splitlines()[-1])["code"] == error
+            return
+        return json.loads(output)
+
+    check_catalog(gp("schema", config=dict(env, GIT_PLATFORM_URL=url)))
+    repo = cli("repo", "create", "relay")
+    rid = str(repo["id"])
+    manage("grant", "alice/relay", "bob", "reader")
+    for name, user in (("WORK", "alice"), ("READ", "bob")):
+        gp("account", "add", name, "--user", user, "--origin", url)
+    config_path = folder / ".config/git-platform/accounts.json"
+    assert config_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.parent.stat().st_mode & 0o777 == 0o700
+    assert not any(value in config_path.read_text() for value in tokens.values())
+    assert gp("auth", "status")["identity"]["user"] == "bob"
+    work = ("--account", "WORK")
+    read = ("--account", "READ")
+    wrong = dict(aliases, GIT_PLATFORM_TOKEN_WORK=tokens["bob"])
+    gp(*work, "repo", "show", rid, config=wrong, error="account_mismatch")
+    assert gp(*work, "doctor", rid)["upload_pack"] is True
+
+    source = folder / "source : α"
+    empty = gp(*work, "repo", "clone", "alice/relay", str(source))
+    assert empty["oid"] is None and empty["branch"] == "main"
+    gp("account", "bind", "WORK", cwd=source)
+
+    def local(*args):
+        return git("-C", source, *args)
+
+    local("config", "user.name", "Alice")
+    local("config", "user.email", "alice@example.invalid")
+    name = "notes α.txt"
+    (source / name).write_text("first\n")
+    local("add", name)
+    local("commit", "-m", "Initial notes")
+    base = local("rev-parse", "HEAD")
+    push = ("repo", "push", rid, "--branch")
+    assert gp(*push, "main", "--oid", base, cwd=source)["new_pull"] is None
+    cli("repo", "rename", rid, "relay-core")
+    assert gp("doctor", "alice/relay", cwd=source)["alias"] is True
+    assert gp("auth", "status", cwd=source)["source"] == "binding"
+    assert gp(*read, "auth", "status", cwd=source)["identity"]["user"] == "bob"
+    topic = "fix/http"
+    local("switch", "-c", topic)
+    (source / name).write_text("first\nsecond\n")
+    local("commit", "-am", "Second line")
+    head = local("rev-parse", "HEAD")
+    command = (*push, topic, "--oid", head)
+    gp(*read, *command, cwd=source, error="forbidden")
+    assert not git("ls-remote", repo["clone_url"], "refs/heads/" + topic)
+    refs = local("show-ref")
+    raw = gp(*command, cwd=source)
+    assert raw["oid"] == head and raw["branch"] == topic
+    link = urlsplit(raw["new_pull"])
+    assert link.path == f"/repos/{rid}/pulls/new"
+    assert parse_qs(link.query) == {"ref": [topic]}
+    assert local("show-ref") == refs
+    assert local("remote", "get-url", "origin") == repo["clone_url"]
+    assert git("ls-remote", repo["clone_url"], "refs/heads/" + topic).startswith(head)
+    pull = cli(
+        "pr",
+        "create",
+        rid,
+        "--base",
+        "main",
+        "--head",
+        topic,
+        "--title",
+        "Review notes",
+    )
+    number = str(pull["number"])
+    detached = folder / "detached"
+    result = gp(*read, "pr", "checkout", "alice/relay", number, str(detached))
+    assert result["oid"] == head and result["branch"] is None
+    assert git("-C", detached, "rev-parse", "HEAD") == head
+    assert git("-C", detached, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert (
+        git("-C", detached, "remote", "get-url", "origin")
+        == url + "/git/alice/relay-core.git"
+    )
+    assert (detached / name).read_text() == "first\nsecond\n"
+    for checkout in (source, detached):
+        git("-C", checkout, "fsck", "--strict")
+        assert not any(
+            value in (checkout / ".git/config").read_text() for value in tokens.values()
+        )
+    blob = gp(*read, "browse", rid, "--ref", topic, "--path", name, "--line", "2")
+    assert parse_qs(urlsplit(blob["url"]).query) == {
+        "ref": [topic],
+        "path": [name],
+        "line": ["2"],
+        "view": ["blob"],
+        "oid": [head],
+    }
+    print(
+        "Two accounts, a renamed origin, an unchanged checkout and a detached PR agreed."
+    )
+
+    endpoint = f"/repos/{rid}/issues"
+    issue = folder / "issue.json"
+    issue.write_text(json.dumps({"title": "First issue", "body": "One write."}))
+    submit = (
+        *read,
+        "api",
+        endpoint,
+        "--method",
+        "POST",
+        "--input",
+        str(issue),
+        "--request-id",
+        str(uuid4()),
+    )
+    first = gp(*submit)
+    assert gp(*submit) == first and first["author"] == "bob"
+    second = cli("issue", "create", rid, "--title", "Second issue")
+    listing = (*read, "api", endpoint, "--query", "limit=1", "--fields", "title")
+    rows = [{"title": item["title"]} for item in (second, first)]
+    assert gp(*listing) == {"items": rows[:1], "next": second["number"]}
+    assert gp(*listing, "--paginate") == {"items": rows, "next": None}
+    manage("revoke", "alice/relay-core", "bob")
+    gp(*read, "doctor", rid, error="repository_not_found")
+    gp(*listing, "--paginate", error="repository_not_found")
+    gp("account", "unbind", "--path", str(source), config=env)
+    gp("account", "remove", "WORK", config=env)
+    assert gp("auth", "status", cwd=source)["source"] == "environment"
+    print(
+        "The issue receipt replayed once. Pagination omitted the key and respected revocation."
     )
 
 
