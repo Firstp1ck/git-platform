@@ -211,6 +211,11 @@ def serialize(row):
 def entries(request, repo, number):
     if request.method == "POST":
         receipt, data = write_fields(request, *INPUTS, "actor", "visibility_version", "body")
+        # An acknowledged share can be recovered even during a long push.
+        with transaction.atomic():
+            authorize(request.principal, repo, data)
+            if saved := replay(receipt):
+                return saved
         return pinned(request.principal, repo, number, data, receipt)
     rows = reviews.get_pull(repo, number).advice_set.select_related("author")
     return newest(rows, cursor(request), serialize, page_size=25)

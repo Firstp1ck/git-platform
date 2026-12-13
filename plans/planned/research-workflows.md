@@ -2075,3 +2075,22 @@ probe passed on both routes and public Code remained readable. Keep
 these cases in the combined test. A READ token always has a repository
 under the 0005 valid_token_scope constraint and never inherits visitor
 access when its grant disappears.
+
+### Review advice during a long push
+
+1. A reviewer retries a lost share acknowledgment while a teammate pushes.
+2. An unrelated writer can delay recovery and return another 503.
+3. A later retry can recover the saved ID. No duplicate is committed.
+4. The error is visible but leaves the first outcome unclear.
+5. Four production lines in advice.py can reuse authorization and replay.
+6. The overlap is occasional, especially on active branches with big pushes.
+7. Current coverage forbids Git reads but allows waiting for a writer lock.
+8. Keep authorization and actor checks in the same transaction as replay.
+9. A warning still leaves the outcome uncertain. Test the saved ID under
+   a held lock and preserve locking for every new share.
+
+Sol found no blocker at 99a7998. The optional recovery case failed
+before the change with 503 in place of the saved ID. After adding an
+authorized SQL lookup before locking, all 35 advice, transport and
+migration tests passed. A new UUID still waited for the lock. A changed
+actor and a revoked grant were refused. Ruff lint and formatting passed.

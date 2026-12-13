@@ -295,6 +295,21 @@ class AdviceTests(ReviewCase):
             self.assertEqual(self.post(self.member, self.history, **self.share).json(), saved)
             self.assertEqual(self.member.get(self.history).json()["items"][0]["id"], saved["id"])
 
+    def test_authorized_replay_during_a_push(self):
+        self.enable()
+        saved = self.post(self.member, self.history, **self.share).json()
+        repo = Repository.objects.get(pk=self.repo["id"])
+        with locked(repo), patch("hosting.publication.LOCK_TIMEOUT", 0):
+            self.assertEqual(self.post(self.member, self.history, **self.share).json(), saved)
+            fresh = dict(self.share, request_id=key())
+            self.error(self.post(self.member, self.history, **fresh), 503, "service_unavailable")
+            self.error(self.post(self.owner, self.history, **self.share), 409, "actor_changed")
+            Grant.objects.all().delete()
+            self.error(
+                self.post(self.member, self.history, **self.share), 404, "repository_not_found"
+            )
+        self.assertEqual(Advice.objects.count(), 1)
+
     def test_error_order_and_moved_tips(self):
         self.enable()
         self.file.write_text("moved")
