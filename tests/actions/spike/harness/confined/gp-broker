@@ -1,0 +1,76 @@
+#!/usr/bin/python3 -I
+"""Workload-side client for the confined broker. Untrusted convenience only.
+
+  gp-broker build --context DIR --tag job/NAME:TAG
+  gp-broker service-start --name NAME --image job/NAME:TAG [--privileged]
+                          [--mount SRC:DST] [--network MODE] [-- ARG ...]
+  gp-broker service-stop --name NAME
+  gp-broker raw JSON
+
+Exit 0 when the broker accepted and ran the operation, 3 when it refused,
+4 when the operation failed, 2 on usage or transport errors.
+"""
+
+import json
+import socket
+import sys
+
+SOCKET = "/run/gp-broker/sock"
+
+
+def parse(argv):
+    if not argv:
+        raise SystemExit(__doc__)
+    op, rest = argv[0], argv[1:]
+    if op == "raw" and len(rest) == 1:
+        return rest[0]
+    args = []
+    if "--" in rest:
+        args = rest[rest.index("--") + 1:]
+        rest = rest[:rest.index("--")]
+    request = {"op": op}
+    keys = {"--context": "context", "--tag": "tag", "--name": "name", "--image": "image",
+            "--network": "network"}
+    i = 0
+    while i < len(rest):
+        flag = rest[i]
+        if flag == "--privileged":
+            request["privileged"] = True
+            i += 1
+        elif flag == "--mount" and i + 1 < len(rest):
+            request.setdefault("mounts", []).append(rest[i + 1])
+            i += 2
+        elif flag in keys and i + 1 < len(rest):
+            request[keys[flag]] = rest[i + 1]
+            i += 2
+        else:
+            raise SystemExit(f"gp-broker: unknown argument {flag}")
+    if op == "service-start":
+        request["args"] = args
+    return json.dumps(request)
+
+
+def main():
+    line = parse(sys.argv[1:])
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(600)
+        conn.connect(SOCKET)
+        conn.sendall(line.encode() + b"\n")
+        reply = b""
+        while not reply.endswith(b"\n") and len(reply) < 65536:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            reply += chunk
+    print(reply.decode(errors="replace").strip())
+    try:
+        decision = json.loads(reply)
+    except ValueError:
+        return 2
+    if decision.get("decision") == "refused":
+        return 3
+    return 0 if decision.get("result") == "ok" else 4
+
+
+if __name__ == "__main__":
+    sys.exit(main())
