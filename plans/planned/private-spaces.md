@@ -5,12 +5,10 @@ two colleagues. Everyone else, including another writer on the public
 project, should see the same project they saw before. A colleague can
 review a fix without gaining the right to change the public project.
 
-Implementation is in progress after three council rounds. The web client
-and CLI are integrated. The gateway still needs integration and live
-verification with both clients.
-The integration target is `feat/research-workflows`. Preserve the work on
-Discussions and PRs from forks. Check its integrated behavior before
-freezing any implementation contract that touches its routes or storage.
+Integrated and verified on `feat/research-workflows`. The implementation
+at `354a428` and [operator guide](../../docs/hybrid-guide.md) cover the
+three repository modes and approval of selected files. The existing
+Public and Private modes retain their contribution workflows.
 
 ## Confirmed direction
 
@@ -186,7 +184,7 @@ status window. The live scenario now includes a transient draft and a
 separate net move hold. The previous binary refused a disposable layout
 with the legacy database path reserved. The browser scenario uses
 the built app, the same live service and an excluded public writer.
-Runtime permission, recovery and compatibility checks remain outstanding.
+The results below cover runtime permissions, recovery and compatibility.
 
 ## Implementation and verification
 
@@ -210,8 +208,36 @@ owner and a space contributor. They also cover co-maintainer delegation,
 mode confirmation retries, a partial sealing decision and the ordinary
 and JSON CLI output. The browser checks exercise all mode transitions
 and exchange uploads in both directions with the CLI. The main check
-and restore scripts include these
-scenarios. Run them against the integrated gateway and browser client.
+and restore scripts include these scenarios.
+
+The backend at `1504400` joined at `421b845`. Sol approved the access
+implementation. The Git review and recheck found issues with large
+histories and the order of recovery. We reproduced and corrected those
+cases as recorded below. The final correction was verified locally
+after the second review, with no additional review round.
+
+### Verification on the integration branch
+
+- With the runner enabled, `scripts/check.sh` passed 361 Django tests,
+  216 CLI tests, 45 web unit tests, 233 Chromium tests, migrations and
+  the live workflows including Discussions and PRs from forks.
+- The multi-release restore run with Chromium completed. The previous
+  release at `8410442` established the populated upgrade baseline. The
+  old server refused the converted installation. HTTPS checks used
+  loopback Nginx. Ordinary receives passed the interrupted-writer test.
+- After the initial fixes, 33 focused tests passed including ordinary
+  transport. After the final recovery change, 22 focused tests passed.
+  The combined previous-release, large-history and live browser run
+  passed at `354a428`. Reused the unaffected full-suite results.
+- Checked the [54-task comparison](../../docs/github-research/feature-comparison.md),
+  rating totals, local links, headings, formatting and Git whitespace.
+  All tests used disposable data. No live installation was migrated.
+
+Hybrid uses one audience per space, a single fast-forward branch per
+push and complete selected text files. The public side accepts managed
+review merges and refuses incoming fork PRs. Single Git transfers and
+initial seeds still have a 64 MiB bound. A failed creation can leave an
+unreferenced opaque directory for offline operator inspection.
 
 ## Problems
 
@@ -224,3 +250,18 @@ scenarios. Run them against the integrated gateway and browser client.
   reviews. A loopback regression reproduced the failure with 550 comments
   of 16,000 characters each. Private PR detail now uses the same bounded
   allowance as ordinary PR detail. Sol approved the fix on recheck.
+- The first browser upload assertion matched a selected filename before
+  the transfer completed. Wait for the upload receipt instead.
+- Staging repacked every previous commit on each push. Temporary stores
+  now read their own destination's existing objects. A real streamed push
+  also exposed a rejected Git flush probe. After fixing both, three 23 MiB
+  pushes followed by a one-byte addition succeeded without adding any
+  private objects to the public store.
+- A rolled-back repository creation could leave a numeric directory behind.
+  A retry requires an exact match to a fresh empty store and refuses any
+  unexpected file. A separate opaque directory is used for Hybrid.
+- Operator reconciliation missed interrupted public merges. Retrying a
+  pending export first could also prevent the operator from recovering a
+  merge. A test reproduced that failure. Recovery now installs authorized
+  exports, reconciles public merges and rechecks pending exports in order.
+  Two consecutive runs preserved the original merge and held the later edit.
