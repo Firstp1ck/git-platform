@@ -1872,3 +1872,24 @@ all six previous releases, verified refusal to drop integration history
 and disarmed the restored subscriptions twice without changing the
 source queue. A receiver must still handle duplicate deliveries when
 a crash or prolonged storage outage prevents recording the outcome.
+
+### Review-agent confirmation and recovery
+
+Astra's first review identified two places where a retry could refer
+to a different review. Hold the repository writer lock through preview
+and compare both authorized snapshots. Require the original origin and
+actor when sharing. Check the configured origin locally before opening
+the body file. The server checks the declared username against the
+current principal before receipt lookup. Keep policy and tip checks
+after exact replay. Test another account, a different host and a
+close and reopen without new commits.
+
+The combined check will run the CLI on disposable data. Only its test
+process redirects the three fixed service names to loopback and denies
+other network destinations. A temporary certificate covers the three
+hostnames. A synthetic sender passed the three TLS harness checks,
+including exact JSON bytes, local authentication headers and response
+envelopes. Test the actual adapters after implementation. No external
+API or subscription was used. The restore script now covers 5734086
+as its seventh archived backend. Its held issue, original receipt and
+queued event passed upgrade and offline disarm before adding 0011.

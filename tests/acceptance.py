@@ -265,7 +265,9 @@ def exercise(
         review_agents.configure_routes(env)
     with server(env) as url:
         if advice:
-            review_agents.exercise_advice(folder, url, passwords, manage, git, cli)
+            review_agents.exercise_advice(
+                folder, url, passwords, manage, git, cli, env, tokens["bob"]
+            )
             return
         if integrations:
             rid, delivery = exercise_contributions(

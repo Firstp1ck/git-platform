@@ -28,6 +28,7 @@ def check_fixtures():
         changed = {**preview, key: None}
         assert confirmation(origin, changed) != expected
     for key in (
+        "actor",
         "route",
         "model",
         "generation",
@@ -71,7 +72,8 @@ def configure_routes(env):
     )
 
 
-def exercise_advice(folder, url, passwords, manage, git, cli):
+def exercise_advice(folder, url, passwords, manage, git, cli, env, reviewer_token):
+    from advice_provider import certificate, exercise_provider
     from automation import seed
     from identity import Session
 
@@ -94,6 +96,13 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
     ) == {"ok": True}
     reviewer = Session(url)
     reviewer.login("bob", passwords["bob"])
+    context = certificate(folder, env)
+    local = dict(
+        env,
+        GIT_PLATFORM_URL=url,
+        GIT_PLATFORM_TOKEN=reviewer_token,
+        SSL_CERT_FILE=str(folder / "service.pem"),
+    )
     cases = json.loads((FIXTURES / "advice.json").read_bytes())
     previews = {}
     for route in policy["available"]:
@@ -122,6 +131,10 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
         assert [item["path"] for item in preview["files"]] == ["revision"]
         assert preview["instruction"] == cases["preview"]["instruction"]
         previews[route] = (args, preview["visibility_version"])
+        if route in cases["providers"]:
+            exercise_provider(
+                context, local, cases["providers"][route], preview, digest, args
+            )
         if route in cases["handoff"]:
             handoff = ("advice", "run", *args, "--handoff", "--confirm", digest)
             # The owner's credential resolves the same patch but a different actor.
@@ -144,6 +157,10 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
         "advice",
         "share",
         *share_args,
+        "--origin",
+        url,
+        "--actor",
+        "bob",
         "--visibility-version",
         str(audience),
         "--body-file",
@@ -154,6 +171,10 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
         str(uuid4()),
     )
     created = cli(*share, actor="bob")
+    cli(*share, error="actor_changed")
+    wrong_origin = list(share)
+    wrong_origin[wrong_origin.index("--origin") + 1] = "https://other.invalid"
+    cli(*wrong_origin, actor="bob", error="confirmation_changed")
     (entry,) = reviewer.api(endpoint)["items"]
     assert (entry["id"], entry["author"], entry["body"]) == (created["id"], "bob", body)
     assert cli("pr", "review", rid, number) == before
@@ -161,6 +182,11 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
         git("ls-remote", repo["clone_url"], "refs/heads/main")
         == base + "\trefs/heads/main"
     )
+    for action in ("close", "reopen"):
+        cli("pr", action, rid, number, "--generation", str(before["generation"]))
+    cli("advice", "preview", *share_args, actor="bob", error="revision_changed")
+    cli(*share[:-1], str(uuid4()), actor="bob", error="revision_changed")
+    assert cli(*share, actor="bob") == created
     cli("advice", "set-policy", rid, "--version", "1", "--routes", "")
     assert cli(*share, actor="bob") == created
     cli(*share[:-1], str(uuid4()), actor="bob", error="policy_changed")
@@ -169,7 +195,7 @@ def exercise_advice(folder, url, passwords, manage, git, cli):
     cli(*share, actor="bob", error="repository_not_found")
     reviewer.api(endpoint, expected=404, error="repository_not_found")
     print(
-        "Six previews, three local handoffs and one human share left review status and Git unchanged."
+        "Three loopback APIs, three local handoffs and one human share left review status and Git unchanged."
     )
 
 

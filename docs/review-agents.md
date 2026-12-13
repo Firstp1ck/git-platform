@@ -140,12 +140,16 @@ already read a repository from sharing their own copy independently.
   16,000-character answers under the CLI's 8 MiB limit. Each item
   contains {id,author,route,model,generation,base_oid,head_oid,body,created_at}.
   Entries remain readable as historical records when policy changes.
-- POST P/advice takes the preview query fields plus visibility_version,
+- POST P/advice takes the preview query fields plus actor, visibility_version,
   body and request_id, all strings. Require current collaboration rights,
   a nonblank body of at most 16,000 characters and an enabled route.
   Bind the declared route and model to the sponsor and immutable
   revision. No claim that a model authenticated or authored the text.
-  Return {id}. Exact authorized replay precedes policy and tip checks.
+  Compare actor to the current authenticated username under the same
+  transaction as authorization, before receipt lookup. On mismatch return
+  409 actor_changed. Never use this field to select an identity. Include
+  it in the receipt fingerprint. Return {id}. Exact authorized replay
+  precedes policy and tip checks.
   The host stores only the shared text and attribution. Keep the prompt,
   API credentials and unshared response off the host's persistent storage.
 
@@ -165,7 +169,13 @@ policy version, enabled route (403 advice_disabled), audience on share
 (409 visibility_changed), then open PR, generation and tips (409
 revision_changed, or comparison_unavailable for missing refs or ancestry).
 Reject transient visibility changes in a preview with 503 service_unavailable.
-Recheck under the writer lock on first share. No Git I/O inside SQL.
+For a preview or first share hold the existing repository writer lock
+across the two SQL snapshots and intervening Git reads, as for a review
+summary. Recheck access, visibility version, policy, open state, review
+generation and pins before returning a preview or saving advice. Check
+current rights and SQL state even if Git failed before reporting the
+comparison error. A close and reopen invalidates the old generation at
+unchanged tips. Exact share retries require no Git reads. No Git I/O inside SQL.
 Protect immutable entries and ownership in the additive migration. Guard
 reversal after policy or advice writes. Preserve all earlier triggers.
 
@@ -202,12 +212,19 @@ commands share the same positional R N and required flags `--route ROUTE
   handoff content. For a user-operated tool require an additional
   `--handoff` and clearly identify the output as input for that tool.
   Show the API hostname and possible charge before a direct send. A
-  handoff only exports the prompt. No result is published. Never fall back from an API or tool failure
+  handoff only exports the prompt. No result is published. Never fall
+  back from an API or tool failure
   to a different provider, payment method or handoff.
-- `gp advice share --visibility-version V --body-file FILE [--request-id UUID]`
+- `gp advice share --origin ORIGIN --actor USER --visibility-version V --body-file FILE [--request-id UUID]`
   reads reviewed UTF-8 text from a file or stdin with a byte cap of
   64,000. Preserve exact text including final newline. Report the digest
   of those bytes and require a matching `--sha256` on explicit retries.
+  Require the same trusted canonical origin and actor from preview on
+  every attempt. Reject a different configured origin locally with exit 2
+  and confirmation_changed before reading the file or making a request.
+  Never use --origin to choose the destination. Send actor to the host
+  for comparison. On actor_changed stop and explain how to restore the
+  original account. Include both values in the retry instructions.
   Share cannot contact a provider.
 
 Use lowercase SHA-256 of compact recursively sorted JSON encoded as UTF-8,
@@ -306,8 +323,8 @@ Keep provider output and credentials out of web forms, URLs and storage.
 Generate a copyable Linux shell command using the configured web origin
 and `python3.13 cli/gp.py advice preview` from the trusted installation
 directory. Warn against running a script in the checkout under review.
-Unset the other origin variable
-for that command. Validate every interpolated value and quote it as one
+Unset the other origin variable for that command. Validate every
+interpolated value and quote it as one
 argument. Never copy an executable command supplied by an API response.
 Offer a selectable fallback on clipboard failure. Clear the command on
 access, policy, model, route, tips or generation changes. Never transfer

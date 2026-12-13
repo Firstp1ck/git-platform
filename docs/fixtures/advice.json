@@ -54,6 +54,7 @@
     "next": null
   },
   "share": {
+    "actor": "alex",
     "route": "openai-api",
     "model": "example-model",
     "version": "1",
@@ -176,6 +177,10 @@
     "ok": true
   },
   "errors": [
+    {
+      "code": "actor_changed",
+      "detail": "Use the account that prepared this review."
+    },
     {
       "code": "advice_disabled",
       "detail": "Choose an enabled review route."
