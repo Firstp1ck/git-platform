@@ -268,7 +268,46 @@ def exercise(
             review_agents.exercise_advice(folder, url, passwords, manage, git, cli)
             return
         if integrations:
-            exercise_contributions(url, passwords, manage, cli, git, folder)
+            rid, delivery = exercise_contributions(
+                url, passwords, manage, cli, git, folder
+            )
+            if browser:
+                from identity import Session
+
+                cookies = {}
+                for actor, password in passwords.items():
+                    session = Session(url)
+                    session.login(actor, password)
+                    cookies[actor] = [
+                        {"name": c.name, "value": c.value, "url": url + "/"}
+                        for c in session.cookies.cookiejar
+                    ]
+                run(
+                    "node",
+                    ROOT / "tests/browser_integrations.mjs",
+                    env=os.environ,
+                    stdin=json.dumps(
+                        {
+                            "url": url,
+                            "rid": rid,
+                            "delivery": delivery,
+                            "cookies": cookies,
+                            "screenshots": str(screenshots) if screenshots else None,
+                        }
+                    ),
+                    timeout=60,
+                )
+                issue = cli("issue", "show", rid, "3")
+                assert (
+                    issue["author"] == "bob"
+                    and issue["title"] == "Review formatter output"
+                )
+                assert cli("contribution", "attribution", rid, "issue", "3") == {
+                    "tool": "formatter"
+                }
+                print(
+                    "Browser moderation, CLI attribution and mobile delivery history passed."
+                )
             return
         if automation:
             from automation import exercise_automation

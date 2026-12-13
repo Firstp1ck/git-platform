@@ -231,7 +231,7 @@ def exercise_contributions(url, passwords, manage, cli, git, folder):
     stopped = cli("hook", "show", rid, str(queued["id"]))
     assert stopped["status"] == "stopped" and stopped["attempts"] == []
     print("Revoked authorship and an outdated audience both prevented publication.")
-    return rid
+    return rid, queued["id"]
 
 
 def exercise_pulls(repo, policy, cli, git, folder, token):
