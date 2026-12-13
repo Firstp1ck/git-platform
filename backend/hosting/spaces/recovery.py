@@ -12,6 +12,8 @@ from ..models import GatewayUpdate, Repository
 from ..publication import locked
 from . import access, delivery, journal, modes, storage
 
+EXPORT_BATCH = 100
+
 
 def reconcile(repo, *, disarm=False):
     with ExitStack() as stack:
@@ -46,15 +48,20 @@ def reconcile(repo, *, disarm=False):
         if repo.gatewayupdate_set.filter(state="recovery_required").exists():
             raise Unavailable("Conflicting journal evidence")
     jobs = GatewayUpdate.objects.filter(repo=repo, state__in=["authorized", "installed", "pending"])
-    for pk in jobs.order_by("pk").values_list("pk", flat=True)[:100]:
+    committed = jobs.filter(state__in=["authorized", "installed"])
+    prior = list(committed.order_by("pk").values_list("pk", flat=True)[:EXPORT_BATCH])
+    for pk in prior:
         delivery.deliver(GatewayUpdate(pk=pk))
-    if jobs.exists():
-        raise Unavailable("Outstanding work, run reconciliation again")
-    # Public merge recovery uses the usual publication evidence. Install any
-    # prior authorized exports first so that the public journal is clear.
+    # Authorized exports fence public writes. Pending exports in turn require
+    # a resolved merge and must recheck the public tip after that recovery.
     with locked(repo) as project:
         repo.refresh_from_db()
         if repo.mode_record.mode == "hybrid":
             for attempt in merges.reconcile(project, operator=True):
                 if attempt.status in ("publishing", "recovery_required"):
                     raise Unavailable(f"Unresolved public merge {attempt.pk}")
+    pending = jobs.filter(state="pending").order_by("pk")
+    for pk in pending.values_list("pk", flat=True)[: EXPORT_BATCH - len(prior)]:
+        delivery.deliver(GatewayUpdate(pk=pk))
+    if jobs.exists():
+        raise Unavailable("Outstanding work, run reconciliation again")

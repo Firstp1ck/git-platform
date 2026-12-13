@@ -254,6 +254,12 @@ class GatewayTests(unittest.TestCase):
             return db.execute(sql).fetchall()
 
     def test_reconcile_interrupted_managed_merge(self):
+        self.interrupt_merge(pending=False)
+
+    def test_reconcile_managed_merge_before_pending_export(self):
+        self.interrupt_merge(pending=True)
+
+    def interrupt_merge(self, *, pending):
         self.rule()
         self.commit("guide", "Published")
         self.push()
@@ -279,11 +285,22 @@ class GatewayTests(unittest.TestCase):
         attempts = "SELECT status, candidate_oid FROM hosting_mergeattempt"
         self.assertEqual(self.database(attempts), [("publishing", candidate)])
         self.database("DROP TRIGGER stop_merge")
+        if pending:
+            self.database(
+                "UPDATE hosting_mergeattempt SET status='recovery_required', reason='Interrupted'"
+            )
+            tip = self.commit("guide", "Later private edit")
+            self.push()
+            self.assertEqual(self.status()["state"], "pending")
         self.restart()
         self.assertEqual(self.database(attempts), [("merged", candidate)])
         self.assertFalse(self.database("SELECT 1 FROM hosting_hybridmerge"))
         self.assertEqual(git(public, "rev-parse", "main"), candidate)
         self.assertEqual(git(public, "show", "main:guide"), "Published")
+        if pending:
+            self.assertEqual(self.status()["state"], "held")
+            self.assertEqual(self.status()["oid"], tip)
+            git(public, "cat-file", "-t", tip, success=False)
 
     def restart(self):
         self.stop()
