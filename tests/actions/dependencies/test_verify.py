@@ -11,6 +11,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -145,6 +146,39 @@ class VerifyTest(unittest.TestCase):
         lock["packages"]["node_modules/demo"]["resolved"] = "https://example.invalid/demo-1.0.0.tgz"
         manifest = {"action_pins": {"demo-action": self.commit_lock(lock)}}
         self.assertRejected(self.run_verify(manifest=manifest), "resolved")
+
+    def run_cli(self, *args):
+        manifest_path = self.tmp / "manifest.json"
+        manifest_path.write_text(json.dumps(self.manifest))
+        return subprocess.run(
+            [sys.executable, "-IB", verify.__file__, "--pins", str(self.tmp / "pins"),
+             "--manifest", str(manifest_path), "--inventory", str(self.tmp / "absent.json"), *args],
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def test_urls_require_all_pins_but_no_inventory(self):
+        result = self.run_cli("--urls")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"{verify.tarball_name(KEY)} {URL}\n")
+        self.manifest["action_pins"]["demo-action"]["tree"] = "0" * 40
+        result = self.run_cli("--urls")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("tree", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_urls_cannot_silently_skip_archive_verification(self):
+        result = self.run_cli("--urls", "--tarballs", str(self.tarballs))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--tarballs", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_invalid_tarball_directory_is_one_error(self):
+        for path in ("", self.tmp / "missing", self.tarballs / verify.tarball_name(KEY)):
+            with self.subTest(path=path):
+                errors = verify.verify(self.manifest, self.inventory, self.tmp / "pins", path)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("directory", errors[0])
+                self.assertIn(repr(str(path)), errors[0])
 
 
 if __name__ == "__main__":

@@ -62,7 +62,10 @@ def lock_entries(pins_dir, pin, errors, action):
         tree = git(repo, "rev-parse", "--verify", f"{commit}^{{tree}}").decode().strip()
         lock = git(repo, "show", f"{commit}:package-lock.json")
     except (subprocess.SubprocessError, OSError) as exc:
-        errors.append(f"{action}: cannot read {commit} from {repo}: {exc}")
+        detail = str(exc)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            detail = exc.stderr.decode(errors="replace").strip()
+        errors.append(f"{action}: cannot read {commit} from {repo}: {detail}")
         return
     if tree != pin["tree"]:
         errors.append(f"{action}: tree {tree} != manifest {pin['tree']}")
@@ -125,6 +128,8 @@ def check_tarball(key, data, entry, integrity, errors):
 
 def verify(manifest, inventory, pins_dir, tarballs_dir=None):
     """Return a list of failures; empty means the inventory matches its evidence."""
+    if tarballs_dir is not None and (not tarballs_dir or not Path(tarballs_dir).is_dir()):
+        return [f"invalid tarball directory: {str(tarballs_dir)!r}"]
     errors = []
     packages = inventory["packages"]
     derived = collect(manifest, pins_dir, errors)
@@ -146,10 +151,13 @@ def verify(manifest, inventory, pins_dir, tarballs_dir=None):
         if tarballs_dir is None:
             continue
         path = Path(tarballs_dir) / tarball_name(key)
-        if not path.is_file() or path.stat().st_size > MAX_TARBALL:
-            errors.append(f"{key}: {path.name} missing or larger than {MAX_TARBALL} bytes")
-            continue
         try:
+            if not path.is_file():
+                errors.append(f"{key}: missing tarball {path}")
+                continue
+            if path.stat().st_size > MAX_TARBALL:
+                errors.append(f"{key}: {path} larger than {MAX_TARBALL} bytes")
+                continue
             check_tarball(key, path.read_bytes(), entry, item["integrity"], errors)
         except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
             errors.append(f"{key}: unreadable tarball: {exc}")
@@ -161,22 +169,24 @@ def verify(manifest, inventory, pins_dir, tarballs_dir=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pins", required=True, help="directory of <commit>.git repositories")
-    parser.add_argument("--tarballs", help="directory of npm tarballs to check")
-    parser.add_argument("--urls", action="store_true", help="print '<file> <url>' and exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tarballs", help="directory of npm tarballs to check")
+    mode.add_argument("--urls", action="store_true", help="print '<file> <url>' and exit")
     parser.add_argument("--manifest", default=MANIFEST, type=Path)
     parser.add_argument("--inventory", default=INVENTORY, type=Path)
     args = parser.parse_args(argv)
     manifest = json.loads(args.manifest.read_text())
-    inventory = json.loads(args.inventory.read_text())
     if args.urls:
         errors = []
         derived = collect(manifest, args.pins, errors)
-        for key in sorted(derived):
-            print(tarball_name(key), derived[key]["url"])
+        if not errors:
+            for key in sorted(derived):
+                print(tarball_name(key), derived[key]["url"])
     else:
+        inventory = json.loads(args.inventory.read_text())
         errors = verify(manifest, inventory, args.pins, args.tarballs)
         if not errors:
-            scope = "locks and tarballs" if args.tarballs else "locks"
+            scope = "locks and tarballs" if args.tarballs is not None else "locks"
             print(f"ok: {len(inventory['packages'])} packages match {scope}")
     for error in errors:
         print("FAIL", error, file=sys.stderr)

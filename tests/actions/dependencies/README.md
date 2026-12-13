@@ -51,11 +51,14 @@ The verifier uses only Python's standard library and Git. It reads the manifest 
 1. Create one Git repository per pin, named `<commit>.git`, containing the pinned commit. This uses the `repository` and `commit` from `action_pins`:
 
    ```sh
-   pins=$(mktemp -d)
-   python3 -I -c 'import json; [print(v["repository"], v["commit"]) for v in json.load(open("tests/actions/compatibility/manifest.json"))["action_pins"].values()]' |
-   while read -r repo commit; do
-     git init -q --bare "$pins/$commit.git" && git -C "$pins/$commit.git" fetch -q --depth 1 "$repo" "$commit"
-   done
+   pins=$(mktemp -d) && (
+     set -e
+     python3 -I -c 'import json; [print(v["repository"], v["commit"]) for v in json.load(open("tests/actions/compatibility/manifest.json"))["action_pins"].values()]' > "$pins/sources"
+     while read -r repo commit; do
+       git init -q --bare "$pins/$commit.git"
+       git -C "$pins/$commit.git" fetch -q --depth 1 "$repo" "$commit"
+     done < "$pins/sources"
+   )
    ```
 
    An existing read-only cache with the same layout works too.
