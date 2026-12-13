@@ -58,6 +58,7 @@ try {
   await page.goto(url + "/starred?q=guide-01&ownership=others");
   await expect(repository(older)).toBeVisible();
   await expect(page.getByRole("link", { name: /guide-02/ })).toHaveCount(0);
+  await capture("stars", repository(older));
   await page.goto(url + "/feed");
   await expect(repository(guide)).toBeVisible();
   await expect(page.getByText(/python/i).first()).toBeVisible();
@@ -87,6 +88,21 @@ try {
   await search.press("Escape");
   await expect(toggle).toBeFocused();
   await expect(repository(older)).toHaveCount(0);
+
+  await page.goto(url + "/account/pins");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Add bob/manual").click();
+  await button("Starred").click();
+  await page.getByRole("searchbox").fill("guide-01");
+  await button("Add alice/guide-01").click();
+  await button("Move alice/guide-01 up").press("Enter");
+  await expect(button("Move alice/guide-01 up")).toBeDisabled();
+  await expect(button("Save pins")).toBeDisabled();
+  await page.getByLabel("I agree to make these public").check();
+  await page.locator(".pin-order").evaluate((node) => node.scrollIntoView());
+  await capture("pins-phone", page.locator(".pin-order"));
+  await button("Save pins").click();
+  await expect(page.getByText(/Save confirmed. Showing/)).toBeVisible();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

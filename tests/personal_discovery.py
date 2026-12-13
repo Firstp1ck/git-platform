@@ -377,8 +377,15 @@ def exercise_personal(
             ),
             timeout=60,
         )
+        saved = bob.api("/account/pins")
+        assert saved["version"] == 8
+        order = [all_ids[1], source["id"]]
+        assert [r["id"] for r in saved["items"]] == order
+        published = guest.api("/people/bob/pins")["items"]
+        assert [r["id"] for r in published] == order
+        assert all(r["role"] == "visitor" and not r["can_push"] for r in published)
         print(
-            "Sign-in, library filters, Feed, README and the keyboard switcher passed."
+            "Sign-in, filters, Feed, README, keyboard switching and public pin order passed."
         )
     cli("repo", "star", rid, actor="bob")
     assert not bob.api("/feed")["items"]
