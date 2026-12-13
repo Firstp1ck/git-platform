@@ -23,6 +23,8 @@ const replies: Record<string, unknown> = {
   [repo + "/search"]: collab.search,
   "/notifications": collab.notifications,
   [pull]: fixtures.detail,
+  [pull + "/automation"]: { tool: null },
+  [repo + "/issues/1/automation"]: { tool: null },
   [pull + "/runner-checks"]: {
     generation: landing.review.generation,
     revision: landing.review.revision,
@@ -97,6 +99,9 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("integration-"))
+    return ".integrations, .tabs[aria-label='Repository settings']";
+  if (name.startsWith("attribution-")) return ".attribution";
   if (name.startsWith("runs-")) return ".automation, .tabs[aria-label=Workspace]";
   if (name.startsWith("automation-")) return ".automation, .tabs[aria-label='Repository settings']";
   if (name.startsWith("runner-")) return ".runner-checks, .review-status, .readiness";

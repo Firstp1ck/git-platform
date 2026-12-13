@@ -19,6 +19,7 @@ import {
   useRead,
   useWrite,
 } from "./api";
+import { IntegrationSettings } from "./integration-settings";
 import { AutomationSettings } from "./automation-settings";
 import { MergePolicy } from "./merge-policy";
 import { CopyValue, LeaveGuard, Loading, Problem, Timestamp, WriteProblem } from "./ui";
@@ -306,18 +307,24 @@ export function Settings({ repo }: { repo: Repo }) {
   const [query] = useSearchParams();
   const root = "/repos/" + repo.id;
   const path = root + "/settings";
+  const integrations = query.get("tab") === "integrations";
   const automation = query.get("tab") === "automation";
   return (
     <>
       <nav aria-label="Repository settings" className="tabs">
-        <Link to={path} aria-current={!automation ? "page" : undefined}>
+        <Link to={path} aria-current={!automation && !integrations ? "page" : undefined}>
           General
         </Link>
         <Link to={path + "?tab=automation"} aria-current={automation ? "page" : undefined}>
           Automation
         </Link>
+        <Link to={path + "?tab=integrations"} aria-current={integrations ? "page" : undefined}>
+          Integrations
+        </Link>
       </nav>
-      {automation ? (
+      {integrations ? (
+        <IntegrationSettings root={root} />
+      ) : automation ? (
         <AutomationSettings root={root} />
       ) : (
         <General repo={repo} root={root} path={path} />

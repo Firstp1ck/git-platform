@@ -15,6 +15,7 @@ import {
   useWrite,
   validLength,
 } from "./api";
+import { Attribution, useDeclaration } from "./declaration";
 import { DiscussionFiles, messageTarget } from "./files";
 import { bodyHint, useChange, validBody } from "./collaboration";
 import { LeaveGuard, Person, Loading, Missing, Problem, Timestamp, WriteProblem } from "./ui";
@@ -37,7 +38,15 @@ function IssueState({ state }: { state: Issue["state"] }) {
   );
 }
 
-export function Issues({ root, canCreate }: { root: string; canCreate: boolean }) {
+export function Issues({
+  root,
+  canCreate,
+  member,
+}: {
+  root: string;
+  canCreate: boolean;
+  member: boolean;
+}) {
   const list = root + "/issues";
   const { data, error, retry } = useRead(list, issues);
   const [params] = useSearchParams();
@@ -51,6 +60,11 @@ export function Issues({ root, canCreate }: { root: string; canCreate: boolean }
     <>
       <div className="heading">
         <h1>Issues</h1>
+        {member && (
+          <Link className="push" to={root + "/contributions"}>
+            Declared contributions
+          </Link>
+        )}
         {canCreate && (
           <Link className="button primary" to={list + "/new"}>
             <Plus /> New issue
@@ -128,6 +142,7 @@ export function NewIssue({ root }: { root: string }) {
   const [body, setBody] = useState("");
   const [validation, setValidation] = useState("");
   const [created, setCreated] = useState<number>();
+  const declaration = useDeclaration(root, { title, body }, create.locked);
   useEffect(() => {
     if (created) navigate(list + "/" + created, { replace: true });
   }, [created, list, navigate]);
@@ -143,6 +158,7 @@ export function NewIssue({ root }: { root: string }) {
           if (!validLength(body, 4000))
             return setValidation("Shorten the description to 4,000 characters or fewer.");
           setValidation("");
+          if (declaration.enabled) return declaration.submit();
           create.send(create.attempt?.payload ?? { title, body }, (data) =>
             setCreated(data.number),
           );
@@ -157,7 +173,7 @@ export function NewIssue({ root }: { root: string }) {
           <input
             required
             value={title}
-            readOnly={create.locked}
+            readOnly={declaration.locked}
             onChange={(e) => setTitle(e.target.value)}
           />
         </label>
@@ -166,7 +182,7 @@ export function NewIssue({ root }: { root: string }) {
           <textarea
             rows={7}
             value={body}
-            readOnly={create.locked}
+            readOnly={declaration.locked}
             onChange={(e) => setBody(e.target.value)}
           />
         </label>
@@ -175,13 +191,24 @@ export function NewIssue({ root }: { root: string }) {
             {validation}
           </p>
         )}
+        {declaration.panel}
         <WriteProblem {...create} />
-        <LeaveGuard active={!created && (!!title || !!body || create.locked)} />
+        <LeaveGuard
+          active={
+            !created &&
+            !declaration.created &&
+            (!!title || !!body || declaration.enabled || declaration.locked)
+          }
+        />
         <div className="actions">
           <Link to={list}>Cancel</Link>
-          <button className="primary" disabled={create.pending}>
-            {create.pending ? "Creating…" : create.attempt ? "Retry creation" : "Create issue"}
-          </button>
+          {declaration.enabled ? (
+            declaration.button
+          ) : (
+            <button className="primary" disabled={create.pending}>
+              {create.pending ? "Creating…" : create.attempt ? "Retry creation" : "Create issue"}
+            </button>
+          )}
         </div>
       </form>
     </section>
@@ -270,6 +297,7 @@ function Detail({ root, number, repo }: { repo: Repo; root: string; number: stri
               <strong>
                 <Person user={data.author} />
               </strong>
+              <Attribution path={path} />
               <Timestamp date={data.created_at} />
             </div>
             <p>{data.body || "No description provided."}</p>

@@ -1,5 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { Attribution } from "./declaration";
 import { ArrowRight, Files as FilesIcon, GitMerge, MessagesSquare, RefreshCw } from "lucide-react";
 import {
   Access,
@@ -112,6 +113,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         <h1>
           <span className="subtle">#{data.number}</span> {data.title}
         </h1>
+        {!discussion && <Attribution path={root} author={data.author} />}
         <button onClick={refresh} disabled={post.pending || (!revision && !blocked)}>
           <RefreshCw />
           Refresh comparison
@@ -233,6 +235,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             <strong>
               <Person user={data.author} />
             </strong>
+            {discussion && <Attribution path={root} />}
             <Timestamp date={data.created_at} />
           </div>
           <p>{data.body || "No description provided."}</p>

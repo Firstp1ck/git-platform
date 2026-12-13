@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, GitPullRequest, Plus } from "lucide-react";
 import { Access, branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
+import { useDeclaration } from "./declaration";
 import { LeaveGuard, Person, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 export function newPullLink(repo: Repo, branch: string | null) {
   return (
@@ -9,7 +10,7 @@ export function newPullLink(repo: Repo, branch: string | null) {
   );
 }
 
-export function Pulls({ repo }: { repo: Repo }) {
+export function Pulls({ repo, member }: { repo: Repo; member: boolean }) {
   const root = "/repos/" + repo.id + "/pulls";
   const [query] = useSearchParams();
   const { data, error, retry } = useRead(root, pulls);
@@ -17,6 +18,11 @@ export function Pulls({ repo }: { repo: Repo }) {
     <>
       <div className="heading">
         <h1>Pull requests</h1>
+        {member && (
+          <Link className="push" to={"/repos/" + repo.id + "/contributions"}>
+            Declared contributions
+          </Link>
+        )}
         {repo.can_push && (
           <Link className="button primary" to={newPullLink(repo, query.get("ref"))}>
             <Plus />
@@ -105,6 +111,12 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
   const head = source ?? names.find((name) => name !== defaultBase) ?? defaultBase;
   const [validation, setValidation] = useState("");
   const list = root + "/pulls";
+  const declaration = useDeclaration(
+    root,
+    { title, body, base, head },
+    create.locked,
+    canCreate || checking,
+  );
   useEffect(() => {
     if (created) navigate(list + "/" + created, { replace: true });
   }, [created, navigate, list]);
@@ -115,7 +127,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
         <select
           id={label}
           value={value}
-          disabled={!data || create.locked}
+          disabled={!data || declaration.locked}
           required
           onChange={(event) => {
             set(event.target.value);
@@ -153,6 +165,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
           setValidation("");
           setTarget(base);
           setSource(head);
+          if (declaration.enabled) return declaration.submit();
           create.send(create.attempt?.payload ?? { head, base, title, body }, (data) =>
             setCreated(data.number),
           );
@@ -173,7 +186,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
         </div>
         <button
           type="button"
-          disabled={create.locked}
+          disabled={declaration.locked}
           onClick={() => {
             if (data && names.length) {
               setSource(head);
@@ -189,7 +202,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
           <input
             required
             value={title}
-            readOnly={create.locked}
+            readOnly={declaration.locked}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
@@ -199,7 +212,7 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
             id="description"
             rows={6}
             value={body}
-            readOnly={create.locked}
+            readOnly={declaration.locked}
             onChange={(event) => setBody(event.target.value)}
           />
         </div>
@@ -208,21 +221,32 @@ function PullForm({ id, canCreate }: { id: number; canCreate: boolean }) {
             {validation}
           </p>
         )}
+        {declaration.panel}
         {!checking && <WriteProblem {...create} />}
-        <LeaveGuard active={!created && (!!title || !!body || create.locked)} />
+        <LeaveGuard
+          active={
+            !created &&
+            !declaration.created &&
+            (!!title || !!body || declaration.enabled || declaration.locked)
+          }
+        />
         <div className="actions">
           <Link to={list}>Cancel</Link>
           {canCreate ? (
-            <button
-              className="primary"
-              disabled={create.pending || (!create.attempt && names.length < 2)}
-            >
-              {create.pending
-                ? "Creating…"
-                : create.attempt
-                  ? "Retry creation"
-                  : "Create pull request"}
-            </button>
+            declaration.enabled ? (
+              declaration.button
+            ) : (
+              <button
+                className="primary"
+                disabled={create.pending || (!create.attempt && names.length < 2)}
+              >
+                {create.pending
+                  ? "Creating…"
+                  : create.attempt
+                    ? "Retry creation"
+                    : "Create pull request"}
+              </button>
+            )
           ) : (
             !checking && <span role="status">Only writers and owners can submit this draft.</span>
           )}

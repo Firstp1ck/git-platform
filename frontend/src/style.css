@@ -1805,3 +1805,36 @@ textarea#bio {
     gap: 8px;
   }
 }
+
+.integrations .check {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  padding-block: 4px;
+}
+.integrations .check input {
+  flex: none;
+  margin-top: 2px;
+}
+.event-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 4px;
+}
+.event-options legend {
+  padding-bottom: 6px;
+  font-weight: 600;
+}
+.integrations .grant label {
+  flex: 1 1 155px;
+}
+.integrations .copy {
+  align-self: flex-start;
+}
+.integrations .body {
+  white-space: pre-wrap;
+}
+@media (max-width: 960px) {
+  .integrations.selected .configuration {
+    display: none;
+  }
+}
