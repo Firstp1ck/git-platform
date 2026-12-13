@@ -363,8 +363,8 @@ and the CLI, drops a comment response, revokes access and tests a restore.
 Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
-the review, identity, discovery, merge, distribution and workflow versions
-of the server.
+the review, identity, discovery, merge, distribution, workflow and
+integration versions of the server.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and

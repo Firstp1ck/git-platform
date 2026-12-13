@@ -419,6 +419,7 @@ def upgrade(
     landing_backend=None,
     distribution_backend=None,
     automation_backend=None,
+    integrations_backend=None,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -710,7 +711,9 @@ def upgrade(
             assert admitted == legacy_run
     manage("reconcile_automation", "1", "--cancel-waiting")
     configure_destination(root, env)
-    with server(env) as url:
+    manage("migrate", "hosting", "0010", "--noinput")
+    prior = integrations_backend or BACKEND
+    with server(env, backend=prior) as url:
         assert api(path, workflow, credential=owner_last) == published
         assert api(submit, dispatch, credential=owner_last) == admitted
         runs = api("/automation/runs", credential=owner_last)["items"]
@@ -733,18 +736,41 @@ def upgrade(
             "request_id": str(uuid4()),
         }
         subscribed = owner("hooks", subscription)
+        proposal = {
+            "title": "Pending proposal",
+            "body": "Review after restore.",
+            "tool": "formatter",
+            "kind": "issue",
+            "version": "0",
+            "visibility": subscription["visibility"],
+            "visibility_version": subscription["visibility_version"],
+            "request_id": str(uuid4()),
+        }
+        held = owner("contributions", proposal)
+        detail_path = f"contributions/{held['id']}"
+        pending = owner(detail_path)
+        assert pending["state"] == "pending" and pending["number"] is None
         issue = {"title": "Restore check", "body": "", "request_id": str(uuid4())}
         created = api("/issues", issue, credential=owner_last)
         (queued,) = owner("deliveries")["items"]
         assert queued["hook"] == subscribed["id"] and queued["status"] == "waiting"
         assert queued["subject_id"] == created["number"]
     refused_downgrade(data, env, "0009", "Removing integrations would discard")
+    previous_schema = schema(data)
     copy = shutil.copytree(data, root / "restore-integrations")
     isolated = dict(env, GIT_PLATFORM_DATA=str(copy))
     for _ in range(2):
-        run(*MANAGE, "disarm_deliveries", cwd=BACKEND, env=isolated)
-    assert schema(copy) == current
-    with server(isolated) as url:
+        run(
+            sys.executable,
+            prior / "manage.py",
+            "disarm_deliveries",
+            cwd=prior,
+            env=isolated,
+        )
+    assert schema(copy) == previous_schema
+    with server(isolated, backend=prior) as url:
+        assert owner("contributions", proposal) == held
+        assert owner(detail_path) == pending
         assert owner("hooks", subscription) == subscribed
         assert api("/issues", issue, credential=owner_last) == created
         assert owner("hooks")["items"] == []
@@ -753,7 +779,12 @@ def upgrade(
         assert stopped["status"] == "stopped" and stopped["attempt_count"] == 0
         api("/issues", dict(issue, request_id=str(uuid4())), credential=owner_last)
         assert owner("deliveries")["items"] == [stopped]
+    manage("migrate", "--noinput")
+    assert schema(data) == current
     with server(env) as url:
+        assert owner("hooks", subscription) == subscribed
+        assert owner("contributions", proposal) == held
+        assert owner(detail_path) == pending
         assert owner("deliveries")["items"] == [queued]
     print(
         "Disarming the restored copy retired subscriptions without changing the source."
