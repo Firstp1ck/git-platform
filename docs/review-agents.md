@@ -136,8 +136,8 @@ already read a repository from sharing their own copy independently.
   path. Never send the omitted entries to a provider.
 - GET P/advice lists shared entries for members. Use the existing
   exclusive before cursor, 25 items newest first, {items,next}. Use
-null for next on the final page. A smaller page keeps fully escaped
-16,000-character answers under the CLI's 8 MiB limit. Each item
+  null for next on the final page. A smaller page keeps fully escaped
+  16,000-character answers under the CLI's 8 MiB limit. Each item
   contains {id,author,route,model,generation,base_oid,head_oid,body,created_at}.
   Entries remain readable as historical records when policy changes.
 - POST P/advice takes the preview query fields plus visibility_version,
@@ -146,7 +146,8 @@ null for next on the final page. A smaller page keeps fully escaped
   Bind the declared route and model to the sponsor and immutable
   revision. No claim that a model authenticated or authored the text.
   Return {id}. Exact authorized replay precedes policy and tip checks.
-  Never store the underlying prompt, API credentials or private response.
+  The host stores only the shared text and attribution. Keep the prompt,
+  API credentials and unshared response off the host's persistent storage.
 
 Follow [Run permissions and parameter syntax](runs.md#authority-and-lifetime)
 including scoped token ceilings, membership, canonical UUIDs and timestamps.
@@ -186,6 +187,9 @@ limit_exceeded if an encoded preview including omitted paths exceeds
 ## Proposed CLI flow
 
 Use `gp advice policy R` and `gp advice set-policy R --version V --routes CSV`.
+Support the ordinary --request-id option on set-policy. Replaying a
+policy write checks current owner authority before the saved receipt,
+including when the operator has removed one of the routes since the write.
 Use `gp advice list R N [--before ID]` to read advice. The three remaining
 commands share the same positional R N and required flags `--route ROUTE
 --model MODEL --version V --generation G --base-oid BASE --head-oid HEAD`.
@@ -194,10 +198,11 @@ commands share the same positional R N and required flags `--route ROUTE
   the trusted host origin, route destination, warning and confirmation
   digest. Copying this command is the only web-to-terminal handoff.
 - `gp advice run --confirm SHA256` fetches a fresh preview and refuses a
-  mismatch before using a credential, executing a tool or printing
+  mismatch before reading any provider credential or printing
   handoff content. For a user-operated tool require an additional
   `--handoff` and clearly identify the output as input for that tool.
-  No result is published. Never fall back from an API or tool failure
+  Show the API hostname and possible charge before a direct send. A
+  handoff only exports the prompt. No result is published. Never fall back from an API or tool failure
   to a different provider, payment method or handoff.
 - `gp advice share --visibility-version V --body-file FILE [--request-id UUID]`
   reads reviewed UTF-8 text from a file or stdin with a byte cap of
@@ -299,7 +304,9 @@ leave human review available. A read-only member may view earlier entries.
 Keep provider output and credentials out of web forms, URLs and storage.
 
 Generate a copyable Linux shell command using the configured web origin
-and the CLI invocation in the user guide. Unset the other origin variable
+and `python3.13 cli/gp.py advice preview` from the trusted installation
+directory. Warn against running a script in the checkout under review.
+Unset the other origin variable
 for that command. Validate every interpolated value and quote it as one
 argument. Never copy an executable command supplied by an API response.
 Offer a selectable fallback on clipboard failure. Clear the command on
