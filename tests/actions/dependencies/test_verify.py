@@ -16,25 +16,23 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import verify
 
 KEY = "demo@1.0.0"
 URL = "https://registry.npmjs.org/demo/-/demo-1.0.0.tgz"
 LICENSE = b"MIT License\n\nCopyright (c) 2026 Demo\n"
+META = json.dumps({"name": "demo", "version": "1.0.0", "license": "MIT"}).encode()
 
 
-def make_tarball(index=b"module.exports = 1;\n", license_text=LICENSE):
+def make_tarball(index=b"module.exports = 1;\n", license_text=LICENSE, entries=None):
+    """Gzipped tar of ``entries``, a list of (path, bytes) that may repeat a path."""
+    if entries is None:
+        entries = [("package/package.json", META), ("package/index.js", index), ("package/LICENSE", license_text)]
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        files = {
-            "package/package.json": json.dumps(
-                {"name": "demo", "version": "1.0.0", "license": "MIT"}
-            ).encode(),
-            "package/index.js": index,
-            "package/LICENSE": license_text,
-        }
-        for name, data in files.items():
+        for name, data in entries:
             info = tarfile.TarInfo(name)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
@@ -88,13 +86,25 @@ class VerifyTest(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", "--bare", str(work), str(pins / f"{commit}.git")], check=True)
         return {"commit": commit, "tree": tree, "package_lock_sha256": hashlib.sha256(lock_bytes).hexdigest()}
 
-    def run_verify(self, manifest=None, inventory=None, tarballs=True):
+    def run_verify(self, manifest=None, inventory=None, tarballs=True, **kwargs):
         return verify.verify(
             manifest or self.manifest,
             inventory or self.inventory,
             self.tmp / "pins",
             self.tarballs if tarballs else None,
+            **kwargs,
         )
+
+    def pin_tarball(self, data, **fields):
+        """Replace the tarball and pin it consistently in the lock, manifest and inventory.
+
+        Hash checks then pass, so only the archive contents can fail.
+        """
+        (self.tarballs / verify.tarball_name(KEY)).write_bytes(data)
+        lock = copy.deepcopy(self.lock)
+        lock["packages"]["node_modules/demo"]["integrity"] = sri(data)
+        self.manifest = {"action_pins": {"demo-action": self.commit_lock(lock)}}
+        self.inventory = self.changed_inventory(sha256=hashlib.sha256(data).hexdigest(), **fields)
 
     def changed_inventory(self, **fields):
         inventory = copy.deepcopy(self.inventory)
@@ -119,6 +129,90 @@ class VerifyTest(unittest.TestCase):
         changed = make_tarball(license_text=LICENSE + b"extra\n")
         (self.tarballs / verify.tarball_name(KEY)).write_bytes(changed)
         self.assertRejected(self.run_verify(), "notice files")
+
+    def test_changed_notice_evidence_with_matching_hashes_is_rejected(self):
+        self.pin_tarball(make_tarball(license_text=LICENSE + b"extra\n"))
+        errors = self.run_verify()
+        self.assertRejected(errors, "notice files {'LICENSE'")
+        self.assertFalse(any("hash" in e or "integrity" in e for e in errors), errors)
+
+    def test_archive_failing_hash_checks_is_not_decompressed(self):
+        (self.tarballs / verify.tarball_name(KEY)).write_bytes(make_tarball(license_text=b"x"))
+        with mock.patch.object(verify, "scan_archive", side_effect=AssertionError("decompressed")):
+            errors = self.run_verify()
+        self.assertRejected(errors, "fails lock integrity")
+        self.assertRejected(errors, "notice files not verified, archive failed hash checks")
+
+    def test_single_root_with_other_name_and_nested_notice_passes(self):
+        nested = b"Embedded code license\n"
+        self.pin_tarball(
+            make_tarball(entries=[("node/package.json", META), ("node/LICENSE", LICENSE), ("node/lib/x/LICENSE", nested)]),
+            notices={"LICENSE": hashlib.sha256(LICENSE).hexdigest(), "lib/x/LICENSE": hashlib.sha256(nested).hexdigest()},
+        )
+        self.assertEqual(self.run_verify(), [])
+
+    def test_ambiguous_archive_layouts_are_rejected(self):
+        cases = {
+            "duplicate notice": (
+                [("package/package.json", META), ("package/LICENSE", b"other"), ("package/LICENSE", LICENSE)],
+                ["duplicate notice paths ['LICENSE']", "notice files not verified"],
+            ),
+            "duplicate package.json": (
+                [("package/package.json", META), ("package/package.json", META), ("package/LICENSE", LICENSE)],
+                ["found 2"],
+            ),
+            "two roots": (
+                [("package/package.json", META), ("other/LICENSE", LICENSE)],
+                ["several top-level directories ['other', 'package']", "notice files not verified"],
+            ),
+            "rootless file": (
+                [("LICENSE", LICENSE), ("package/package.json", META), ("package/LICENSE", LICENSE)],
+                ["ambiguous regular file path 'LICENSE'"],
+            ),
+            "dot segment": (
+                [("package/package.json", META), ("package/./LICENSE", b"other"), ("package/LICENSE", LICENSE)],
+                ["ambiguous regular file path 'package/./LICENSE'"],
+            ),
+            "JSON array": (
+                [("package/package.json", b"[1]"), ("package/LICENSE", LICENSE)],
+                ["holds list, not an object"],
+            ),
+            "invalid JSON": (
+                [("package/package.json", b"{"), ("package/LICENSE", LICENSE)],
+                ["package/package.json is not valid JSON"],
+            ),
+        }
+        for name, (entries, fragments) in cases.items():
+            with self.subTest(name):
+                self.pin_tarball(make_tarball(entries=entries))
+                errors = self.run_verify()
+                for fragment in fragments:
+                    self.assertRejected(errors, fragment)
+
+    def test_problems_later_in_an_archive_are_still_reported(self):
+        self.pin_tarball(make_tarball(entries=[
+            ("README", b"rootless"),
+            ("package/package.json", META),
+            ("package/LICENSE", b"other"),
+            ("package/LICENSE", LICENSE),
+        ]))
+        errors = self.run_verify()
+        self.assertRejected(errors, "ambiguous regular file path 'README'")
+        self.assertRejected(errors, "duplicate notice paths")
+
+    def test_archive_limits_are_enforced_while_reading(self):
+        big = make_tarball(index=b"x" * 20000)
+        self.pin_tarball(big)
+        cases = {
+            "compressed": (verify.Limits(compressed=len(big) - 1), "larger than"),
+            "expanded": (verify.Limits(expanded=10240), "expands past 10240 bytes"),
+            "members": (verify.Limits(members=2), "more than 2 archive members"),
+            "metadata": (verify.Limits(metadata=len(META) - 1), f"has {len(META)} bytes"),
+        }
+        for name, (limits, fragment) in cases.items():
+            with self.subTest(name):
+                self.assertRejected(self.run_verify(limits=limits), fragment)
+        self.assertEqual(self.run_verify(limits=verify.Limits(compressed=len(big), expanded=40960, members=3)), [])
 
     def test_changed_record_fields_are_rejected(self):
         self.assertRejected(self.run_verify(inventory=self.changed_inventory(sha256="0" * 64)), "sha256 differs")

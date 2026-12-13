@@ -9,11 +9,14 @@ DIR for --pins holds one Git repository per pinned action, named <commit>.git,
 containing that commit. --tarballs holds npm tarballs named by tarball_name().
 --urls prints "<file> <url>" for each tarball so they can be fetched by hand.
 Exit status 0 means every check passed; otherwise each failure is printed.
-Nothing here downloads, installs, extracts or executes package code.
+Nothing here downloads, installs, extracts or executes package code. Archive
+bytes are hashed before they are decompressed, and each archive is read once
+within ``Limits``.
 """
 
 import argparse
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -23,13 +26,30 @@ import sys
 import tarfile
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE.parent / "compatibility" / "manifest.json"
 INVENTORY = HERE / "inventory.json"
 REGISTRY = "https://registry.npmjs.org/"
-# Upper bound on one tarball read into memory; the largest pinned one is 9.6 MB.
-MAX_TARBALL = 64 * 1024 * 1024
+
+
+class Limits(NamedTuple):
+    """Per-archive bounds, enforced while reading.
+
+    The largest pinned tarball is 9.6 MB compressed (typescript@3.9.10) and
+    54.3 MB expanded, the most members in one is 1054 and the largest
+    package.json is 7.9 KB. The defaults leave room for re-pinned versions
+    without allowing an archive to grow without bound.
+    """
+
+    compressed: int = 64 * 1024 * 1024
+    expanded: int = 128 * 1024 * 1024
+    members: int = 4096
+    metadata: int = 256 * 1024
+
+
+LIMITS = Limits()
 NOTICE_NAME = re.compile(r"^(licen[sc]e|copying|copyright|notice)[^/]*$", re.I)
 
 
@@ -99,34 +119,120 @@ def collect(manifest, pins_dir, errors):
     return derived
 
 
-def check_tarball(key, data, entry, integrity, errors):
+class ArchiveLimit(Exception):
+    """An archive needs more resources than ``Limits`` allows."""
+
+
+class _ExpandedReader:
+    """Pass decompressed bytes through, failing once more than ``limit`` were read.
+
+    GzipFile.read(n) returns at most n bytes, so a highly compressed member
+    cannot expand past the limit inside a single read.
+    """
+
+    def __init__(self, stream, limit):
+        self.stream, self.limit, self.total = stream, limit, 0
+
+    def read(self, size):
+        data = self.stream.read(min(size, self.limit + 1 - self.total))
+        self.total += len(data)
+        if self.total > self.limit:
+            raise ArchiveLimit(f"expands past {self.limit} bytes")
+        return data
+
+
+def read_tarball(path, limits):
+    """Return the bytes of ``path`` or raise ArchiveLimit, reading at most one byte past the limit."""
+    if path.stat().st_size > limits.compressed:
+        raise ArchiveLimit(f"{path} larger than {limits.compressed} bytes")
+    with path.open("rb") as file:
+        data = file.read(limits.compressed + 1)
+    if len(data) > limits.compressed:
+        raise ArchiveLimit(f"{path} larger than {limits.compressed} bytes")
+    return data
+
+
+def scan_archive(key, data, limits, errors):
+    """Read the regular files of a gzipped tar once, front to back.
+
+    Return (roots, package.json objects or None, {notice path below root: [sha256]}).
+    Path problems are appended to ``errors`` and scanning continues; a broken
+    stream or an exceeded limit raises.
+    """
+    roots, metas, notices = set(), [], {}
+    stream = _ExpandedReader(gzip.GzipFile(fileobj=io.BytesIO(data)), limits.expanded)
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for count, member in enumerate(archive, 1):
+            if count > limits.members:
+                raise ArchiveLimit(f"more than {limits.members} archive members")
+            if not member.isfile():
+                continue
+            parts = member.name.split("/")
+            if len(parts) < 2 or any(part in ("", ".", "..") for part in parts):
+                errors.append(f"{key}: ambiguous regular file path {member.name!r}")
+                continue
+            roots.add(parts[0])
+            below = "/".join(parts[1:])
+            if below == "package.json":
+                if member.size > limits.metadata:
+                    errors.append(f"{key}: {member.name} has {member.size} bytes, limit {limits.metadata}")
+                    metas.append(None)
+                    continue
+                try:
+                    meta = json.loads(archive.extractfile(member).read())
+                except ValueError as exc:
+                    errors.append(f"{key}: {member.name} is not valid JSON: {exc}")
+                    meta = None
+                if meta is not None and not isinstance(meta, dict):
+                    errors.append(f"{key}: {member.name} holds {type(meta).__name__}, not an object")
+                    meta = None
+                metas.append(meta)
+            elif NOTICE_NAME.match(parts[-1]):
+                digest = hashlib.sha256()
+                source = archive.extractfile(member)
+                while chunk := source.read(1 << 16):
+                    digest.update(chunk)
+                notices.setdefault(below, []).append(digest.hexdigest())
+    return roots, metas, notices
+
+
+def check_tarball(key, data, entry, integrity, errors, limits):
+    """Check hashes first; only bytes that match every pinned digest are decompressed."""
+    hash_errors = []
     for sri in sorted(integrity):
         algorithm, expected = sri.split("-", 1)
         if hashlib.new(algorithm, data).digest() != base64.b64decode(expected):
-            errors.append(f"{key}: tarball fails lock integrity {sri}")
+            hash_errors.append(f"{key}: tarball fails lock integrity {sri}")
     if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-        errors.append(f"{key}: tarball sha256 differs from inventory")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        members = {m.name: m for m in archive.getmembers() if m.isfile()}
-        package_json = [p for p in members if p.count("/") == 1 and p.endswith("/package.json")]
-        if len(package_json) != 1:
-            errors.append(f"{key}: expected one top-level package.json, found {package_json}")
-            return
-        meta = json.load(archive.extractfile(members[package_json[0]]))
-        notices = {
-            p.split("/", 1)[1]: hashlib.sha256(archive.extractfile(members[p]).read()).hexdigest()
-            for p in sorted(members)
-            if NOTICE_NAME.match(p.rsplit("/", 1)[1])
-        }
+        hash_errors.append(f"{key}: tarball sha256 differs from inventory")
+    if hash_errors:
+        errors.extend(hash_errors)
+        errors.append(f"{key}: package.json and notice files not verified, archive failed hash checks")
+        return
+    roots, metas, notices = scan_archive(key, data, limits, errors)
+    if len(roots) > 1:
+        errors.append(f"{key}: regular files under several top-level directories {sorted(roots)}")
+    if len(metas) != 1:
+        errors.append(f"{key}: expected one top-level package.json, found {len(metas)}")
+    duplicates = sorted(path for path, digests in notices.items() if len(digests) > 1)
+    if duplicates:
+        errors.append(f"{key}: duplicate notice paths {duplicates}")
+    if len(roots) > 1 or duplicates:
+        errors.append(f"{key}: notice files not verified, archive layout is ambiguous")
+    else:
+        flat = {path: digests[0] for path, digests in sorted(notices.items())}
+        if flat != entry["notices"]:
+            errors.append(f"{key}: notice files {flat} != inventory {entry['notices']}")
+    meta = metas[0] if len(metas) == 1 and len(roots) == 1 else None
+    if meta is None:
+        return
     if f"{meta.get('name')}@{meta.get('version')}" != key:
         errors.append(f"{key}: package.json says {meta.get('name')}@{meta.get('version')}")
     if meta.get("license") != entry["license"]:
         errors.append(f"{key}: package.json license {meta.get('license')!r} != {entry['license']!r}")
-    if notices != entry["notices"]:
-        errors.append(f"{key}: notice files {notices} != inventory {entry['notices']}")
 
 
-def verify(manifest, inventory, pins_dir, tarballs_dir=None):
+def verify(manifest, inventory, pins_dir, tarballs_dir=None, limits=LIMITS):
     """Return a list of failures; empty means the inventory matches its evidence."""
     if tarballs_dir is not None and (not tarballs_dir or not Path(tarballs_dir).is_dir()):
         return [f"invalid tarball directory: {str(tarballs_dir)!r}"]
@@ -155,10 +261,9 @@ def verify(manifest, inventory, pins_dir, tarballs_dir=None):
             if not path.is_file():
                 errors.append(f"{key}: missing tarball {path}")
                 continue
-            if path.stat().st_size > MAX_TARBALL:
-                errors.append(f"{key}: {path} larger than {MAX_TARBALL} bytes")
-                continue
-            check_tarball(key, path.read_bytes(), entry, item["integrity"], errors)
+            check_tarball(key, read_tarball(path, limits), entry, item["integrity"], errors, limits)
+        except ArchiveLimit as exc:
+            errors.append(f"{key}: archive refused: {exc}")
         except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
             errors.append(f"{key}: unreadable tarball: {exc}")
     if aggregate_sha256(packages) != inventory["aggregate_sha256"]:
