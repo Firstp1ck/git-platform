@@ -553,6 +553,22 @@ def exercise(
         dan.api(pr, expected=404, error="not_found")
         if browser:
             check_web(sid)
+            feedback, notes = gp("space", "files", "1", sid, actor="ben")["items"]
+            assert (
+                feedback["filename"] == "feedback.txt" and notes["id"] == receipt["id"]
+            )
+            received = folder / "feedback.txt"
+            gp(
+                "space",
+                "download",
+                "1",
+                sid,
+                str(feedback["id"]),
+                "--output",
+                received,
+                actor="ben",
+            )
+            assert received.read_bytes() == b"Browser feedback"
             assert (
                 ben.api(pr)["comments"][-1]["body"] == "Checked in the private review."
             )

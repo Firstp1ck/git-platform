@@ -112,6 +112,22 @@ async function current(owner) {
   await capture(owner, "space-upload", file);
   await owner.setViewportSize({ width: 320, height: 820 });
   await capture(owner, "space-upload-phone", file);
+  await owner.getByRole("button", { name: "Verify download" }).click();
+  await expect(
+    owner.getByRole("link", { name: "Download notes.txt" }),
+  ).toHaveAttribute("href", /^blob:/);
+  await owner.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await owner.getByLabel("Choose a file").setInputFiles({
+    name: "feedback.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Browser feedback"),
+  });
+  const audience = owner.getByText(/Share with .*audience version/);
+  await expect(audience).toContainText("alice");
+  await expect(audience).toContainText("ben");
+  await expect(audience).not.toContainText("dan");
+  await owner.getByRole("button", { name: "Upload privately" }).click();
+  await expect(owner.getByText("feedback.txt", { exact: true })).toBeVisible();
   await owner
     .getByRole("link", { name: "Pull requests", exact: true })
     .last()
@@ -132,7 +148,9 @@ async function current(owner) {
     JSON.stringify([localStorage, sessionStorage]),
   );
   assert(
-    !/notes\.txt|Private review|Checked in the private review/.test(storage),
+    !/notes\.txt|feedback\.txt|Private review|Checked in the private review/.test(
+      storage,
+    ),
   );
 
   const outsider = await signedIn("dan");
@@ -143,7 +161,7 @@ async function current(owner) {
   assert.equal((await unavailable).status(), 404);
   await expect(
     outsider.getByText(
-      /notes\.txt|Private review|Checked in the private review/,
+      /notes\.txt|feedback\.txt|Private review|Checked in the private review/,
     ),
   ).toHaveCount(0);
 }
