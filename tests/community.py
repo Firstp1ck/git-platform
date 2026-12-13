@@ -1,6 +1,7 @@
 """Verify the shared contribution examples and drive the live host."""
 
 import json
+import os
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -331,6 +332,7 @@ def exercise_community(
         run(
             "node",
             ROOT / "tests/browser_community.mjs",
+            env=os.environ,
             stdin=json.dumps(
                 {
                     "url": url,

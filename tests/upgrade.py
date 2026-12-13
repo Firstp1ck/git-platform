@@ -639,6 +639,7 @@ def community_upgrade(
             run(
                 "node",
                 ROOT / "tests/browser_community.mjs",
+                env=os.environ,
                 stdin=json.dumps(
                     {
                         "url": url,
