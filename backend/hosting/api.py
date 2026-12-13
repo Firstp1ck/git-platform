@@ -73,6 +73,8 @@ def endpoint(
     admin=False,
     anonymous=False,
     packages=False,
+    member=False,
+    allow_dispatch=False,
 ):
     def decorate(view):
         @wraps(view)
@@ -98,6 +100,8 @@ def endpoint(
                 params["repo"] = authorized(
                     request.principal, capability=capability, pk=int(params.pop("pk"))
                 )
+                if member and permissions(request.principal, params["repo"]).role == "visitor":
+                    raise forbidden()
             if "number" in params:
                 params["number"] = int(params["number"])
             return view(request, **params)
@@ -108,12 +112,16 @@ def endpoint(
         @wraps(view)
         def authenticate_request(request, **params):
             actor = request.principal = (
-                principal(request, packages=True) if packages else principal(request)
+                principal(request, dispatch=params)
+                if allow_dispatch and request.method == "POST"
+                else principal(request, packages=True)
+                if packages
+                else principal(request)
             )
             if actor.token:
                 request.user = actor.user
                 return dispatch(request, **params)
-            public_read = "pk" in params and request.method == "GET" and not admin
+            public_read = "pk" in params and request.method == "GET" and not admin and not member
             if actor.user is None and not (anonymous or public_read):
                 raise auth_required()
             return protected(request, **params)
