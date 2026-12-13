@@ -20,8 +20,13 @@ import json
 import re
 
 PREFIX = "GPC1"
-LINE = re.compile(r"GPC1 ([0-9a-f]{32}) ([0-9]{1,9}) ([A-Za-z0-9_-]{1,65536}) ([0-9a-f]{64})")
+MAX_PAYLOAD_CHARS = 65536
+LINE = re.compile(r"GPC1 ([0-9a-f]{32}) ([0-9]{1,9}) ([A-Za-z0-9_-]{1,%d}) ([0-9a-f]{64})" % MAX_PAYLOAD_CHARS)
 MAX_CHANNEL_BYTES = 4 * 1024 * 1024
+
+
+class RecordTooLarge(ValueError):
+    """The encoded payload would exceed what verify() accepts."""
 
 
 def canonical(obj):
@@ -42,8 +47,13 @@ def mac(key, run_id, seq, payload):
 
 
 def encode(key, run_id, seq, record):
-    """Return one signed record line without the trailing newline."""
+    """Return one signed record line without the trailing newline.
+
+    Raises RecordTooLarge instead of producing a line verify() would reject.
+    """
     payload = _b64(canonical(record).encode("ascii"))
+    if len(payload) > MAX_PAYLOAD_CHARS:
+        raise RecordTooLarge(f"payload of {len(payload)} characters exceeds {MAX_PAYLOAD_CHARS}")
     return f"{PREFIX} {run_id} {seq} {payload} {mac(key, run_id, seq, payload)}"
 
 
@@ -70,6 +80,8 @@ def verify(data, key, run_id):
     line with the same seq and different content is a conflict.
     """
     problems = []
+    if len(data) > MAX_CHANNEL_BYTES:
+        problems.append(f"channel_truncated:{len(data)}")
     by_seq = {}
     for offset, line in scan(data):
         match = LINE.fullmatch(line)
