@@ -74,6 +74,24 @@ def check_companions(manifest=None):
     return bad
 
 
+def build_companion(name, dest, manifest=None):
+    """Rebuild one companion repository as a bare repo and verify its commit."""
+    manifest = manifest or load_manifest()
+    repo = manifest["companion_repositories"]["repositories"][name]
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, **IDENTITY,
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp) / "r"
+        shutil.copytree(ACTIONS / repo["source_dir"], work)
+        _git(["init", "-q", "-b", "main", "."], work, env)
+        _git(["add", "-A"], work, env)
+        _git(["-c", "commit.gpgsign=false", "commit", "-q", "-m", f"fixture: {name}"], work, env)
+        if _git(["rev-parse", "HEAD"], work, env) != repo["commit"]:
+            raise RuntimeError(f"companion {name} commit mismatch")
+        _git(["clone", "-q", "--bare", str(work), str(dest)], tmp, env)
+    return repo["commit"]
+
+
 def check_pins(pins_dir, manifest=None):
     manifest = manifest or load_manifest()
     bad = []
@@ -98,8 +116,12 @@ def check_pins(pins_dir, manifest=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pins")
+    parser.add_argument("--build", nargs=2, metavar=("NAME", "DEST"))
     args = parser.parse_args()
     manifest = load_manifest()
+    if args.build:
+        print(build_companion(args.build[0], args.build[1], manifest))
+        return
     bad = check_files(manifest) + check_companions(manifest)
     if args.pins:
         bad += check_pins(args.pins, manifest)

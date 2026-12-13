@@ -1,0 +1,3 @@
+639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179  ./cache-dir/payload
+a17fcf0a2f50e2d495e4f90ce263410edc183add6c62699a2facbccf60410f74  ./cache-hit.txt
+639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179  ./restored-payload
