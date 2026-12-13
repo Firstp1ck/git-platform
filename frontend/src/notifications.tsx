@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from "react-router";
 import { Bell, CircleDot, GitPullRequest, MessageSquare } from "lucide-react";
 import { notifications, type Contribution, positiveId, useRead } from "./api";
+import { CommunityInbox } from "./community-settings";
 import { useChange } from "./collaboration";
 import { LeaveGuard, Loading, Problem, Timestamp, Person } from "./ui";
 
@@ -27,6 +28,7 @@ function destination(item: Contribution) {
 
 export function Notifications() {
   const [params] = useSearchParams();
+  const community = params.get("state") === "community";
   const done = params.get("state") === "done";
   const state = done ? "done" : "inbox";
   const before = params.get("before");
@@ -38,14 +40,17 @@ export function Notifications() {
         <h1>Notifications</h1>
       </div>
       <nav className="tabs" aria-label="Notifications">
-        <Link aria-current={!done ? "page" : undefined} to="/notifications">
+        <Link aria-current={!done && !community ? "page" : undefined} to="/notifications">
           Inbox
         </Link>
         <Link aria-current={done ? "page" : undefined} to="/notifications?state=done">
           Done
         </Link>
+        <Link aria-current={community ? "page" : undefined} to="/notifications?state=community">
+          Community
+        </Link>
       </nav>
-      <Page key={page} path={page} first={first} done={done} />
+      {community ? <CommunityInbox /> : <Page key={page} path={page} first={first} done={done} />}
     </>
   );
 }

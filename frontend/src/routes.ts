@@ -3,9 +3,17 @@ import { positiveId } from "./api";
 export function returnTarget(search: string) {
   const params = new URLSearchParams(search);
   const next = params.get("next");
-  if (!next || params.getAll("next").length !== 1 || /[\\\u0000-\u001f\u007f#]/.test(next))
+  if (!next || params.getAll("next").length !== 1 || /[\\\u0000-\u001f\u007f]/.test(next))
     return "/";
-  const raw = next.split("?")[0]!;
+  const [address, fragment, ...extra] = next.split("#");
+  if (
+    fragment !== undefined &&
+    (extra.length ||
+      !/^reply-[1-9]\d{0,17}$/.test(fragment) ||
+      !/^\/repos\/\d+\/discussions\/\d+\/?(?:\?|$)/i.test(address!))
+  )
+    return "/";
+  const raw = address!.split("?")[0]!;
   if (!raw.startsWith("/") || raw.startsWith("//")) return "/";
   const path = raw === "/" ? raw : raw.toLowerCase().replace(/\/+$/, "");
   const target = path + next.slice(raw.length);
@@ -29,7 +37,7 @@ export function returnTarget(search: string) {
   if (parts[1] === "r" && parts.length === 4 && slug.test(parts[2]!) && slug.test(parts[3]!))
     return target;
   const match =
-    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
+    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,
     );
   return match &&
@@ -39,10 +47,25 @@ export function returnTarget(search: string) {
     : "/";
 }
 
-export function signIn({ pathname, search }: { pathname: string; search: string }) {
+export function signIn({
+  pathname,
+  search,
+  hash = "",
+}: {
+  pathname: string;
+  search: string;
+  hash?: string;
+}) {
   return pathname === "/" && !search
     ? "/login"
-    : "/login?next=" + encodeURIComponent(pathname + search);
+    : "/login?next=" +
+        encodeURIComponent(
+          pathname +
+            search +
+            (/^#reply-[1-9]\d{0,17}$/.test(hash) && /\/discussions\/\d+\/?$/i.test(pathname)
+              ? hash
+              : ""),
+        );
 }
 
 export const slug = /^[a-z0-9][a-z0-9_-]{0,63}$/;

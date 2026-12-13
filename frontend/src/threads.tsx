@@ -28,13 +28,23 @@ export function useLineDraft(
   revision: Revision | undefined,
   refresh: () => void,
   conflict: (problem: Failure) => void,
+  permitted: boolean,
+  generation?: number,
 ) {
   const [reselect, setReselect] = useState(false);
-  const [anchor, setAnchor] = useState<Anchor>();
+  const [anchor, setAnchor] = useState<Anchor & { generation?: number }>();
   const [body, setBody] = useState("");
   const [validation, setValidation] = useState("");
   const [saved, setSaved] = useState<number>();
-  const write = useWrite(root + "/threads", thread, true);
+  const write = useWrite(root + "/threads", thread, true, permitted);
+  useEffect(() => {
+    if (!permitted) {
+      setAnchor(undefined);
+      setBody("");
+      setSaved(undefined);
+      setValidation("");
+    }
+  }, [permitted]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (anchor) field.current?.focus();
@@ -42,12 +52,14 @@ export function useLineDraft(
   function select(value: Anchor) {
     if (write.locked) return;
     setReselect(false);
-    setAnchor(value);
+    setAnchor({ ...value, generation });
     setSaved(undefined);
     setValidation("");
     write.clearError();
   }
-  const stale = anchor && (reselect || !revision || !sameTips(anchor, revision));
+  const stale =
+    anchor &&
+    (reselect || !revision || anchor.generation !== generation || !sameTips(anchor, revision));
   const composer = anchor ? (
     <form
       className="panel pad stack line-draft"
@@ -177,6 +189,7 @@ export function Conversation({
   fileLink,
   canManage,
   canComment,
+  permitted,
   updating,
   refresh,
   target,
@@ -188,6 +201,7 @@ export function Conversation({
   fileLink?: string;
   canManage: boolean;
   canComment: boolean;
+  permitted: boolean;
   updating: boolean;
   refresh: () => void;
   target: boolean;
@@ -195,13 +209,21 @@ export function Conversation({
 }) {
   const { user } = useContext(Access);
   const path = root + "/threads/" + item.id;
-  const reply = useWrite(path + "/replies", message, true);
+  const reply = useWrite(path + "/replies", message, true, permitted);
   const [text, setText] = useState("");
   const [posted, setPosted] = useState(false);
   const [error, setError] = useState("");
   const article = useRef<HTMLElement>(null);
   const [writing, setWriting] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!permitted) {
+      setText("");
+      setWriting(false);
+      setError("");
+      reply.clearError();
+    }
+  }, [permitted]);
   const canResolve = canComment && (canManage || user === item.author);
   const state = useChange(
     refresh,

@@ -83,7 +83,7 @@ test("old server shows unknown state and leaves discussion and files usable", as
   await page.getByRole("link", { name: "Review and merge" }).click();
   await expect(button(page, "Refresh review")).toBeVisible();
   await expect(button(page, "Merge now")).toHaveCount(0);
-  await page.getByRole("link", { name: /Discussion/ }).click();
+  await page.getByRole("link", { name: /^Discussion \(/ }).click();
   await page.getByLabel("Comment").fill(f.comment.body);
   await button(page, "Post comment").click();
   await expect(page.getByText("Comment posted.")).toBeVisible();
@@ -294,7 +294,7 @@ test("permission checks suspend actions, preserve retries on failure and clear o
   await button(page, "Refresh access").click();
   await expect(button(page, "Retry decision")).toHaveCount(0);
   await expect(message).toHaveCount(0);
-  await page.getByRole("link", { name: /Discussion/ }).click();
+  await page.getByRole("link", { name: /^Discussion \(/ }).click();
   await page.getByLabel("Comment").fill("Still a member");
   state = "owner";
   await button(page, "Refresh access").click();

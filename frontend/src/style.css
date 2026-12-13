@@ -1545,7 +1545,7 @@ textarea#bio {
 }
 
 /* Repository distribution */
-@media (min-width: 760px) and (max-width: 1060px) {
+@media (min-width: 760px) and (max-width: 1210px) {
   .tabs[aria-label="Workspace"] {
     justify-content: space-between;
     gap: 6px;
@@ -2141,5 +2141,78 @@ textarea#bio {
   }
   .recent {
     padding: 10px;
+  }
+}
+
+form.community-frame > p {
+  margin: 0;
+}
+.topic-title {
+  margin-block: 8px;
+}
+.topic-reply {
+  scroll-margin-block: 24px;
+}
+.topic-reply:target {
+  outline: 3px solid var(--violet);
+  outline-offset: 3px;
+}
+.topic-reply.accepted {
+  border-inline-start: 5px solid var(--spruce);
+}
+.answer-link {
+  color: var(--spruce);
+  font-weight: 600;
+}
+.fork-revision {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-block: 12px;
+  padding: 16px 20px;
+}
+.fork-revision > .stack {
+  width: 100%;
+}
+.proposal {
+  max-width: 760px;
+  width: 100%;
+}
+.proposal-preview {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px;
+  border-block: 1px solid var(--edge);
+}
+.proposal-preview ul {
+  padding-inline-start: 22px;
+  margin-block: 0;
+}
+.proposal-preview code {
+  white-space: pre-wrap;
+}
+.proposal .disclosure {
+  gap: 10px;
+  border-inline-start: 4px solid var(--violet);
+}
+.community-frame .check {
+  flex-wrap: nowrap;
+}
+.community-frame .check input {
+  flex: none;
+}
+:is(.fork-revision, .proposal) .copy {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+:is(.fork-revision, .proposal) .manual {
+  grid-column: 1/-1;
+}
+@media (max-width: 480px) {
+  .tabs[aria-label="Repository settings"] {
+    gap: 4px 12px;
+  }
+  .fork-revision {
+    padding: 12px;
   }
 }

@@ -1,6 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Access, ack, type Repo, useRead, useWrite } from "./api";
+import { unsupported } from "./automation";
+import { community } from "./community";
 import { created, social } from "./discovery";
 import { CopyValue, Loading, Problem, WriteProblem } from "./ui";
 
@@ -22,6 +24,18 @@ export function Social({
     false,
     String(generation),
   );
+  const location = useLocation();
+  const [query] = useSearchParams();
+  const upstream = data?.source;
+  const policy = useRead(
+    user === current.owner && upstream?.visibility === "public"
+      ? "/repos/" + upstream.id + "/community"
+      : null,
+    community,
+    false,
+    null,
+    { version: generation, related: true },
+  );
   const star = useWrite(root + "/star", ack, true, !!user && (!data || data.can_star));
   const fork = useWrite(root + "/forks", created, true, !!user && (!data || data.can_fork));
   const [name, setName] = useState<string>();
@@ -31,6 +45,18 @@ export function Social({
   const starTrigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const opened = useRef(false);
+  const visited = useRef("");
+  useEffect(() => {
+    if (
+      location.hash === "#fork" &&
+      visited.current !== location.key &&
+      data?.can_fork &&
+      !checking
+    ) {
+      visited.current = location.key;
+      setName((previous) => previous ?? fork.attempt?.payload.name ?? current.name);
+    }
+  }, [location, data, checking, current.name, fork.attempt]);
   useEffect(() => {
     if (name !== undefined && !opened.current) field.current?.select();
     if (name === undefined && opened.current) trigger.current?.focus();
@@ -69,6 +95,15 @@ export function Social({
             </Link>
           </span>
         )}
+        {source && policy.data?.can_propose && (
+          <Link
+            className="button"
+            to={"/repos/" + source.id + "/pulls/new?fork=1"}
+            state={{ user, source: current.id, head: query.get("ref") }}
+          >
+            Propose upstream
+          </Link>
+        )}
         <span role="status">
           {member ? (
             <Link to={root + "/stargazers"} aria-label={"Stargazers · " + count}>
@@ -106,6 +141,7 @@ export function Social({
         )}
         {user && data.can_fork && (
           <button
+            id="fork"
             ref={trigger}
             aria-expanded={name !== undefined}
             disabled={fork.pending}
@@ -131,6 +167,11 @@ export function Social({
           </span>
         )}
       </div>
+      {source && policy.error && !unsupported(policy.error) && (
+        <Problem error={policy.error} retry={policy.retry}>
+          Could not check upstream participation.
+        </Problem>
+      )}
       {user && data.can_star && <WriteProblem {...star} />}
       {denied && (
         <p className="notice" role="alert">

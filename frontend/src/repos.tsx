@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   Link,
   Route,
@@ -9,6 +9,7 @@ import {
   useSearchParams,
 } from "react-router";
 import {
+  MessagesSquare,
   Tag,
   Package,
   Rocket,
@@ -37,6 +38,7 @@ import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { Contributions, ContributionPage } from "./contributions";
+import { Discussions, DiscussionPage, NewDiscussion } from "./discussions";
 import { Review } from "./review";
 
 export function NewRepo({ user }: { user: string }) {
@@ -115,10 +117,14 @@ function RepoRoutes({ root }: { root: string }) {
   }, [checkedPath, pathname, retry]);
 
   const [automationDenied, denyAutomation] = useState(false);
+  const deniedRead = useRef(false);
   const [restoreRequested, requestRestore] = useState(false);
   useEffect(() => {
     if (restoreRequested && !refreshing) {
-      if (!error) denyAutomation(false);
+      if (!error) {
+        denyAutomation(false);
+        deniedRead.current = false;
+      }
       requestRestore(false);
     }
   }, [restoreRequested, refreshing, error]);
@@ -134,8 +140,11 @@ function RepoRoutes({ root }: { root: string }) {
         denyAutomation(true);
         // A refused mutation may leave the caller with member read access.
         requestRestore(problem.write);
-        retry();
+        // A permission refresh can itself repeat a denied read.
+        if (problem.write || !deniedRead.current) retry();
+        deniedRead.current = true;
       }
+      if (problem.write && problem.code === "community_closed") retry();
       access.fail(problem);
     },
     [access.fail, retry],
@@ -216,6 +225,7 @@ function RequestAccess({ root }: { root: string }) {
 }
 
 const destinations = [
+  ["discussions", "Discussions", MessagesSquare],
   ["tags", "Tags", Tag],
   ["releases", "Releases", Rocket],
   ["packages", "Packages", Package],
@@ -399,6 +409,9 @@ function Workspace({
             )
           }
         />
+        <Route path="discussions" element={<Discussions root={root} />} />
+        <Route path="discussions/new" element={<NewDiscussion root={root} />} />
+        <Route path="discussions/:number" element={<DiscussionPage root={root} />} />
         <Route path="issues/:number" element={<IssuePage repo={current} />} />
         <Route
           path="contributions"

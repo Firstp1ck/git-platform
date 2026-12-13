@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, GitPullRequest, Plus } from "lucide-react";
 import { Access, branches, pull, pulls, type Repo, useRead, useWrite, validLength } from "./api";
+import { ForkEntry, NewForkPull } from "./fork-pull";
 import { useDeclaration } from "./declaration";
 import { LeaveGuard, Person, Loading, Problem, Timestamp, WriteProblem } from "./ui";
 export function newPullLink(repo: Repo, branch: string | null) {
@@ -23,6 +24,7 @@ export function Pulls({ repo, member }: { repo: Repo; member: boolean }) {
             Declared contributions
           </Link>
         )}
+        {repo.visibility === "public" && <ForkEntry repo={repo} base={query.get("ref")} />}
         {repo.can_push && (
           <Link className="button primary" to={newPullLink(repo, query.get("ref"))}>
             <Plus />
@@ -74,6 +76,10 @@ export function Pulls({ repo, member }: { repo: Repo; member: boolean }) {
 }
 
 export function NewPull({ repo }: { repo: Repo }) {
+  const [query] = useSearchParams();
+  return query.get("fork") === "1" ? <NewForkPull repo={repo} /> : <OrdinaryPull repo={repo} />;
+}
+function OrdinaryPull({ repo }: { repo: Repo }) {
   const canCreate = repo.can_push;
   const { checking } = useContext(Access);
   const [hadAccess, setHadAccess] = useState(canCreate);
