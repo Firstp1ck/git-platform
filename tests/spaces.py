@@ -669,6 +669,31 @@ def exercise(
             name = "empty-" + mode
             created = gp("repo", "create", name, "--mode", mode)
             assert gp("repo", "mode", str(created["id"]))["mode"] == mode
+            if mode == "private":
+                private_id = str(created["id"])
+        decision = folder / "mode.json"
+        for source, target_mode in (("private", "hybrid"), ("hybrid", "private")):
+            decision.write_text(
+                json.dumps(
+                    {"name": "alice/empty-private", "mode": target_mode, "seal": ""}
+                )
+            )
+            plan = gp("space", "plan", private_id, "mode", "--input", decision)
+            assert plan["actor"] == "alice" and plan["project"] == "alice/empty-private"
+            assert gp("repo", "mode", private_id)["mode"] == source
+            confirmation = (
+                "space",
+                "confirm",
+                private_id,
+                "--plan",
+                plan["plan"],
+                "--sha256",
+                plan["sha256"],
+                "--request-id",
+                str(uuid4()),
+            )
+            assert gp(*confirmation) == gp(*confirmation) == {"ok": True, "space": None}
+            assert gp("repo", "mode", private_id)["mode"] == target_mode
         change("mode", mode="hybrid", name="alice/garden", seal="")
         assert {
             item["id"] for item in alice.api(r + "/spaces")["items"] if item["sealed"]
