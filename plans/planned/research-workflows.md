@@ -15,6 +15,16 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The first local push experiment reached its six-second subprocess
+deadline during high disk pressure. Cleanup overlapped a Git writer.
+Confirmed the writer had stopped before removing the disposable data.
+Use a process group for Git and wait for the entire group before cleanup.
+The narrower isolation test passed with fsync off only in a disposable
+receiver. A fresh receiver with ordinary durability settings also passed.
+Both follow-up checks completed in under a second. No production setting
+changed. Context7 still reported an exhausted monthly quota, so I used
+the installed Git and its official reference.
+
 The stage 6a combined check exited with signal 15 after 151 seconds
 during CLI tests. The resource controller recorded zero OOM kills.
 The shell did not report why it received the signal. Preserve the
@@ -1752,3 +1762,22 @@ tests. The parent owns fixtures, combined tests, upgrade and restore,
 operator docs and independent review. Check exact synthetic bytes and
 human-only authority even when advice claims an approval. Exercise
 every route without real credentials, external sends or provider costs.
+
+### Developer tooling feasibility
+
+Git 2.56.1 pushed a captured object ID from an empty temporary bare
+repository that borrowed objects from a checkout with a space and colon
+in its name. Git accepted a new branch and a fast-forward, then refused
+to move it backwards. The sender retained no refs. A rejecting pre-push
+hook and URL rewrite configured in the source did not affect the transfer.
+The receiver passed strict fsck. This local experiment checks
+[alternate path quoting](https://git-scm.com/docs/git#Documentation/git.txt-GITALTERNATEOBJECTDIRECTORIES)
+and [object-ID refspecs](https://git-scm.com/docs/git-push). Verify real
+authenticated HTTP separately, including denial, malformed replies,
+missing objects, aliases and a concurrent branch change.
+
+Use a fresh Git invocation with a minimal environment for local inspection,
+then a separate one for transport. Never expose a credential to a Git
+operation reading the source checkout's configuration. Never let a
+repository select a credential origin. Preserve the caller's checkout,
+branch tip and configured remotes on success or failure.
