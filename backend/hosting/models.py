@@ -640,3 +640,123 @@ class Package(PublishedSource):
                 condition=Q(kind="tag") | Q(kind="branch", oid=F("commit")), name="package_source"
             ),
         ]
+
+
+class Workflow(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    name = models.CharField(max_length=32)
+    version = models.PositiveBigIntegerField()
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    definition = models.JSONField()
+    expanded = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name", "version"], name="workflow_version"),
+        ]
+
+
+class WorkflowRequirements(models.Model):
+    policy = models.OneToOneField(MergePolicy, primary_key=True, on_delete=models.PROTECT)
+    names = models.JSONField()
+
+
+class DispatchToken(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    workflow = models.ForeignKey(Workflow, on_delete=models.PROTECT)
+    user = models.ForeignKey(User, on_delete=models.PROTECT)
+    digest = models.CharField(max_length=64, unique=True)
+    issuance = models.OneToOneField(Issuance, on_delete=models.PROTECT)
+    revoked = models.BooleanField(default=False)
+
+
+EXECUTING = ("running", "cancelling", "recovery_required")
+UNFINISHED = ("waiting", *EXECUTING)
+FINISHED = ("success", "failed", "cancelled", "blocked", "stale")
+
+
+class Run(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    workflow = models.ForeignKey(Workflow, on_delete=models.PROTECT)
+    trigger = models.CharField(max_length=10)
+    retry_of = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
+    ref = models.TextField()
+    oid = models.CharField(max_length=40)
+    pull = models.ForeignKey(Pull, null=True, on_delete=models.PROTECT)
+    generation = models.PositiveBigIntegerField(null=True)
+    base_oid = models.CharField(max_length=40, null=True)
+    slot = models.PositiveBigIntegerField(null=True)
+
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    authority = models.CharField(max_length=10)
+    session_digest = models.CharField(max_length=64, null=True)
+    token_id = models.PositiveBigIntegerField(null=True)
+    token_digest = models.CharField(max_length=64, null=True)
+    token_scope = models.CharField(max_length=7, null=True)
+    token_repo_id = models.PositiveBigIntegerField(null=True)
+    dispatch = models.ForeignKey(DispatchToken, null=True, on_delete=models.PROTECT)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, default="waiting")
+    reason = models.CharField(max_length=20, null=True)
+    steps = models.JSONField()
+    cancel_requested = models.BooleanField(default=False)
+    claim = models.CharField(max_length=32, null=True, unique=True)
+    workspace = models.TextField(null=True)
+    step_index = models.PositiveSmallIntegerField(null=True)
+    unit = models.TextField(null=True)
+    cgroup = models.TextField(null=True)
+    launch = models.CharField(max_length=10, null=True)
+    invocation = models.CharField(max_length=32, null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo"], condition=Q(status__in=EXECUTING), name="one_execution"
+            ),
+            models.UniqueConstraint(fields=["workflow", "slot"], name="one_schedule_slot"),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "status", "id"]),
+            models.Index(fields=["workflow", "pull", "generation", "base_oid", "oid", "id"]),
+            models.Index(fields=["repo", "finished_at"]),
+        ]
+
+
+class RunLog(models.Model):
+    run = models.OneToOneField(Run, primary_key=True, on_delete=models.PROTECT)
+    chunks = models.JSONField()
+    truncated = models.BooleanField()
+
+
+class DispatchReceipt(models.Model):
+    token = models.ForeignKey(DispatchToken, on_delete=models.PROTECT)
+    request_id = models.UUIDField()
+    payload_digest = models.CharField(max_length=64)
+    run = models.OneToOneField(Run, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["token", "request_id"], name="dispatch_request"),
+        ]
+
+
+class Observation(models.Model):
+    workflow = models.ForeignKey(Workflow, on_delete=models.PROTECT)
+    source = models.BigIntegerField()
+    pin = models.TextField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["workflow", "source"], name="observed_source"),
+        ]
+
+
+class ScanCursor(models.Model):
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    workflow_id = models.PositiveBigIntegerField()
+    source = models.BigIntegerField()

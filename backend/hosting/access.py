@@ -10,7 +10,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.db.models import Exists, OuterRef, Q, Subquery
 
 from .errors import Problem
-from .models import Alias, Grant, PackageToken, Repository, Team, Token
+from .models import Alias, DispatchToken, Grant, PackageToken, Repository, Team, Token
 
 SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 
@@ -34,8 +34,12 @@ def forbidden():
 @dataclass(frozen=True)
 class Principal:
     user: User | None = None
-    token: Token | PackageToken | None = None
+    token: Token | PackageToken | DispatchToken | None = None
     session_key: str | None = None
+
+    @property
+    def external(self):
+        return isinstance(self.token, DispatchToken)
 
     @property
     def scoped(self):
@@ -43,12 +47,28 @@ class Principal:
 
     @property
     def read_only(self):
-        return self.token is not None and self.token.scope in (
-            Token.Scope.READ,
-            PackageToken.Scope.DOWNLOAD,
+        return (
+            self.token is not None
+            and not isinstance(self.token, DispatchToken)
+            and self.token.scope
+            in (
+                Token.Scope.READ,
+                PackageToken.Scope.DOWNLOAD,
+            )
         )
 
     def current_token(self):
+        if isinstance(self.token, DispatchToken):
+            return DispatchToken.objects.filter(
+                pk=self.token.pk,
+                digest=self.token.digest,
+                repo_id=self.token.repo_id,
+                workflow_id=self.token.workflow_id,
+                user=self.user,
+                repo__owner=self.user,
+                user__is_active=True,
+                revoked=False,
+            )
         return type(self.token).objects.filter(
             pk=self.token.pk,
             digest=self.token.digest,
@@ -71,7 +91,7 @@ class Principal:
             raise auth_required()
 
 
-def principal(request, scheme="Bearer", *, packages=False):
+def principal(request, scheme="Bearer", *, packages=False, dispatch=None):
     header = request.headers.get("Authorization")
     if header is None:
         if scheme == "Bearer" and request.user.is_authenticated:
@@ -86,6 +106,21 @@ def principal(request, scheme="Bearer", *, packages=False):
         except ValueError:
             raise invalid_credentials() from None
     model = Token
+    if dispatch and scheme == "Bearer" and re.fullmatch(r"run_[A-Za-z0-9_-]{43}", value):
+        token = (
+            DispatchToken.objects.select_related("user")
+            .filter(
+                digest=digest(value),
+                repo_id=dispatch["pk"],
+                workflow_id=dispatch["workflow_id"],
+                revoked=False,
+                user__is_active=True,
+            )
+            .first()
+        )
+        if not token or token.repo.owner_id != token.user_id:
+            raise invalid_credentials()
+        return Principal(token.user, token=token)
     if packages and scheme == "Bearer" and re.fullmatch(r"pkg_[A-Za-z0-9_-]{43}", value):
         model = PackageToken
     elif not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):

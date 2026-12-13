@@ -74,13 +74,18 @@ def confirm(actor, password):
     release(slot)
 
 
-def issue_token(user, *, repo=None, scope=Token.Scope.ACCOUNT, identifier=None):
-    """Issue under the caller's transaction so reuse and capacity are serialized."""
+def reserve_issuance(user, identifier):
     issuance = None
     if identifier is not None:
         issuance, created = Issuance.objects.get_or_create(user=user, identifier=identifier)
         if not created:
             raise Problem(409, "request_id_conflict", "The issuance ID was already used.")
+    return issuance
+
+
+def issue_token(user, *, repo=None, scope=Token.Scope.ACCOUNT, identifier=None):
+    """Issue under the caller's transaction so reuse and capacity are serialized."""
+    issuance = reserve_issuance(user, identifier)
     packages = scope in PackageToken.Scope.values
     model = PackageToken if packages else Token
     limit = PACKAGE_TOKEN_LIMIT if packages else LIST_LIMIT
@@ -97,6 +102,7 @@ def issue_token(user, *, repo=None, scope=Token.Scope.ACCOUNT, identifier=None):
 def revoke_all(user):
     user.token_set.all().delete()
     user.packagetoken_set.all().delete()
+    user.dispatchtoken_set.filter(revoked=False).update(revoked=True)
 
 
 def replace_code(user):

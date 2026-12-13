@@ -3,6 +3,7 @@ from django.urls import path, re_path
 from . import (
     accounts,
     api,
+    automation,
     code_search,
     collaboration,
     discovery,
@@ -32,7 +33,25 @@ ATTACHMENTS = rf"{REPO}/(?P<root>issue|pull)s/(?P<number>{ID})/attachments"
 RELEASE = rf"{REPO}/releases/(?P<release_id>{ID})"
 FILE = rf"/(?P<file_id>{ID})(?P<content>/content)?\Z"
 
+AUTO = REPO + "/automation"
+FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
+RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
+
 urlpatterns = [
+    path("api/v1/account/dispatch-tokens", automation.tokens),
+    path("api/v1/account/dispatch-tokens/<str:token_id>/revoke", automation.revoke),
+    re_path(AUTO + r"/workflows\Z", automation.definitions),
+    re_path(AUTO + r"/workflows/validate\Z", automation.validate),
+    re_path(FLOW + r"(?P<history>/history)?\Z", automation.definition),
+    re_path(FLOW + r"/disable\Z", automation.disable),
+    re_path(FLOW + r"/dispatch\Z", automation.dispatch),
+    re_path(AUTO + r"/requirements\Z", automation.requirements),
+    re_path(AUTO + r"/runs\Z", automation.runs),
+    re_path(RUN + r"(?P<log>/log)?\Z", automation.run),
+    re_path(RUN + r"/rerun\Z", automation.rerun),
+    re_path(RUN + r"/cancel\Z", automation.cancel),
+    re_path(PULL + r"/runs\Z", automation.pull_run),
+    re_path(PULL + r"/runner-checks\Z", automation.checks),
     re_path(ATTACHMENTS + r"\Z", distribution.attachments),
     re_path(ATTACHMENTS + FILE, distribution.file_detail),
     re_path(REPO + r"/branch\Z", distribution.branch),

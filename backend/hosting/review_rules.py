@@ -4,6 +4,7 @@ import re
 
 from django.db.models import Max, Q
 
+from . import workflows
 from .access import digest
 from .errors import Limit, Problem, invalid
 from .membership import log
@@ -29,6 +30,12 @@ def edit_policy(repo, user, data, exists):
     rule = policy(repo, data["branch"])
     if rule.version != data["version"]:
         raise Problem(409, "policy_changed", "The branch rule changed. Refresh the rule.")
+    if not data["protected"] and workflows.required(rule):
+        raise Problem(
+            409,
+            "requirements_present",
+            "Remove required workflows before removing branch protection.",
+        )
     if not exists:
         raise Problem(404, "ref_not_found", "Branch not found.")
     if policy_data(rule) == data:
@@ -141,12 +148,14 @@ def effective(repo, pull, revision):
     return list(votes), list(checks)
 
 
-def requirements(rule, votes, checks):
+def requirements(rule, pull, revision, votes, checks):
     if any(v.decision == "request_changes" for v in votes):
         yield "changes_requested"
     if sum(v.decision == "approve" for v in votes) < rule.approvals:
         yield "approvals_missing"
-    if set(rule.checks) - {r.name for r in checks if r.status == "success"}:
+    if set(rule.checks) - {r.name for r in checks if r.status == "success"} or any(
+        row["status"] != "success" for row in workflows.checks(rule, pull, revision)
+    ):
         yield "checks_required"
 
 
@@ -174,5 +183,5 @@ def blockers(repo, pull, revision, empty, rule, votes, checks, attempt):
         yield "empty_change"
     if attempt and attempt.status in ACTIVE:
         yield "active_attempt"
-    yield from requirements(rule, votes, checks)
+    yield from requirements(rule, pull, revision, votes, checks)
     yield from immediate_blockers(repo, pull, rule, attempt)

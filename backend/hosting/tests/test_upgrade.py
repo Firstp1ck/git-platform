@@ -252,7 +252,7 @@ class UpgradeTests(unittest.TestCase):
             self.migrate()
             self.migrate("hosting", "0007")
             self.assertEqual(application(), before)
-            self.migrate()
+            self.migrate("hosting", "0008")
             db.execute("""INSERT INTO hosting_packagetoken(user_id,repo_id,issuance_id,scope,digest)
                         VALUES(1,1,1,'publish',lower(hex(randomblob(32))))""")
             db.commit()
@@ -271,3 +271,34 @@ class UpgradeTests(unittest.TestCase):
                         VALUES(1,1,'v1',lower(hex(randomblob(20))),lower(hex(randomblob(20))),'One','',CURRENT_TIMESTAMP)""")
             db.commit()
             refused()
+
+    def test_automation_guard_and_empty_reversal(self):
+        self.migrate("hosting", "0008")
+        with closing(sqlite3.connect(self.database)) as db:
+
+            def guards():
+                return set(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+
+            before = guards()
+            self.migrate()
+            self.assertLess(before, guards())
+            self.migrate("hosting", "0008")
+            self.assertEqual(guards(), before)
+            self.migrate()
+            db.executescript("""
+            PRAGMA foreign_keys=ON;
+            INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+              VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+            INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+              VALUES(1,1,'legacy',1,'private',7);
+            INSERT INTO hosting_workflow(repo_id,author_id,name,version,enabled,created_at,definition,expanded)
+              VALUES(1,1,'test',1,1,CURRENT_TIMESTAMP,
+                '{"branch":"main","triggers":[],"interval":0,"steps":[{"name":"one","argv":["/usr/bin/true"],"seconds":1}]}',
+                '[{"name":"one","argv":["/usr/bin/true"],"seconds":1}]');
+            """)
+            state = list(db.iterdump())
+            result = self.migrate("hosting", "0008", check=False)
+            self.assertIn(b"Removing automation would discard", result.stderr)
+            self.assertEqual(list(db.iterdump()), state)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))

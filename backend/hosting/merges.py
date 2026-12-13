@@ -56,7 +56,7 @@ def original_actor(attempt):
 
 def eligible(repo, pull, revision, queued):
     rule = policy(repo, pull.base)
-    return not any(requirements(rule, *effective(repo, pull, revision))) and (
+    return not any(requirements(rule, pull, revision, *effective(repo, pull, revision))) and (
         queued or not any(immediate_blockers(repo, pull, rule))
     )
 
