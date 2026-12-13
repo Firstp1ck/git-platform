@@ -4,7 +4,17 @@ import re
 import shlex
 from datetime import datetime
 
-from gp_response import is_oid, items, positive, preview, repo_line, repository, safe, tree_entry
+from gp_response import (
+    command,
+    is_oid,
+    items,
+    positive,
+    preview,
+    repo_line,
+    repository,
+    safe,
+    tree_entry,
+)
 
 ACTIONS = {"library", "recent", "feed", "profile_pins", "pins_show", "pins_set", "overview"}
 LIBRARY_PATHS = ("/library", "/library/stars")
@@ -334,12 +344,6 @@ def validate(args, data, origin):
         return valid_rows(args, data, origin)
     except (KeyError, TypeError, ValueError):
         return False
-
-
-def command(args, action):
-    account = f" --account {args.account}" if args.account else ""
-    guest = " --anonymous" if args.anonymous else ""
-    return f"gp{account}{guest} {action}"
 
 
 def hint(args, status, code):

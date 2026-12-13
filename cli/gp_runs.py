@@ -1,7 +1,6 @@
 """Workflow definitions, runner responses and terminal output."""
 
 import json
-import shlex
 import uuid
 
 from gp_response import (
@@ -14,6 +13,7 @@ from gp_response import (
     positive,
     safe,
     sha1,
+    shell_argument,
     slug,
     timestamp,
     tip_lines,
@@ -62,13 +62,6 @@ def handles(action):
         "pr_run",
         "dispatch_tokens",
     )
-
-
-def shell_argument(value):
-    if value.isprintable():
-        return shlex.quote(value)
-    # Bash byte escapes preserve invisible ref characters across copy and paste.
-    return "$'" + "".join(f"\\x{byte:02x}" for byte in value.encode()) + "'"
 
 
 def filters(args):

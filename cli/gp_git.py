@@ -383,9 +383,30 @@ def publish(fd, parent, name, path):
         )
 
 
-def fetch(git, client, repo, cwd, branch=None):
+def fetch(git, client, repo, cwd, branch=None, *, fork=None):
     git.run("init", "--template=", "--initial-branch=main", ".", cwd=cwd)
     git.run("remote", "add", "origin", repo["clone_url"], cwd=cwd)
+    if fork:
+        ref, oid = fork["ref"], fork["head_oid"]
+        # Git patterns may also match a branch ending in the requested ref.
+        advertised = git.run("ls-remote", "--refs", "origin", ref, cwd=cwd, client=client)
+        if f"{oid}\t{ref}\n".encode() not in advertised.splitlines(keepends=True):
+            raise Failure("revision_changed", "The published proposal is missing or changed.")
+        git.run(
+            "fetch", "--no-recurse-submodules", "--no-tags", "origin", ref, cwd=cwd, client=client
+        )
+        expected = (oid + "\n").encode()
+        if (
+            git.run("rev-parse", "--verify", "FETCH_HEAD", cwd=cwd) != expected
+            or git.run("cat-file", "-t", oid, cwd=cwd) != b"commit\n"
+        ):
+            raise Failure(
+                "revision_changed", "The fetched proposal differs from the published commit."
+            )
+        git.run("checkout", "--detach", oid, "--", cwd=cwd)
+        if git.run("rev-parse", "--verify", "HEAD", cwd=cwd) != expected:
+            raise Failure("git_error", "Cannot verify the checked out proposal.")
+        return oid
     name = branch if branch is not None else "*"
     git.run(
         "fetch",

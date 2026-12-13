@@ -30,9 +30,11 @@ from gp_response import (
     relative_path,
     safe,
     sha1,
+    shell_argument,
     slug,
     validate,
 )
+from gp_response import command as followup_command
 from gp_transfer import (
     UsageError,
     checked_bytes,
@@ -69,6 +71,7 @@ class _Lazy:
 
 gp_advice = _Lazy("gp_advice")
 gp_api = _Lazy("gp_api")
+gp_community = _Lazy("gp_community")
 gp_integrations = _Lazy("gp_integrations")
 gp_personal = _Lazy("gp_personal")
 gp_runs = _Lazy("gp_runs")
@@ -88,6 +91,10 @@ PERSONAL_ACTIONS = {
 }
 
 
+def is_community(action):
+    return action.startswith(("community_", "discussion_", "fork_"))
+
+
 def is_integration(action):
     return action.startswith(("hook_", "contribution_"))
 
@@ -104,6 +111,9 @@ PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 SHORTCUTS = {"doctor", "browse", "clone", "checkout", "push", "status"}
 PUBLIC_READS = {
+    "community_show",
+    "discussion_list",
+    "discussion_show",
     "schema",
     "api",
     "browse",
@@ -322,6 +332,97 @@ def issue_commands(commands):
 
 def paged(parser):
     parser.option("--before", type=positive, help="exclusive ID from the previous page")
+
+
+def discussion_query(value):
+    value = value.strip()
+    if not 1 <= len(value) <= 100:
+        raise argparse.ArgumentTypeError("expected 1–100 characters after trimming")
+    return value
+
+
+def community_commands(commands):
+    group = commands.add_parser("community").add_subparsers(required=True)
+    command(group, "show", "community_show")
+    settings = command(group, "set", "community_set")
+    settings.option(
+        "--outside",
+        required=True,
+        choices=("true", "false"),
+        help="allow signed-in visitors to post and propose fixes on a public project",
+    )
+    settings.option("--version", required=True, type=version, help="version from community show")
+    retryable(settings, canonical=True)
+    inbox = group.add_parser("inbox", allow_abbrev=False)
+    inbox.set_defaults(action="community_inbox")
+    paged(inbox)
+
+
+def discussion_commands(commands):
+    group = commands.add_parser("discussion").add_subparsers(required=True)
+    listing = command(group, "list", "discussion_list")
+    listing.option("--category", choices=gp_community.CATEGORIES)
+    listing.option("--state", choices=("open", "closed"))
+    listing.option("--q", type=discussion_query, help="literal title substring")
+    paged(listing)
+    command(group, "show", "discussion_show", numbered=True)
+    create = command(group, "create", "discussion_create")
+    create.option("--category", required=True, choices=gp_community.CATEGORIES)
+    create.option("--title", required=True, type=short_text)
+    reply = command(group, "reply", "discussion_reply", numbered=True)
+    for parser in (create, reply):
+        parser.option("--body", required=True, type=message)
+        parser.option(
+            "--visibility-version",
+            required=True,
+            type=version,
+            help="visibility_version after checking the audience with community show",
+        )
+        retryable(parser, canonical=True)
+    for name in ("answer", "unanswer", "close", "reopen", "hide", "restore"):
+        parser = command(group, name, "discussion_" + name, numbered=True)
+        if name == "answer":
+            parser.add_argument("reply", type=positive, metavar="REPLY")
+        elif name in ("hide", "restore"):
+            parser.option("--reply", type=positive, help="omit to moderate the entire topic")
+        parser.option("--version", required=True, type=version, help="version from discussion show")
+        retryable(parser, canonical=True)
+
+
+def proposal_commands(pulls):
+    sources = command(pulls, "sources", "fork_sources")
+    sources.description = "List your direct forks of this public upstream."
+    preview = command(pulls, "preview-fork", "fork_preview")
+    preview.description = "Review the upstream and fork commits before publishing history."
+    preview.option("--number", type=positive, help="preview an update to this pull request")
+    create = command(pulls, "create-fork", "fork_create")
+    create.option("--title", required=True, type=short_text)
+    create.option("--body", required=True, help="up to 16,000 characters, may be empty")
+    create.set_defaults(generation=0)
+    update = command(pulls, "update-fork", "fork_update", numbered=True)
+    update.option("--generation", required=True, type=positive, help="current preview generation")
+    for parser in (preview, create, update):
+        parser.option(
+            "--source", required=True, type=positive, help="direct fork ID from pr sources"
+        )
+        parser.option("--base", required=True, type=git_branch, help="upstream branch")
+        parser.option("--head", required=True, type=git_branch, help="fork branch")
+    for parser in (create, update):
+        parser.description = (
+            "Use the exact pins from one pr preview-fork result. "
+            "Publishing exposes reachable history, including deleted files and merged ancestors."
+        )
+        for side in ("base", "head"):
+            parser.option(f"--{side}-oid", required=True, type=pinned_oid)
+        parser.option("--visibility-version", required=True, type=version)
+        parser.option("--source-visibility-version", required=True, type=version)
+        parser.option(
+            "--confirm-publish-history",
+            nargs=0,
+            required=True,
+            help="publish the full commit and all reachable history permanently",
+        )
+        retryable(parser, canonical=True)
 
 
 def source_name(value):
@@ -848,6 +949,8 @@ TOP_LEVEL_COMMANDS = (
     ("blob", "blob", None),
     ("search", "search", None),
     ("issue", "issue", None),
+    ("community", "community", "Manage outside participation and read your timeline"),
+    ("discussion", "discussion", "Ask questions, reply and moderate repository discussions"),
     ("notifications", "notifications", None),
     ("pr", "pr", None),
     ("merge", "merge", None),
@@ -993,6 +1096,10 @@ def _build_command(commands, selected):
         search.option("--query", required=True, type=query_text, help="case-sensitive literal")
     elif group == "issue":
         issue_commands(commands)
+    elif group == "community":
+        community_commands(commands)
+    elif group == "discussion":
+        discussion_commands(commands)
     elif group == "notifications":
         notification_commands(commands)
     elif group == "pr":
@@ -1035,6 +1142,7 @@ def arguments(argv):
 
 def pull_commands(commands):
     pulls = commands.add_parser("pr").add_subparsers(required=True)
+    proposal_commands(pulls)
     checkout = pulls.add_parser("checkout", allow_abbrev=False)
     checkout.set_defaults(action="checkout")
     checkout.add_argument("repo", type=target)
@@ -1152,6 +1260,8 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if is_community(args.action):
+        return gp_community.endpoint(args)
     if args.action == "library":
         path = "/library/stars" if args.collection == "stars" else "/library"
         return page("/api/v1" + path, None, **gp_personal.filters(args))
@@ -1580,7 +1690,7 @@ def landing_error(args, status, code, detail, uncertain):
         return detail, True
     if status == 409 and not args.json:
         if code == "requirements_present" and args.action == "policy_remove":
-            detail += f" Check gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)} before clearing runner requirements."
+            detail += f" Check gp workflow requirements {args.id} --branch={shell_argument(args.branch)} before clearing runner requirements."
         elif code == "policy_changed" and hasattr(args, "branch"):
             detail += f" Refresh with gp policy show {args.id} --branch={shlex.quote(args.branch)}."
         elif args.action == "cancel_merge":
@@ -1604,6 +1714,7 @@ def request(
 ):
     write = body is not None and args.action != "workflow_validate"
     automation = is_automation(args.action)
+    community = is_community(args.action)
     integration = is_integration(args.action)
     advice = args.action.startswith("advice_")
     digest = getattr(args, "sha256", None)
@@ -1685,13 +1796,17 @@ def request(
         ):
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
-            detail += f" Refresh with gp workflow requirements {args.id} --branch={gp_runs.shell_argument(args.branch)}."
+            detail += f" Refresh with gp workflow requirements {args.id} --branch={shell_argument(args.branch)}."
         if advice:
             detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
             detail += gp_integrations.advice(args, status, code)
         if args.action in PERSONAL_ACTIONS and not args.json:
             detail += gp_personal.hint(args, status, code)
+        if community and not args.json and structured:
+            detail += gp_community.hint(args, status, code)
+        if args.action == "pr_run" and code == "run_unavailable" and not args.json:
+            detail += f" Fork pull requests cannot run workflows. Check gp pr show {args.id} {args.number}."
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:
@@ -1708,6 +1823,7 @@ def request(
             request_id
             and (
                 automation
+                or community
                 or integration
                 or advice
                 or args.action in PUBLICATIONS
@@ -1748,7 +1864,9 @@ def request(
             status=status,
         )
         return 3, None
-    if args.action in PERSONAL_ACTIONS:
+    if community:
+        valid = status == 200 and gp_community.validate(args, data)
+    elif args.action in PERSONAL_ACTIONS:
         valid = status == 200 and gp_personal.validate(args, data, origin)
     elif advice:
         valid = status == 200 and gp_advice.validate(args, data)
@@ -1829,6 +1947,7 @@ def preview_visibility(args, origin, token):
         raise UsageError(f"Confirmation does not match repository {args.id} ({target}).")
     warning = (
         "Anyone can clone all reachable branches and history and read issues and reviews. "
+        "Existing discussions and published fork proposal history become public. "
         "Tags, releases, assets and packages become public. Discussion files remain member-only. "
         "Downloaded copies cannot be recalled. "
         "Independent forks survive unpublishing."
@@ -1848,7 +1967,9 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if args.action == "advice_share":
+    if is_community(args.action):
+        warning = gp_community.warning(args)
+    elif args.action == "advice_share":
         warning = f"Share reviewed text with repository members as {args.actor} on {args.origin}."
     elif is_integration(args.action):
         warning = gp_integrations.warning(args)
@@ -1946,7 +2067,7 @@ def refresh_receipt(args, data, origin, token):
     if args.action == "pins_set":
         lookup.action = "pins_show"
         lookup.identity = args.identity
-        retry = gp_personal.command(args, "pins show")
+        retry = followup_command(args, "pins show")
     elif args.action == "merge":
         lookup.id = args.id
         lookup.action = "attempt"
@@ -2033,7 +2154,7 @@ def main(argv):
                 raise UsageError("JSON request exceeds 1 MiB.")
         if args.account and token and args.action not in DOWNLOADS:
             client.verify()
-        if args.action in PERSONAL_ACTIONS:
+        if args.action in PERSONAL_ACTIONS or is_community(args.action) or args.action == "detail":
             args.identity = client.identity
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
@@ -2049,6 +2170,8 @@ def main(argv):
             )
         if not result and args.action.startswith("advice_"):
             return gp_advice.finish(args, origin, data)
+        if not result and args.action in ("fork_create", "fork_update"):
+            gp_community.refresh(args, data, client)
     except Failure as error:
         report(
             machine,
@@ -2104,7 +2227,9 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        if args.action in PERSONAL_ACTIONS:
+        if is_community(args.action):
+            output = gp_community.human(args, data, origin)
+        elif args.action in PERSONAL_ACTIONS:
             output = gp_personal.human(args, data)
         elif is_integration(args.action):
             output = gp_integrations.human(args, data)
