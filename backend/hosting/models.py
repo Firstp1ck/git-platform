@@ -760,3 +760,152 @@ class ScanCursor(models.Model):
     repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
     workflow_id = models.PositiveBigIntegerField()
     source = models.BigIntegerField()
+
+
+class RunAudience(models.Model):
+    run = models.OneToOneField(Run, primary_key=True, on_delete=models.PROTECT)
+    version = models.PositiveBigIntegerField()
+
+
+class MergeAudience(models.Model):
+    attempt = models.OneToOneField(MergeAttempt, primary_key=True, on_delete=models.PROTECT)
+    version = models.PositiveBigIntegerField()
+
+
+class Subscription(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    owner = models.ForeignKey(User, on_delete=models.PROTECT)
+    name = models.CharField(max_length=32)
+    generation = models.PositiveIntegerField()
+    origin = models.CharField(max_length=261)
+    revision = models.CharField(max_length=64)
+    events = models.JSONField()
+    visibility = models.CharField(max_length=7)
+    visibility_version = models.PositiveBigIntegerField()
+    removed = models.BooleanField(default=False)
+    missed = models.PositiveBigIntegerField(default=0)
+    last_missed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "name"], condition=Q(removed=False), name="one_subscription"
+            ),
+        ]
+
+
+EVENTS = ("issue.opened", "pull.opened", "pull.merged", "release.published", "run.completed")
+DELIVERY_STATES = ("waiting", "sending", "delivered", "failed", "stopped")
+
+
+class Delivery(models.Model):
+    hook = models.ForeignKey(Subscription, on_delete=models.PROTECT)
+    delivery = models.UUIDField(unique=True)
+    event = models.CharField(max_length=20)
+    subject_id = models.PositiveBigIntegerField()
+    oid = models.CharField(max_length=40, null=True)
+    occurred_at = models.DateTimeField()
+    body = models.TextField()
+    status = models.CharField(max_length=10, default="waiting")
+    next_at = models.DateTimeField(null=True)
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["hook", "event", "subject_id"], name="one_delivery"),
+            models.CheckConstraint(
+                condition=Q(status__in=DELIVERY_STATES, event__in=EVENTS, attempt_count__lte=4),
+                name="delivery_limits",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="waiting", next_at__isnull=False, attempt_count__lt=4)
+                | (~Q(status="waiting") & Q(next_at__isnull=True)),
+                name="delivery_schedule",
+            ),
+        ]
+        indexes = [models.Index(fields=["hook", "status", "next_at"])]
+
+
+class DeliveryAttempt(models.Model):
+    delivery = models.ForeignKey(Delivery, on_delete=models.PROTECT, related_name="attempts")
+    number = models.PositiveSmallIntegerField()
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=12, default="sending")
+    http_status = models.PositiveSmallIntegerField(null=True)
+    # The attempt's original disposition survives manual rescheduling and revocation.
+    result = models.CharField(max_length=10, default="sending")
+    retry_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["delivery", "number"], name="one_delivery_attempt"),
+            models.CheckConstraint(
+                condition=Q(
+                    number__range=(1, 4),
+                    result__in=DELIVERY_STATES,
+                    outcome__in=(
+                        "sending",
+                        "accepted",
+                        "rejected",
+                        "timeout",
+                        "transport",
+                        "interrupted",
+                    ),
+                ),
+                name="attempt_limits",
+            ),
+        ]
+
+
+MODES = ("decline", "hold", "allow")
+CONTRIBUTION_STATES = ("pending", "accepted", "rejected")
+
+
+class ContributionPolicy(models.Model):
+    repo = models.OneToOneField(Repository, on_delete=models.PROTECT, primary_key=True)
+    version = models.PositiveBigIntegerField(default=0)
+    mode = models.CharField(max_length=7, default="hold")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(mode__in=MODES), name="contribution_policy_mode")
+        ]
+
+
+class Contribution(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    sponsor = models.ForeignKey(User, on_delete=models.PROTECT)
+    token_id = models.PositiveBigIntegerField(null=True)
+    token_scope = models.CharField(max_length=7, null=True)
+    token_repo_id = models.PositiveBigIntegerField(null=True)
+    credential_digest = models.CharField(max_length=64)
+    visibility = models.CharField(max_length=7)
+    visibility_version = models.PositiveBigIntegerField()
+    version = models.PositiveBigIntegerField()
+    tool = models.CharField(max_length=32)
+    kind = models.CharField(max_length=5)
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    base = models.TextField(null=True)
+    head = models.TextField(null=True)
+    base_oid = models.CharField(max_length=40, null=True)
+    head_oid = models.CharField(max_length=40, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    state = models.CharField(max_length=8, default="pending")
+    number = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "kind", "number"], name="one_attribution"),
+            models.CheckConstraint(
+                condition=Q(kind__in=("issue", "pull"), state__in=CONTRIBUTION_STATES),
+                name="contribution_states",
+            ),
+            models.CheckConstraint(
+                condition=Q(state="accepted", number__isnull=False, number__gt=0)
+                | Q(state__in=("pending", "rejected"), number__isnull=True),
+                name="accepted_subject",
+            ),
+        ]
+        indexes = [models.Index(fields=["repo", "state", "sponsor"])]

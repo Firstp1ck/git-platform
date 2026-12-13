@@ -6,10 +6,12 @@ from . import (
     automation,
     code_search,
     collaboration,
+    contributions,
     discovery,
     distribution,
     forks,
     http,
+    integrations,
     issues,
     landing,
     membership,
@@ -33,11 +35,25 @@ ATTACHMENTS = rf"{REPO}/(?P<root>issue|pull)s/(?P<number>{ID})/attachments"
 RELEASE = rf"{REPO}/releases/(?P<release_id>{ID})"
 FILE = rf"/(?P<file_id>{ID})(?P<content>/content)?\Z"
 
+INTEGRATIONS = REPO + "/integrations"
+CONTRIBUTION = INTEGRATIONS + rf"/contributions/(?P<contribution_id>{ID})"
+DELIVERY = INTEGRATIONS + rf"/deliveries/(?P<delivery_id>{ID})"
 AUTO = REPO + "/automation"
 FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 
 urlpatterns = [
+    re_path(INTEGRATIONS + r"/hooks\Z", integrations.hooks),
+    re_path(INTEGRATIONS + rf"/hooks/(?P<hook_id>{ID})/remove\Z", integrations.remove),
+    re_path(INTEGRATIONS + r"/deliveries\Z", integrations.deliveries),
+    re_path(DELIVERY + r"\Z", integrations.deliveries),
+    re_path(DELIVERY + r"/retry\Z", integrations.retry),
+    re_path(INTEGRATIONS + r"/contribution-policy\Z", contributions.policy),
+    re_path(INTEGRATIONS + r"/contributions\Z", contributions.submissions),
+    re_path(CONTRIBUTION + r"\Z", contributions.detail),
+    re_path(CONTRIBUTION + r"/decide\Z", contributions.decide),
+    re_path(ISSUE + r"/automation\Z", contributions.attribution, {"kind": "issue"}),
+    re_path(PULL + r"/automation\Z", contributions.attribution, {"kind": "pull"}),
     path("api/v1/account/dispatch-tokens", automation.tokens),
     path("api/v1/account/dispatch-tokens/<str:token_id>/revoke", automation.revoke),
     re_path(AUTO + r"/workflows\Z", automation.definitions),

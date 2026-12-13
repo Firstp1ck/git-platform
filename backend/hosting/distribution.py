@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from django.db import transaction
 
-from . import files, sources
+from . import events, files, sources
 from .access import auth_required, authorized, forbidden, permissions, reauthorize
 from .api import endpoint, fields, newest
 from .browse import browse_commit
@@ -276,6 +276,7 @@ def publish_source(actor, repo, receipt, data, upload=None):
             row = Release.objects.create(
                 **source, author=actor.user, title=data["title"], notes=data["notes"]
             )
+            events.capture(repo.pk, "release.published", row.pk, row.commit)
             return publish(receipt, repo, "Publish release", row)
 
 

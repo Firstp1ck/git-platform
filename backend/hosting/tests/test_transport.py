@@ -598,3 +598,53 @@ client.post(os.environ["ROUTE"],data=os.environ["PAYLOAD"],content_type="applica
                 db.execute("SELECT COUNT(*) FROM hosting_filecontent").fetchone(), (4096,)
             )
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_concurrent_contribution_replay_and_moderation(self):
+        self.api("/repos", "lab", {"name": "relay"})
+        self.manage("grant", "lab/relay", "alex", "reader")
+        path = "/repos/1/integrations/contributions"
+        ready = Barrier(2, timeout=5)
+
+        def write(url, user, payload):
+            ready.wait()
+            return self.api(url, user, payload)
+
+        proposal = dict(
+            kind="issue",
+            tool="formatter",
+            title="Fix",
+            body="details",
+            visibility="private",
+            visibility_version="0",
+            version="0",
+            request_id=str(uuid4()),
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(write, [path] * 2, ["alex"] * 2, [proposal] * 2))
+            self.assertEqual(replies, [{"id": 1}] * 2)
+            decision = dict(decision="accept", request_id=str(uuid4()))
+            replies = list(pool.map(write, [path + "/1/decide"] * 2, ["lab"] * 2, [decision] * 2))
+            self.assertEqual(replies, [{"ok": True}] * 2)
+            self.assertEqual(len(self.api("/repos/1/issues", "lab")["items"]), 1)
+            self.assertEqual(len(self.api("/notifications?state=inbox", "lab")["items"]), 1)
+            self.api(path, "alex", dict(proposal, request_id=str(uuid4())))
+            decisions = [
+                pool.submit(
+                    write, path + "/2/decide", user, dict(decision=choice, request_id=str(uuid4()))
+                )
+                for user, choice in (("lab", "accept"), ("alex", "reject"))
+            ]
+            outcomes = []
+            for future in decisions:
+                try:
+                    outcomes.append(future.result(timeout=8))
+                except HTTPError as error:
+                    with error:
+                        self.assertEqual(error.code, 409)
+                        outcomes.append(json.load(error)["code"])
+            self.assertCountEqual(outcomes, [{"ok": True}, "contribution_decided"])
+        state = self.api(path + "/2", "lab")["state"]
+        self.assertIn(state, ("accepted", "rejected"))
+        self.assertEqual(
+            len(self.api("/repos/1/issues", "lab")["items"]), 2 if state == "accepted" else 1
+        )

@@ -17,7 +17,7 @@ from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from . import admission, launcher, merges, sandbox, workflows
+from . import admission, events, launcher, merges, sandbox, workflows
 from .errors import Problem, Unavailable
 from .export import export
 from .models import EXECUTING, Repository, Run, RunLog
@@ -177,6 +177,7 @@ def finish(run, status, reason, capture=None):
     admission.end_steps(run.steps, status == "cancelled")
     run.status, run.reason, run.finished_at = status, reason, timezone.now()
     run.save(update_fields=["steps", "status", "reason", "finished_at"])
+    events.completed(run)
     if capture and capture.chunks:
         RunLog.objects.create(run=run, chunks=capture.chunks, truncated=capture.truncated)
 
