@@ -264,6 +264,14 @@ def exercise_advice(
     cli(*wrong_origin, actor="bob", error="confirmation_changed")
     (entry,) = reviewer.api(endpoint)["items"]
     assert (entry["id"], entry["author"], entry["body"]) == (created["id"], "bob", body)
+    bom = folder / "bom.txt"
+    bom.write_bytes(b"\xef\xbb\xbf\n")
+    extra = cli(
+        *share[: share.index("--body-file")], "--body-file", str(bom), actor="bob"
+    )
+    entries = reviewer.api(endpoint)["items"]
+    assert entries[0]["id"] == extra["id"] and entries[0]["body"] == "\ufeff\n"
+    assert entries[1:] == [entry]
     if browser:
         command = browser_command(reviewer, url, share_args, screenshots)
         copied = cli(*command, actor="bob", warnings=[warnings["handoff"]])
@@ -282,7 +290,7 @@ def exercise_advice(
     cli("advice", "set-policy", rid, "--version", "1", "--routes", "")
     assert cli(*share, actor="bob") == created
     cli(*share[:-1], str(uuid4()), actor="bob", error="policy_changed")
-    assert cli("advice", "list", rid, number)["items"] == [entry]
+    assert cli("advice", "list", rid, number)["items"] == entries
     if browser:
         browser_command(reviewer, url, share_args, screenshots, historical=True)
         print(
@@ -298,7 +306,7 @@ def exercise_advice(
         },
     )["token"]
     listing = ("advice", "list", rid, number)
-    assert cli(*listing, token=read)["items"] == [entry]
+    assert cli(*listing, token=read)["items"] == entries
     manage("revoke", "alice/advice", "bob")
     cli(*share, actor="bob", error="repository_not_found")
     reviewer.api(endpoint, expected=404, error="repository_not_found")
@@ -310,7 +318,7 @@ def exercise_advice(
     Session(url).api(endpoint, expected=401, error="auth_required")
     cli(*share, actor="bob", error="forbidden")
     print(
-        "Three loopback APIs, three local handoffs and one human share left review status and Git unchanged."
+        "Three loopback APIs, three local handoffs and two human shares left review status and Git unchanged."
     )
 
 

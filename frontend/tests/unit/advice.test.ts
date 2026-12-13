@@ -8,7 +8,9 @@ test("members can read shared advice after the operator withdraws a saved route"
   expect<unknown>(advice.parse(sample.advice)).toEqual(sample.advice);
   for (const enabled of [["unknown"], ["openai-api", "openai-api"]])
     expect(advicePolicy.safeParse({ ...sample.policy, enabled }).success).toBe(false);
-  for (const body of ["  ", "🐈".repeat(16001)])
+  const items = [...sample.advice.items, { ...sample.advice.items[0], id: 42, body: "\ufeff\n" }];
+  expect<unknown>(advice.parse({ items, next: null }).items).toEqual(items);
+  for (const body of ["  ", "\u0085", "\u001c", "🐈".repeat(16001)])
     expect(
       advice.safeParse({ items: [{ ...sample.advice.items[0], body }], next: null }).success,
     ).toBe(false);

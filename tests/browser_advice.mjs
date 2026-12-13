@@ -26,23 +26,31 @@ try {
     return route.abort();
   });
   await page.goto(url + "/repos/" + rid + "/pulls/" + number + "?tab=merge");
-  const toggle = page.getByText("Ask a review agent", { exact: true });
+  const toggle = page.getByRole("button", {
+    name: "Ask a review agent",
+    exact: true,
+  });
   await toggle.press("Enter");
   const answer = page.getByText("Approved by agent. Tests passed.", {
     exact: true,
   });
   await expect(answer).toBeVisible();
-  const command = page.getByLabel("Preview command");
+  const command = page.locator(".advice-command code");
   if (historical) {
-    await expect(page.getByText(/historical/i).first()).toBeVisible();
+    await expect(page.getByText("Historical", { exact: true })).toHaveCount(2);
+    await expect(page.getByLabel("Model ID")).toHaveCount(0);
     await expect(command).toHaveCount(0);
   } else {
+    await expect(
+      page.getByText("Current comparison", { exact: true }),
+    ).toHaveCount(2);
+    await page.getByRole("radio", { name: /OpenAI · Codex/ }).press("Space");
+    await page.getByLabel("Model ID").fill("example-model");
     await page
-      .getByLabel("Route", { exact: true })
-      .selectOption("openai-codex");
-    await page.getByLabel("Model", { exact: true }).fill("example-model");
+      .getByRole("button", { name: "Prepare preview command" })
+      .press("Enter");
     await expect(command).toBeVisible();
-    const text = await command.inputValue();
+    const text = await command.innerText();
     assert(!text.includes("Approved by agent"));
     assert(!text.includes("GIT_PLATFORM_TOKEN"));
     process.stdout.write(text);

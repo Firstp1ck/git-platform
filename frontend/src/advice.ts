@@ -60,7 +60,10 @@ export const advice = z.object({
       pins.extend({
         id,
         author: name,
-        body: name.refine((value) => !!value.trim() && validLength(value, 16000)),
+        // Match Python str.strip(). JS trim() would discard a valid U+FEFF entry.
+        body: name.refine(
+          (value) => /[^\p{White_Space}\u001c-\u001f]/u.test(value) && validLength(value, 16000),
+        ),
         created_at: name,
       }),
     )
