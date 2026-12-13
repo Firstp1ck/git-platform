@@ -48,9 +48,14 @@ def permitted():
 # Popen waits for exec's close-on-exec pipe. Buffer job output separately until
 # that handshake succeeds. Length-prefixed chunks separate arbitrary job bytes
 # from the signed wait result, which bubblewrap cannot relay via its exit code.
-ENTRY = """import os,select,subprocess,sys
+ENTRY = """import ctypes,os,select,stat,subprocess,sys
+# Protect the trusted transport from same-UID jobs in this PID namespace.
+prctl = ctypes.CDLL(None).prctl
+PR_SET_DUMPABLE, PR_GET_DUMPABLE = 4, 3
+if prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 or prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+    os._exit(74)
 try:
-    job = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    job = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env={'PATH':'/usr/bin','HOME':'/tmp','LANG':'C.UTF-8'})
 except OSError:
     os._exit(74)
@@ -70,6 +75,21 @@ while True:
     sys.stdout.buffer.flush()
 code = job.wait()
 sys.stdout.buffer.write(bytes(4) + code.to_bytes(2, 'big', signed=True))
+if not code and sys.argv[1]:
+    body = b""
+    try:
+        path = "/tmp/" + sys.argv[1]
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 8*1024**2:
+                data = stream.read(info.st_size + 1)
+                if len(data) == info.st_size:
+                    body = data
+    except OSError:
+        pass
+    sys.stdout.buffer.write(len(body).to_bytes(4, 'big'))
+    sys.stdout.buffer.write(body)
 """
 
 

@@ -838,11 +838,14 @@ def automation_commands(commands):
     listing.option("--trigger", choices=gp_runs.TRIGGERS)
     listing.option("--status", choices=gp_runs.STATUSES)
     listing.option("--ref", type=run_ref)
-    for name in ("show", "logs", "rerun", "cancel"):
+    for name in ("show", "logs", "artifacts", "download", "rerun", "cancel"):
         parser = command(runs, name, "run_" + name)
         parser.add_argument("run", type=positive, metavar="RUN")
         if name in ("rerun", "cancel"):
             retryable(parser, canonical=True)
+        if name == "download":
+            parser.add_argument("file_id", type=positive, metavar="ID")
+            parser.option("--output", required=True)
         if name == "logs":
             parser.option("--step", type=context)
             parser.option("--find", help="literal, case-sensitive text, 1–200 characters")
@@ -1673,6 +1676,10 @@ def automation_endpoint(root, args):
             return page(runs, args.before, **gp_runs.filters(args))
         case "run_show":
             return f"{runs}/{args.run}", None
+        case "run_artifacts":
+            return f"{runs}/{args.run}/artifacts", None
+        case "run_download":
+            return f"{runs}/{args.run}/artifacts/{args.file_id}", None
         case "run_logs":
             return f"{runs}/{args.run}/log", None
         case "run_rerun" | "run_cancel":
@@ -2123,6 +2130,9 @@ def download(args, client, path):
             return result, None
         file = metadata["file"] if args.action == "package_download" else metadata
         if file["removed_at"]:
+            if args.action == "run_download":
+                report(args.json, "artifact_expired", "This workflow artifact has expired.")
+                return 1, None
             report(
                 args.json,
                 "file_removed",

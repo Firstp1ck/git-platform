@@ -86,6 +86,16 @@ class AutomationTests(LoopbackCase):
                 self.assertEqual(json.loads(self.invoke(args, reply, machine=True).stdout), reply)
                 self.invoke(["--anonymous", *args], exit_code=2)
 
+    def test_workflow_artifact_audiences(self):
+        for scope in ({}, {"restricted": True}, {"space": "f" * 32, "version": 2}):
+            reply = dict(EXAMPLES["workflow"])
+            declaration = {"filename": "report.zip", **scope}
+            steps = [dict(reply["expanded"][0], artifact=declaration)]
+            reply.update(expanded=steps, definition=dict(reply["definition"], steps=steps))
+            self.assertEqual(json.loads(self.invoke(SHOW, reply, machine=True).stdout), reply)
+        declaration["version"] = False
+        self.invoke(SHOW, reply, machine=True, exit_code=3)
+
     def test_pagination_exact_filters_and_unicode_refs(self):
         ref = "topic/é&x+y#one"
         row = dict(EXAMPLES["runs"]["items"][0], ref=ref)

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from django.db.models import Max
 from django.utils import timezone
 
+from . import artifact_store
 from .api import unique_fields
 from .errors import Limit, Problem, invalid, missing
 from .membership import log
@@ -72,7 +73,12 @@ def slot(interval):
     return int(timezone.now().timestamp()) // (60 * interval)
 
 
-def serialize(row):
+def serialize(row, *, private=False):
+    def command_data(step):
+        if private or "space" not in step.get("artifact", {}):
+            return step
+        return step | {"artifact": {"filename": step["artifact"]["filename"], "restricted": True}}
+
     active = enabled(row)
     interval = row.definition["interval"]
     boundary = None
@@ -91,8 +97,8 @@ def serialize(row):
         enabled=active,
         author=row.author.username,
         created_at=row.created_at,
-        definition=row.definition,
-        expanded=row.expanded,
+        definition=row.definition | {"steps": [command_data(s) for s in row.definition["steps"]]},
+        expanded=[command_data(s) for s in row.expanded],
         next_at=boundary,
     )
 
@@ -129,7 +135,9 @@ def parse(raw):
 
 
 def command(step):
-    if step.keys() != {"name", "argv", "seconds"}:
+    if "artifact" in step:
+        artifact_store.validate(step["artifact"])
+    if step.keys() - {"artifact"} != {"name", "argv", "seconds"}:
         raise invalid()
     name, args, seconds = step["name"], step["argv"], step["seconds"]
     if (
@@ -187,6 +195,11 @@ def prepare(repo, name, expected, definition):
         expanded.append(step)
         if len(expanded) > 8 or sum(s["seconds"] for s in expanded) > 120:
             raise Limit()
+    artifacts = [s["artifact"] for s in expanded if "artifact" in s]
+    if len({a["filename"] for a in artifacts}) != len(artifacts):
+        raise invalid("Each step must save a different filename.")
+    if not all(artifact_store.current(repo, a) for a in artifacts):
+        raise invalid("Check the private space and review its current audience version.")
     compact_limit(expanded)
     if len({s["name"] for s in expanded}) != len(expanded):
         raise invalid()

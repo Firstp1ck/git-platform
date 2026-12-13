@@ -1297,6 +1297,8 @@ python3.13 cli/gp.py pr run 7 42 8 --generation "$G" --base-oid "$BASE" --head-o
 python3.13 cli/gp.py pr runner-checks 7 42
 python3.13 cli/gp.py run list 7 --name tests --trigger pull --ref fix/http --status waiting
 python3.13 cli/gp.py run show 7 51
+python3.13 cli/gp.py run artifacts 7 51
+python3.13 cli/gp.py run download 7 51 52 --output ./guide.md
 python3.13 cli/gp.py run logs 7 51 --step unit --find 'AssertionError' --context 3
 python3.13 cli/gp.py --json run logs 7 51
 ```
@@ -1305,6 +1307,13 @@ A receipt confirms admission. Use its run ID in place of 51 to check
 progress. An operator must enable the worker. Run filters combine exact
 matches. For PRs `--ref` selects the head branch. Pass `--before ID` to
 `run list` or `workflow history` with the previous page's `next` value.
+
+For a [declared output](../wiki/runs.md#private-workflow-artifacts),
+replace 52 with the artifact ID from the list. Choose a new output path.
+gp checks the size and SHA-256 before saving. Membership is required
+even on public repositories. A space artifact also requires a current
+space role and an unrestricted account token. Space viewers without
+repository membership can download through **Spaces → Files**.
 
 Logs appear after cleanup and final permission and source checks. gp
 searches locally for a case-sensitive literal of 1 to 200 characters.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local throwaway site. Only demo/data needs to survive between runs.
+# Local site with its own configuration, credentials and repository workers.
 set -euo pipefail
 umask 077
 cd -P -- "$(dirname -- "$0")"
@@ -10,21 +10,28 @@ if (( $# > 1 )) || [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port < 1024 || port 
     fail "Usage: ./start.sh [port from 1024 to 65535]"
 fi
 (( EUID != 0 )) || fail "Run the demo as a regular user."
-for tool in git bun node uv rsync flock timeout; do
+for tool in git bun node uv rsync flock timeout bwrap; do
     command -v "$tool" >/dev/null || fail "Install $tool before starting the demo."
 done
 
 demo=$PWD/demo
 app=$demo/app
-for dir in "$demo" "$app" "$app"/{backend,frontend,scripts} "$demo"/{data,tmp,home}; do
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git check-ignore -q demo/ && [[ -z $(git ls-files -- demo/) ]] ||
+        fail "The demo directory must be ignored by Git and contain no tracked files."
+fi
+for dir in "$demo" "$app" "$app"/{backend,frontend,scripts} "$demo"/{data,tmp,home,config,vault}; do
     [[ ! -L $dir ]] || fail "Refusing a symlink at $dir."
     mkdir -p -- "$dir"
+    [[ -O $dir && $(stat -c %a "$dir") == 700 ]] || fail "Use a private directory (mode 0700) at $dir."
 done
 exec 9<"$demo"
 flock -n 9 || fail "The demo is already running in $demo."
 
 # Keep the demo independent of an operator's installation and development environment.
 unset "${!GIT_PLATFORM_@}" VIRTUAL_ENV UV_PROJECT_ENVIRONMENT PYTHONPATH
+export GIT_PLATFORM_ARTIFACT_DAYS="${DEMO_ARTIFACT_DAYS:-30}"
+export GIT_PLATFORM_ARTIFACT_BYTES="${DEMO_ARTIFACT_BYTES:-134217728}"
 export GIT_PLATFORM_DATA="$demo/data" GIT_PLATFORM_PORT="$port"
 export TMPDIR="$demo/tmp" UV_CACHE_DIR="$demo/home/.cache/uv" PYTHONDONTWRITEBYTECODE=1
 if [[ -e $demo/data/format-2 || -e $demo/data/platform.sqlite3 ]]; then
@@ -41,6 +48,7 @@ export UV_PYTHON_INSTALL_DIR="$XDG_DATA_HOME/uv/python"
 # The standard installer keeps data outside its source tree. Stage only its
 # build inputs, so even node_modules, .venv and the web build stay in demo/.
 cp scripts/setup.sh "$app/scripts/"
+cp scripts/demo.py "$app/backend/"
 cp backend/{manage.py,pyproject.toml,uv.lock} "$app/backend/"
 cp frontend/{package.json,bun.lock,index.html,tsconfig.json} "$app/frontend/"
 rsync -a --delete --exclude=__pycache__ --exclude=tests backend/hosting/ "$app/backend/hosting/"
@@ -48,19 +56,5 @@ rsync -a --delete frontend/src/ "$app/frontend/src/"
 echo "Preparing the local demo in $demo"
 timeout 300 bash "$app/scripts/setup.sh"
 
-runner=$PWD/deploy/run
 cd "$app/backend"
-sh "$runner" shell -c '
-import os, socket
-from django.contrib.auth.models import User
-port = int(os.environ["GIT_PLATFORM_PORT"])
-try:
-    socket.create_server(("127.0.0.1", port)).close()
-except OSError as error:
-    raise SystemExit(f"Cannot use port {port} ({error}). Try ./start.sh with another port.")
-
-if not User.objects.exists():
-    User.objects.create_user("demo", password="demo")
-'
-echo "Open http://127.0.0.1:$port/   Initial login is demo / demo. Stop with Ctrl+C."
-exec sh "$runner" web
+exec .venv/bin/python -u demo.py

@@ -18,7 +18,15 @@ export const statuses = [
 ] as const;
 const trigger = z.enum(triggers);
 const status = z.enum(statuses);
+const output = z.object({ filename: name });
 const command = z.object({
+  artifact: z
+    .union([
+      output.extend({ space: z.string().regex(/^[0-9a-f]{32}$/), version: id }),
+      output.extend({ restricted: z.literal(true) }),
+      output.strict(),
+    ])
+    .optional(),
   name: label,
   argv: z.array(z.string()).min(1).max(32),
   seconds: id.max(60),

@@ -28,6 +28,7 @@ import {
   WriteProblem,
 } from "./ui";
 import { Commands, Dispatch, Versions } from "./workflows";
+import { Artifacts } from "./artifacts";
 import { RunLog } from "./run-log";
 
 function Status({ value }: { value: string }) {
@@ -390,6 +391,12 @@ function Detail({ id, repo }: { id: string; repo: Repo }) {
               )
             )}
           </section>
+          {item.status === "success" && version.data?.expanded.some((s) => s.artifact) && (
+            <section className="panel pad stack">
+              <h2>Private artifacts</h2>
+              <Artifacts key={path} path={path + "/artifacts"} run={{ repo, oid: item.oid }} />
+            </section>
+          )}
           <section className="panel pad stack">
             <h2>Run log</h2>
             {output.error && <Problem error={output.error} retry={output.retry} />}

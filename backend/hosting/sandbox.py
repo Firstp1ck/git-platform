@@ -181,6 +181,7 @@ def start(run, workspace, step):
         launcher.__file__,
         run.cgroup,
         str(workspace),
+        step.get("artifact", {}).get("filename", ""),
         *step["argv"],
     ]
     return subprocess.Popen(
@@ -237,12 +238,18 @@ def execute(run, workspace, step, deadline, authorize, check, output, capacity):
             if size > left:
                 raise Stopped("output_limit")
         code = int.from_bytes(exact(2), "big", signed=True)
+        body = None
+        if not code and "artifact" in step:
+            size = int.from_bytes(exact(4), "big")
+            if not 0 < size <= 8 * 1024**2:
+                raise Stopped("artifact_invalid")
+            body = exact(size)
         while process.poll() is None:
             check()
             time.sleep(remaining(until, 0.04))
         if process.returncode or not -64 <= code <= 255:
             raise Stopped("isolation")
-        return code
+        return code, body
     except (TimeoutError, subprocess.TimeoutExpired):
         raise Stopped("timeout") from None
     except ISOLATION_ERRORS:

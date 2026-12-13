@@ -265,6 +265,24 @@ function Editor({
                 : "Validation checks the commands and pinned dependencies."}
           </span>
           <details>
+            <summary>Save a private artifact</summary>
+            <p>
+              Have a command write one file in <code>/tmp</code>. Add{" "}
+              <code>{'"artifact": {"filename": "build.zip"}'}</code> to that step to keep{" "}
+              <code>/tmp/build.zip</code> for repository members after the run succeeds.
+            </p>
+            <p>
+              Each file must be nonempty and fit in the step’s 8 MiB temporary storage. Use
+              different filenames and keep the total under 16 MiB. Commands and logs remain visible
+              to repository members.
+            </p>
+            <p>
+              For a Hybrid space, include its ID and current audience version in the artifact
+              object. Find both under Spaces. For example,{" "}
+              <code>{'{"filename":"build.zip","space":"…","version":3}'}</code>.
+            </p>
+          </details>
+          <details>
             <summary>Triggers and limits</summary>
             <p>
               Choose manual, external, branch, pull or schedule. Use an empty triggers array for

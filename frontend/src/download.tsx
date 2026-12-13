@@ -17,11 +17,13 @@ export function DownloadFile({
   file,
   path,
   privateFile,
+  onExpire,
   suspended,
 }: {
   file: FileInfo;
   path: string;
   privateFile?: string;
+  onExpire?: () => void;
   suspended?: boolean;
 }) {
   const { key } = useLocation();
@@ -42,14 +44,18 @@ export function DownloadFile({
           {file.size.toLocaleString()} bytes · File #{file.id}
         </span>
         <div className="row subtle push">
-          Uploaded by <Person user={file.author} />
+          {onExpire ? "Workflow by" : "Uploaded by"} <Person user={file.author} />
           <Timestamp date={file.created_at} />
         </div>
       </div>
       <div className="row subtle">
         SHA-256 <CopyValue label="SHA-256" value={file.sha256} />
       </div>
-      {removed ? (
+      {removed && onExpire ? (
+        <span role="status">
+          This artifact has expired. Ask the workflow owner for a new build.
+        </span>
+      ) : removed ? (
         <div className="notice" role="status">
           <strong>Withdrawn</strong> {file.removed_at && <Timestamp date={file.removed_at} />} ·{" "}
           {!privateFile && "An operator withdrew this file."} Metadata and previous downloads
@@ -62,6 +68,7 @@ export function DownloadFile({
           path={path}
           file={file}
           metadata={privateFile}
+          onExpire={onExpire}
           removed={() => setWithdrawn(true)}
         />
       )}
@@ -73,12 +80,14 @@ function Transfer({
   file,
   path,
   removed,
+  onExpire,
   metadata,
 }: {
   file: FileInfo;
   path: string;
   metadata?: string;
   removed: () => void;
+  onExpire?: () => void;
 }) {
   const { checking, fail } = useContext(Access);
   const [url, setUrl] = useState("");
@@ -155,6 +164,7 @@ function Transfer({
                 : "Could not receive the file. No file was saved.",
             );
       if (failure.status === 410) {
+        if (onExpire) return onExpire();
         if (metadata) fail(failure);
         return removed();
       }

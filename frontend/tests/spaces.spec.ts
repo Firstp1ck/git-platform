@@ -694,3 +694,30 @@ test("withdrawal after receiving bytes prevents even a temporary download URL", 
   await expect(page.getByText(/Release|build.bin/)).toHaveCount(0);
   expect(created).toBe(0);
 });
+
+test("artifact expiry leaves unrelated private files available", async ({ page }) => {
+  const path = space + "/artifacts";
+  await open(page, space, {
+    ...handlers,
+    [path]: send({
+      items: [
+        {
+          ...sample.file,
+          filename: "bundle.zip",
+          media: "other",
+          audience: "space",
+          step: "bundle",
+          expires_at: new Date(Date.now() + 600000).toISOString(),
+        },
+      ],
+      next: null,
+    }),
+    [path + "/1/content"]: (r) => failure(r, 410, "artifact_expired"),
+  });
+  await page.getByText("Private workflow artifacts", { exact: true }).click();
+  const card = page.getByRole("region", { name: "Private workflow artifacts" });
+  await card.getByRole("button", { name: "Verify download" }).click();
+  await expect(card.getByText(/This artifact has expired/)).toBeVisible();
+  await expect(page.getByText("build.bin", { exact: true })).toBeVisible();
+  await expect(btn(page, "Verify download")).toBeEnabled();
+});

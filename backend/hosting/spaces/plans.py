@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Count, Max
 from django.utils import timezone
 
 from .. import membership
@@ -214,11 +214,15 @@ def sql(actor, repo, action, name, values):
             if role == "manager" and not access.delegated(repo, membership.account(values["user"])):
                 raise forbidden()
             readers.update(person[1] for person in people)
+            artifacts = result["artifacts"] = space.runartifact_set.filter(
+                purged=False, expires_at__gt=timezone.now(), run__status="success"
+            ).aggregate(count=Count("pk"), latest=Max("pk"))
             details.append(
-                "Invitees can read all retained history, deleted Git files, uploads and review conversations. Create a separate space to share less."
+                "Invitees can read all retained history, deleted Git files, uploads, unexpired workflow artifacts and review conversations. Create a separate space to share less."
             )
             details.append(
-                f"{state['updates']} branch updates, {state['files']} uploads, {state['pulls']} reviews and {state['comments']} comments."
+                f"{state['updates']} branch updates, {state['files']} uploads, {artifacts['count']} workflow artifacts, "
+                f"{state['pulls']} reviews and {state['comments']} comments."
             )
         elif action == "remove":
             readers.discard(values["user"])

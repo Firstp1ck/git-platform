@@ -458,6 +458,24 @@ class TransferTests(LoopbackCase):
             for args, *_ in self.uploads():
                 self.invoke(args, exit_code=2)
 
+    def test_private_build_download(self):
+        artifact = dict(
+            EXAMPLES["asset"],
+            step="test",
+            audience="members",
+            media="other",
+            expires_at="2027-01-01T00:00:00Z",
+        )
+        cmd = ["run", "artifacts", "7", "51"]
+        result = self.invoke(cmd, {"items": [artifact]})
+        self.assertIn(artifact["sha256"], result.stdout)
+        output = self.folder / "result"
+        download = ["run", "download", "7", "51", "52", "--output", output]
+        self.invoke(download, dict(artifact, id=1), exit_code=3)
+        self.assertFalse(output.exists())
+        self.invoke(download, artifact, calls=2, followups=[(200, content())])
+        self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), artifact["sha256"])
+
     def test_download_verifies_content_and_prints_only_file_metadata(self):
         for i, (args, key, path, credential) in enumerate(
             (

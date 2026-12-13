@@ -17,7 +17,7 @@ from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from . import admission, events, launcher, merges, sandbox, workflows
+from . import admission, artifact_store, events, launcher, merges, sandbox, workflows
 from .errors import Problem, Unavailable
 from .export import export
 from .models import EXECUTING, Repository, Run, RunLog
@@ -36,6 +36,7 @@ execution_lock = ContextVar("execution_lock", default=None)
 class Capture:
     chunks: list[dict[str, str]] = field(default_factory=list)
     truncated: bool = False
+    artifacts: dict[str, bytes] = field(default_factory=dict)
 
 
 @contextmanager
@@ -240,6 +241,8 @@ def publish(run, reason, capture, deadline):
             elif denied or stale:
                 finish(run, *(denied or stale))
             else:
+                if not reason:
+                    reason = artifact_store.publish(run, capture.artifacts)
                 finish(run, "failed" if reason else "success", reason, capture)
             if time.monotonic() >= deadline:
                 raise sandbox.Uncertain()
@@ -292,11 +295,16 @@ def execute(run, deadline, capture):
         started = time.monotonic()
         output = bytearray()
         try:
-            code = sandbox.execute(
+            code, body = sandbox.execute(
                 run, path, command, deadline - 7, authorize, check, output, capacity
             )
             step["exit_code"] = code if code >= 0 else None
             reason = "exit" if code else None
+            if body is not None:
+                if sum(map(len, capture.artifacts.values())) + len(body) > artifact_store.RUN_LIMIT:
+                    reason = "artifact_quota"
+                else:
+                    capture.artifacts[command["name"]] = body
         except sandbox.Stopped as error:
             reason = error.reason
             capture.truncated = reason == "output_limit"
@@ -346,6 +354,7 @@ def reconcile(repo, cancel_waiting):
             deadline = time.monotonic() + 8
             sandbox.cleanup(run, deadline)
             remove(run, deadline)
+            artifact_store.interrupted(run)
         except (OSError, sandbox.Uncertain):
             uncertain(run)
     with locked(repo) as work:
@@ -366,7 +375,9 @@ def reconcile(repo, cancel_waiting):
 
 
 def purge(repo):
+    backlog = artifact_store.purge(repo)
     ids = RunLog.objects.filter(
         run__repo=repo, run__finished_at__lte=timezone.now() - admission.RETENTION
     ).values("run_id")[:64]
     RunLog.objects.filter(run_id__in=ids).delete()
+    return backlog
