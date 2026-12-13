@@ -90,3 +90,32 @@ describes atomic pushes. Check actual capabilities per connection.
 Require atomic support for multiple ref changes, and allow individual
 updates with an expected ID. Do not fall back to sequential writes.
 A busy link rejects removal until recovery has made its outcome visible.
+
+## Second council and test boundaries
+
+At `362ce96`, Sol (8.5/10) agreed. Astra (8/10) confirmed the Exact
+safeguards and asked for a rule excluding the private Git route in
+owner-supplied URLs. Accepted. The contract and two direction checks at
+`683c73f` cover that route. The disposable peer answered authenticated
+Smart HTTP discovery over verified TLS. This verifies the test setup.
+The old CLI failed the expected older-host guidance check because it
+does not recognize mirror commands.
+
+The integration owner runs these checks on the combined branch.
+
+- `tests/mirror_git.py` exercises the Git primitives independently.
+- `tests/mirrors.py --examples` checks the shared control examples.
+- `tests/mirrors.py --tls --browser` exercises the real worker and peer,
+  filtered branches and tag identity, empty Exact target enforcement,
+  transfer in both directions, CLI setup and phone pause with a reload.
+- `tests/mirrors.py --previous PATH --browser` checks a populated upgrade
+  with the backend and CLI from `3635c5a` and the current web build.
+  PATH points to the extracted backend with the old CLI alongside it.
+  Add the passing scenarios to the ordinary and restore check scripts.
+
+Backend owns all of backend/, including migration 0015, worker, API,
+catalog, Git and credential handling, transaction and recovery tests.
+CLI owns cli/ including its guide, validation and loopback tests. Web
+owns frontend/ including Settings, accessibility, screenshots and browser
+fixtures. Each implementation uses a separate clean worktree based on
+the reviewed contract. Parent owns root tests, integration and review.
