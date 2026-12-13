@@ -1,0 +1,67 @@
+.mirrors {
+  container-type: inline-size;
+}
+.mirrors .panel {
+  gap: 16px;
+  padding: clamp(14px, 2vw, 24px);
+}
+.mirrors .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.mirrors .check input {
+  flex: none;
+  margin-top: 2px;
+}
+.mirrors button.danger:enabled {
+  color: var(--red);
+}
+.mirrors button.danger:enabled:hover {
+  border-color: var(--red);
+  background: #fff5f6;
+}
+.mirror-fields,
+.mirror-scope,
+.mirror-change {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+.mirror-scope {
+  grid-template-columns: 1.3fr 1.3fr 0.8fr 0.9fr;
+  padding: 14px;
+  border-radius: 8px;
+  background: #f5f8fb;
+}
+.mirror-scope strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.mirror-state {
+  color: var(--violet);
+  background: var(--tint);
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+.mirror-review,
+.mirror-change {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.mirror-change {
+  margin-top: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+@container (max-width: 960px) {
+  .mirror-scope {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 630px) {
+  .mirror-fields,
+  .mirror-scope,
+  .mirror-change {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

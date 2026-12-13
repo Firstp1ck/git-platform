@@ -527,6 +527,22 @@ function spaceError(path: string, code: string, fallback: string) {
   }
 }
 
+const mirrorErrors: Record<string, string> = {
+  auth_required: "Sign in again to manage mirrors.",
+  forbidden: "Only the repository owner can manage mirrors.",
+  repository_not_found: "This repository is unavailable. Check your access.",
+  csrf_failed: "Check your session and try again.",
+  invalid_input: "Check the connection, branch names and selected options.",
+  limit_exceeded: "Check the size of the request and the number of existing mirrors.",
+  not_found: "This mirror is unavailable.",
+  mirror_changed: "The mirror or repository changed. Review the latest settings before continuing.",
+  mirror_unavailable: "This action is unavailable in the current state. Check the mirror again.",
+  mirror_busy: "Let the worker finish or ask the operator to run recovery before trying again.",
+  destination_changed: "The connection changed. Check the URL and current revision.",
+  mirror_exists: "This repository already has a mirror for that URL.",
+  request_id_conflict: "That request ID was already used. Check the current mirrors.",
+};
+
 export function responseFailure(path: string, response: Response, data: unknown, post: boolean) {
   const error = z.object({ code: name, detail: name }).safeParse(data);
   if (path === "/repositories" && response.status === 404)
@@ -549,6 +565,19 @@ export function responseFailure(path: string, response: Response, data: unknown,
       : response.status === 413
         ? "limit_exceeded"
         : (error.data?.code ?? "http_error");
+  if (/^\/repos\/\d+\/mirrors(?:\/|$)/.test(path)) {
+    // A malformed server error can reflect a credential, even in the code field.
+    const known = Object.hasOwn(mirrorErrors, code);
+    return new Failure(
+      known ? code : "http_error",
+      known ? mirrorErrors[code]! : fallback,
+      response.status >= 500 ||
+        response.status === 408 ||
+        (post && !error.success && ![401, 403, 413, 429].includes(response.status)),
+      response.status,
+      post,
+    );
+  }
   const wait = response.headers.get("Retry-After");
   const privateAction =
     path === "/repositories" ||
