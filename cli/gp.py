@@ -14,6 +14,7 @@ import sys
 import uuid
 from urllib.parse import urlencode
 
+import gp_runs
 from gp_response import (
     COLUMNS,
     DOWNLOADS,
@@ -33,7 +34,15 @@ from gp_response import (
     slug,
     validate,
 )
-from gp_transfer import UsageError, destination, prepare_upload, publish_file, verified_content
+from gp_transfer import (
+    UsageError,
+    checked_bytes,
+    destination,
+    prepare_upload,
+    publish_file,
+    read_upload,
+    verified_content,
+)
 
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
@@ -194,10 +203,16 @@ def message(value):
     return description(value)
 
 
-def retryable(parser):
+def canonical_uuid(value):
+    if str(uuid.UUID(value)) != value:
+        raise argparse.ArgumentTypeError("expected a canonical lowercase UUID")
+    return value
+
+
+def retryable(parser, *, canonical=False):
     parser.option(
         "--request-id",
-        type=uuid.UUID,
+        type=canonical_uuid if canonical else uuid.UUID,
         help="retry an identical submission with its original UUID",
     )
 
@@ -445,6 +460,58 @@ def discovery_commands(commands):
     paged(search)
 
 
+def run_ref(value):
+    if not branch_name(value, 4096):
+        raise argparse.ArgumentTypeError("expected a source branch of at most 4,096 UTF-8 bytes")
+    return value
+
+
+def automation_commands(commands):
+    workflows = commands.add_parser("workflow").add_subparsers(required=True)
+    command(workflows, "list", "workflow_list")
+    for name in ("show", "history", "disable", "dispatch"):
+        parser = command(workflows, name, "workflow_" + name)
+        parser.add_argument("workflow", type=positive, metavar="WORKFLOW")
+        if name == "history":
+            paged(parser)
+        if name == "dispatch":
+            parser.option("--oid", required=True, type=pinned_oid)
+        if name in ("disable", "dispatch"):
+            retryable(parser, canonical=True)
+    for name in ("validate", "publish"):
+        parser = command(workflows, name, "workflow_" + name)
+        parser.add_argument("name", type=context)
+        parser.option("--version", type=version, required=True)
+        parser.option("--file", required=True, help="UTF-8 definition up to 16 KiB")
+        if name == "publish":
+            parser.option("--sha256", help="original definition digest, required on retry")
+            retryable(parser, canonical=True)
+    requirements = command(workflows, "requirements", "workflow_requirements")
+    require = command(workflows, "require", "workflow_require")
+    for parser in (requirements, require):
+        parser.option("--branch", type=branch, required=True)
+    require.option("--version", type=version, required=True)
+    require.option("--workflows", type=check_list, required=True, help="CSV or empty to clear")
+    retryable(require, canonical=True)
+
+    runs = commands.add_parser("run").add_subparsers(required=True)
+    listing = command(runs, "list", "run_list")
+    paged(listing)
+    listing.option("--name", type=context)
+    listing.option("--trigger", choices=gp_runs.TRIGGERS)
+    listing.option("--status", choices=gp_runs.STATUSES)
+    listing.option("--ref", type=run_ref)
+    for name in ("show", "logs", "rerun", "cancel"):
+        parser = command(runs, name, "run_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN")
+        if name in ("rerun", "cancel"):
+            retryable(parser, canonical=True)
+        if name == "logs":
+            parser.option("--step", type=context)
+            parser.option("--find", help="literal, case-sensitive text, 1–200 characters")
+            parser.option("--context", choices=tuple(map(str, range(11))), help="default 2")
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
@@ -455,13 +522,12 @@ def arguments(argv):
     repository_commands(commands)
     discovery_commands(commands)
     distribution_commands(commands)
+    automation_commands(commands)
     auth = commands.add_parser("auth").add_subparsers(required=True)
-    tokens = auth.add_parser("tokens", allow_abbrev=False)
-    tokens.set_defaults(action="tokens")
-    paged(tokens)
-    package_tokens = auth.add_parser("package-tokens", allow_abbrev=False)
-    package_tokens.set_defaults(action="package_tokens")
-    paged(package_tokens)
+    for name in ("tokens", "package-tokens", "dispatch-tokens"):
+        tokens = auth.add_parser(name, allow_abbrev=False)
+        tokens.set_defaults(action=name.replace("-", "_"))
+        paged(tokens)
 
     command(commands, "branches", "branches")
     for name in ("tree", "blob"):
@@ -484,6 +550,12 @@ def arguments(argv):
     args = root.parse_args(argv)
     if args.anonymous and args.action not in PUBLIC_READS:
         raise UsageError("--anonymous is only available for public reads.")
+    if args.action == "run_logs":
+        if args.json and any(v is not None for v in (args.step, args.find, args.context)):
+            raise UsageError("--json returns the entire log. Remove --step, --find and --context.")
+        if args.find is not None and not 1 <= len(args.find) <= 200:
+            raise UsageError("--find must contain 1–200 characters.")
+        args.context = int(args.context or "2")
     return args
 
 
@@ -523,6 +595,9 @@ def pull_commands(commands):
         retryable(parser)
 
     command(pulls, "review", "review", numbered=True)
+    command(pulls, "runner-checks", "runner_checks", numbered=True)
+    run = command(pulls, "run", "pr_run", numbered=True)
+    run.add_argument("workflow", type=positive, metavar="WORKFLOW")
     for name in ("reviews", "checks"):
         paged(command(pulls, name, name, numbered=True))
     decide = command(pulls, "decide", "decide", numbered=True)
@@ -534,7 +609,7 @@ def pull_commands(commands):
     merge = command(pulls, "merge", "merge", numbered=True)
     merge.option("--method", choices=("merge", "squash"), required=True)
     merge.option("--queue", nargs=0, default=False, help="wait for operator dispatch")
-    for parser in (decide, check, merge):
+    for parser in (decide, check, merge, run):
         parser.option(
             "--generation", type=positive, required=True, help="generation from pr review"
         )
@@ -542,7 +617,7 @@ def pull_commands(commands):
             parser.option(
                 f"--{tip}-oid", type=pinned_oid, required=True, help=f"{tip}_oid from pr review"
             )
-        retryable(parser)
+        retryable(parser, canonical=parser is run)
     for name, state in (("close", "closed"), ("reopen", "open")):
         change = command(pulls, name, "pull_state", numbered=True)
         change.set_defaults(state=state)
@@ -653,10 +728,8 @@ def endpoint(args):
         return page("/api/v1/account/forks", args.before)
     if args.action == "cancel_fork":
         return f"/api/v1/account/forks/{args.target}/cancel", {"name": args.confirm}
-    if args.action == "tokens":
-        return page("/api/v1/account/tokens", args.before)
-    if args.action == "package_tokens":
-        return page("/api/v1/account/package-tokens", args.before)
+    if args.action in ("tokens", "package_tokens", "dispatch_tokens"):
+        return page("/api/v1/account/" + args.action.replace("_", "-"), args.before)
     notices = "/api/v1/notifications"
     if args.action == "notifications":
         return page(notices, args.before, state=args.state)
@@ -668,6 +741,8 @@ def endpoint(args):
     if args.action == "repo":
         return repos, {"name": args.name}
     repo = f"{repos}/{args.id}"
+    if args.action.startswith(("workflow_", "run_")):
+        return automation_endpoint(repo + "/automation", args)
     if (
         args.action.startswith(("attachment", "tag", "release", "package"))
         or args.action == "assets"
@@ -743,6 +818,53 @@ def endpoint(args):
             queue_only="true" if enable and args.queue_only else "false",
         )
     return pull_endpoint(repo + "/pulls", args)
+
+
+def automation_endpoint(root, args):
+    workflows = root + "/workflows"
+    runs = root + "/runs"
+    match args.action:
+        case "workflow_list":
+            return workflows, None
+        case "workflow_show":
+            return f"{workflows}/{args.workflow}", None
+        case "workflow_history":
+            return page(f"{workflows}/{args.workflow}/history", args.before)
+        case "workflow_validate" | "workflow_publish":
+            if args.action == "workflow_publish":
+                raw = checked_bytes(args, gp_runs.DEFINITION_LIMIT)
+            else:
+                workflows += "/validate"
+                raw = read_upload(args.file, gp_runs.DEFINITION_LIMIT)
+            try:
+                definition = raw.decode("utf-8")
+                args.definition = strict_json(definition)
+                if not gp_runs.definition(args.definition):
+                    raise ValueError
+            except (ValueError, RecursionError) as error:
+                raise UsageError(
+                    "Invalid UTF-8 workflow definition. Check the JSON and step limits."
+                ) from error
+            return workflows, dict(name=args.name, version=args.version, definition=definition)
+        case "workflow_disable":
+            return f"{workflows}/{args.workflow}/disable", {}
+        case "workflow_dispatch":
+            return f"{workflows}/{args.workflow}/dispatch", dict(oid=args.oid)
+        case "workflow_requirements":
+            return page(root + "/requirements", None, branch=args.branch)
+        case "workflow_require":
+            return root + "/requirements", dict(
+                branch=args.branch, version=args.version, workflows=args.workflows
+            )
+        case "run_list":
+            return page(runs, args.before, **gp_runs.filters(args))
+        case "run_show":
+            return f"{runs}/{args.run}", None
+        case "run_logs":
+            return f"{runs}/{args.run}/log", None
+        case "run_rerun" | "run_cancel":
+            return f"{runs}/{args.run}/{args.action.removeprefix('run_')}", {}
+    raise UsageError("Unknown automation command.")
 
 
 def distribution_endpoint(repo, args):
@@ -834,6 +956,8 @@ def pull_endpoint(pulls, args):
         return pull, None
     if args.action == "review":
         return pull + "/review", None
+    if args.action == "runner_checks":
+        return pull + "/runner-checks", None
     if args.action in ("reviews", "checks"):
         return page(f"{pull}/{args.action}", args.before)
     if args.action == "pull_state":
@@ -849,8 +973,10 @@ def pull_endpoint(pulls, args):
     if args.action == "thread_state":
         return f"{pull}/threads/{args.thread}/state", {"state": args.state}
     tips = dict(base_oid=args.base_oid, head_oid=args.head_oid)
-    if args.action in ("decide", "check", "merge"):
+    if args.action in ("decide", "check", "merge", "pr_run"):
         pins = dict(generation=str(args.generation), **tips)
+        if args.action == "pr_run":
+            return pull + "/runs", dict(workflow_id=str(args.workflow), **pins)
         if args.action == "decide":
             if args.decision == "request_changes" and not args.body.strip():
                 raise UsageError("request_changes requires a nonblank --body.")
@@ -884,6 +1010,15 @@ def unique_fields(pairs):
     if len(fields) != len(pairs):
         raise ValueError("Duplicate JSON field")
     return fields
+
+
+def strict_json(value):
+    return json.loads(
+        value,
+        parse_float=reject_number,
+        parse_constant=reject_number,
+        object_pairs_hook=unique_fields,
+    )
 
 
 def exchange(origin, token, path, body, action, *, upload=None, expected=None):
@@ -931,12 +1066,7 @@ def exchange(origin, token, path, body, action, *, upload=None, expected=None):
         signal.alarm(0)
         connection.close()
     try:
-        result = json.loads(
-            data.decode("utf-8"),
-            parse_float=reject_number,
-            parse_constant=reject_number,
-            object_pairs_hook=unique_fields,
-        )
+        result = strict_json(data.decode("utf-8"))
     except (ValueError, RecursionError):
         return status, None
     return status, result
@@ -959,10 +1089,16 @@ def report(
     if uncertain and digest:
         detail += (
             f" Outcome unknown. Retry the identical command with --request-id {request_id} "
-            f"--sha256 {digest}. Keep the original bytes, filename, target, visibility and source."
+            f"--sha256 {digest}."
         )
+        if action == "workflow_publish":
+            detail += " Keep the original definition bytes, name and version."
+        else:
+            detail += " Keep the original bytes, filename, target, visibility and source."
     elif uncertain and request_id:
         detail += f" Outcome unknown. Retry the identical command with --request-id {request_id}."
+        if action == "workflow_dispatch":
+            detail += " Use the original credential. A different token may create a separate run."
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
@@ -1000,6 +1136,10 @@ def package_credential(token):
     return token is not None and re.fullmatch(r"pkg_[A-Za-z0-9_-]{43}", token) is not None
 
 
+def dispatch_credential(token):
+    return token is not None and re.fullmatch(r"run_[A-Za-z0-9_-]{43}", token) is not None
+
+
 def landing_error(args, status, code, detail, uncertain):
     if status == 503 and code == "recovery_required":
         detail += f" Submission refused. Contact the operator for repository {args.id}."
@@ -1009,7 +1149,9 @@ def landing_error(args, status, code, detail, uncertain):
     if uncertain or code in ("recovery_required", "service_unavailable"):
         return detail, True
     if status == 409 and not args.json:
-        if code == "policy_changed" and hasattr(args, "branch"):
+        if code == "requirements_present" and args.action == "policy_remove":
+            detail += f" Check gp workflow requirements {args.id} --branch={shlex.quote(args.branch)} before clearing runner requirements."
+        elif code == "policy_changed" and hasattr(args, "branch"):
             detail += f" Refresh with gp policy show {args.id} --branch={shlex.quote(args.branch)}."
         elif args.action == "cancel_merge":
             detail += f" Check gp merge show {args.id} {args.attempt}."
@@ -1019,7 +1161,8 @@ def landing_error(args, status, code, detail, uncertain):
 
 
 def request(args, origin, token, path, body=None, request_id=None, *, upload=None, expected=None):
-    write = body is not None
+    write = body is not None and args.action != "workflow_validate"
+    automation = gp_runs.handles(args.action)
     digest = getattr(args, "sha256", None)
     try:
         status, data = exchange(
@@ -1057,10 +1200,38 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             code, detail = "http_error", "Server returned no valid API error."
         if args.action in ("search", "code_search") and status == 413:
             detail += " Narrow the query and search again."
-        if package_credential(token) and status in (401, 403, 404):
+        if dispatch_credential(token):
+            if status in (401, 403, 404):
+                detail = "Check the dispatch token, issuing owner's access and exact repository and workflow IDs."
+            elif status == 409 and code in (
+                "workflow_changed",
+                "workflow_disabled",
+                "revision_changed",
+                "run_unavailable",
+            ):
+                detail = "Ask the issuer to verify the workflow revision, external trigger and selected commit before a new submission."
+        elif package_credential(token) and status in (401, 403, 404):
             detail += " Check the package token scope and current repository membership."
+        elif args.action == "dispatch_tokens" and status in (401, 403):
+            detail = "Use an unrestricted account token to list dispatch credentials."
         elif not args.json and code == "forbidden" and hasattr(args, "id"):
             detail += f" Check your current access with gp repo show {args.id}."
+        if (
+            not args.json
+            and status == 404
+            and code == "not_found"
+            and args.action
+            in (
+                "workflow_list",
+                "run_list",
+                "workflow_requirements",
+                "runner_checks",
+                "dispatch_tokens",
+            )
+        ):
+            detail += " This server may not support automation."
+        if not args.json and code == "policy_changed" and args.action == "workflow_require":
+            detail += f" Refresh with gp workflow requirements {args.id} --branch={shlex.quote(args.branch)}."
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
         if args.action in PUBLICATIONS:
@@ -1073,7 +1244,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
         if code == "file_removed" and expected:
             detail += withdrawn_detail(expected)
         uncertain = write and (status >= 500 or status < 400 or status == 408)
-        if request_id and (args.action in PUBLICATIONS or upload) and not structured:
+        if request_id and (automation or args.action in PUBLICATIONS or upload) and not structured:
             uncertain = True
         if args.action in LANDING_WRITES:
             detail, uncertain = landing_error(
@@ -1102,16 +1273,18 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             status=status,
         )
         return 3, None
-    if not (
-        status == 200
-        or (
+    if automation:
+        valid = status == 200 and gp_runs.validate(args, data)
+    else:
+        created = (
             write
             and status == 201
             and args.action not in LANDING_WRITES
             and args.action not in PUBLICATIONS
             and not upload
         )
-    ) or not validate(args, data, origin):
+        valid = (status == 200 or created) and validate(args, data, origin)
+    if not valid:
         report(
             args.json,
             "invalid_response",
@@ -1189,7 +1362,15 @@ def preview_visibility(args, origin, token):
 
 def announce_write(args, request_id):
     warning = None
-    if args.action == "attachment_add":
+    if args.action == "workflow_dispatch":
+        warning = (
+            f"Dispatch workflow {args.workflow} at {args.oid}. Retry with the original credential."
+        )
+    elif args.action == "pr_run":
+        warning = f"Run workflow {args.workflow} on PR #{args.number} generation {args.generation} at {args.head_oid} against {args.base_oid}."
+    elif args.action in ("run_rerun", "run_cancel"):
+        warning = f"{'Rerun' if args.action == 'run_rerun' else 'Cancel'} run {args.run}."
+    elif args.action == "attachment_add":
         warning = "Only repository members can read this file. The surrounding discussion may become public."
     elif args.action in PUBLICATIONS:
         audience = (
@@ -1215,6 +1396,8 @@ def announce_write(args, request_id):
     notice = {"request_id": request_id}
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
+    elif args.action == "workflow_publish":
+        notice["sha256"] = args.sha256
     if warning:
         notice["warning"] = warning
     if args.json:
@@ -1224,6 +1407,8 @@ def announce_write(args, request_id):
             print(warning, file=sys.stderr)
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
+        elif args.action == "workflow_publish":
+            print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
 
@@ -1300,6 +1485,8 @@ def main(argv):
             token = os.environ.get("GIT_PLATFORM_TOKEN", "")
             if not re.fullmatch(r"[!-~]+", token):
                 raise UsageError("Set GIT_PLATFORM_TOKEN to an account or repository token.")
+            if dispatch_credential(token) and args.action != "workflow_dispatch":
+                raise UsageError("A dispatch token can only be used with workflow dispatch.")
             if (
                 package_credential(token)
                 and args.action not in PACKAGE_READS
@@ -1349,7 +1536,9 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        output = human(args, data)
+        output = (
+            gp_runs.human(args, data, origin) if gp_runs.handles(args.action) else human(args, data)
+        )
         print(output, end="" if output.endswith("\n") else "\n")
         if args.action == "fork":
             fork_commands(data["id"], args.id, origin, token)

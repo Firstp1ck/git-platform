@@ -34,7 +34,7 @@ def parent_directory(path):
         os.close(directory)
 
 
-def read_upload(path):
+def read_upload(path, limit=MAX_FILE_SIZE):
     try:
         with parent_directory(path) as (directory, name):
             original = os.stat(name, dir_fd=directory, follow_symlinks=False)
@@ -47,9 +47,10 @@ def read_upload(path):
                 info = os.fstat(fd)
                 if not os.path.samestat(original, info) or not stat.S_ISREG(info.st_mode):
                     raise UsageError("Upload file changed. Check the original path.")
-                if not 1 <= info.st_size <= MAX_FILE_SIZE:
-                    raise UsageError("Upload a file between 1 byte and 16 MiB.")
-                data = source.read(MAX_FILE_SIZE + 1)
+                if not 1 <= info.st_size <= limit:
+                    size = "16 MiB" if limit == MAX_FILE_SIZE else f"{limit // 1024} KiB"
+                    raise UsageError(f"Upload a file between 1 byte and {size}.")
+                data = source.read(limit + 1)
                 if len(data) != info.st_size:
                     raise UsageError("File size changed while reading. Check the file.")
                 return data
@@ -57,21 +58,26 @@ def read_upload(path):
         raise UsageError("Cannot read upload. Use a regular file without symlinks.") from error
 
 
-def prepare_upload(args, fields):
+def checked_bytes(args, limit=MAX_FILE_SIZE):
     if args.request_id and not args.sha256:
         raise UsageError("File uploads with --request-id require the original --sha256 HEX.")
-    if args.filename is None:
-        args.filename = os.path.basename(args.file)
-    if not filename(args.filename):
-        raise UsageError("Invalid filename. Choose a safe --filename of up to 120 characters.")
-    data = read_upload(args.file)
+    data = read_upload(args.file, limit)
     digest = hashlib.sha256(data).hexdigest()
     if args.sha256 is not None and args.sha256 != digest:
         raise UsageError(
             "Upload differs from --sha256. Check the original bytes and lowercase digest."
         )
     args.sha256 = digest
-    fields.update(filename=args.filename, size=str(len(data)), sha256=digest)
+    return data
+
+
+def prepare_upload(args, fields):
+    if args.filename is None:
+        args.filename = os.path.basename(args.file)
+    if not filename(args.filename):
+        raise UsageError("Invalid filename. Choose a safe --filename of up to 120 characters.")
+    data = checked_bytes(args)
+    fields.update(filename=args.filename, size=str(len(data)), sha256=args.sha256)
     raw = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
     header = base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
     if len(header) > 4096:

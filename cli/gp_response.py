@@ -1266,7 +1266,7 @@ def policy_line(row):
         return f"{branch}  unprotected"
     queue = "queue only" if row["queue_only"] else "direct or queued"
     checks = ", ".join(row["checks"]) or "none"
-    return f"{branch}  protected  approvals {row['approvals']}  required checks {checks}  {queue}"
+    return f"{branch}  protected  approvals {row['approvals']}  required manual checks {checks}  {queue}"
 
 
 def report_line(row):
@@ -1323,6 +1323,12 @@ def review_block(args, data):
     ]
     if "recovery_required" in data["blockers"]:
         lines.append("Contact the operator before another submission.")
+    if "checks_required" in data["blockers"]:
+        lines.append("Required checks have not passed.")
+        if not args.anonymous:
+            lines.append(
+                f"Members can inspect runner checks with gp pr runner-checks {args.id} {args.number}."
+            )
     if revision := data["revision"]:
         lines.extend([tip_lines(revision), f"merge_base_oid  {revision['merge_base_oid']}"])
     else:
