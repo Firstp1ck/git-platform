@@ -1,44 +1,21 @@
 """Durable attempt admission, completion and offline recovery."""
 
-import fcntl
-import os
-import stat
 import time
 from contextlib import contextmanager
 from datetime import timedelta
 
-from django.conf import settings
 from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.utils import timezone
 
 from . import destinations, receiver
 from .integrations import WINDOW, authorized_hook, retire
+from .management.locks import exclusive
 from .models import Delivery, DeliveryAttempt, Repository
 
 BACKOFF = (30, 120, 600)
 BATCH_SECONDS = 60
 COMMIT_RESERVE = 1
-
-
-@contextmanager
-def exclusive(repo_id):
-    path = settings.DATA / f".delivery-{repo_id}.lock"
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "rb"):
-        info = os.fstat(fd)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.geteuid()
-            or info.st_mode & 0o077
-            or info.st_nlink != 1
-        ):
-            raise CommandError("Unsafe delivery lock.")
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise CommandError(f"Repository {repo_id} delivery is busy. Try again.") from None
-        yield
 
 
 def rows(repo_id):

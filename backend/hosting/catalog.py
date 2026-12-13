@@ -12,6 +12,7 @@ from .api import (
 )
 from .errors import GIT_LIMIT, JSON_LIMIT, LIST_LIMIT, invalid
 from .files import UPLOAD_LIMIT
+from .mirrors import views as mirrors
 
 REPO = "/repos/{id}"
 PULL = REPO + "/pulls/{number}"
@@ -317,6 +318,11 @@ def operations():
     yield post(PULL + "/runs", "push", "workflow_id", *landing.PIN)
     yield get(PULL + "/runner-checks", "member", response="items")
 
+    path = REPO + "/mirrors"
+    yield get(path, "owner")
+    yield post(path, "owner", *mirrors.CREATE)
+    for action, keys in mirrors.CONTROLS.items():
+        yield post(path + "/{mirror_id}/" + action, "owner", *keys)
     yield get(INTEGRATIONS + "/hooks", "owner", response="items")
     yield post(
         INTEGRATIONS + "/hooks",

@@ -71,13 +71,13 @@ def empty(path, branch="main"):
 
 
 @contextmanager
-def stage(*fds, branch="main"):
+def stage(*fds, branch="main", deadline=None):
     staging = settings.DATA / "staging"
     if staging.is_symlink():
         raise Unavailable("Staging")
     staging.mkdir(mode=0o700, exist_ok=True)
     with (
-        budget(time.monotonic() + HTTP_TIMEOUT, fds),
+        budget(deadline if deadline is not None else time.monotonic() + HTTP_TIMEOUT, fds),
         tempfile.TemporaryDirectory(dir=staging) as tmp,
     ):
         path = Path(tmp) / "store.git"
@@ -86,7 +86,16 @@ def stage(*fds, branch="main"):
 
 
 def run(path, *args, env=None, **kwargs):
-    return git(*args, env={"GIT_DIR": str(path), **(env or {})}, **kwargs)
+    return git(
+        *args,
+        env={
+            "GIT_DIR": str(path),
+            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_NO_LAZY_FETCH": "1",
+            **(env or {}),
+        },
+        **kwargs,
+    )
 
 
 def refs(path):

@@ -8,7 +8,7 @@ from django.db import DatabaseError, transaction
 from . import languages
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable
 from .git import GitTimeout, git
-from .models import LatestChange, PendingReceive
+from .models import LatestChange, MirrorAttempt, PendingReceive
 from .publication import locked
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,18 @@ def observe(repo, kind, started):
     LatestChange.objects.update_or_create(repo=repo, defaults={"kind": kind, "at": started})
 
 
-def reconcile(work, *, accept_gap=False, refresh=True):
+def ensure_no_mirror(repo):
+    if MirrorAttempt.objects.filter(
+        mirror__repo=repo, mirror__direction="pull", outcome="pending"
+    ).exists():
+        raise Problem(
+            503, "recovery_required", f"Unresolved mirror. Run manage.py sync_mirrors {repo.pk}."
+        )
+
+
+def reconcile(work, *, accept_gap=False, refresh=True, mirror=False):
+    if not mirror:
+        ensure_no_mirror(work.repo)
     repo = work.repo
     try:
         pending = PendingReceive.objects.filter(repo=repo).first()

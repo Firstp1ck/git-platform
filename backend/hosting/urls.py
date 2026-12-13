@@ -26,6 +26,7 @@ from . import (
 )
 from .access import SLUG
 from .collaboration import ID
+from .mirrors import views as mirrors
 from .spaces import files as space_files
 from .spaces import modes
 from .spaces import plans as space_plans
@@ -92,6 +93,12 @@ urlpatterns = [
     re_path(REPO + r"/advice-policy\Z", advice.policy),
     re_path(PULL + r"/advice-preview\Z", advice.preview),
     re_path(PULL + r"/advice\Z", advice.entries),
+    re_path(REPO + r"/mirrors\Z", mirrors.collection),
+    re_path(
+        REPO
+        + rf"/mirrors/(?P<mirror_id>{ID})/(?P<action>approve|reconnect|preview|sync|pause|remove)\Z",
+        mirrors.actions,
+    ),
     re_path(INTEGRATIONS + r"/hooks\Z", integrations.hooks),
     re_path(INTEGRATIONS + rf"/hooks/(?P<hook_id>{ID})/remove\Z", integrations.remove),
     re_path(INTEGRATIONS + r"/deliveries\Z", integrations.deliveries),

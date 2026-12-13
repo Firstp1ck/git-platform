@@ -6,11 +6,11 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.db import transaction
 
-from .. import membership
+from .. import membership, receives
 from ..access import unrestricted
 from ..api import available_name, endpoint
 from ..collaboration import replay, submission
-from ..errors import Unavailable, invalid
+from ..errors import Problem, Unavailable, invalid
 from ..git import opaque_store
 from ..models import (
     Estimate,
@@ -86,7 +86,13 @@ def create(request):
             return response
 
 
-def clear(repo):
+def clear(repo, destination):
+    receives.ensure_no_mirror(repo)
+    if (
+        destination == "hybrid"
+        and repo.mirror_set.filter(direction="pull").exclude(state="removed").exists()
+    ):
+        raise Problem(409, "mirror_unavailable", "Remove incoming mirrors before enabling Hybrid.")
     if (
         MergeAttempt.objects.filter(
             pull__repo=repo, status__in=("waiting", "publishing", "recovery_required")
@@ -129,9 +135,9 @@ def draining_project(actor, repo, plan):
 
 
 def begin(repo, plan, attempt):
-    clear(repo)
     mode = repo.mode_record
     destination = plan.decision["input"]["mode"]
+    clear(repo, destination)
     mode.move = dict(
         plan=plan.pk,
         request=str(attempt.request_id),
