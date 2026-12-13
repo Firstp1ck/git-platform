@@ -720,7 +720,10 @@ def community_upgrade(
         cli("pr", "checkout", "1", "2", str(destination), program=old, denied=True)
         assert not destination.exists()
     restored = shutil.copytree(copy, root / "restored-community")
+    # Isolate the community guard from a valid reversal of empty space tables.
+    manage("migrate", "hosting", "0013", "--noinput")
     refused_downgrade(copy, isolated, "0012", "IrreversibleError")
+    manage("migrate", "--noinput")
     isolated["GIT_PLATFORM_DATA"] = str(restored)
     manage("reconcile_proposals", "1")
     assert schema(restored) == schema(copy)

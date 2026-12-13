@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -36,7 +37,7 @@ def examples():
     )
 
 
-def exercise(folder):
+def exercise(folder, previous=None):
     env = {
         "PATH": os.environ["PATH"],
         "LC_ALL": "C",
@@ -51,12 +52,31 @@ def exercise(folder):
     def manage(*args, stdin=None):
         return run(*MANAGE, *args, cwd=BACKEND, env=env, stdin=stdin)
 
-    manage("migrate", "--noinput")
+    initial = previous or BACKEND
+    run(
+        MANAGE[0],
+        "-B",
+        initial / "manage.py",
+        "migrate",
+        "--noinput",
+        env=env,
+        cwd=initial,
+    )
+
     passwords = {user: secrets.token_urlsafe() for user in ("alice", "ben", "dan")}
     accounts = {}
     for user, password in passwords.items():
-        manage("create_user", user, "--password-stdin", stdin=password + "\n")
-        accounts[user] = manage("issue_token", user)
+        setup = (MANAGE[0], "-B", initial / "manage.py")
+        run(
+            *setup,
+            "create_user",
+            user,
+            "--password-stdin",
+            stdin=password + "\n",
+            env=env,
+            cwd=initial,
+        )
+        accounts[user] = run(*setup, "issue_token", user, env=env, cwd=initial)
     ask = git_askpass(folder)
 
     def git(cwd, *args, actor=None, token=None, denied=False):
@@ -112,7 +132,7 @@ def exercise(folder):
         )
 
     original, author = folder / "original", folder / "author"
-    with server(env) as url:
+    with server(env, backend=initial) as url:
         alice = login("alice")
         project = alice.api("/repos", {"name": "garden"})
         r = "/repos/" + str(project["id"])
@@ -133,11 +153,38 @@ def exercise(folder):
         git(folder, "clone", remote, original)
         baseline = objects(original)
 
+    if previous:
+        manage("migrate", "--noinput")
+        manage("migrate", "hosting", "0013", "--noinput")
+        manage("migrate", "--noinput")
     manage("enable_hybrid")
     manage("enable_hybrid")
+    assert (folder / "data/platform.sqlite3").is_dir()
+    if previous:
+        refused = run(
+            MANAGE[0],
+            "-B",
+            previous / "manage.py",
+            "showmigrations",
+            env=env,
+            cwd=previous,
+            denied=True,
+        )
+        assert "unable to open database" in refused.lower(), refused[-500:]
     with server(env) as url:
         alice, ben, dan = map(login, ("alice", "ben", "dan"))
         check_catalog(Session(url).api("/schema"))
+        if previous:
+            old = previous.parent / "cli/gp.py"
+            old_env = dict(
+                env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=accounts["alice"]
+            )
+            assert (
+                json.loads(
+                    run(sys.executable, "-B", old, "--json", "schema", env=old_env)
+                )["version"]
+                == 1
+            )
         public = alice.api(r)["clone_url"]
         git(original, "remote", "set-url", "origin", public)
 
@@ -234,6 +281,11 @@ def exercise(folder):
         git(path, "push", actor="ben", token=token)
         git(original, "fetch")
         assert objects(original) == baseline
+        (path / "brief").write_text("Transient draft")
+        git(path, "add", "brief")
+        git(path, "commit", "-m", "Temporary")
+        transient = git(path, "rev-parse", "HEAD:brief")
+        git(path, "rm", "brief")
         (path / "guide").write_text("Approved edit\n")
         (path / "budget").write_text("Private budget\n")
         git(path, "add", "guide", "budget")
@@ -258,7 +310,7 @@ def exercise(folder):
         assert git(original, "show", released + ":guide") == "Approved edit"
         assert git(original, "ls-tree", "--name-only", released) == "guide"
         assert "Internal description" not in git(original, "log", "-1", released)
-        hidden = {tip, draft, git(path, "rev-parse", "HEAD:budget")}
+        hidden = {tip, draft, transient, git(path, "rev-parse", "HEAD:budget")}
         assert not hidden & objects(original)
         assert not hidden & objects(next((folder / "data/hybrid").glob("*.git")))
         assert Session(url).api(r + "/pulls/" + str(status["pull"]))["state"] == "open"
@@ -334,11 +386,82 @@ def exercise(folder):
         assert ben.api(pr)["state"] == "merged"
         git(original, "fetch")
         assert not hidden & objects(original)
+        # A net removal across the publication boundary pauses export.
+        git(path, "rm", "budget")
+        (path / "guide").write_text("Hold this revision\n")
+        git(path, "commit", "-am", "Withdraw and edit")
+        git(path, "push", actor="ben", token=token)
+        assert alice.api(s + "/status")["items"][0]["state"] == "held"
+        assert not alice.api(s)["rules"][0]["active"]
+        git(original, "fetch")
+        assert git(original, "show", released + ":guide") == "Approved edit"
+        assert git(path, "rev-parse", "HEAD") not in objects(original)
+        old_remote = git(path, "remote", "get-url", "origin")
+    restored = shutil.copytree(folder / "data", folder / "restored")
+    recovery_env = dict(env, GIT_PLATFORM_DATA=str(restored))
+    for command in (("disarm_spaces",), ("disarm_spaces",), ("reconcile_spaces", "1")):
+        run(*MANAGE, *command, cwd=BACKEND, env=recovery_env)
+    with server(recovery_env) as url:
+        recovered = login("ben")
+        recovered.api(s, expected=404, error="not_found")
+        git(
+            path,
+            "ls-remote",
+            url + "/" + old_remote.split("/", 3)[-1],
+            actor="ben",
+            token=token,
+            denied=True,
+        )
+    with server(env) as url:
+        alice, ben = login("alice"), login("ben")
+        public = alice.api(r)["clone_url"]
+        git(original, "remote", "set-url", "origin", public)
+        git(path, "remote", "set-url", "origin", ben.api(s)["clone_url"])
+        git(path, "ls-remote", "origin", actor="ben", token=token)
         change("remove", sid, user="ben")
         ben.api(content, expected=404, error="not_found")
         ben.api(pr, expected=404, error="not_found")
         git(path, "ls-remote", "origin", actor="ben", token=token, denied=True)
-        change("mode", mode="public", name="alice/garden", seal=sid)
+        # Give the existing public writer one upload, without its original review.
+        dan = login("dan")
+        target = change("create", name="Handouts", base="")
+        handouts = r + "/spaces/" + target
+        alice.api(
+            r + "/teams",
+            {"name": "design", "role": "reader", "request_id": str(uuid4())},
+        )
+
+        def membership(action):
+            alice.api(
+                r + "/teams/members",
+                {
+                    "user": "dan",
+                    "action": action,
+                    "name": "design",
+                    "request_id": str(uuid4()),
+                },
+            )
+
+        membership("add")
+        change("invite", target, user="", team="design", role="viewer")
+        change("copy", sid, file_id=file_id, destination=target)
+        (item,) = dan.api(handouts + "/files")["items"]
+        assert item["sha256"] == digest
+        assert dan.api(handouts + "/pulls")["items"] == []
+        dan.api(s, expected=404, error="not_found")
+        membership("remove")
+        dan.api(handouts, expected=404, error="not_found")
+        membership("add")
+        dan.api(handouts, expected=404, error="not_found")
+        print(
+            "A team saw just its approved copy. Rejoining did not restore a withdrawn seat."
+        )
+        change(
+            "mode",
+            mode="public",
+            name="alice/garden",
+            seal=",".join(sorted((sid, target))),
+        )
         assert gp("repo", "mode", "1")["mode"] == "public"
         alice.api(s, expected=404, error="not_found")
         git(original, "fetch")
@@ -352,8 +475,9 @@ def exercise(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--examples", action="store_true")
+    parser.add_argument("--previous", type=Path)
     options = parser.parse_args()
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory() as root:
-            exercise(Path(root))
+            exercise(Path(root), options.previous)
