@@ -198,6 +198,7 @@ export function Runs({ repo }: { repo: Repo }) {
               <Dispatch
                 root={root}
                 items={items}
+                returnQuery={suffix(query)}
                 paused={!definitions.data || !!definitions.error || definitions.refreshing}
                 dirty={setDirty}
                 refresh={refresh}
@@ -238,7 +239,10 @@ function Detail({ id, repo }: { id: string; repo: Repo }) {
   if (before) query.set("before", before);
   const result = useRead(path, run, true, null, { version: generation });
   const item = String(result.data?.id) === id ? result.data : undefined;
-  const output = useRead(item ? path + "/log" : null, log, true, null, { version: generation });
+  // An empty log observed while the job was running cannot describe its terminal result.
+  const output = useRead(item ? path + "/log" : null, log, true, item?.finished_at ?? null, {
+    version: generation,
+  });
   const version = useRead(
     item ? root + "/automation/workflows/" + item.workflow_id : null,
     workflow,
@@ -353,6 +357,7 @@ function Detail({ id, repo }: { id: string; repo: Repo }) {
                 item={item}
                 root={root}
                 path={path}
+                returnQuery={suffix(query)}
                 rerun={!!allowed}
                 paused={
                   !!checking ||
@@ -410,12 +415,14 @@ function Actions({
   root,
   path,
   rerun,
+  returnQuery,
   paused,
 }: {
   item: Run;
   root: string;
   path: string;
   rerun: boolean;
+  returnQuery: string;
   paused: boolean;
 }) {
   const { checking, checkPermissions } = useContext(Access);
@@ -495,7 +502,8 @@ function Actions({
       )}
       {accepted && (
         <span role="status">
-          Run admitted. <Link to={root + "/runs/" + accepted}>View run #{accepted}</Link>
+          Run admitted.{" "}
+          <Link to={root + "/runs/" + accepted + returnQuery}>View run #{accepted}</Link>
         </span>
       )}
     </>

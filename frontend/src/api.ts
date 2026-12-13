@@ -167,6 +167,7 @@ export class Failure extends Error {
     message: string,
     readonly uncertain = false,
     readonly status?: number,
+    readonly write = false,
   ) {
     super(message);
   }
@@ -479,5 +480,6 @@ export function responseFailure(path: string, response: Response, data: unknown,
       response.status === 408 ||
       (!!post && !error.success && ![401, 413, 429].includes(response.status)),
     response.status,
+    post,
   );
 }

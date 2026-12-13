@@ -127,6 +127,8 @@ function RepoRoutes({ root }: { root: string }) {
         (problem.status === 403 && problem.code !== "csrf_failed")
       ) {
         denyAutomation(true);
+        // A refused mutation may leave the caller with member read access.
+        requestRestore(problem.write);
         retry();
       }
       access.fail(problem);

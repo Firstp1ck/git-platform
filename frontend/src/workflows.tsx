@@ -115,6 +115,7 @@ export function Dispatch({
   root,
   items,
   pull,
+  returnQuery = "",
   paused,
   refresh,
   dirty,
@@ -122,6 +123,7 @@ export function Dispatch({
   root: string;
   items: Workflow[];
   pull?: PullPin;
+  returnQuery?: string;
   paused: boolean;
   refresh: () => void;
   dirty: (v: boolean) => void;
@@ -279,7 +281,8 @@ export function Dispatch({
       <WriteProblem {...write} />
       {accepted && (
         <span role="status">
-          Run admitted. <Link to={root + "/runs/" + accepted}>View run #{accepted}</Link>
+          Run admitted.{" "}
+          <Link to={root + "/runs/" + accepted + returnQuery}>View run #{accepted}</Link>
         </span>
       )}
     </div>

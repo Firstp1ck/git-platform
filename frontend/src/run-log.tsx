@@ -26,7 +26,18 @@ export function RunLog({ data, pending }: { data: Log; pending: boolean }) {
     }
     if (last.current === key || !selected.startsWith("step-")) return;
     const index = rows.findIndex((row) => "step-" + row.step + "-L" + row.line === selected);
-    if (index < 0) return;
+    if (index < 0) {
+      if (
+        (find || step) &&
+        logLines(data.chunks, "", "", 0).some(
+          (row) => "step-" + row.step + "-L" + row.line === selected,
+        )
+      ) {
+        setFind("");
+        setStep("");
+      }
+      return;
+    }
     if (index < start || index >= start + pageSize) {
       setOffset(Math.floor(index / pageSize) * pageSize);
       return;
@@ -35,7 +46,7 @@ export function RunLog({ data, pending }: { data: Log; pending: boolean }) {
     const target = document.getElementById(selected);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
-  }, [key, selected, rows, start]);
+  }, [key, selected, rows, start, find, step, data.chunks]);
   if (data.expired) return <span role="status">Log expired. Output is retained for 30 days.</span>;
   if (pending)
     return <span role="status">Log pending until the run finishes and final checks pass.</span>;

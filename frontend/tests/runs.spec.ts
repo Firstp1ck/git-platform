@@ -82,6 +82,10 @@ test("filter exact runs, restore context, and follow literal numbered log links 
   await expect(page.getByText(/Output truncated/)).toBeVisible();
   await expect(page.getByText(/\\u001b\[31m<img/)).toBeVisible();
   await expect(page.locator("img")).toHaveCount(0);
+  await link(page, "unit line 1").press("Enter");
+  await expect(page).toHaveURL(/#step-unit-L1$/);
+  await expect(page.locator(".log-row.selected")).toContainText("hello");
+  await expect(link(page, "unit line 1")).toBeFocused();
   await page.getByLabel("Search log").fill("a.*");
   await expect(page.getByText("No matches.")).toBeVisible();
   await page.getByLabel("Search log").fill("A.*");
@@ -91,12 +95,17 @@ test("filter exact runs, restore context, and follow literal numbered log links 
   await link(page, "unit line 3").press("Enter");
   await expect(page).toHaveURL(/before=52#step-unit-L3$/);
   await expect(link(page, "unit line 3")).toBeFocused();
+  await expect(page.getByLabel("Search log")).toHaveValue("A.*");
   await capture(page, "runs-detail");
   await page.setViewportSize(small);
   await capture(page, "runs-detail-phone");
   await button(page, "Refresh run").press("Enter");
   await expect(button(page, "Refresh run")).toBeFocused();
   await expect(page.getByLabel("Search log")).toHaveValue("A.*");
+  await page.goBack();
+  await expect(link(page, "unit line 1")).toBeFocused();
+  await page.goForward();
+  await expect(link(page, "unit line 3")).toBeFocused();
   await page.reload();
   await expect(link(page, "unit line 3")).toBeFocused();
   expired = true;
@@ -114,7 +123,7 @@ test("manual dispatch confirms the exact branch tip, preserves a lost receipt an
 }) => {
   const writes: unknown[] = [];
   let tip = s.dispatch.oid;
-  await open(page, runs, {
+  await open(page, runs + "?name=tests&before=60", {
     ...definitions,
     [list]: mock({ items: [], next: null }),
     [repo + "/branch"]: (r, q) => {
@@ -127,7 +136,7 @@ test("manual dispatch confirms the exact branch tip, preserves a lost receipt an
       return writes.length === 1 ? r.abort() : r.fulfill({ json: s.accepted });
     },
   });
-  await expect(page.getByText("No runs yet.")).toBeVisible();
+  await expect(page.getByText("No older runs.")).toBeVisible();
   await page.getByLabel("Manual workflow").selectOption("8");
   await expect(page.getByText(tip)).toBeVisible();
   await expect(button(page, "Run workflow")).toBeDisabled();
@@ -137,7 +146,10 @@ test("manual dispatch confirms the exact branch tip, preserves a lost receipt an
   await button(page, "Refresh access").click();
   await expect(page.getByText(s.dispatch.oid)).toBeVisible();
   await button(page, "Retry dispatch").click();
-  await expect(link(page, "View run #51")).toHaveAttribute("href", runs + "/51");
+  await expect(link(page, "View run #51")).toHaveAttribute(
+    "href",
+    runs + "/51?name=tests&before=60",
+  );
   expect(writes).toEqual([{ oid: s.dispatch.oid, request_id: uuid }, writes[0]]);
 });
 
@@ -146,7 +158,7 @@ test("rerun and cancellation keep distinct receipts, pending logs and operator r
 }) => {
   const writes: unknown[] = [];
   let status = "waiting";
-  await open(page, runs + "/51", {
+  await open(page, runs + "/51?name=tests&before=60", {
     ...definitions,
     [list + "/51"]: mock(s.run),
     [list + "/51/log"]: mock(s.log),
@@ -165,7 +177,12 @@ test("rerun and cancellation keep distinct receipts, pending logs and operator r
   await page.getByLabel("Confirm rerun of attempt #51").check();
   await button(page, "Rerun").click();
   await button(page, "Retry rerun").click();
+  await expect(link(page, "View run #52")).toHaveAttribute(
+    "href",
+    runs + "/52?name=tests&before=60",
+  );
   await link(page, "View run #52").click();
+  await expect(link(page, "Back to runs")).toHaveAttribute("href", runs + "?name=tests&before=60");
   await expect(page.getByText(/Log pending/)).toBeVisible();
   await expect(link(page, "Previous attempt #51")).toBeVisible();
   await page.getByLabel("Confirm cancel of attempt #52").check();
@@ -629,4 +646,54 @@ test("General protects other edits across tab navigation and publication never b
   await expect(page.getByRole("alert")).toContainText("limit_exceeded");
   await expect(field).toHaveValue(s.publish.definition);
   await expect(button(page, "Publish workflow")).toHaveCount(0);
+});
+
+test("write denial restores reads after confirmation of a reader role", async ({ page }) => {
+  let reader = false;
+  await open(page, runs + "/52", {
+    ...definitions,
+    [repo]: (r) =>
+      r.fulfill({
+        json: reader
+          ? { ...publicRepo, role: "reader", can_push: false, can_administer: false }
+          : publicRepo,
+      }),
+    [list + "/52"]: mock(s.waiting),
+    [list + "/52/log"]: mock(s.unpublished_log),
+    [list + "/52/cancel"]: (r) => {
+      reader = true;
+      return failure(r, 403, "forbidden");
+    },
+  });
+  await page.getByLabel("Confirm cancel of attempt #52").check();
+  await button(page, "Cancel run").click();
+  await expect(page.getByText("reader", { exact: true })).toBeVisible();
+  await expect(button(page, "Cancel run")).toHaveCount(0);
+  await expect(page.getByText(/Log pending/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "tests #52" })).toBeVisible();
+});
+
+test("read terminal logs after a pending log response races completion", async ({ page }) => {
+  let finish = false;
+  let sent!: () => void;
+  const pendingRead = new Promise<void>((resolve) => (sent = resolve));
+  let terminal = false;
+  await open(page, runs + "/52", {
+    ...definitions,
+    [list + "/52"]: async (r) => {
+      if (!finish) return r.fulfill({ json: s.waiting });
+      await pendingRead;
+      terminal = true;
+      return r.fulfill({ json: { ...s.run, id: 52 } });
+    },
+    [list + "/52/log"]: async (r) => {
+      if (terminal) return r.fulfill({ json: s.log });
+      await r.fulfill({ json: s.unpublished_log });
+      if (finish) sent();
+    },
+  });
+  await expect(page.getByText(/Log pending/)).toBeVisible();
+  finish = true;
+  await button(page, "Refresh run").click();
+  await expect(page.getByText("Checking HTTP")).toBeVisible();
 });
