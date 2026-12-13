@@ -117,10 +117,16 @@ def transfers(folder, env, password, token, owner, project, gp, config):
             action, rid, str(item["id"]), "--version", str(item["version"]), *args
         ) == {"ok": True}
 
-    def approve(rid):
+    def approve(rid, *, exact=True):
         item = row(rid)
         assert item["state"] == "review", item
-        control("approve", rid, "--digest", item["digest"], "--confirm-exact")
+        control(
+            "approve",
+            rid,
+            "--digest",
+            item["digest"],
+            "--confirm-exact" if exact else "--confirm-sync",
+        )
 
     with peer(folder, env, password) as (http, remote):
 
@@ -222,8 +228,49 @@ def transfers(folder, env, password, token, owner, project, gp, config):
             for line in git("ls-remote", "--refs", copy["clone_url"]).splitlines()
         }
         assert actual == expected == refs()
+
+        # This branch was created independently after the first verified sync.
+        # The remote's tip is its descendant, so a fast-forward check alone
+        # would silently take over the destination branch.
+        git("push", copy["clone_url"], f"{first}:refs/heads/notes")
+        git("--git-dir=" + str(remote), "branch", "notes", second)
+        control("sync", rid)
+        stopped = tick(rid)
+        assert stopped["state"] == "paused" and stopped["result"] == "conflict"
+        assert git("ls-remote", copy["clone_url"], "refs/heads/notes").split() == [
+            first,
+            "refs/heads/notes",
+        ]
+        assert refs()["refs/heads/notes"] == second
+        control("remove", rid)
+
+        # A new Preserve link can take over this fast-forward on explicit review.
+        gp(
+            "add",
+            rid,
+            "pull",
+            *approved_flags(gp("list", rid)),
+            "--branches",
+            "main,notes",
+            "--confirm-preview",
+        )
+        preview = tick(rid)
+        assert preview["policy"] == "preserve" and preview["total"] == 1
+        approve(rid, exact=False)
+        assert tick(rid)["state"] == "active"
+        third = commit("another change")
+        git("push", str(remote), "main", ":refs/heads/notes")
+        control("sync", rid)
+        stopped = tick(rid)
+        assert stopped["state"] == "paused" and stopped["result"] == "conflict"
+        assert refs()["refs/heads/main"] == third
+        actual = {
+            line.split()[1]: line.split()[0]
+            for line in git("ls-remote", "--refs", copy["clone_url"]).splitlines()
+        }
+        assert actual == {**expected, "refs/heads/notes": second}
     print(
-        "TLS push, preview, on-push, Exact refusal and pull preserved the expected Git IDs."
+        "TLS push and pull preserved Git IDs and stopped on independent work and deletions."
     )
 
 
@@ -417,6 +464,16 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
         )
         (paused,) = gp("list", "1")["items"]
         assert paused["state"] == "paused"
+        owner.api(
+            path + "/" + link + "/reconnect",
+            dict(
+                fixture("mirrors")["reconnect"],
+                version=str(paused["version"]),
+                url="https://git.example.org/prefix/git/spaces/1/" + "a" * 32,
+            ),
+            expected=400,
+            error="invalid_input",
+        )
         assert gp("remove", "1", link, "--version", str(paused["version"])) == {
             "ok": True
         }
