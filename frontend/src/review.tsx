@@ -1,5 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { Checkout } from "./checkout";
 import { Attribution } from "./declaration";
 import { ArrowRight, Files as FilesIcon, GitMerge, MessagesSquare, RefreshCw } from "lucide-react";
 import {
@@ -145,6 +146,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
                 : "Loading review…"}
         </span>
       </div>
+      <Checkout repo={repo} pull={data.number} />
       {!merge &&
         (blocked ? (
           <Problem error={blocked}>

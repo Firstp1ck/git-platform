@@ -11,6 +11,7 @@ import {
   type Preview,
   type Failure,
 } from "./api";
+import { Checkout, gitRemote } from "./checkout";
 import { CopyValue, Loading, Problem } from "./ui";
 import { readQuery, searchLink } from "./code-query";
 import { tagLink } from "./distribution";
@@ -27,17 +28,24 @@ export function Code({ repo }: { repo: Repo }) {
   const file = query.get("view") === "blob";
   const names = data?.items.map((branch) => branch.name) ?? [];
   const main = names.includes("main");
+  const remote = gitRemote(window.location.origin, repo);
   const ref = query.get("ref") || (main ? "main" : names[0]);
   const parts = path ? path.split("/") : [];
   return (
     <>
       <div className="heading">
         <h1>Code</h1>
-        <span className="row clone">
-          Clone <CopyValue label="clone URL" value={repo.clone_url} />
-        </span>
+        {remote ? (
+          <span className="row clone">
+            Clone <CopyValue label="clone URL" value={remote} />
+          </span>
+        ) : (
+          <span role="alert">
+            The Git URL does not match this repository. Check the host address.
+          </span>
+        )}
       </div>
-      {data && (
+      {data && remote && (
         <div className="row clone-command">
           <CopyValue
             label="clone command"
@@ -46,11 +54,12 @@ export function Code({ repo }: { repo: Repo }) {
               (!main && names.length
                 ? "--branch '" + names[0]!.replaceAll("'", "'\\''") + "' "
                 : "") +
-              repo.clone_url
+              remote
             }
           />
         </div>
       )}
+      <Checkout repo={repo} />
       {error ? (
         <Problem error={error} retry={retry}>
           {query.has("q") && <SearchReturn id={repo.id} />}
@@ -69,7 +78,7 @@ export function Code({ repo }: { repo: Repo }) {
       ) : !names.length || !ref ? (
         <section className="panel pad stack">
           <h2>This repository is empty</h2>
-          {!repo.can_push ? (
+          {!repo.can_push || !remote ? (
             <p>Files will appear after the first push.</p>
           ) : (
             <>
@@ -77,7 +86,7 @@ export function Code({ repo }: { repo: Repo }) {
                 From a local repository with a commit, push your current branch to main. Use your
                 username and a write or account token as the Git password.
               </p>
-              <CopyValue label="push command" value={`git push ${repo.clone_url} HEAD:main`} />
+              <CopyValue label="push command" value={`git push ${remote} HEAD:main`} />
             </>
           )}
           <button onClick={retry}>
@@ -174,14 +183,22 @@ function SourceError({
     </Problem>
   );
 }
+const movedMessage = "The branch moved. You’re viewing the latest revision.";
 export function Directory(location: Location) {
   const { id, branch, path, tagOid } = location;
   const { data, error, retry } = useRead(sourcePath(location, "tree"), tree);
+  const [query] = useSearchParams();
+  const oid = tagOid ? null : query.get("oid");
   if (error) return <SourceError location={location} error={error} retry={retry} />;
   if (!data) return <Loading>Loading directory</Loading>;
   return (
     <>
       <Tip oid={data.oid} retry={retry} />
+      {oid && oid !== data.oid && (
+        <p role="status" className="notice">
+          {movedMessage}
+        </p>
+      )}
       {!data.items.length && <p className="notice">This directory is empty.</p>}
       {data.items.map((item) =>
         item.kind === "unsupported" ? (
@@ -287,11 +304,11 @@ export function Source(location: Location) {
   return (
     <>
       <Tip oid={data.oid} retry={retry} />
-      {!tagOid && (line || query.has("q")) && (
+      {!tagOid && (moved || line || query.has("q")) && (
         <div className="row notice">
           <span role="status">
             {moved
-              ? "The branch moved. The original line may have changed."
+              ? movedMessage
               : highlight
                 ? "Line " + line
                 : data.kind === "text" && "This line is unavailable."}

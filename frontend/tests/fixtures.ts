@@ -73,7 +73,7 @@ export async function fits(page: Page) {
 export async function capture(page: Page, name: string) {
   await fits(page);
   if (!process.env.CAPTURE_UI) return;
-  const fullPage = name !== "anchored-phone";
+  const fullPage = name !== "anchored-phone" && name !== "tooling-guest-phone";
   // A resize can leave Chromium's sticky gutters on the previous frame.
   async function paint() {
     if (!fullPage)
@@ -100,6 +100,8 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("tooling-"))
+    return ".checkout[open], .form-page .problem, .panel > .notice:has([role=status])";
   if (name.startsWith("advice-")) return ".advice-settings, .review-agents";
   if (name.startsWith("integration-"))
     return ".integrations, .tabs[aria-label='Repository settings']";
