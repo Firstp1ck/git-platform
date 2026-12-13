@@ -143,12 +143,19 @@ def write(request, repo, keys, prepare, *, owner=False, validate=False, dispatch
             return result
 
 
+def describe(request, repo, row):
+    actor = request.principal
+    return workflows.serialize(row, private=not actor.scoped and actor.user.pk == repo.owner_id)
+
+
 @endpoint("GET", "POST", member=True, post="can_administer", atomic_read=True)
 def definitions(request, repo):
     if request.method == "GET":
         fields(request)
         return {
-            "items": [workflows.serialize(row) for row in workflows.latest(repo).order_by("name")]
+            "items": [
+                describe(request, repo, row) for row in workflows.latest(repo).order_by("name")
+            ]
         }
     return publication(request, repo, False)
 
@@ -190,10 +197,10 @@ def definition(request, repo, workflow_id, history=False):
         return newest(
             repo.workflow_set.filter(name=row.name).select_related("author"),
             cursor(request),
-            workflows.serialize,
+            lambda row: describe(request, repo, row),
         )
     fields(request)
-    return workflows.serialize(row)
+    return describe(request, repo, row)
 
 
 @endpoint("POST", admin=True)

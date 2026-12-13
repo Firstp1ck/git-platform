@@ -95,6 +95,9 @@ def operations():
         replay="issuance",
     )
     yield post(space + "/tokens/{token_id}/revoke", "account", "version")
+    yield page(space + "/artifacts", "account", client=False)
+    yield get(space + "/artifacts/{file_id}", "account", client=False)
+    yield get(space + "/artifacts/{file_id}/content", "account", response="bytes", client=False)
     yield post(space + "/files", "account", "$bytes")
     yield get(space + "/files/{file_id}", "account", client=False)
     yield get(space + "/files/{file_id}/content", "account", response="bytes", client=False)
@@ -316,6 +319,11 @@ def operations():
     yield page(AUTO + "/runs", "member", "name", "status", "trigger", "ref")
     yield get(RUN, "member")
     yield get(RUN + "/log", "member")
+    yield get(RUN + "/artifacts", "member", response="items")
+    artifact = RUN + "/artifacts/{file_id}"
+    yield get(artifact, "member")
+    yield get(artifact + "/content", "member", response="bytes", client=False)
+    yield post(artifact + "/promote", "push", "release_id", "sha256", "visibility")
     yield post(RUN + "/rerun", "push")
     yield post(RUN + "/cancel", "push")
     yield post(PULL + "/runs", "push", "workflow_id", *landing.PIN)

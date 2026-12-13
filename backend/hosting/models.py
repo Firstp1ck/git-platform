@@ -749,6 +749,26 @@ class RunLog(models.Model):
     truncated = models.BooleanField()
 
 
+class RunArtifact(models.Model):
+    run = models.ForeignKey(Run, on_delete=models.PROTECT)
+    space = models.ForeignKey("Space", null=True, on_delete=models.PROTECT)
+    step = models.CharField(max_length=32)
+    filename = models.CharField(max_length=120)
+    sha256 = models.CharField(max_length=64)
+    size = models.PositiveIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+    purged = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["run", "filename"], name="artifact_name"),
+            models.UniqueConstraint(fields=["run", "step"], name="artifact_step"),
+            models.CheckConstraint(
+                condition=Q(size__gte=1, size__lte=8 * 1024**2), name="artifact_size"
+            ),
+        ]
+
+
 class DispatchReceipt(models.Model):
     token = models.ForeignKey(DispatchToken, on_delete=models.PROTECT)
     request_id = models.UUIDField()

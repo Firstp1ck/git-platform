@@ -268,6 +268,7 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process, check
     step = {
         "name": "unit",
         "argv": ["/usr/bin/python3", "-I", "-B", "probe.py"],
+        "artifact": {"filename": "check"},
         "seconds": 10,
     }
     shared = publish(folder, cli, rid, "shared", [], [step])
@@ -346,6 +347,10 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process, check
         assert cli(*log, actor="bob")["chunks"] == [
             {"step": "unit", "text": "checked topic\n"}
         ]
+        (artifact,) = cli("run", "artifacts", rid, run_id, actor="bob")["items"]
+        output = folder / "result"
+        cli("run", "download", rid, run_id, str(artifact["id"]), "--output", output, actor="bob")
+        assert output.read_bytes() == b"private"
     if check_web:
         cancelled = check_web(rid, number, run_id, owner)
         jobs = cli("run", "list", rid, "--name", "browser")["items"]

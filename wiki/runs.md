@@ -91,7 +91,8 @@ only. Interval is integer minutes from 5 to 10,080 for schedule and
 zero otherwise. Anyone with dispatch rights can manually request a
 pull check when pull is enabled. Manual is for a branch run.
 
-A step is either {name,argv,seconds} or {uses}. A command name follows
+A step is either a command with {name,argv,seconds} and an optional
+[artifact](#private-workflow-artifacts), or {uses}. A command name follows
 the workflow name grammar. Argv is a nonempty array of up to 32 strings
 of at most 512 UTF-8 bytes each, without NUL. Use an absolute executable
 under /usr/bin, without path traversal. Seconds is an integer from 1
@@ -291,7 +292,12 @@ no log chunk. The launcher acknowledges a successful exec separately
 from the command's exit status. It frames output by length and reports
 the signed wait result separately. A command killed by a signal has
 a null exit code. After the command exits, drain buffered output without
-waiting for a descendant to close the pipe.
+waiting for a descendant to close the pipe. The Linux helper sets and
+checks its non-dumpable flag before spawning the command to protect
+the control pipe. For a declared artifact and exit zero, the helper
+appends a four-byte big-endian length and that many bytes after the
+wait result. Zero length means collection failed. Logs have their own
+budget. The step deadline covers both streams.
 
 Stop on the first failed step. Merge stdout and stderr into a single
 ordered pipe inside the sandbox. Keep launcher and isolation diagnostics
@@ -337,7 +343,8 @@ runner disabled. Test repeated recovery after abrupt worker exit.
   over successful completion. Use null reason for normal progress and
   success. Otherwise use a short stable value from cancelled, interrupted,
   exit, timeout, output_limit, isolation, export, source_changed,
-  permission_changed, workflow_changed or recovery_required. Never send
+  permission_changed, workflow_changed, artifact_invalid, artifact_quota,
+  artifact_audience or recovery_required. Never send
   raw launcher diagnostics, environment or file paths to clients.
 - Steps in definition order have {name,status,duration_ms,exit_code}.
   Use waiting, running, success, failed, cancelled or skipped. Duration
@@ -358,6 +365,80 @@ runner disabled. Test repeated recovery after abrupt worker exit.
   Show the matching step, surrounding lines and links to the selected
   line. Render controls visibly in web and terminal output. JSON keeps
   original data. Escape terminal sequences even when no search is active.
+
+## Private workflow artifacts
+
+An owner can save one file from a command. For example, use this step
+in a repository that has a README.md at its root.
+
+```json
+{
+  "name": "bundle",
+  "argv": ["/usr/bin/cp", "README.md", "/tmp/guide.md"],
+  "seconds": 5,
+  "artifact": {"filename": "guide.md"}
+}
+```
+
+Each step has a fresh 8 MiB temporary filesystem. Write the file directly
+under `/tmp` in the step that declares it. Use 1–120 ASCII letters, digits,
+dots, underscores or hyphens. Start with a letter or digit and avoid a
+trailing dot. Names must be unique after expanding reusable workflows.
+The helper accepts only nonempty regular files with one link and a size
+of at most 8 MiB. Missing or invalid output fails the run with
+`artifact_invalid`. The combined limit is 16 MiB per run. Exceeding it
+or the [repository quota](../TECHNICAL.md#private-artifact-storage)
+fails the run with `artifact_quota`.
+
+Only successful runs retain artifacts. The worker publishes them together
+after sandbox cleanup and the final source and access checks. A failed
+later step discards earlier outputs. A rerun gets its own files.
+
+Repository members can download the default output even if the project
+is public. Visitors cannot. To limit access to a [Hybrid space](hybrid-guide.md),
+copy the declaration from **Spaces → Files → Private workflow artifacts**.
+It adds the space's 32-character ID and integer audience version.
+
+```json
+{"artifact":{"filename":"guide.md","space":"0123456789abcdef0123456789abcdef","version":3}}
+```
+
+The owner must review the current audience before publishing a workflow.
+If the version changes or the space closes before the run finishes,
+publication fails with `artifact_audience`. Review the new audience and
+publish an updated workflow. Existing files follow current space access.
+Invitees can read all unexpired outputs. The invitation preview includes
+the count and requires a new review when that set changes.
+
+Only the unrestricted owner sees the space ID and version in workflow
+responses. Other members see the filename and `"restricted":true`.
+Commands, logs and filenames remain visible to repository members.
+Keep sensitive information out of them. Space output uses the same
+ordinary Git export as other jobs. The job has no access to private
+space sources or credentials.
+
+### Read and publish outputs
+
+- `GET A/runs/{id}/artifacts` returns `{items}` for files the member
+  can read. A scoped repository token cannot read space output.
+- `GET R/spaces/{name}/artifacts` returns a page for current space
+  readers using an unrestricted account, including viewers without
+  project membership. Use the space ID for `{name}`.
+- Append `/{file_id}` to either collection for metadata or
+  `/{file_id}/content` for a download. Metadata includes id, filename,
+  size, sha256, workflow author, created_at, expires_at, removed_at, step,
+  audience (`members` or `space`) and media (`other`). After expiry,
+  removed_at equals expires_at and content returns 410 `artifact_expired`.
+  The server verifies size and SHA-256 and rechecks access after reading.
+  The web and CLI clients verify the bytes before offering or saving them.
+- A writer can choose **Add to release** on a member artifact and
+  confirm the audience. `POST A/runs/{id}/artifacts/{file_id}/promote`
+  takes release_id, sha256, visibility and request_id. The release must
+  point to the tested commit or the server returns 409 `source_mismatch`.
+  The result is `{id}` for an independent release asset. Publication
+  uses the usual release permissions, quotas and retry rules. Expiry
+  leaves the release copy and prior downloads intact. Space output
+  cannot be promoted.
 
 ## Protected branch requirements
 
@@ -455,6 +536,8 @@ workflow requirements R --branch BRANCH
 workflow require R --branch BRANCH --version V --workflows CSV
 run list R [--name NAME] [--trigger TRIGGER] [--status STATUS] [--ref REF]
 run show R N
+run artifacts R N
+run download R N FILE_ID --output PATH
 run logs R N [--step NAME] [--find TEXT] [--context LINES]
 run rerun R N
 run cancel R N

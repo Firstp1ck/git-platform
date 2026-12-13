@@ -30,6 +30,8 @@ flock -n 9 || fail "The demo is already running in $demo."
 
 # Keep the demo independent of an operator's installation and development environment.
 unset "${!GIT_PLATFORM_@}" VIRTUAL_ENV UV_PROJECT_ENVIRONMENT PYTHONPATH
+export GIT_PLATFORM_ARTIFACT_DAYS="${DEMO_ARTIFACT_DAYS:-30}"
+export GIT_PLATFORM_ARTIFACT_BYTES="${DEMO_ARTIFACT_BYTES:-134217728}"
 export GIT_PLATFORM_DATA="$demo/data" GIT_PLATFORM_PORT="$port"
 export TMPDIR="$demo/tmp" UV_CACHE_DIR="$demo/home/.cache/uv" PYTHONDONTWRITEBYTECODE=1
 if [[ -e $demo/data/format-2 || -e $demo/data/platform.sqlite3 ]]; then

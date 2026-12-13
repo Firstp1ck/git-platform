@@ -155,9 +155,10 @@ def work(scan_due):
         if scan_due
         else (),
         "deliver_events": deliveries.values_list("hook__repo_id", flat=True),
-        "process_automation": Run.objects.filter(status__in=UNFINISHED).values_list(
-            "repo_id", flat=True
-        ),
+        "process_automation": Run.objects.filter(
+            Q(status__in=UNFINISHED)
+            | Q(runartifact__purged=False, runartifact__expires_at__lte=now)
+        ).values_list("repo_id", flat=True),
     }
 
 

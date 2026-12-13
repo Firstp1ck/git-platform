@@ -53,6 +53,9 @@ try {
   await link("Run #" + run).press("Enter");
   await page.setViewportSize({ width: 320, height: 800 });
   if (completed) {
+    await button("Verify download").click();
+    await expect(link("Download check")).toHaveAttribute("href", /^blob:/);
+    await button("Dismiss").click();
     await page.getByLabel("Search log").fill("checked topic");
     const line = link("unit line 1");
     await line.press("Enter");

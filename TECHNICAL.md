@@ -307,6 +307,32 @@ Only members can read [run details and logs](wiki/runs.md#results).
 Output appears after cleanup and final access checks. The host keeps
 the first 256 KiB for up to 30 days. Keep secrets out of commands and logs.
 
+### Private artifact storage
+
+Stop older workers before migrating to 0017. Upgrade the server and
+workers together before enabling [artifact declarations](wiki/runs.md#private-workflow-artifacts).
+A worker that skips a declared file cannot mark a run successful.
+Once a workflow declares an artifact, rollback requires the matching
+offline backup.
+
+Keep `$GIT_PLATFORM_DATA/artifacts` on the same private installation
+available to the web process and the worker. The worker creates the
+directories with mode 0700 and files with mode 0600. SQLite stores the
+run, audience, digest and expiry. Keep both stores together for restore.
+
+Set `GIT_PLATFORM_ARTIFACT_DAYS` to 1–365 days for new files (default 30).
+`GIT_PLATFORM_ARTIFACT_BYTES` sets the per-repository quota in bytes
+(default 134217728, maximum 1 TiB). A repository can retain 4,096 files
+across member and space audiences. Lowering the quota preserves existing
+files. Downloads stop at expiry even when workers are offline.
+
+Schedule processing even on quiet repositories to reclaim disk space.
+Each processing or reconciliation pass deletes up to 64 expired files.
+If a backlog remains, processing defers waiting jobs until the next
+pass. Metadata remains available to authorized readers after cleanup.
+
+### Recover interrupted jobs
+
 After an interruption, stop the worker and run
 `uv run --locked python manage.py reconcile_automation 7`. This checks
 the recorded execution scope and workspace before cleanup. Investigate
@@ -440,7 +466,7 @@ Investigate a mismatch before reopening access.
 2. Copy **all** of `GIT_PLATFORM_DATA` together, including hidden files,
    keys, database, any remaining `-wal` and `-shm` files, Git repositories
    and pending work. Include `format-2`, the reserved `platform.sqlite3`
-   directory and any `hybrid` and `spaces` stores.
+   directory and any `hybrid`, `spaces` and `artifacts` stores.
 3. Protect the backup like the live installation. Keep external receiver
    and mirror credentials and the file withdrawal record separate. Verify
    the copy opens with the same release in an isolated offline directory.

@@ -114,6 +114,7 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("artifacts-")) return "section[aria-label='Private workflow artifacts']";
   if (name.startsWith("appearance-"))
     return ".appearance-slots, .appearance-editor, .appearance-sample";
   if (name.startsWith("theme-")) return ".theme-picker";

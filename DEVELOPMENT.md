@@ -45,6 +45,13 @@ across restarts. Keep them private to your account (mode `0600`).
 - In **Account → Appearance**, try Harbor as the dark palette. Edit
   `themes.json` to [publish shared themes](wiki/appearance.md#publish-a-shared-theme).
 
+To test [private artifacts](wiki/runs.md#private-workflow-artifacts), add
+the example step to a workflow in **Settings → Automation**. Dispatch it
+from **Runs** and open the successful attempt to verify the download.
+The demo stores the bytes in `demo/data/artifacts/` and tracks expiry
+in SQLite. Start with `DEMO_ARTIFACT_DAYS=1 DEMO_ARTIFACT_BYTES=1048576 ./start.sh`
+to test a one-day lifetime and a 1 MiB quota per repository.
+
 Owners can enable any [review route](wiki/review-agents.md#choosing-a-route).
 Running a review still requires a configured provider on the reviewer's machine.
 To test the launcher in a disposable checkout with a local HTTPS peer,
@@ -207,6 +214,7 @@ guard more than the current rows visible in the UI.
 | 0013 | Check `refs/git-platform/proposals` for existing refs. Protect submitted revisions, contributions and receipts. |
 | 0014 | Test initial setup and conversion from a development database. Check that a build without Hybrid support cannot open the converted installation. |
 | 0015 | Preserve mirror history and receipts, including after removal. Check that restored mirrors require approval again. |
+| 0017 | A retained workflow declaration or artifact record blocks reversal. Restore the matching offline backup, including the artifacts directory. |
 
 ### Convert a development database
 

@@ -62,7 +62,7 @@ LANDING_WRITES = {
     "policy_remove",
 }
 UPLOADS = {"attachment_add", "release_upload", "package_publish"}
-DOWNLOADS = {"attachment_download", "release_download", "package_download"}
+DOWNLOADS = {"run_download", "attachment_download", "release_download", "package_download"}
 PUBLICATIONS = {"release_publish", "release_upload", "package_publish"}
 MAX_FILE_SIZE = 16 * 1024 * 1024
 TARGETS = {"issue": ("issue", "issue_comment"), "pull": ("pull", "comment", "thread", "reply")}

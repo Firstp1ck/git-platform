@@ -34,6 +34,16 @@ export function Commands({
           <div>
             {c.name} · {c.seconds}s
           </div>
+          {c.artifact && (
+            <div className="hint">
+              Save <code>/tmp/{c.artifact.filename}</code> ·{" "}
+              {"space" in c.artifact
+                ? "Private space " + c.artifact.space + " · Audience v" + c.artifact.version
+                : "restricted" in c.artifact
+                  ? "Private space"
+                  : "Repository members"}
+            </div>
+          )}
           <CopyValue label={c.name + " arguments"} value={JSON.stringify(c.argv)} />
         </div>
       ))}

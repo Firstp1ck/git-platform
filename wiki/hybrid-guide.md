@@ -31,11 +31,18 @@ A later visibility change cannot recall a public copy.
 3. Open **Files** and check the audience beside the upload. Select the
    file and send it. A recipient can verify the download against its SHA-256.
 
+For a [workflow output](runs.md#private-workflow-artifacts), the owner
+can copy the declaration under **Files → Private workflow artifacts**.
+Add it to the command that writes the file. The command still builds
+from the ordinary repository. Only space readers can download the result.
+Check the audience again after any membership change and update the
+workflow with the new version before the next build.
+
 Everyone invited later can read all retained work in that space, including
-prior commits, deleted Git files and review conversations. To share just
-one existing upload with a different group, create a second empty space
-and confirm the copy after checking both audiences. Each copy has its own
-withdrawal action.
+unexpired workflow artifacts, prior commits, deleted Git files and review
+conversations. To share just one existing upload with a different group,
+create a second empty space and confirm the copy after checking both
+audiences. Each copy has its own withdrawal action.
 
 The project owner can appoint a current writer as a co-maintainer. That
 person can create spaces and manage the ones assigned to them. Other project

@@ -5,8 +5,9 @@ import { Access, ack, useRead, useWrite } from "./api";
 import { type spaceFile, spaceFiles, spaces, manages, writes, type Space } from "./spaces";
 import { useAudience, usePreview, useSpaceDraft } from "./space-decision";
 import { usePicker, useSubmission } from "./submission";
+import { Artifacts } from "./artifacts";
 import { DownloadFile } from "./download";
-import { Loading, Problem, WriteProblem } from "./ui";
+import { CopyValue, Loading, Problem, WriteProblem } from "./ui";
 
 export function SpaceFiles({
   path,
@@ -17,6 +18,7 @@ export function SpaceFiles({
   data: Space;
   canCreate: boolean;
 }) {
+  const [artifacts, showArtifacts] = useState(false);
   const files = path + "/files";
   const { generation } = useContext(Access);
   const list = useRead(files, spaceFiles, true, null, { version: generation });
@@ -30,6 +32,25 @@ export function SpaceFiles({
     <div className="space-columns">
       <section className="space-panel panel pad stack distribution file-list">
         <h2>Shared files</h2>
+        <details onToggle={(e) => showArtifacts(e.currentTarget.open)}>
+          <summary>Private workflow artifacts</summary>
+          {artifacts && (
+            <div className="stack">
+              {data.role === "owner" && (
+                <div className="row">
+                  Audience v{data.version}
+                  <CopyValue
+                    label="artifact declaration"
+                    value={JSON.stringify({
+                      artifact: { filename: "build.zip", space: data.id, version: data.version },
+                    }).slice(1, -1)}
+                  />
+                </div>
+              )}
+              <Artifacts key={path} path={path + "/artifacts"} />
+            </div>
+          )}
+        </details>
         {saved && <span role="status">{saved}</span>}
         {list.error && <Problem error={list.error} retry={list.retry} />}
         {!list.error && (!list.data || list.refreshing) && <Loading>Loading private files</Loading>}

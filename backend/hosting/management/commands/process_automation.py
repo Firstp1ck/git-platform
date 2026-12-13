@@ -19,7 +19,11 @@ class Command(AutomationCommand):
         if not 1 <= limit <= 8:
             raise CommandError("Use --limit between 1 and 8.")
         with runner.exclusive(repo):
-            runner.purge(repo)
+            if runner.purge(repo):
+                self.stdout.write(
+                    f"Repository {repo.pk} still has expired artifacts. Run again to resume jobs."
+                )
+                return
             for _ in range(limit):
                 row = runner.process(repo)
                 if not row:

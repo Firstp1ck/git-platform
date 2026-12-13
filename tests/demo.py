@@ -269,7 +269,14 @@ def exercise(owner, demo, remote, http, oid):
         "branch": "main",
         "triggers": ["branch"],
         "interval": 0,
-        "steps": [{"name": "check", "argv": ["/usr/bin/true"], "seconds": 5}],
+        "steps": [
+            {
+                "name": "check",
+                "argv": ["/usr/bin/cp", "guide", "/tmp/build.txt"],
+                "seconds": 5,
+                "artifact": {"filename": "build.txt"},
+            }
+        ],
     }
     path = "/repos/1/automation/workflows"
     owner.api(
@@ -286,6 +293,14 @@ def exercise(owner, demo, remote, http, oid):
         lambda rows: rows and rows[0]["status"] not in ("waiting", "running"),
     )
     assert runs[0]["status"] == "success", runs
+    artifacts = "/repos/1/automation/runs/1/artifacts"
+    (artifact,) = owner.api(artifacts)["items"]
+    assert artifact["filename"] == "build.txt" and artifact["audience"] == "members"
+    with owner.http.open(
+        owner.origin + "/api/v1" + artifacts + "/1/content", timeout=8
+    ) as response:
+        assert response.read() == b"Example"
+    assert any(p.is_file() for p in (demo / "data/artifacts/1").iterdir())
     wait(
         lambda: owner.api(base + "deliveries")["items"],
         lambda rows: rows and rows[0]["status"] == "delivered",
@@ -304,13 +319,21 @@ def main(folder):
         with running(site, signal.SIGINT) as owner:
             exercise(owner, demo, remote, http, push(owner, client))
         with running(site, signal.SIGTERM) as owner:
+            assert owner.api("/repos/1/automation/runs/1/artifacts")["items"][0]["size"] == 7
             assert owner.api("/repos/1/mirrors")["items"][0]["available"]
             assert owner.api("/repos/1/integrations/hooks")["items"][0]["active"]
         assert (demo / "data/format-2/platform.sqlite3").is_file()
+        backend = demo / "app/backend"
+        refusal = run(
+            backend / ".venv/bin/python", "-B", backend / "manage.py", "migrate", "hosting", "0016",
+            env={**os.environ, "GIT_PLATFORM_DATA": str(demo / "data")},
+            denied=True,
+        )
+        assert "Restore the offline backup to remove workflow artifacts." in refusal, refusal
         assert not (folder / "forbidden").exists()
         assert all(p.is_relative_to(demo) for p in set(site.rglob("*")) - before)
         print(
-            "Demo startup, Git, queued merge, mirror approval, workflow scan and run, delivery, restart and shutdown passed."
+            "Demo startup, Git, queued merge, mirror approval, workflow scan, private artifact, delivery, restart and shutdown passed."
         )
 
 

@@ -1,11 +1,13 @@
 """Workflow definitions, runner responses and terminal output."""
 
 import json
+import re
 import uuid
 
 from gp_response import (
     branch_name,
     check_name,
+    file_metadata,
     items,
     ordered,
     page,
@@ -28,7 +30,17 @@ REASONS = {
     "cancelling": (None,),
     "recovery_required": ("recovery_required",),
     "success": (None,),
-    "failed": ("interrupted", "exit", "timeout", "output_limit", "isolation", "export"),
+    "failed": (
+        "interrupted",
+        "exit",
+        "timeout",
+        "output_limit",
+        "isolation",
+        "export",
+        "artifact_invalid",
+        "artifact_quota",
+        "artifact_audience",
+    ),
     "cancelled": ("cancelled",),
     "stale": ("source_changed",),
     "blocked": ("permission_changed", "workflow_changed"),
@@ -79,10 +91,28 @@ def fits(value):
     )
 
 
+def artifact(value):
+    if not isinstance(value, dict) or not isinstance(value.get("filename"), str):
+        return False
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}(?<![.])", value["filename"]):
+        return False
+    return (
+        value.keys() == {"filename"}
+        or value.keys() == {"filename", "restricted"}
+        and value["restricted"] is True
+        or value.keys() == {"filename", "space", "version"}
+        and isinstance(value["space"], str)
+        and re.fullmatch("[a-f0-9]{32}", value["space"])
+        and type(value["version"]) is int
+        and 0 < value["version"] < 2**53
+    )
+
+
 def command(step):
     return (
         isinstance(step, dict)
-        and step.keys() == {"name", "argv", "seconds"}
+        and step.keys() - {"artifact"} == {"name", "argv", "seconds"}
+        and ("artifact" not in step or artifact(step["artifact"]))
         and check_name(step["name"])
         and type(step["seconds"]) is int
         and 1 <= step["seconds"] <= 60
@@ -294,6 +324,21 @@ def dispatch_token(row):
     )
 
 
+def artifact_metadata(row):
+    extra = {"step", "audience", "expires_at"}
+    return (
+        isinstance(row, dict)
+        and extra <= row.keys()
+        and file_metadata({k: v for k, v in row.items() if k not in extra})
+        and row["size"] <= 8 * 1024**2
+        and row["media"] == "other"
+        and row["audience"] in ("members", "space")
+        and check_name(row["step"])
+        and timestamp(row["expires_at"])
+        and row["removed_at"] in (None, row["expires_at"])
+    )
+
+
 def validate(args, data):
     if not isinstance(data, dict):
         return False
@@ -341,6 +386,10 @@ def validate(args, data):
                 return page(
                     data, args.before, lambda row: run(row) and expected.items() <= row.items()
                 )
+            case "run_artifacts":
+                return data.keys() == {"items"} and items(data["items"], artifact_metadata, limit=8)
+            case "run_download":
+                return artifact_metadata(data) and data["id"] == args.file_id
             case "run_show":
                 return run(data, detail=True) and data["id"] == args.run
             case "run_logs":
@@ -385,9 +434,10 @@ def workflow_block(definition, commands):
                 for step in definition["steps"]
             )
         )
-    lines.extend(
-        f"{step['name']}  {step['seconds']}s  {json.dumps(step['argv'])}" for step in commands
-    )
+    for step in commands:
+        lines.append(f"{step['name']}  {step['seconds']}s  {json.dumps(step['argv'])}")
+        if "artifact" in step:
+            lines.append("  Private artifact " + json.dumps(step["artifact"]))
     return "\n".join(lines)
 
 
@@ -523,6 +573,17 @@ def human(args, data, origin):
             for key, value in filters(args).items():
                 command += f" --{key}={shell_argument(value)}"
             return page_lines(data, run_block, command, "No runs.")
+        case "run_artifacts":
+            return (
+                "\n".join(
+                    f"#{item['id']}  {safe(item['filename'])}  {item['size']} bytes  {item['audience']}  "
+                    f"{'expired' if item['removed_at'] else 'expires'} {item['expires_at']}  SHA-256 {item['sha256']}"
+                    for item in data["items"]
+                )
+                or "No artifacts available."
+            )
+        case "run_download":
+            return f"Saved {safe(data['filename'])}  SHA-256 {data['sha256']}"
         case "run_show":
             return run_block(data)
         case "run_logs":

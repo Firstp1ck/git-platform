@@ -89,3 +89,8 @@ LOGGING = {
     "filters": {"private_path": {"()": "hosting.spaces.logging.RedactPrivatePath"}},
     "loggers": {"django.request": {"level": "ERROR", "filters": ["private_path"]}},
 }
+
+ARTIFACT_DAYS = int(os.environ.get("GIT_PLATFORM_ARTIFACT_DAYS", "30"))
+ARTIFACT_BYTES = int(os.environ.get("GIT_PLATFORM_ARTIFACT_BYTES", 128 * 1024**2))
+if not 1 <= ARTIFACT_DAYS <= 365 or not 1 <= ARTIFACT_BYTES <= 2**40:
+    raise RuntimeError("Use 1–365 days and a positive artifact quota of at most 1 TiB.")
