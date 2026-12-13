@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from . import destinations, receiver
@@ -131,6 +131,26 @@ def admit(repo_id, skip, deadline):
         return ()
 
 
+@contextmanager
+def result_transaction(deadline):
+    # Losing a known result can cause a second transmission. BEGIN IMMEDIATE
+    # can wait on writers and COMMIT on readers. Share the remaining time.
+    with connection.cursor() as cursor:
+
+        def remaining():
+            wait_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            cursor.execute(f"PRAGMA busy_timeout={wait_ms}")
+
+        original = cursor.execute("PRAGMA busy_timeout").fetchone()[0]
+        remaining()
+        try:
+            with transaction.atomic():
+                yield
+                remaining()
+        finally:
+            cursor.execute(f"PRAGMA busy_timeout={original}")
+
+
 def deliver(repo_id, limit):
     deadline = time.monotonic() + BATCH_SECONDS
     with exclusive(repo_id):
@@ -175,7 +195,7 @@ def deliver(repo_id, limit):
             if status is None:
                 skip.add(row.hook_id)
             sent += 1
-            with transaction.atomic():
+            with result_transaction(deadline):
                 current = rows(repo_id).get(pk=row.pk)
                 configuration = destinations.configuration()
                 finish(current, number, outcome, status, configuration)

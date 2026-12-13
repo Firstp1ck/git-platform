@@ -258,6 +258,7 @@ def guards():
         "UPDATE ON hosting_deliveryattempt",
         f"""{changed("id delivery_id number started_at")} OR OLD.outcome!='sending' OR NEW.outcome='sending'
         OR NEW.finished_at IS NULL OR NEW.result='sending' OR (NEW.retry_at IS NOT NULL)!=(NEW.result='waiting')
+        OR (NEW.result='waiting' AND NEW.number>=4)
         OR (NEW.outcome='accepted')!=(NEW.result='delivered')
         OR (NEW.http_status IS NOT NULL)!=(NEW.outcome IN ('accepted','rejected'))
         OR (NEW.http_status IS NOT NULL AND (NEW.http_status NOT BETWEEN 200 AND 599

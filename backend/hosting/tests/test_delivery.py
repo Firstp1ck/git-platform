@@ -271,6 +271,23 @@ class DeliveryTests(IntegrationCase):
             [("failed", 4), ("failed", 0), ("failed", 1)],
         )
 
+    def test_last_attempt_cannot_leave_the_delivery_sending(self):
+        row = Delivery.objects.get()
+        now = timezone.now()
+        for number in range(1, 5):
+            attempt = DeliveryAttempt.objects.create(delivery=row, number=number, started_at=now)
+            if number < 4:
+                DeliveryAttempt.objects.filter(pk=attempt.pk).update(
+                    outcome="transport", result="waiting", finished_at=now, retry_at=now
+                )
+        self.blocked(
+            """UPDATE OR IGNORE hosting_deliveryattempt SET outcome='transport',
+                result='waiting',finished_at=CURRENT_TIMESTAMP,retry_at=CURRENT_TIMESTAMP
+                WHERE number=4"""
+        )
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.outcome, "sending")
+
     def test_failure_skips_slow_hook_and_bounds_batch(self):
         self.open_issue()
         self.configure(self.target, dict(self.target, name="other", key=secrets.token_hex(32)))
@@ -438,7 +455,7 @@ class DeliveryTests(IntegrationCase):
 
 
 class ProcessRecoveryTests(unittest.TestCase):
-    def test_killed_worker_and_partial_disarm_survive_restart(self):
+    def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         data = root / "data"
         config = root / "targets.json"
@@ -470,18 +487,15 @@ class ProcessRecoveryTests(unittest.TestCase):
             self.assertEqual(result.returncode, expected, result.stderr[-512:])
             return result
 
+        self.manage = manage
+        self.data = data
         manage("migrate", "--noinput")
         manage(
             "shell",
             "-c",
             """
-import os, socket
-from unittest.mock import patch
 from uuid import uuid4
 from django.contrib.auth.models import User
-from django.core.management import call_command
-from django.db import connection
-from hosting import receiver
 from hosting.tests.base import client_for
 User.objects.create(username="operator")
 client = client_for("operator")
@@ -495,6 +509,53 @@ for name in ("one","two"):
     target=client.get("/api/v1/repos"+path).json()["destinations"][0]
     post(path,**dict(target,generation="1",events="issue.opened",visibility="private",visibility_version="0",request_id=str(uuid4())))
     post(f"/{pk}/issues",title="Control",body="",request_id=str(uuid4()))
+""",
+        )
+
+    def test_concurrent_write_does_not_lose_an_accepted_response(self):
+        self.manage(
+            "shell",
+            "-c",
+            """
+import sqlite3, time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import patch
+from django.core.management import call_command
+from django.db import connection
+from hosting import receiver
+from hosting.models import Delivery
+locked = Event()
+def write(path):
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        locked.set()
+        time.sleep(0.6)
+def accepted(*args):
+    assert not connection.in_atomic_block
+    pool.submit(write, connection.settings_dict["NAME"])
+    assert locked.wait(3)
+    return 204
+with ThreadPoolExecutor(1) as pool, patch.object(receiver, "send", accepted):
+    call_command("deliver_events", "1")
+row = Delivery.objects.get(hook__repo_id=1)
+assert row.status == "delivered" and row.attempt_count == 1
+assert row.attempts.get().http_status == 204
+""",
+        )
+
+    def test_killed_worker_and_partial_disarm_survive_restart(self):
+        manage = self.manage
+        data = self.data
+        manage(
+            "shell",
+            "-c",
+            """
+import os, socket
+from unittest.mock import patch
+from django.core.management import call_command
+from django.db import connection
+from hosting import receiver
 def interrupt(*args):
     assert not connection.in_atomic_block
     os._exit(76)
