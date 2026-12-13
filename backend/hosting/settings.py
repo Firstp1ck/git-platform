@@ -60,10 +60,25 @@ CSRF_FAILURE_VIEW = "hosting.http.csrf_failure"
 SECURE_REFERRER_POLICY = "no-referrer"
 DATA_UPLOAD_MAX_MEMORY_SIZE = 64 * 1024**2
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+LEGACY_DATABASE = DATA / "platform.sqlite3"
+HYBRID_DIRECTORY = DATA / "format-2"
+HYBRID_DATABASE = HYBRID_DIRECTORY / "platform.sqlite3"
+HYBRID_ENABLED = HYBRID_DIRECTORY.exists() or LEGACY_DATABASE.is_dir()
+if HYBRID_ENABLED and (
+    HYBRID_DIRECTORY.is_symlink()
+    or not HYBRID_DATABASE.is_file()
+    or HYBRID_DATABASE.is_symlink()
+    or not LEGACY_DATABASE.is_dir()
+    or LEGACY_DATABASE.is_symlink()
+    or not (HYBRID_DIRECTORY / "ready").is_file()
+):
+    raise RuntimeError(
+        "Incomplete Hybrid installation. Restore the offline backup before starting."
+    )
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": DATA / "platform.sqlite3",
+        "NAME": HYBRID_DATABASE if HYBRID_ENABLED else LEGACY_DATABASE,
         "CONN_MAX_AGE": 60,
         "OPTIONS": {
             "transaction_mode": "IMMEDIATE",

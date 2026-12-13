@@ -7,6 +7,8 @@ import stat
 import time
 from contextlib import contextmanager
 
+from django.conf import settings
+
 from .browse import is_safe_branch
 from .errors import Unavailable, invalid
 from .git import READ_TIMEOUT, GitFailure, git, repository_path
@@ -26,7 +28,12 @@ class Busy(Unavailable):
 
 @contextmanager
 def locked(repo, *, deadline=None):
-    root = repository_path(repo).parent
+    from .models import Space
+
+    root = settings.DATA / ("spaces" if isinstance(repo, Space) else "repos")
+    if root.is_symlink():
+        raise Unavailable("Repository lock")
+    root.mkdir(mode=0o700, exist_ok=True)
     path = root / f".writer-{repo.pk}.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     # Explicit LOCK_UN would release the shared lock of a surviving Git child.

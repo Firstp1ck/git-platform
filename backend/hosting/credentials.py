@@ -101,6 +101,7 @@ def issue_token(user, *, repo=None, scope=Token.Scope.ACCOUNT, identifier=None):
 @transaction.atomic
 def revoke_all(user):
     user.token_set.all().delete()
+    user.spacetoken_set.filter(revoked=False).update(revoked=True)
     user.packagetoken_set.all().delete()
     user.dispatchtoken_set.filter(revoked=False).update(revoked=True)
 

@@ -1062,3 +1062,291 @@ class ProposalRevision(models.Model):
                 fields=["repo"], condition=Q(pack__isnull=False), name="pending_proposal"
             ),
         ]
+
+
+class RepositoryMode(models.Model):
+    repo = models.OneToOneField(
+        Repository, primary_key=True, on_delete=models.CASCADE, related_name="mode_record"
+    )
+    mode = models.CharField(max_length=7)
+    version = models.PositiveBigIntegerField(default=1)
+    store = models.CharField(max_length=32, unique=True, null=True)
+    branches = models.JSONField(default=list)
+    paths = models.JSONField(default=list)
+    move = models.JSONField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(version__gt=0)
+                & (
+                    Q(mode="hybrid", store__isnull=False)
+                    | Q(mode__in=["private", "public"], store__isnull=True)
+                ),
+                name="valid_repository_mode",
+            ),
+        ]
+
+
+class HybridWriter(models.Model):
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    delegated = models.BooleanField(default=False)
+    acknowledged = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        unique_together = ("repo", "user")
+
+
+class Space(models.Model):
+    id = models.CharField(primary_key=True, max_length=32)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    name = models.CharField(max_length=80)
+    version = models.PositiveBigIntegerField(default=1)
+    sealed = models.BooleanField(default=False)
+    provisioned = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(version__gt=0), name="positive_space_version")
+        ]
+
+
+class SpaceSeat(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    role = models.CharField(max_length=11)
+    source = models.CharField(max_length=68)
+    membership = models.ForeignKey(TeamMember, on_delete=models.CASCADE, null=True)
+
+    class Meta:
+        unique_together = ("space", "user", "source")
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(role="manager", source="delegation", membership=None)
+                    | (
+                        Q(role__in=["viewer", "reviewer", "contributor"])
+                        & (Q(source="direct", membership=None) | Q(membership__isnull=False))
+                    )
+                ),
+                name="valid_space_seat",
+            ),
+        ]
+
+
+class SpacePublisher(models.Model):
+    seat = models.ForeignKey(SpaceSeat, on_delete=models.CASCADE)
+    base = models.CharField(max_length=255)
+
+    class Meta:
+        unique_together = ("seat", "base")
+
+
+class SpacePlan(models.Model):
+    id = models.CharField(primary_key=True, max_length=32)
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    decision = models.JSONField()
+    sha256 = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    receipt = models.OneToOneField(Receipt, null=True, on_delete=models.PROTECT)
+
+
+class SpaceAudit(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.PROTECT)
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=64)
+    detail = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class SpaceItem(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.PROTECT)
+    number = models.PositiveIntegerField()
+
+    class Meta:
+        abstract = True
+        unique_together = ("space", "number")
+        constraints = [models.CheckConstraint(condition=Q(number__gt=0), name="%(class)s_positive")]
+
+
+class SpaceToken(SpaceItem):
+    user = models.ForeignKey(User, on_delete=models.PROTECT)
+    issuance = models.OneToOneField(Issuance, on_delete=models.PROTECT)
+    digest = models.CharField(max_length=64, unique=True)
+    scope = models.CharField(max_length=5)
+    version = models.PositiveBigIntegerField()
+    revoked = models.BooleanField(default=False)
+
+    class Meta(SpaceItem.Meta):
+        constraints = SpaceItem.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(scope__in=["read", "write"], version__gt=0),
+                name="space_credential_scope",
+            )
+        ]
+
+
+class SpaceFile(SpaceItem):
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    filename = models.CharField(max_length=120)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    content = models.BinaryField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    removed_at = models.DateTimeField(null=True)
+
+    class Meta(SpaceItem.Meta):
+        constraints = SpaceItem.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(size__gt=0, size__lte=16777216)
+                & (
+                    Q(content__isnull=False, removed_at=None)
+                    | Q(content=None, removed_at__isnull=False)
+                ),
+                name="space_file_content",
+            )
+        ]
+
+
+class SpacePull(SpaceItem):
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    base = models.CharField(max_length=255)
+    head = models.CharField(max_length=255)
+    state = models.CharField(max_length=6, default="open")
+    generation = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(SpaceItem.Meta):
+        constraints = SpaceItem.Meta.constraints + [
+            models.CheckConstraint(
+                condition=~Q(base=F("head"))
+                & Q(state__in=["open", "closed", "merged"], generation__gt=0),
+                name="space_pull_state",
+            )
+        ]
+
+
+class SpaceComment(SpaceItem):
+    pull = models.ForeignKey(SpacePull, on_delete=models.PROTECT)
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    action = models.CharField(max_length=15)
+    body = models.TextField()
+    generation = models.PositiveIntegerField()
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(SpaceItem.Meta):
+        constraints = SpaceItem.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(action__in=["comment", "approve", "request_changes"], generation__gt=0),
+                name="space_review_action",
+            )
+        ]
+
+
+class SpaceRule(SpaceItem):
+    publisher = models.ForeignKey(User, on_delete=models.PROTECT)
+    branch = models.CharField(max_length=255)
+    base = models.CharField(max_length=255)
+    paths = models.JSONField()
+    pushers = models.JSONField()
+    additions = models.BooleanField()
+    deletions = models.BooleanField()
+    active = models.BooleanField(default=True)
+    baseline = models.CharField(max_length=40)
+    target = models.CharField(max_length=40)
+    review = models.CharField(max_length=64, unique=True)
+    pull = models.OneToOneField(Pull, on_delete=models.PROTECT, null=True)
+
+    class Meta(SpaceItem.Meta):
+        constraints = SpaceItem.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=["space", "branch"], condition=Q(active=True), name="one_active_publication"
+            )
+        ]
+
+
+class PrivateCommit(models.Model):
+    oid = models.CharField(max_length=40, primary_key=True)
+    space = models.ForeignKey(Space, on_delete=models.PROTECT)
+
+
+class GatewayUpdate(models.Model):
+    """The original receive and its optional one-to-one public delivery."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    space = models.ForeignKey(Space, on_delete=models.PROTECT, null=True)
+    sequence = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    credential = models.CharField(max_length=80)
+    mode_version = models.PositiveBigIntegerField()
+    version = models.PositiveBigIntegerField()
+    branch = models.CharField(max_length=255)
+    old = models.CharField(max_length=40)
+    oid = models.CharField(max_length=40)
+    pack = models.BinaryField(null=True)
+    digest = models.CharField(max_length=64)
+    merge = models.ForeignKey(SpacePull, on_delete=models.PROTECT, null=True)
+    submission = models.JSONField(null=True)
+    rule = models.ForeignKey(SpaceRule, on_delete=models.PROTECT, null=True)
+    state = models.CharField(max_length=20)
+    detail = models.TextField(default="")
+    public_oid = models.CharField(max_length=40, null=True)
+    parent = models.CharField(max_length=40, null=True)
+    public_pack = models.BinaryField(null=True)
+    public_digest = models.CharField(max_length=64, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["space", "sequence"], name="space_sequence"),
+            models.UniqueConstraint(
+                fields=["repo", "sequence"], condition=Q(space=None), name="public_sequence"
+            ),
+            models.UniqueConstraint(
+                fields=["space"], condition=Q(state="receiving"), name="one_space_receive"
+            ),
+            models.UniqueConstraint(
+                fields=["repo"],
+                condition=Q(state="receiving", space=None),
+                name="one_public_receive",
+            ),
+            models.UniqueConstraint(
+                fields=["repo"],
+                condition=Q(state__in=["authorized", "installed"]),
+                name="one_disclosure",
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0)
+                & (
+                    Q(state="receiving", pack__isnull=False)
+                    | Q(
+                        state__in=[
+                            "private",
+                            "direct",
+                            "unchanged",
+                            "pending",
+                            "held",
+                            "authorized",
+                            "installed",
+                            "published",
+                            "recovery_required",
+                        ],
+                        pack=None,
+                    )
+                ),
+                name="gateway_receive_state",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(state__in=["receiving", "private", "direct"])
+                    | Q(rule__isnull=False, space__isnull=False)
+                ),
+                name="gateway_has_rule",
+            ),
+        ]
