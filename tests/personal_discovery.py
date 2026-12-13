@@ -1,6 +1,7 @@
 """Cross-check the library, Feed and public profile examples."""
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -73,7 +74,10 @@ def check_fixtures():
     print("Library filters, language overlap, public pins and README examples agree.")
 
 
-def exercise_personal(folder, url, passwords, cli, git, manage):
+def exercise_personal(
+    folder, url, passwords, cli, git, manage, *, browser, screenshots
+):
+    from acceptance import ROOT, run
     from identity import Session
 
     check_fixtures()
@@ -251,6 +255,26 @@ def exercise_personal(folder, url, passwords, cli, git, manage):
     feed = cli("feed", actor="bob")
     assert feed["signals"] == ["python", "typescript"]
     assert ids(feed) == [int(rid)] and feed["items"][0]["overlap"] == feed["signals"]
+    if browser:
+        run(
+            "node",
+            ROOT / "tests/browser_personal.mjs",
+            env=os.environ,
+            stdin=json.dumps(
+                {
+                    "url": url,
+                    "password": passwords["bob"],
+                    "owned": source["id"],
+                    "guide": guide["id"],
+                    "older": all_ids[1],
+                    "screenshots": str(screenshots) if screenshots else None,
+                }
+            ),
+            timeout=60,
+        )
+        print(
+            "Sign-in, library filters, Feed, README and the keyboard switcher passed."
+        )
     cli("repo", "star", rid, actor="bob")
     assert not bob.api("/feed")["items"]
     write(alice, f"/repos/{rid}/issues", title="Improve the guide", body="")

@@ -273,7 +273,16 @@ def exercise(
         if personal:
             from personal_discovery import exercise_personal
 
-            exercise_personal(folder, url, passwords, cli, git, manage)
+            exercise_personal(
+                folder,
+                url,
+                passwords,
+                cli,
+                git,
+                manage,
+                browser=browser,
+                screenshots=screenshots,
+            )
             return
         if tooling:
             from tooling import exercise_tooling
