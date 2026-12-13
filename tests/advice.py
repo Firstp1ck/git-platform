@@ -288,9 +288,27 @@ def exercise_advice(
         print(
             "The mobile review command matched the CLI. Reopened advice was historical."
         )
+    read = reviewer.api(
+        "/account/tokens",
+        {
+            "password": passwords["bob"],
+            "repo_id": rid,
+            "scope": "read",
+            "issuance_id": str(uuid4()),
+        },
+    )["token"]
+    listing = ("advice", "list", rid, number)
+    assert cli(*listing, token=read)["items"] == [entry]
     manage("revoke", "alice/advice", "bob")
     cli(*share, actor="bob", error="repository_not_found")
     reviewer.api(endpoint, expected=404, error="repository_not_found")
+    cli("repo", "visibility", rid, "public", "--confirm", "alice/advice")
+    assert cli("--anonymous", "repo", "show", rid)["role"] == "visitor"
+    for command in (listing, ("advice", "policy", rid)):
+        cli(*command, token=read, error="repository_not_found")
+        cli(*command, actor="bob", error="forbidden")
+    Session(url).api(endpoint, expected=401, error="auth_required")
+    cli(*share, actor="bob", error="forbidden")
     print(
         "Three loopback APIs, three local handoffs and one human share left review status and Git unchanged."
     )

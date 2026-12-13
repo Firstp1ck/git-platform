@@ -2055,3 +2055,23 @@ the language estimate for that revision. It should never turn a partial
 count into a Feed recommendation or hide a repository on an unfiltered
 list. Only disclose incomplete coverage for repositories the viewer can
 still read.
+
+### Stage 6c backend integration
+
+Merged 2f6fffa at 99a7998 and removed its clean worker checkout and
+branch. The worker reported 258 Django tests including the separate
+sandbox cases. The integrated populated upgrade passed. It exercised
+the receipt-only and populated reversal guards, reopening an older PR,
+sharing against both commits and restoring with all review routes off.
+The seven-version restore run still needs the new CLI. Use the archived
+5734086 service for client compatibility since the backend landed first.
+
+A disposable live service accepted a member's read token for policy and
+advice. After removing the member and publishing the repository, the
+scoped credential received 404 and the account received 403. My first
+probe expected the same 403 without credentials. The existing member
+gate requires authentication first, so a guest gets 401. The corrected
+probe passed on both routes and public Code remained readable. Keep
+these cases in the combined test. A READ token always has a repository
+under the 0005 valid_token_scope constraint and never inherits visitor
+access when its grant disappears.
