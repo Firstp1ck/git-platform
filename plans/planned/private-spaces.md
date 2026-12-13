@@ -1,0 +1,120 @@
+# Private work in a public repository
+
+A maintainer wants to share a branch, an upload and a pull request with
+two colleagues. Everyone else, including another writer on the public
+project, should see the same project they saw before. A colleague can
+review a fix without gaining the right to change the public project.
+
+Status: proposal for council review. No feature is enabled by this plan.
+The integration target is `feat/research-workflows`. Preserve the work on
+Discussions and PRs from forks. Check its integrated behavior before
+freezing any implementation contract that touches its routes or storage.
+
+## Product decisions to review
+
+- Start in the repository. From the branch menu, file upload or new PR,
+  select **Private**. Choose an existing **Private space** or select
+  people for a new one. Keep the project breadcrumb, a visible lock,
+  the space name and **Who has access** on every screen. A branch and a
+  review that belong together should take one sharing decision.
+- A space is the unit of access. A one-off upload for a different audience
+  can create a separate space inline. Nobody needs to create a second
+  visible project. Members can keep several branches, private source
+  files, uploads, PRs and their conversations together. A narrower
+  selection for one file requires a separate space. A public commit cannot
+  contain a private path. A file already published cannot be made secret
+  by changing a label or deleting it in a later commit.
+- Show the actual people and roles before sharing. Say explicitly that new
+  members can read **everything already in that space**, including earlier
+  commits, deleted Git files and review conversations. Offer **Start a
+  separate space** when the intent is to share only something new.
+- Example: Ana owns a public project. She creates a space with Ben as
+  manager and Eve as reviewer. Ben can share a test build there. Dan, a
+  public writer omitted from the list, sees no private titles or badges.
+  To send just that build to Lee, Ben chooses a new audience and sees
+  which bytes and filename will be copied. Lee gets no branch history.
+  Decide whether copying from another space needs its own approval.
+- Support a fresh private checkout, branch pushes, file browsing and
+  review from the CLI and web. In a private context, creation stays
+  private. Losing access must never fall back to a public write. A public
+  PR is a separate operation with a separate final confirmation.
+
+The working defaults for review are explicit named accounts, teams as
+a reviewed selection, a separate checkout and an optional public PR from
+selected changes. Confirm any user choices before freezing these decisions.
+The council should test the cost of each default against the workflows.
+
+## What already exists
+
+At `275f6b9`, [repository permissions](../../backend/hosting/access.py)
+combine ownership with individual and team roles. There is no distinct
+co-maintainer permission. Team membership itself grants repository access.
+[Discussion attachments](../../backend/hosting/distribution.py) share a
+member audience. [Git transport](../../backend/hosting/transport.py) uses
+a repository-wide object database. Existing [fork proposals](../../docs/community.md)
+deliberately publish an entire ancestry. That operation must never take a
+private space as a source.
+
+### Related products and the proposed difference
+
+- [GitHub temporary private forks](https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork)
+  support selected collaborators fixing a security issue.
+- [GitLab confidential work](https://docs.gitlab.com/user/project/merge_requests/confidential/)
+  puts the branches and merge request in a private fork.
+- [Gerrit private changes](https://gerrit-review.googlesource.com/Documentation/intro-user.html)
+  limit review visibility and document how ancestor commits affect sharing.
+- [Azure Repos](https://learn.microsoft.com/en-us/azure/devops/repos/git/branch-permissions?view=azure-devops)
+  offers branch permission settings for users and groups.
+
+The proposed benefit is choosing the same small audience for code, files
+and reviews from the public project's familiar controls. These precedents
+rule out a blanket claim that private development is new.
+
+## Decisions for the first council
+
+Each reviewer should trace the example above, challenge the recommended
+approach and give a concrete alternative where it fails. Review the
+[design notes](../../docs/private-spaces.md) against the actual code.
+Record disagreements, required revisions, status and confidence. Recheck
+the revised proposal with fresh readers before parallel implementation.
+
+1. **Architecture and access.** Which rights should the project owner,
+   co-maintainers, space managers, contributors, reviewers and recipients
+   have? Consider team changes, historical access, newcomers, credential
+   scope and the public project becoming private and public again.
+2. **Storage and recovery.** Prove isolation from public Git, public
+   projections and older binaries. Compare separate data with reuse of
+   existing review code. Challenge the publication transaction, failed
+   pushes, restores, limits and the revocation boundary.
+3. **User workflows.** Walk through one upload, a long-running branch,
+   a new reviewer, mobile sharing, an accidental wrong audience, CLI
+   checkout, and public release. Identify any confusing or irreversible
+   default. Decide which operations need a new audience or confirmation.
+
+## Implementation sequence
+
+1. Establish the authorization and disclosure rules first. Check a real
+   disposable Git history and one end-to-end private upload with membership
+   removal during a transfer. Demonstrate rejection through legacy routes.
+2. Freeze request, error, receipt and permission examples and an upgrade
+   baseline. Partition backend, CLI and web work into isolated checkouts
+   from the same approved commit. The parent owns live acceptance, old
+   client checks, operator guidance and integration. Cover branch creation,
+   a separate checkout, file uploads, private PRs, comments and review.
+3. Verify any approved release path separately. A private review remains
+   usable even if release is unavailable. Require public protections and
+   new public approvals, and report exactly when the release becomes visible.
+4. Run independent implementation reviews, then exercise the installed
+   application with real Git, Waitress, SQLite, both CLI output modes and
+   headless Chromium. Compare protected and public workflows, run crash
+   recovery, populated upgrades, backup restore and previous clients.
+   Update the feature comparison and user guide only for verified behavior.
+   Archive the plan after integration and verification.
+
+## Problems
+
+The existing shared contribution workers occupy all three available
+worker slots. Finish or integrate their work without interrupting them.
+Launch the private work council when the three review slots are available.
+The preceding council reached Opus quotas on both providers. Verify
+availability for this council and record any fallback separately.
