@@ -72,6 +72,54 @@ def post(path, access, *body, replay="receipt", client=False):
 
 
 def operations():
+    space = REPO + "/spaces/{name}"
+    yield post("/repositories", "account", "mode", "name")
+    yield get(REPO + "/mode", "read")
+    yield post(REPO + "/space-preview", "account", "action", "space", "input", replay="none")
+    yield post(REPO + "/space-confirm", "account", "plan", "sha256")
+    yield get(REPO + "/space-plans/{name}", "account", client=False)
+    yield get(REPO + "/spaces", "account", response="items", client=False)
+    yield get(space, "account", client=False)
+    for path in ("branches", "audit", "status", "files", "pulls"):
+        yield get(space + "/" + path, "account", response="items", client=False)
+    for path in ("tree", "blob"):
+        yield get(space + "/" + path, "account", "ref", "path", client=False)
+    yield post(
+        space + "/tokens",
+        "session",
+        "scope",
+        "password",
+        "version",
+        "issuance_id",
+        replay="issuance",
+    )
+    yield post(space + "/tokens/{token_id}/revoke", "account", "version")
+    yield post(space + "/files", "account", "$bytes")
+    yield get(space + "/files/{file_id}", "account", client=False)
+    yield get(space + "/files/{file_id}/content", "account", response="bytes", client=False)
+    yield post(space + "/files/{file_id}/withdraw", "account", "version")
+    yield post(
+        space + "/pulls",
+        "account",
+        "version",
+        "base",
+        "head",
+        "base_oid",
+        "head_oid",
+        "title",
+        "body",
+    )
+    yield get(space + "/pulls/{number}", "account", client=False)
+    yield post(
+        space + "/pulls/{number}/actions",
+        "account",
+        "version",
+        "generation",
+        "base_oid",
+        "head_oid",
+        "action",
+        "body",
+    )
     yield get("/schema", "public")
     topic = REPO + "/discussions/{number}"
     yield page("/community-inbox", "participant", size=25)

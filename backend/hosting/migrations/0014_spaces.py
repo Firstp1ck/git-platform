@@ -786,13 +786,13 @@ def guards():
         "protect_hybrid_visibility",
         "BEFORE UPDATE OF visibility ON hosting_repository",
         """NOT EXISTS(SELECT 1 FROM hosting_repositorymode WHERE repo_id=OLD.id
-            AND move IS NULL AND mode!='hybrid')""",
+            AND move IS NULL AND (mode!='hybrid' OR (OLD.visibility='private' AND NEW.visibility='public')))""",
     )
     yield trigger(
         "follow_visibility",
         "AFTER UPDATE OF visibility ON hosting_repository WHEN NEW.visibility!=OLD.visibility",
         """UPDATE hosting_repositorymode SET mode=NEW.visibility,version=version+1
-           WHERE repo_id=NEW.id AND mode!=NEW.visibility""",
+           WHERE repo_id=NEW.id AND mode!='hybrid' AND mode!=NEW.visibility""",
     )
     yield reject(
         "mode_progress",
