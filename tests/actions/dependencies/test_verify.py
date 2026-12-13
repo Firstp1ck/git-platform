@@ -177,6 +177,10 @@ class VerifyTest(unittest.TestCase):
                 [("package/package.json", b"[1]"), ("package/LICENSE", LICENSE)],
                 ["holds list, not an object"],
             ),
+            "JSON null": (
+                [("package/package.json", b"null"), ("package/LICENSE", LICENSE)],
+                ["not an object"],
+            ),
             "invalid JSON": (
                 [("package/package.json", b"{"), ("package/LICENSE", LICENSE)],
                 ["package/package.json is not valid JSON"],

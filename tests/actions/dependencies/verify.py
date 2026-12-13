@@ -180,10 +180,11 @@ def scan_archive(key, data, limits, errors):
                     continue
                 try:
                     meta = json.loads(archive.extractfile(member).read())
-                except ValueError as exc:
+                except (ValueError, RecursionError) as exc:
                     errors.append(f"{key}: {member.name} is not valid JSON: {exc}")
-                    meta = None
-                if meta is not None and not isinstance(meta, dict):
+                    metas.append(None)
+                    continue
+                if not isinstance(meta, dict):
                     errors.append(f"{key}: {member.name} holds {type(meta).__name__}, not an object")
                     meta = None
                 metas.append(meta)
