@@ -1,0 +1,45 @@
+{
+ "spec_id": "confined.clean-trial",
+ "spec_revision": 1,
+ "recorded": "2026-12-14, before the clean-trial harness corrections were written",
+ "authorization": "git-platform-confined-20261214-clean",
+ "scope": "One clean five-case trial of the confined Linux prototype after the offline corrections. It does not extend any earlier budget, and the 15 exploratory starts of 13 December stay exploratory.",
+ "start_cap": 5,
+ "order": ["K5", "K1", "K2", "K3", "K4"],
+ "start_rules": [
+  "Each case runs once, in the order above, in one fresh offline KVM guest.",
+  "The host reserves the start in the ledger before it invokes QEMU. A reservation is never released: a withheld, failed or interrupted start still counts.",
+  "No development boots, repeats, retries, alternative roots or corrected reruns. After five reservations the ledger refuses every start.",
+  "A start is refused when the case is already consumed, out of order, or when the previous start has no outcome, an uncertain teardown, a host error or a failed validation.",
+  "The ledger and the private run records live only in ledger_dir. The harness has no option to move them."
+ ],
+ "ledger_dir": "/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-confined-20261214-clean",
+ "base_manifest": {
+  "path": "tests/actions/compatibility/confined.json",
+  "sha256": "cfa27cc569f69d9b94633a2003a4306208e04c8eb80a037b2932fd641295ec10",
+  "rule": "Every file the manifest names must match its digest, and the fixture directory must hold exactly that file set."
+ },
+ "unchanged_cases": ["K1", "K2", "K4", "K5"],
+ "variants": {
+  "K3": {
+   "revision": 1,
+   "replace_steps": {
+    "r1": {
+     "historical_script": "k3-r1-refusals.sh",
+     "script": "k3-r1-benign.sh",
+     "path": "tests/actions/spike/harness/confined/clean-20261214/steps/k3-r1-benign.sh",
+     "sha256": "61d19fc8be67657486141f3db43a1f9fc5e477b1085f6b3737f5a00b2702d922"
+    }
+   },
+   "expected": "Unchanged from fixture/cases.json K3: the six refusals, r1.txt bytes, the r1 protection checks, the r2 capacity limits and r3.",
+   "never_run": "The historical k3-r1-refusals.sh is not copied into the clean-trial seed."
+  }
+ },
+ "budgets": {
+  "setup_seconds": 120,
+  "cleanup_seconds": 60,
+  "job_wall_seconds": 1800,
+  "logs_bytes": 4194304,
+  "source": "fixture/profile.json budgets, now enforced by the harness"
+ }
+}
