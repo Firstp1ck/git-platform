@@ -1,5 +1,7 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { publication, type Publication } from "./community";
+import { ForkUpdate } from "./fork-pull";
 import { Checkout } from "./checkout";
 import { Attribution } from "./declaration";
 import { ArrowRight, Files as FilesIcon, GitMerge, MessagesSquare, RefreshCw } from "lucide-react";
@@ -46,34 +48,90 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   const discussion = query.get("tab") === "discussion";
   const merge = query.get("tab") === "merge";
   const patch = !discussion && !merge;
-  const { checking, generation } = useContext(Access);
-  const canComment = repo.can_collaborate && !checking;
+  const { checking, generation, user } = useContext(Access);
+  const { state } = useLocation();
+  const [receipt, accepted] = useState<Publication | undefined>(() =>
+    state?.user === user ? publication.safeParse(state?.publication).data : undefined,
+  );
+  const [forkDirty, setForkDirty] = useState(false);
   const summary = useRead(root + "/review", review, true, null, { version: generation });
   const [fileDirty, setFileDirty] = useState(false);
   const [reviewDirty, setReviewDirty] = useState(false);
-  const { data, error, retry } = useRead(root, detail);
-  const files = useRead(root + "/files", comparison);
+  const { data, error, retry, refreshing } = useRead(root, detail, true, null, {
+    version: generation,
+  });
+  const fork = data?.fork;
+  const pending = fork?.ready === false;
+  const verifying =
+    receipt &&
+    root.endsWith("/" + receipt.number) &&
+    (!fork ||
+      fork.generation < receipt.generation ||
+      (fork.generation === receipt.generation && fork.head_oid !== receipt.head_oid));
+  const notice = verifying && (
+    <div role="status" className="notice">
+      Publication accepted for PR #{receipt.number}, generation {receipt.generation}. Verify the
+      current revision before continuing.{" "}
+      <CopyValue label="accepted commit" value={receipt.head_oid} />
+    </div>
+  );
+  const permitted = fork
+    ? !!user && fork.can_comment && (repo.can_collaborate || user === data?.author)
+    : repo.can_collaborate;
+  const rechecking = !!checking || (!!fork && (refreshing || !!error || !!verifying));
+  const paused = rechecking || pending;
+  const canComment = permitted && !paused;
+  const files = useRead(pending ? null : root + "/files", comparison, false, null, {
+    version: fork ? generation : 0,
+  });
   const revision = files.data?.revision;
   const path = query.get("path") ?? files.data?.files[0] ?? "";
   const [changed, setChanged] = useState<Failure>();
   const [draft, setDraft] = useState("");
-  const [writtenFor, setWrittenFor] = useState<Revision>();
+  const [writtenFor, setWrittenFor] = useState<Revision & { generation?: number }>();
   const [posted, setPosted] = useState<Comment[]>([]);
   const [validation, setValidation] = useState("");
-  const post = useWrite(root + "/comments", comment, true);
+  const post = useWrite(root + "/comments", comment, true, permitted);
+  useEffect(() => {
+    if (!permitted) {
+      setDraft("");
+      setWrittenFor(undefined);
+      setValidation("");
+      post.clearError();
+    }
+  }, [permitted]);
   const conflict = useCallback((error: Failure) => {
     if (error.code === "revision_changed" || error.code === "comparison_unavailable")
       setChanged(error);
   }, []);
   const blocked = changed ?? files.error;
-  const ready = !!revision && !blocked;
-  const conversations = useRead(root + "/threads", threads, true);
-  const line = useLineDraft(root, ready ? revision : undefined, conversations.retry, conflict);
+  const mismatch =
+    !!fork &&
+    ((!!revision && revision.head_oid !== fork.head_oid) ||
+      (!!summary.data &&
+        !summary.refreshing &&
+        (summary.data.generation !== fork.generation ||
+          (!!summary.data.revision && summary.data.revision.head_oid !== fork.head_oid))));
+  const ready = !!revision && !blocked && !mismatch && !pending;
+  const conversations = useRead(root + "/threads", threads, true, null, {
+    version: fork ? generation : 0,
+  });
+  const line = useLineDraft(
+    root,
+    ready ? revision : undefined,
+    conversations.retry,
+    conflict,
+    permitted,
+    fork?.generation,
+  );
   const [dirtyThreads, setDirty] = useState<number[]>([]);
   const dirty = useCallback((id: number, value: boolean) => {
     setDirty((ids) => (value ? [...ids, id] : ids.filter((n) => n !== id)));
   }, []);
-  const moved = !!writtenFor && !!revision && !sameTips(writtenFor, revision);
+  const moved =
+    !!writtenFor &&
+    !!revision &&
+    (!sameTips(writtenFor, revision) || writtenFor.generation !== fork?.generation);
   const position = useRef({ path: "", y: 0 });
   const visited = useRef(false);
   const openedMerge = useRef(false);
@@ -96,8 +154,15 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   function link(path: string, tab = "files") {
     return root + "?" + new URLSearchParams({ tab, ...(path ? { path } : {}) });
   }
-  if (error) return <Problem error={error} retry={retry} />;
-  if (!data) return <Loading>Loading pull request</Loading>;
+  if (!data)
+    return (
+      <>
+        {notice}
+        {error ? <Problem error={error} retry={retry} /> : <Loading>Loading pull request</Loading>}
+      </>
+    );
+  if (!root.endsWith("/" + data.number))
+    return <p role="alert">The pull request number did not match.</p>;
   const comments = [
     ...data.comments,
     ...posted.filter((c) => !data.comments.some((item) => item.id === c.id)),
@@ -105,7 +170,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
   function refresh() {
     setChanged(undefined);
     files.retry();
-    conversations.retry();
+    if (!fork) conversations.retry();
     post.clearError();
   }
   return (
@@ -114,12 +179,21 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
         <h1>
           <span className="subtle">#{data.number}</span> {data.title}
         </h1>
-        {!discussion && <Attribution path={root} author={data.author} />}
-        <button onClick={refresh} disabled={post.pending || (!revision && !blocked)}>
+        {!fork && !discussion && <Attribution path={root} author={data.author} />}
+        <button
+          onClick={refresh}
+          disabled={post.pending || !!checking || (!pending && !revision && !blocked)}
+        >
           <RefreshCw />
           Refresh comparison
         </button>
       </div>
+      {notice}
+      {error && (
+        <Problem error={error} retry={retry}>
+          Could not refresh the pull request.
+        </Problem>
+      )}
       <div className="revision row">
         <div className="row">
           From <code>{data.head}</code>
@@ -146,11 +220,50 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
                 : "Loading review…"}
         </span>
       </div>
-      <Checkout repo={repo} pull={data.number} />
+      {fork && (
+        <section className="panel fork-revision community-frame" aria-label="Fork revision">
+          <div className="row">
+            <strong role="status">
+              {pending ? "Import pending" : verifying ? "Previous revision" : "Published revision"}{" "}
+              · Generation {fork.generation}
+            </strong>
+            <CopyValue label="fork commit" value={fork.head_oid} />
+          </div>
+          {pending && (
+            <p>
+              Publication was accepted. Check again with Refresh comparison. If the import stays
+              pending, ask the operator to reconcile repository #{repo.id}.
+            </p>
+          )}
+          <p>Workflows cannot run on fork pull requests. Required runner checks block merging.</p>
+          {user === data.author && (
+            <ForkUpdate
+              repo={repo}
+              update={{ fork, base: data.base, number: data.number, open: data.state === "open" }}
+              paused={rechecking || mismatch}
+              refresh={refresh}
+              published={accepted}
+              dirty={setForkDirty}
+            />
+          )}
+        </section>
+      )}
+      {mismatch && (
+        <p role="alert" className="problem">
+          The published revision or generation changed. Refresh the comparison before reviewing it.
+        </p>
+      )}
+      {!mismatch && !paused && (!fork || !files.error) && (
+        <Checkout repo={repo} pull={data.number} fork={!!fork} />
+      )}
       {!merge &&
+        !pending &&
         (blocked ? (
           <Problem error={blocked}>
-            {repo.can_collaborate &&
+            {fork &&
+              blocked.status === 503 &&
+              "The published revision is unavailable. Refresh the comparison or ask the operator to check the proposal import."}
+            {permitted &&
               "Refresh the comparison before starting a thread or posting a general comment. Your draft stays here."}
           </Problem>
         ) : (
@@ -172,7 +285,13 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
       </nav>
       <LeaveGuard
         active={
-          fileDirty || reviewDirty || !!draft || post.locked || line.dirty || !!dirtyThreads.length
+          forkDirty ||
+          fileDirty ||
+          reviewDirty ||
+          !!draft ||
+          post.locked ||
+          line.dirty ||
+          !!dirtyThreads.length
         }
         within={root}
       />
@@ -190,7 +309,11 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             root={root}
             pull={data}
             summary={summary.data}
-            stale={summary.refreshing || !!summary.error}
+            stale={
+              summary.refreshing ||
+              !!summary.error ||
+              (!!fork && (paused || mismatch || (!ready && summary.data.state === "open")))
+            }
             revision={revision}
             comparison={files.generation}
             hasChanges={!!files.data?.files.length}
@@ -238,7 +361,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             <strong>
               <Person user={data.author} />
             </strong>
-            {discussion && <Attribution path={root} />}
+            {!fork && discussion && <Attribution path={root} />}
             <Timestamp date={data.created_at} />
           </div>
           <p>{data.body || "No description provided."}</p>
@@ -275,6 +398,7 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
             revision={ready ? revision : undefined}
             canManage={repo.can_push}
             canComment={canComment}
+            permitted={permitted}
             updating={conversations.refreshing || !!conversations.error}
             fileLink={ready && files.data!.files.includes(item.path) ? link(item.path) : undefined}
             refresh={conversations.retry}
@@ -315,7 +439,10 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
                 value={draft}
                 onChange={(event) => {
                   const value = event.target.value;
-                  if (!value || !writtenFor) setWrittenFor(value ? revision : undefined);
+                  if (!value || !writtenFor)
+                    setWrittenFor(
+                      value && revision ? { ...revision, generation: fork?.generation } : undefined,
+                    );
                   setDraft(value);
                   setValidation("");
                   post.clearError();
@@ -326,7 +453,10 @@ function PullPage({ root, repo }: { root: string; repo: Repo }) {
               <div className="notice">
                 The branches changed since you started writing. Review the refreshed files before
                 posting.{" "}
-                <button type="button" onClick={() => setWrittenFor(revision)}>
+                <button
+                  type="button"
+                  onClick={() => setWrittenFor({ ...revision, generation: fork?.generation })}
+                >
                   Use refreshed revision
                 </button>
               </div>

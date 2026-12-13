@@ -62,7 +62,13 @@ export async function open(page: Page, url: string, handlers: Record<string, Han
     if (handler) return handler(route, searchParams);
     expect(request.method()).toBe("GET");
     // Existing scenarios exercise the previous host's lists and root tree.
-    if (path === "/library" || path === "/library/stars" || /^\/repos\/\d+\/overview$/.test(path))
+    if (
+      path.endsWith("/community") ||
+      path === "/community-inbox" ||
+      path === "/library" ||
+      path === "/library/stars" ||
+      /^\/repos\/\d+\/overview$/.test(path)
+    )
       return failure(route, 404, "not_found");
     if (/^\/people\/[^/]+\/pins$/.test(path)) return route.fulfill({ json: { items: [] } });
     expect(replies[path]).toBeDefined();
@@ -104,6 +110,7 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("community-")) return ".community-frame";
   if (name.startsWith("personal-"))
     return ".library-search, .feed-intro, .library-entry:first-child, .pin-order, .pin-picker, .public-pins, .recent, .readme, .tip a";
   if (name.startsWith("tooling-"))

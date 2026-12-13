@@ -26,7 +26,7 @@ export function checkoutCommand(origin: string, repo: number, anonymous: boolean
     : `${client} pr checkout '${repo}' '${pull}' './repo-${repo}-pr-${pull}'`;
 }
 
-export function Checkout({ repo, pull }: { repo: Repo; pull?: number }) {
+export function Checkout({ repo, pull, fork }: { repo: Repo; pull?: number; fork?: boolean }) {
   const { user, checking } = useContext(Access);
   if (checking || (!user && repo.visibility !== "public")) return null;
   const command = checkoutCommand(window.location.origin, repo.id, !user, pull);
@@ -38,7 +38,9 @@ export function Checkout({ repo, pull }: { repo: Repo; pull?: number }) {
           <p>
             Run this Linux command from your trusted Git Platform installation. The destination
             directory must be new.
-            {pull && " This checks out the latest source commit with a detached HEAD."}
+            {fork
+              ? " This checks out the latest published revision with a detached HEAD. Later pushes to the fork are excluded."
+              : pull && " This checks out the latest source commit with a detached HEAD."}
           </p>
           <CopyValue label={pull ? "PR checkout command" : "gp clone command"} value={command} />
           <p className="subtle">

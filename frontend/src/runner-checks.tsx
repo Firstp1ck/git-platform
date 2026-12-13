@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { Link } from "react-router";
-import { Access, useRead, type Repo } from "./api";
+import { Access, useRead, type Fork, type Repo } from "./api";
 import { runnerChecks, unsupported, workflows } from "./automation";
 import { pin, type ReviewSummary } from "./landing";
 import { Loading, Problem } from "./ui";
@@ -18,7 +18,7 @@ export function RunnerChecks({
 }: {
   root: string;
   repo: Repo;
-  pull: { number: number; base: string };
+  pull: { number: number; base: string; fork?: Fork };
   summary: ReviewSummary;
   stale: boolean;
   paused: boolean;
@@ -31,7 +31,7 @@ export function RunnerChecks({
     version: generation,
   });
   const list = useRead(
-    repo.can_push && results.data && summary.state === "open" && summary.revision
+    !pull.fork && repo.can_push && results.data && summary.state === "open" && summary.revision
       ? repository + "/automation/workflows"
       : null,
     workflows,
@@ -80,7 +80,13 @@ export function RunnerChecks({
         ))
       )}
       {list.error && <Problem error={list.error} retry={refresh} />}
-      {repo.can_push && (
+      {pull.fork && !!current?.items.length && (
+        <p className="notice">
+          These checks cannot run on a fork revision. Branch protection blocks merging while they
+          are required.
+        </p>
+      )}
+      {!pull.fork && repo.can_push && (
         <Dispatch
           root={repository}
           items={ready && pair && summary.state === "open" ? (list.data?.items ?? []) : []}

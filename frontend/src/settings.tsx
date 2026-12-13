@@ -19,6 +19,7 @@ import {
   useRead,
   useWrite,
 } from "./api";
+import { CommunitySettings } from "./community-settings";
 import { IntegrationSettings } from "./integration-settings";
 import { AutomationSettings } from "./automation-settings";
 import { MergePolicy } from "./merge-policy";
@@ -55,7 +56,7 @@ function Visibility({ repo, change }: { repo: Repo; change: Change }) {
       </span>
       <span>
         {next === "public"
-          ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments. Releases, assets and packages will be public."
+          ? "Anyone will be able to clone all reachable branches and Git history, and read issues, reviews and comments. Releases, assets and packages will be public. Everyone can read existing visible discussions and fetch published fork revisions and their history, including earlier submissions."
           : "Only members will be able to read and clone this repository. All profile pins for it will be removed. Making it public again won’t restore them."}{" "}
         Discussion files stay member-only. Making a repository private cannot recall existing clones
         or downloaded copies. Independent forks also survive unpublishing.
@@ -307,13 +308,20 @@ export function Settings({ repo }: { repo: Repo }) {
   const [query] = useSearchParams();
   const root = "/repos/" + repo.id;
   const path = root + "/settings";
+  const community = query.get("tab") === "community";
   const integrations = query.get("tab") === "integrations";
   const automation = query.get("tab") === "automation";
   return (
     <>
       <nav aria-label="Repository settings" className="tabs">
-        <Link to={path} aria-current={!automation && !integrations ? "page" : undefined}>
+        <Link
+          to={path}
+          aria-current={!community && !automation && !integrations ? "page" : undefined}
+        >
           General
+        </Link>
+        <Link to={path + "?tab=community"} aria-current={community ? "page" : undefined}>
+          Community
         </Link>
         <Link to={path + "?tab=automation"} aria-current={automation ? "page" : undefined}>
           Automation
@@ -322,7 +330,9 @@ export function Settings({ repo }: { repo: Repo }) {
           Integrations
         </Link>
       </nav>
-      {integrations ? (
+      {community ? (
+        <CommunitySettings root={root} />
+      ) : integrations ? (
         <IntegrationSettings root={root} />
       ) : automation ? (
         <AutomationSettings root={root} />

@@ -400,7 +400,7 @@ test("historical PR files belong to saved replies and survive tab changes withou
   await page.getByLabel("Attach to").selectOption("Reply #9");
   await selectFile(page);
   await page.getByRole("link", { name: /Changed files/ }).click();
-  await page.getByRole("link", { name: /^Discussion/ }).click();
+  await page.getByRole("link", { name: /^Discussion \(/ }).click();
   await expect(page.getByLabel("Filename")).toHaveValue("build.bin");
   await link(page, "Issues").click();
   await button(page, "Stay").click();

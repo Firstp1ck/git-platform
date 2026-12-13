@@ -87,14 +87,26 @@ export function CopyValue({
   value,
   label,
   short = false,
+  iconOnly = false,
 }: {
   value: string;
   label: string;
   short?: boolean;
+  iconOnly?: boolean;
 }) {
-  return <Clipboard key={value} value={value} label={label} short={short} />;
+  return <Clipboard key={value} value={value} label={label} short={short} iconOnly={iconOnly} />;
 }
-function Clipboard({ value, label, short }: { value: string; label: string; short: boolean }) {
+function Clipboard({
+  value,
+  label,
+  short,
+  iconOnly,
+}: {
+  value: string;
+  label: string;
+  short: boolean;
+  iconOnly: boolean;
+}) {
   const [status, setStatus] = useState<"copied" | "manual" | "">("");
   useEffect(() => {
     if (status !== "copied") return;
@@ -125,6 +137,7 @@ function Clipboard({ value, label, short }: { value: string; label: string; shor
     <span className="copy">
       <code
         ref={text}
+        hidden={iconOnly && !manual}
         title={short ? value : undefined}
         tabIndex={manual ? 0 : undefined}
         onFocus={(e) => window.getSelection()?.selectAllChildren(e.currentTarget)}

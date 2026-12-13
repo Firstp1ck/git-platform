@@ -3,6 +3,7 @@ import {
   Access,
   ack,
   type Failure,
+  type Fork,
   type Repo,
   type Revision,
   useRead,
@@ -130,7 +131,7 @@ const actionNames = {
 type Props = {
   repo: Repo;
   root: string;
-  pull: { number: number; head: string; base: string };
+  pull: { number: number; head: string; base: string; fork?: Fork };
   summary: ReviewSummary;
   stale: boolean;
   revision?: Revision;
@@ -205,9 +206,18 @@ export function MergeTab({
   const key = fingerprint(summary);
   // A permission refresh can also reveal a new generation, even with identical tips.
   const [reviewed, setReviewed] = useState({ key, comparison });
+  const [draftKey, setDraftKey] = useState<string>();
+  const hasDraft =
+    !!pull.fork && (!!body || !!context || decision !== "approve" || status !== "pending");
   useEffect(() => {
-    if (!stale && comparison !== reviewed.comparison) setReviewed({ key, comparison });
-  }, [comparison, reviewed.comparison, key, stale]);
+    if (!hasDraft) setDraftKey(undefined);
+    else if (!draftKey) setDraftKey(key);
+  }, [hasDraft, draftKey, key]);
+  const reassignment = hasDraft && !!draftKey && draftKey !== key;
+  useEffect(() => {
+    if (!stale && comparison !== reviewed.comparison && (!pull.fork || revision))
+      setReviewed({ key, comparison });
+  }, [comparison, reviewed.comparison, key, stale, pull.fork, revision]);
   const [rejectedComparison, setRejectedComparison] = useState<number>();
   const moved =
     state === "open" &&
@@ -233,7 +243,7 @@ export function MergeTab({
     publish.locked;
   const canSubmit = !!pair && state === "open" && !moved;
   const canLand = canSubmit && !blocked && !unknown && !active;
-  const disabled = suspended || recovery || locked;
+  const disabled = suspended || recovery || locked || reassignment;
   function readiness() {
     if (stale) return "Review out of date";
     if (state === "merged") return "Recorded merge";
@@ -243,7 +253,7 @@ export function MergeTab({
     return summary.blockers.length ? "Queue available" : "Ready to submit";
   }
   const pending = vote.pending || report.pending || manage.pending || publish.pending;
-  const unsaved = !!body || !!context || locked;
+  const unsaved = !!body || !!context || locked || hasDraft;
   useEffect(() => dirty(unsaved), [dirty, unsaved]);
   useEffect(() => {
     if (!canDecide) {
@@ -421,6 +431,15 @@ export function MergeTab({
             before submitting.
           </p>
         )}
+        {reassignment && (
+          <div className="notice row">
+            The revision changed while you were preparing this review. Check the new comparison
+            before using your draft.
+            <button disabled={suspended || moved || locked} onClick={() => setDraftKey(key)}>
+              Use draft for this revision
+            </button>
+          </div>
+        )}
         {!!summary.blockers.length && (
           <ul>
             {summary.blockers.map((reason) => (
@@ -468,7 +487,7 @@ export function MergeTab({
           </div>
         )}
         {retry && (
-          <button disabled={!!checking || pending} onClick={retry}>
+          <button disabled={!!checking || pending || (!!pull.fork && stale)} onClick={retry}>
             Retry {retryLabel}
           </button>
         )}

@@ -92,7 +92,33 @@ export const pull = z.object({
 export const pulls = z.object({ items: z.array(pull) });
 const tips = z.object({ base_oid: oid, head_oid: oid });
 export const comment = tips.extend({ id, author: name, body: name, created_at: name });
-export const detail = pull.extend({ comments: z.array(comment) });
+const fork = z.object({
+  branch: name,
+  head_oid: z.string().regex(/^[a-f0-9]{40}$/),
+  ref: name,
+  generation: id,
+  ready: z.boolean(),
+  can_comment: z.boolean(),
+  can_update: z.boolean(),
+  source_id: id.nullable(),
+});
+export type Fork = z.infer<typeof fork>;
+export const detail = pull
+  .extend({ comments: z.array(comment), fork: fork.optional() })
+  .refine(({ author, head, state, number, fork }) => {
+    if (!fork) return !head.includes(":");
+    const prefix = "refs/git-platform/proposals/" + number + "/";
+    const suffix = fork.ref.slice(prefix.length);
+    return (
+      head === author + ":" + fork.branch &&
+      !fork.branch.includes(":") &&
+      fork.ref.startsWith(prefix) &&
+      positiveId.test(suffix) &&
+      Number(suffix) <= fork.generation &&
+      fork.can_update === (fork.source_id !== null) &&
+      (!fork.can_update || (fork.ready && fork.can_comment && state === "open"))
+    );
+  });
 export const comparison = z.object({
   revision: tips.extend({ merge_base_oid: oid }),
   files: z.array(name),
@@ -259,7 +285,11 @@ export function useRead<T>(
   schema: z.ZodType<T>,
   retain = false,
   page: string | null = null,
-  { version, withLifecycle }: { version?: number; withLifecycle?: boolean } = {},
+  {
+    version,
+    withLifecycle,
+    related,
+  }: { version?: number; withLifecycle?: boolean; related?: boolean } = {},
 ) {
   const { fail, checkPermissions } = useContext(Access);
   const [generation, setGeneration] = useState(0);
@@ -316,7 +346,8 @@ export function useRead<T>(
       },
       (error: Failure) => {
         if (signal.aborted) return;
-        fail(error);
+        // A denied fork or upstream lookup must not evict the current repository.
+        if (!related || error.status === 401 || error.code === "csrf_failed") fail(error);
         setResult((previous) => ({
           path,
           page,
@@ -337,7 +368,7 @@ export function useRead<T>(
       },
     );
     return () => controller.abort();
-  }, [path, page, schema, generation, fail, retain, version, withLifecycle]);
+  }, [path, page, schema, generation, fail, retain, version, withLifecycle, related]);
   const matching = result?.path === path && result.page === page ? result : undefined;
   const current =
     matching?.generation === generation && matching.version === version ? matching : undefined;
