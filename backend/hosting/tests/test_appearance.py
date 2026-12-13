@@ -153,3 +153,28 @@ class AppearanceTests(BackendCase):
             self.post(self.owner, ACCOUNT, **change(selected, 1)).json(), {"version": 2}
         )
         self.assertEqual(self.owner.get(ACCOUNT).json()["settings"], selected)
+
+    def test_library_limit_and_unsafe_opposite_variant(self):
+        item = self.saved["themes"][0]
+        for _ in range(CONTRACT["limits"]["themes"] - 1):
+            self.saved["themes"].append(dict(item, id="personal:" + str(uuid4())))
+        self.assertEqual(self.post(self.owner, ACCOUNT, **change(self.saved)).json(), SAMPLE["ack"])
+        excess = dict(item, id="personal:" + str(uuid4()))
+        too_many = dict(self.saved, themes=[*self.saved["themes"], excess])
+        self.error(self.post(self.owner, ACCOUNT, **change(too_many, 1)), 400, "invalid_input")
+        item["palette"]["variants"]["light"]["focus"] = "#EEEEEE"
+        self.error(self.post(self.owner, ACCOUNT, **change(self.saved, 1)), 400, "invalid_input")
+        self.assertEqual(self.owner.get(ACCOUNT).json()["version"], 1)
+
+    def test_catalog_is_public_only_for_the_configured_operator_file(self):
+        for path in (self.root / "themes.json", self.file.with_name("alias.json")):
+            if path.parent == self.root:
+                path.touch(mode=0o600)
+                path.write_bytes(self.file.read_bytes())
+            else:
+                path.symlink_to(self.file)
+            with patch.dict(os.environ, GIT_PLATFORM_THEMES=str(path)):
+                result = browser().get(CATALOG)
+                self.assertEqual(result.json()["configuration"], "invalid")
+                self.assertEqual(result.json()["themes"], [])
+                self.assertNotIn(str(path).encode(), result.content)
