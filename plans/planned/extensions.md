@@ -118,3 +118,12 @@ The first design council used Sol for the implementation perspective.
 Opus exhausted its Claude Code and Antigravity quotas. Astra and Sol
 agreed with the initial design. Neon identified the edge cases specified
 above. The council had two distinct inference providers.
+
+The isolated extension checkout lacked the shared catalog test change.
+The integrated access checks now cover the owner-only catalog. The Sol
+review found two issues. An exact file rollback can reactivate matching
+approvals, so the operator guide requires a fresh generation and a test
+checks that pending deliveries stop. Keyboard focus was lost after a
+successful removal followed by a failed read. Chromium reproduced the
+failure and verified recovery after the permission check. The focused
+run passed 38 backend, 15 CLI and 22 browser tests.

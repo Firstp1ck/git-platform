@@ -132,3 +132,10 @@ The first design council used Sol for the implementation perspective.
 Opus exhausted its Claude Code and Antigravity quotas. Astra and Sol
 agreed with the initial design. Neon identified the edge cases specified
 above. The council had two distinct inference providers.
+
+The Sol backend review identified incomplete contrast checks on raised
+surfaces and a leaked file descriptor when the shared catalog path was
+a directory. Both failed before the fix. All 11 backend appearance tests
+now pass. The shared fixture records the five additional color pairs for
+the client and server. The native reviewer preset was unavailable, so
+Sol ran directly with read-only instructions.
