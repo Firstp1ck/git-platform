@@ -233,7 +233,7 @@ export function Directory(location: Location) {
           {movedMessage}
         </p>
       )}
-      {summary.data?.readme && <Readme file={summary.data.readme} />}
+      {summary.data?.readme && <Readme file={summary.data.readme} items={summary.data.items} />}
       <div id={root ? "files" : undefined} tabIndex={root ? -1 : undefined} className="directory">
         {!data.items.length && <p className="notice">This directory is empty.</p>}
         {data.items.map((item) =>

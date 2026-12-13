@@ -396,16 +396,13 @@ function App() {
               </section>
             ) : (
               <Routes>
-                <Route path="/" element={<Library key={location.key} />} />
+                <Route path="/" element={<Library />} />
                 <Route path="/explore" element={<Explore />} />
                 <Route path="/account" element={user ? <Account user={user} /> : redirect} />
                 <Route path="/feed" element={user ? <Feed key={location.key} /> : redirect} />
                 <Route path="/account/pins" element={user ? <PinEditor /> : redirect} />
                 <Route path="/activity" element={user ? <Activity /> : redirect} />
-                <Route
-                  path="/starred"
-                  element={user ? <Library key={location.key} stars /> : redirect}
-                />
+                <Route path="/starred" element={user ? <Library key="stars" stars /> : redirect} />
                 <Route path="/people/:user" element={<Profile />} />
                 <Route path="/r/:owner/:name" element={<Alias />} />
                 <Route

@@ -84,11 +84,15 @@ export function libraryPage(page: number) {
         data.next === (data.total > page * 25 ? page + 1 : null),
     );
 }
-export function useLibrary(stars: boolean, params: URLSearchParams | null) {
+export function useLibrary(
+  stars: boolean,
+  params: URLSearchParams | null,
+  visit: string | null = null,
+) {
   const page = Number(params?.get("page") ?? 1);
   const schema = useMemo(() => libraryPage(page), [page]);
   const path = stars ? "/library/stars" : "/library";
-  return useRead(params ? path + (params.size ? "?" + params : "") : null, schema);
+  return useRead(params ? path + (params.size ? "?" + params : "") : null, schema, false, visit);
 }
 
 export function unsupported(error?: Failure) {

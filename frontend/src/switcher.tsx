@@ -47,6 +47,7 @@ export function Switcher({ current }: { current: number }) {
 }
 
 function Recent({ current, close }: { current: number; close: () => void }) {
+  const search = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const valid = !q || validSearch(q);
   const { data, error, retry } = useRead(
@@ -62,6 +63,7 @@ function Recent({ current, close }: { current: number; close: () => void }) {
         </button>
       </div>
       <input
+        ref={search}
         id="recent"
         type="search"
         autoFocus
@@ -73,7 +75,13 @@ function Recent({ current, close }: { current: number; close: () => void }) {
       {!valid ? (
         <p role="alert">{searchHint}</p>
       ) : error ? (
-        <Problem error={error} retry={retry}>
+        <Problem
+          error={error}
+          retry={() => {
+            search.current?.focus();
+            retry();
+          }}
+        >
           {unsupported(error) && (
             <>
               Switching isn’t available on this host. <Link to="/">View repositories</Link>

@@ -45,10 +45,16 @@ test("home login, visible chips, independent filter removal, history and Stars",
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(home);
   await expect(page.getByText(/1 estimate missing/)).toBeVisible();
-  await page.getByRole("link", { name: "Previous" }).click();
+  const results = page.getByRole("region", { name: "Repository results" });
+  await page.getByRole("link", { name: "Previous" }).press("Enter");
+  await expect(results).toBeFocused();
+  await expect(page.locator(".library-entry").first()).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".library-entry").first()).toBeFocused();
   await expect(page).toHaveURL("/?q=guide&language=python");
   await page.goBack();
-  await page.getByRole("link", { name: /Remove Language/ }).click();
+  await page.getByRole("link", { name: /Remove Language/ }).press("Enter");
+  await expect(results).toBeFocused();
   await expect(page).toHaveURL("/?q=guide");
   await expect(page.getByText("Language estimate unavailable")).toBeVisible();
   expect(queries).toContain("q=guide&language=python&page=2");
@@ -75,7 +81,9 @@ test("home login, visible chips, independent filter removal, history and Stars",
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("leading zeros");
   await page.getByLabel("Minimum stars").fill("1");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).press("Enter");
+  await expect(results).toBeFocused();
+  await expect(page.getByLabel("Exact owner", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /Remove Ownership/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /example.*visitor/ })).toBeVisible();
   await capture(page, "personal-library");
@@ -217,9 +225,12 @@ test("one revision supplies inert Markdown and files, jump focuses files, refres
     [path]: (r, q) => {
       expect(q.toString()).toBe("ref=main");
       return r.fulfill({
-        json: count++
-          ? sample.skipped
-          : { ...sample.overview, readme: { ...sample.overview.readme, text } },
+        json:
+          ++count === 3
+            ? { ...sample.skipped, items: [{ name: "README.md", kind: "blob" }] }
+            : count === 2
+              ? sample.skipped
+              : { ...sample.overview, readme: { ...sample.overview.readme, text } },
       });
     },
     [repo + "/tree"]: (r) => failure(r, 503, "unexpected_request"),
@@ -239,7 +250,10 @@ test("one revision supplies inert Markdown and files, jump focuses files, refres
   await expect(page.getByText(sample.skipped.oid)).toBeVisible();
   await expect(file).toHaveCount(0);
   await expect(page.getByText("Guide")).toHaveCount(0);
-  expect(count).toBe(2);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.locator("article")).toContainText("not valid UTF-8");
+  await expect(page.getByRole("link", { name: "README.md", exact: true })).toBeVisible();
+  expect(count).toBe(3);
 });
 
 test("branch denial and transient overview failure never fall back to tree", async ({ page }) => {
@@ -283,8 +297,15 @@ test("recover recent search without reopening, then discard it on access loss", 
   await page.getByRole("button", { name: "Switch repository" }).click();
   const input = page.getByRole("searchbox");
   await input.fill("guide");
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).press("Enter");
+  await expect(input).toBeFocused();
   await expect(input).toHaveValue("guide");
+  await expect(page.getByRole("link", { name: /guide/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const toggle = page.getByRole("button", { name: "Switch repository" });
+  await expect(toggle).toBeFocused();
+  await toggle.press("Enter");
+  await input.fill("guide");
   await expect(page.getByRole("link", { name: /guide/ })).toBeVisible();
   allowed = false;
   await page.getByLabel("Refresh access").click();

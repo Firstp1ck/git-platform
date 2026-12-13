@@ -60,12 +60,23 @@ function blocks(text: string) {
   return content;
 }
 
-export function Readme({ file }: { file: z.infer<typeof readme> }) {
+export function Readme({
+  file,
+  items,
+}: {
+  file: z.infer<typeof readme>;
+  items: z.infer<typeof tree>["items"];
+}) {
   return (
     <article className="readme" aria-label={file.name}>
       <strong className="subtle">{file.name}</strong>
       {file.kind !== "text" ? (
-        <p>{reasons[file.kind]}</p>
+        <p>
+          {file.kind === "unsupported" &&
+          items.some((item) => item.name === file.name && item.kind === "blob")
+            ? "This README is not valid UTF-8."
+            : reasons[file.kind]}
+        </p>
       ) : file.name.toLowerCase().endsWith(".md") ? (
         blocks(file.text)
       ) : (

@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { BookMarked, Plus, Search, Star, X } from "lucide-react";
 import { Access, explore, repos, useRead } from "./api";
@@ -49,14 +49,17 @@ function SearchForm({
   params,
   stars,
   path,
+  expanded,
+  setExpanded,
 }: {
   params: URLSearchParams;
   stars: boolean;
   path: string;
+  expanded: boolean;
+  setExpanded: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
   const [problem, setProblem] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
   const [changed, setChanged] = useState(false);
   const defaultOrder = stars ? "starred" : "changed";
   const order = params.get("sort") ?? defaultOrder;
@@ -284,10 +287,18 @@ function Legacy({ stars, before }: { stars: boolean; before: string | null }) {
 
 export function Library({ stars = false }: { stars?: boolean }) {
   const [params] = useSearchParams();
+  const { key } = useLocation();
+  const [expanded, setExpanded] = useState(false);
+  const results = useRef<HTMLElement>(null);
+  const visit = useRef(key);
+  useLayoutEffect(() => {
+    if (key !== visit.current) results.current?.focus();
+    visit.current = key;
+  }, [key]);
   const path = stars ? "/starred" : "/";
   const problem = queryProblem(params, stars);
   const before = params.get("before");
-  const { data, error, retry } = useLibrary(stars, problem || before ? null : params);
+  const { data, error, retry } = useLibrary(stars, problem || before ? null : params, key);
   const filtered = activeFilters(params).length > 0;
   const link = (page: number) => pageLink(path, params, page === 1 ? null : page, "page");
   const legacy = unsupported(error);
@@ -319,67 +330,79 @@ export function Library({ stars = false }: { stars?: boolean }) {
         </div>
       ) : (
         <>
-          {!legacy && <SearchForm params={params} stars={stars} path={path} />}
-          {legacy || before ? (
-            <Legacy stars={stars} before={before} />
-          ) : error ? (
-            <Problem error={error} retry={retry} />
-          ) : !data ? (
-            <Loading>Loading repositories</Loading>
-          ) : (
-            <>
-              <div className="row result-count" role="status">
-                <strong>
-                  {data.total} {data.total === 1 ? "repository" : "repositories"} · Page {data.page}
-                </strong>
-                <span className="subtle">Language estimates count files by extension.</span>
-                {data.unknown > 0 && (
-                  <span>
-                    {data.unknown} {data.unknown === 1 ? "estimate" : "estimates"} missing
-                    {params.has("language") ? " among otherwise matching repositories" : ""}.
-                  </span>
-                )}
-              </div>
-              <section className="panel">
-                {data.items.length ? (
-                  data.items.map((item) => <Entry key={item.repo.id} item={item} />)
-                ) : (
-                  <div className="empty">
-                    <h2>
-                      {data.total
-                        ? "No repositories on this page"
-                        : filtered
-                          ? "No matching repositories"
-                          : stars
-                            ? "No starred repositories yet"
-                            : "No repositories yet"}
-                    </h2>
-                    {data.page > 1 ? (
-                      <Link to={link(1)}>First page</Link>
-                    ) : filtered ? (
-                      <Link to={path}>Show all</Link>
-                    ) : stars ? (
-                      <Link to="/explore">Explore repositories</Link>
-                    ) : (
-                      <p>Create a private repository or ask an owner for access.</p>
-                    )}
-                  </div>
-                )}
-              </section>
-              <nav className="row pages" aria-label="Result pages">
-                {data.page > 1 && (
-                  <Link className="button" to={link(data.page - 1)}>
-                    Previous
-                  </Link>
-                )}
-                {data.next && (
-                  <Link className="button push" to={link(data.next)}>
-                    Next
-                  </Link>
-                )}
-              </nav>
-            </>
+          {!legacy && (
+            <SearchForm
+              key={key}
+              params={params}
+              stars={stars}
+              path={path}
+              expanded={expanded}
+              setExpanded={setExpanded}
+            />
           )}
+          <section aria-label="Repository results" tabIndex={-1} ref={results}>
+            {legacy || before ? (
+              <Legacy stars={stars} before={before} />
+            ) : error ? (
+              <Problem error={error} retry={retry} />
+            ) : !data ? (
+              <Loading>Loading repositories</Loading>
+            ) : (
+              <>
+                <div className="row result-count" role="status">
+                  <strong>
+                    {data.total} {data.total === 1 ? "repository" : "repositories"} · Page{" "}
+                    {data.page}
+                  </strong>
+                  <span className="subtle">Language estimates count files by extension.</span>
+                  {data.unknown > 0 && (
+                    <span>
+                      {data.unknown} {data.unknown === 1 ? "estimate" : "estimates"} missing
+                      {params.has("language") ? " among otherwise matching repositories" : ""}.
+                    </span>
+                  )}
+                </div>
+                <section className="panel">
+                  {data.items.length ? (
+                    data.items.map((item) => <Entry key={item.repo.id} item={item} />)
+                  ) : (
+                    <div className="empty">
+                      <h2>
+                        {data.total
+                          ? "No repositories on this page"
+                          : filtered
+                            ? "No matching repositories"
+                            : stars
+                              ? "No starred repositories yet"
+                              : "No repositories yet"}
+                      </h2>
+                      {data.page > 1 ? (
+                        <Link to={link(1)}>First page</Link>
+                      ) : filtered ? (
+                        <Link to={path}>Show all</Link>
+                      ) : stars ? (
+                        <Link to="/explore">Explore repositories</Link>
+                      ) : (
+                        <p>Create a private repository or ask an owner for access.</p>
+                      )}
+                    </div>
+                  )}
+                </section>
+                <nav className="row pages" aria-label="Result pages">
+                  {data.page > 1 && (
+                    <Link className="button" to={link(data.page - 1)}>
+                      Previous
+                    </Link>
+                  )}
+                  {data.next && (
+                    <Link className="button push" to={link(data.next)}>
+                      Next
+                    </Link>
+                  )}
+                </nav>
+              </>
+            )}
+          </section>
         </>
       )}
     </>
