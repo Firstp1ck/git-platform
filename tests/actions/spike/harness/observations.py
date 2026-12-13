@@ -1,8 +1,10 @@
 """Reference controller verdicts for M0 observation sequences.
 
 judge(case) applies the derivation rules frozen in
-negative/observations.json to one case's preconditions and sequence and
-returns per-frame verdicts plus the derived terminal state. It is a
+negative/observations.json (revision 2) and the refinements in
+negative/observations-r3.json (revision 3) to one case's preconditions and
+sequence, and returns per-frame verdicts plus the derived terminal state.
+judge_dispatch(case) applies negative/dispatch-ids.json. It is a
 declarative oracle check for simulated control-channel input, not an
 engine or a controller implementation.
 """
@@ -33,6 +35,9 @@ def judge(case):
     for frame in case["sequence"]:
         if frame["source"] == "observer" and active_claim is not None and frame["claim"] < active_claim:
             frames.append(["reject", "superseded_claim"])
+            continue
+        if frame["source"] == "observer" and teardown:
+            frames.append(["reject", "after_teardown"])
             continue
         verdict = _judge_frame(frame, seen, permits, launches, exits, skips)
         if verdict[0] == "accept" and frame["source"] == "observer":
@@ -80,13 +85,14 @@ def judge(case):
         if k in exits
     ]
     return {"frames": frames, "missing": missing, "terminal_job_state": state,
-            "terminal_reason": reason, "accepted_step_records": records}
+            "terminal_reason": reason, "accepted_step_records": records, "reusable": teardown}
 
 
 def _judge_frame(frame, seen, permits, launches, exits, skips):
     if frame["source"] != "observer":
         return ["reject", "guest_source_not_evidence"]
-    seq = frame["seq"]
+    # Sequence numbers restart per claim generation (revision 3, F3).
+    seq = (frame["claim"], frame["seq"])
     if seq in seen:
         if seen[seq] == _content(frame):
             return ["ignore_duplicate", "same_seq_same_content"]
@@ -114,3 +120,25 @@ def _judge_frame(frame, seen, permits, launches, exits, skips):
         skips.add(key)
     seen[seq] = _content(frame)
     return ["accept", None]
+
+
+def judge_dispatch(case):
+    """Return one verdict per delivery: new, duplicate or conflicting.
+
+    Identity is (kind, id), carried outside the payload. Equal payloads
+    under different IDs are distinct occurrences; a replayed ID with the
+    same payload is a duplicate; a replayed ID with another payload is
+    rejected and the first delivery is kept.
+    """
+    seen = {}
+    verdicts = []
+    for delivery in case["deliveries"]:
+        key = (delivery["kind"], delivery["id"])
+        if key not in seen:
+            seen[key] = delivery["payload"]
+            verdicts.append("new")
+        elif seen[key] == delivery["payload"]:
+            verdicts.append("duplicate")
+        else:
+            verdicts.append("conflicting")
+    return {"verdicts": verdicts, "occurrences": len(seen)}

@@ -1,7 +1,7 @@
 {
   "schema": "git-platform/actions-compatibility",
   "schema_version": 1,
-  "manifest_version": "m0-freeze-2",
+  "manifest_version": "m0-freeze-3",
   "frozen": "2026-12-13",
   "plan": {
     "path": "plans/planned/github-actions.md",
@@ -371,7 +371,10 @@
         "M0 step 1",
         "checklist 8",
         "ADV-02"
-      ]
+      ],
+      "event_repos": {
+        "spike/events/push-shared-matrix.json": "shared-matrix"
+      }
     },
     "m0.checkout-composite": {
       "expected": "spike/expected/checkout-composite.json",
@@ -382,7 +385,13 @@
       "plan": [
         "M0 step 1",
         "checklist 8"
-      ]
+      ],
+      "amendments": [
+        "spike/expected/checkout-composite-r3.json"
+      ],
+      "event_repos": {
+        "spike/events/push-checkout-composite.json": "checkout-composite"
+      }
     },
     "m0.lifecycle": {
       "expected": "spike/expected/lifecycle.json",
@@ -394,7 +403,10 @@
         "M0 step 1",
         "checklist 8",
         "ADV-02"
-      ]
+      ],
+      "event_repos": {
+        "spike/events/push-lifecycle.json": "lifecycle"
+      }
     },
     "m0.process-outcomes": {
       "expected": "spike/expected/process-outcomes.json",
@@ -405,7 +417,13 @@
       "plan": [
         "ADV-02",
         "checklist 10"
-      ]
+      ],
+      "amendments": [
+        "spike/expected/process-outcomes-r3.json"
+      ],
+      "event_repos": {
+        "spike/events/dispatch-process-outcomes.json": "process-outcomes"
+      }
     },
     "m0.transport": {
       "expected": "spike/expected/transport.json",
@@ -415,10 +433,18 @@
         "spike/events/dispatch-cache-probe-2.json",
         "spike/events/dispatch-cache-probe-3.json"
       ],
-      "repo": "shared-matrix, cache-probe",
       "plan": [
         "M0 step 2",
         "checklist 9"
+      ],
+      "event_repos": {
+        "spike/events/push-shared-matrix.json": "shared-matrix",
+        "spike/events/dispatch-cache-probe-1.json": "cache-probe",
+        "spike/events/dispatch-cache-probe-2.json": "cache-probe",
+        "spike/events/dispatch-cache-probe-3.json": "cache-probe"
+      },
+      "amendments": [
+        "spike/expected/transport-r3.json"
       ]
     },
     "m0.observations": {
@@ -427,6 +453,15 @@
         "M0 step 3",
         "checklist 10",
         "ADV-02"
+      ],
+      "events": [
+        "spike/events/dispatch-forged-success.json"
+      ],
+      "event_repos": {
+        "spike/events/dispatch-forged-success.json": "negative"
+      },
+      "amendments": [
+        "spike/negative/observations-r3.json"
       ]
     },
     "m0.invariants": {
@@ -449,7 +484,16 @@
       "plan": [
         "M0 step 3",
         "checklist 10"
-      ]
+      ],
+      "amendments": [
+        "spike/negative/refusals-r3.json"
+      ],
+      "event_repos": {
+        "spike/events/dispatch-ignored-keys.json": "negative",
+        "spike/events/dispatch-unsupported-on-skipped-branch.json": "negative",
+        "spike/events/dispatch-unmapped-label.json": "negative",
+        "spike/events/dispatch-unpinned-remote-action.json": "negative"
+      }
     },
     "m0.boundary": {
       "expected": "spike/expected/boundary.json",
@@ -462,7 +506,10 @@
         "checklist 7, 10",
         "ADV-01",
         "SOL-01"
-      ]
+      ],
+      "event_repos": {
+        "spike/events/dispatch-boundary.json": "boundary"
+      }
     },
     "m0.profile": {
       "expected": "spike/expected/profile.json",
@@ -470,6 +517,25 @@
         "M0 host preflight",
         "Product decisions before enablement",
         "checklist 4, 7"
+      ]
+    },
+    "m0.dispatch-ids": {
+      "expected": "spike/negative/dispatch-ids.json",
+      "events": [
+        "spike/events/dispatch-cache-probe-1.json",
+        "spike/events/dispatch-cache-probe-2.json",
+        "spike/events/dispatch-cache-probe-3.json",
+        "spike/events/dispatch-ignored-keys.json"
+      ],
+      "event_repos": {
+        "spike/events/dispatch-cache-probe-1.json": "cache-probe",
+        "spike/events/dispatch-cache-probe-2.json": "cache-probe",
+        "spike/events/dispatch-cache-probe-3.json": "cache-probe",
+        "spike/events/dispatch-ignored-keys.json": "negative"
+      },
+      "plan": [
+        "M0 step 3",
+        "checklist 10"
       ]
     }
   },
@@ -479,8 +545,8 @@
       "size": 1637
     },
     "spike/README.md": {
-      "sha256": "90d7c487a513bb9371e049c131dddbaa7645a045cedf66230f32717831aa1021",
-      "size": 4801
+      "sha256": "a008351be698beee76d9a663d539529b994a515b9d24d6e77854d137174bf136",
+      "size": 8457
     },
     "spike/events/dispatch-boundary.json": {
       "sha256": "c827cabf13647ed3e3aa3b0ec8be201366984495049dde641373d78e344223e3",
@@ -538,6 +604,10 @@
       "sha256": "799096bccae578d48b8b6ffbd80bf1b4f9c1af6f6f478727673a27e1bdf70119",
       "size": 4099
     },
+    "spike/expected/checkout-composite-r3.json": {
+      "sha256": "a7107e27b645c1ee38a7bc8dd6c4166ae81a0a04e38206a80d6ad56a6baa7729",
+      "size": 1014
+    },
     "spike/expected/checkout-composite.json": {
       "sha256": "40df9b91535ae3adcdf661f94cb15048fbeb86ed622fe9e2ec952288bec6a9f4",
       "size": 3762
@@ -545,6 +615,10 @@
     "spike/expected/lifecycle.json": {
       "sha256": "32bbc7235538b76df44a60e415706d92cd095642aa5f3fea3cec20cf93db7168",
       "size": 3830
+    },
+    "spike/expected/process-outcomes-r3.json": {
+      "sha256": "ffff8b4ab30c3470c3ae21df01b04bd32f08153ec50240dd23e3ab04d13b5ec3",
+      "size": 998
     },
     "spike/expected/process-outcomes.json": {
       "sha256": "fcaf168dcf0d5ed05b86d67cfdd5b880221ab37a464bf29c2aecf1dcb7a502c9",
@@ -558,17 +632,33 @@
       "sha256": "86a3abc979b6557b8c6b44cb43c30a9792beb6e778dd69953979410f84540665",
       "size": 14916
     },
+    "spike/expected/transport-r3.json": {
+      "sha256": "b6c9f3d1c787b27e2a14d671b48694aec2ffe1ad820f91b21a07aaa975d2277f",
+      "size": 1714
+    },
     "spike/expected/transport.json": {
       "sha256": "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402",
       "size": 14475
+    },
+    "spike/negative/dispatch-ids.json": {
+      "sha256": "63692a2926e05feaed60a2170f64be557ce5174a8fb83852f51c303f2cd6f4ae",
+      "size": 2698
     },
     "spike/negative/invariants.json": {
       "sha256": "c8d3992bbcf3b4473d24f10ca6242303eaee21ee7854cbf01dee7f487ad03991",
       "size": 4175
     },
+    "spike/negative/observations-r3.json": {
+      "sha256": "a7feca00b8cea7139a3ac7173615bfd8c20ebaca660f3f5caedf7bb3d1d0eb60",
+      "size": 15970
+    },
     "spike/negative/observations.json": {
       "sha256": "4599d3893cb168b3ee3fd6800432202b92c844aae1cfdace840820abe6673c52",
       "size": 24712
+    },
+    "spike/negative/refusals-r3.json": {
+      "sha256": "7713c2b3e8e8cd8a0b232704f7fe79d9e3198abb5bc2d0e94aa3038c19f3f709",
+      "size": 4024
     },
     "spike/negative/refusals.json": {
       "sha256": "b42326833fe2d8d93cf11df490f2036c8d371c331ca4da735bd868eb710a710b",
@@ -844,15 +934,34 @@
       "manifest_version": "m0-freeze-1",
       "commit": "a78e3e6",
       "plan_revision": "5874e54479e122b9a57f6f343d2d1e23ae5c9100"
+    },
+    {
+      "manifest_version": "m0-freeze-2",
+      "commit": "9f4985b",
+      "note": "files listed then are unchanged in freeze-3 except README.md",
+      "changes": [
+        "expected/transport.json: protobuf field names on the wire; download v5 sends ListArtifacts by name_filter (no latest), ListArtifacts by id_filter, GetSignedArtifactURL with the listed artifact's backend IDs, then GET; digest mismatch only warns; upload and cache request bodies; local and unsupported origin cases",
+        "negative/observations.json: explicit permit and cleanup preconditions, per-frame verdicts separate from the derived terminal job state, a full omitted-step sequence and a suppressed-step case",
+        "negative/invariants.json: approved privilege profile",
+        "expected/process-outcomes.json: memory budget from M2 and the rule that a guest-only OOM record leaves the observation unproved",
+        "new expected/profile.json, expected/boundary.json, repos/boundary/, events/dispatch-boundary.json and trust-boundaries.md",
+        "pending decisions resolved or narrowed; maintenance owner recorded for the spike"
+      ],
+      "pending_decisions": [
+        "engine candidate: M0 outcome, see trust-boundaries.md and the decision record under spike/evidence/"
+      ]
     }
   ],
   "changes": [
-    "expected/transport.json: protobuf field names on the wire; download v5 sends ListArtifacts by name_filter (no latest), ListArtifacts by id_filter, GetSignedArtifactURL with the listed artifact's backend IDs, then GET; digest mismatch only warns; upload and cache request bodies; local and unsupported origin cases",
-    "negative/observations.json: explicit permit and cleanup preconditions, per-frame verdicts separate from the derived terminal job state, a full omitted-step sequence and a suppressed-step case",
-    "negative/invariants.json: approved privilege profile",
-    "expected/process-outcomes.json: memory budget from M2 and the rule that a guest-only OOM record leaves the observation unproved",
-    "new expected/profile.json, expected/boundary.json, repos/boundary/, events/dispatch-boundary.json and trust-boundaries.md",
-    "pending decisions resolved or narrowed; maintenance owner recorded for the spike"
+    "round-one fixture review corrections added as new files; freeze-2 fixture files are unchanged and keep their hashes",
+    "negative/observations-r3.json (F3, F5, F7, F8): per-claim sequence scope, stale collision after fencing and cleanup, out-of-band transport loss with identical and changed retries, non-reusable slot until verified teardown, missing post step on a passing checkout-composite, late trusted result after cancel, conflict 0 then 74 then success",
+    "negative/dispatch-ids.json (F4): cache-run occurrence IDs and concurrency dispatch IDs outside the payload",
+    "negative/refusals-r3.json (F6): single-key isolation for each ignored key, permissions {} against default contents read, combined refusal must name every key",
+    "expected/process-outcomes-r3.json (F1): step 2 output only after step 1 success; open handle at 120 s with EOF wait is a timeout failure with no step 2 launch",
+    "expected/transport-r3.json (SOL-F1, Neon F2, F10): artifact allow and refuse lists for A, B, C and other runs; fresh guest per cache run and fresh double per trilogy, payload absent before restore",
+    "expected/checkout-composite-r3.json (F9): synthetic cleanliness checks after checkout and after post cleanup",
+    "fixtures (F12): every fixture names machine-resolvable repo keys per event; m0.observations names its forged-success event; transport no longer uses a comma-joined repo",
+    "README.md: freeze-3 note and M0 run instructions"
   ],
   "resolved_decisions": [
     {
@@ -876,7 +985,9 @@
     }
   ],
   "pending_decisions": [
-    "engine candidate: M0 outcome, see trust-boundaries.md and the decision record under spike/evidence/"
+    "engine candidate: M0 failed on the observer boundary for T1 and T2; owner to choose a costed alternative (spike/evidence/decision-m0-2026-12-13.md)",
+    "F6: materialize the single-key and permissions {} workflows of negative/refusals-r3.json in the negative companion repository (needs a new companion commit)",
+    "freeze-3 expectations other than observations-r3 and dispatch-ids have no engine run against them"
   ],
   "deviations": [
     {

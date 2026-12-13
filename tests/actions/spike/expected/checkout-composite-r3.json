@@ -1,0 +1,28 @@
+{
+ "fixture_id": "m0.checkout-composite",
+ "fixture_revision": 3,
+ "correction": "F9",
+ "extends": {
+  "path": "expected/checkout-composite.json"
+ },
+ "synthetic_cleanliness_checks": [
+  {
+   "when": "after step 1 (checkout) and before step 2 (composite)",
+   "checks": [
+    "git status --porcelain is empty",
+    "HEAD and tree equal git_after_checkout",
+    "the local Git config holds no http.<url>.extraheader and no credential entry",
+    "no file outside the checked-out tree was added under the workspace"
+   ]
+  },
+  {
+   "when": "after step 4 (post checkout cleanup)",
+   "checks": [
+    "the local Git config holds no http.<url>.extraheader and no credential entry",
+    "the synthetic token value is absent from the workspace and the local Git config"
+   ]
+  }
+ ],
+ "token": "the job token is the synthetic fixture value from the controller; no real credential is used or searched for",
+ "verify_with": "independent Git plumbing on a host-held workspace snapshot, not checkout logs or guest reports"
+}

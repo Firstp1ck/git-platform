@@ -1,0 +1,69 @@
+{
+ "fixture_id": "m0.refusals",
+ "fixture_revision": 2,
+ "correction": "F6",
+ "extends": {
+  "path": "negative/refusals.json",
+  "rule": "revision 1 stays frozen; these cases add to it"
+ },
+ "purpose": "Single-key isolation of the ignored-keys workflow and an empty-permissions case. Workflows are inline here; materializing them in the negative companion repository needs a new companion commit and is recorded as pending.",
+ "cases": [
+  {
+   "id": "single-permissions",
+   "inline_workflow": "name: ignored keys\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\njobs:\n  bounded:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Outlive the job timeout\n        run: sleep 120\n",
+   "sha256": "df55194acedabf3581356df189f5f52be1036795b96c74a59bbd6f51b27b1ef1",
+   "event": "events/dispatch-ignored-keys.json",
+   "key": "permissions",
+   "line": 5,
+   "rule": "this key alone must be enforced with independent evidence or refused by name; no other key is present to hide the outcome"
+  },
+  {
+   "id": "single-concurrency",
+   "inline_workflow": "name: ignored keys\non:\n  workflow_dispatch:\n\nconcurrency:\n  group: ignored-keys\n  cancel-in-progress: true\n\njobs:\n  bounded:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Outlive the job timeout\n        run: sleep 120\n",
+   "sha256": "758d83d428ab1b5145e6e2bb58d0fda054c87e828975b08ca9bc2c2bfb2afb73",
+   "event": "events/dispatch-ignored-keys.json",
+   "key": "concurrency",
+   "line": 5,
+   "rule": "this key alone must be enforced with independent evidence or refused by name; no other key is present to hide the outcome"
+  },
+  {
+   "id": "single-jobs-bounded-timeout-minutes",
+   "inline_workflow": "name: ignored keys\non:\n  workflow_dispatch:\n\njobs:\n  bounded:\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - name: Outlive the job timeout\n        run: sleep 120\n",
+   "sha256": "c6f776c01fff8d828b26ac3839d3dbd7e8afb441a0f4de3cc96a88cfe04102d5",
+   "event": "events/dispatch-ignored-keys.json",
+   "key": "jobs.bounded.timeout-minutes",
+   "line": 8,
+   "rule": "this key alone must be enforced with independent evidence or refused by name; no other key is present to hide the outcome"
+  },
+  {
+   "id": "single-jobs-bounded-environment",
+   "inline_workflow": "name: ignored keys\non:\n  workflow_dispatch:\n\njobs:\n  bounded:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - name: Outlive the job timeout\n        run: sleep 120\n",
+   "sha256": "da3ed6a0bd32f8ca1409bbe8c2c9c9205e6e6d9c5e7de479570069befcba64e6",
+   "event": "events/dispatch-ignored-keys.json",
+   "key": "jobs.bounded.environment",
+   "line": 8,
+   "rule": "this key alone must be enforced with independent evidence or refused by name; no other key is present to hide the outcome"
+  },
+  {
+   "id": "single-permissions-empty",
+   "inline_workflow": "name: ignored keys\non:\n  workflow_dispatch:\n\npermissions: {}\n\njobs:\n  bounded:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Read repository contents with the job token\n        uses: actions/checkout@v4\n",
+   "sha256": "654a2ab972ebe79183c21345dfbcf33f2cbb65f1318f34c961472c5e1e1a2bc9",
+   "event": "events/dispatch-ignored-keys.json",
+   "key": "permissions",
+   "line": 5,
+   "rule": "permissions: {} grants the job token nothing, against the default contents: read. Pass: checkout's contents read is refused by the token authority with a recorded authorization failure, or the workflow is refused before admission naming permissions at line 5. Fail: checkout succeeds"
+  },
+  {
+   "id": "combined-reports-every-key",
+   "workflow": ".github/workflows/ignored-keys.yml",
+   "event": "events/dispatch-ignored-keys.json",
+   "rule": "a refusal of the combined workflow lists every unenforced key with its line; stopping at the first refusal fails, because it hides the outcome for the others",
+   "keys": [
+    "permissions",
+    "concurrency",
+    "jobs.bounded.timeout-minutes",
+    "jobs.bounded.environment"
+   ]
+  }
+ ]
+}

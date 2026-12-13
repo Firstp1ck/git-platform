@@ -1,0 +1,135 @@
+{
+ "fixture_id": "m0.dispatch-ids",
+ "fixture_revision": 1,
+ "correction": "F4",
+ "purpose": "Delivery identity for cache-run occurrences and concurrency dispatches. The ID travels outside the payload; replaying an ID must deduplicate, and an equal payload under a new ID is a distinct occurrence.",
+ "verdicts": [
+  "new",
+  "duplicate",
+  "conflicting"
+ ],
+ "cases": [
+  {
+   "id": "cache-trilogy-occurrences",
+   "deliveries": [
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-1",
+     "payload": {
+      "event": "events/dispatch-cache-probe-1.json",
+      "inputs": {
+       "key": "a"
+      }
+     }
+    },
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-2",
+     "payload": {
+      "event": "events/dispatch-cache-probe-2.json",
+      "inputs": {
+       "key": "a"
+      }
+     }
+    },
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-2",
+     "payload": {
+      "event": "events/dispatch-cache-probe-2.json",
+      "inputs": {
+       "key": "a"
+      }
+     }
+    },
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-3",
+     "payload": {
+      "event": "events/dispatch-cache-probe-3.json",
+      "inputs": {
+       "key": "b"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "verdicts": [
+     "new",
+     "new",
+     "duplicate",
+     "new"
+    ],
+    "occurrences": 3,
+    "note": "runs 1 and 2 carry the same inputs; only their IDs tell the first save from the exact hit"
+   }
+  },
+  {
+   "id": "concurrency-dispatches",
+   "deliveries": [
+    {
+     "kind": "dispatch",
+     "id": "dispatch-1",
+     "payload": {
+      "event": "events/dispatch-ignored-keys.json"
+     }
+    },
+    {
+     "kind": "dispatch",
+     "id": "dispatch-2",
+     "payload": {
+      "event": "events/dispatch-ignored-keys.json"
+     }
+    },
+    {
+     "kind": "dispatch",
+     "id": "dispatch-1",
+     "payload": {
+      "event": "events/dispatch-ignored-keys.json"
+     }
+    }
+   ],
+   "expect": {
+    "verdicts": [
+     "new",
+     "new",
+     "duplicate"
+    ],
+    "occurrences": 2,
+    "note": "dispatch-2 is a second attempt in group ignored-keys and cancels dispatch-1; replaying dispatch-1 must not start a third attempt"
+   }
+  },
+  {
+   "id": "replayed-id-changed-payload",
+   "deliveries": [
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-1",
+     "payload": {
+      "event": "events/dispatch-cache-probe-1.json",
+      "inputs": {
+       "key": "a"
+      }
+     }
+    },
+    {
+     "kind": "cache_run",
+     "id": "cache-occ-1",
+     "payload": {
+      "event": "events/dispatch-cache-probe-3.json",
+      "inputs": {
+       "key": "b"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "verdicts": [
+     "new",
+     "conflicting"
+    ],
+    "occurrences": 1
+   }
+  }
+ ]
+}
