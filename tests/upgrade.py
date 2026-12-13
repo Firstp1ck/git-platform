@@ -580,9 +580,12 @@ def personal_upgrade(root, data, env, previous, token, base, password=None):
         assert indexed["languages"] == [] and indexed["change"] == row["change"]
         assert cli(new, *attempt) == {"ok": True}
     backup = shutil.copytree(copy, root / "restored-personal")
+    # Exercise the pin guard alone. Django commits each reversal separately.
+    manage("migrate", "hosting", "0012", "--noinput")
     refused_downgrade(
         copy, isolated, "0011", "Removing personal discovery would discard"
     )
+    manage("migrate", "--noinput")
     isolated["GIT_PLATFORM_DATA"] = str(backup)
     manage("refresh_discovery", "1")
     with server(isolated) as url:
