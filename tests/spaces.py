@@ -37,7 +37,9 @@ def examples():
     )
 
 
-def exercise(folder, previous=None, browser=False, screenshots=None):
+def exercise(
+    folder, previous=None, browser=False, screenshots=None, *, legacy_only=False
+):
     env = {
         "PATH": os.environ["PATH"],
         "LC_ALL": "C",
@@ -153,6 +155,33 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         git(author, "push", remote, "main", actor="alice")
         git(folder, "clone", remote, original)
         baseline = objects(original)
+        if previous:
+            assert gp("repo", "show", "1") == alice.api(r)
+            assert gp("schema")["version"] == 1
+            for args in (
+                ("repo", "mode", "1"),
+                ("space", "list", "1"),
+                ("repo", "create", "planned", "--mode", "hybrid"),
+            ):
+                failure = run(
+                    sys.executable,
+                    "-B",
+                    ROOT / "cli/gp.py",
+                    "--json",
+                    *args,
+                    cwd=folder,
+                    denied=True,
+                    env=dict(
+                        env, GIT_PLATFORM_URL=url, GIT_PLATFORM_TOKEN=accounts["alice"]
+                    ),
+                )
+                assert json.loads(failure.splitlines()[-1])["code"] == "not_found"
+            assert [row["name"] for row in gp("repo", "list")["items"]] == ["garden"]
+            print(
+                "The current CLI kept the old public project readable and refused to downgrade Hybrid creation."
+            )
+            if legacy_only:
+                return
 
     if previous:
         manage("migrate", "--noinput")
@@ -379,18 +408,28 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         git(path, "commit", "-am", "Internal revisions")
         tip = git(path, "rev-parse", "HEAD")
         hidden.update((tip, git(path, "rev-parse", "HEAD:budget")))
-        for action in ("preview", "push"):
-            gp(
-                "space",
-                action,
-                "1",
-                sid,
-                "--branch",
-                "candidate",
-                actor="ben",
-                cwd=path,
-                GIT_PLATFORM_SPACE_TOKEN=token,
-            )
+        branch = ("1", sid, "--branch", "candidate")
+        preview = gp("space", "preview", *branch, actor="ben", cwd=path)
+        assert (
+            preview["advisory"] and preview["oid"] == tip and not preview["conflicts"]
+        )
+        changes = {row["path"]: row for row in preview["changes"]}
+        assert set(changes) == {"budget", "guide"}
+        assert (
+            changes["guide"]["selected"]
+            and changes["guide"]["text"] == "Second public edit\n"
+        )
+        assert not changes["budget"]["selected"] and "text" not in changes["budget"]
+        assert objects(store) == allowed
+        pushed = gp(
+            "space",
+            "push",
+            *branch,
+            actor="ben",
+            cwd=path,
+            GIT_PLATFORM_SPACE_TOKEN=token,
+        )
+        assert pushed["oid"] == tip
         update = gp("space", "status", "1", sid, "--branch", "candidate")["items"][0]
         assert update["state"] == "published" and update["oid"] == tip
         assert update["pull"] == status["pull"]
@@ -496,6 +535,8 @@ def exercise(folder, previous=None, browser=False, screenshots=None):
         git(path, "rm", "budget")
         (path / "guide").write_text("Hold this revision\n")
         git(path, "commit", "-am", "Withdraw and edit")
+        warning = gp("space", "preview", *branch, actor="ben", cwd=path)
+        assert any("removal" in c.lower() for c in warning["conflicts"])
         git(path, "push", actor="ben", token=token)
         assert alice.api(s + "/status")["items"][0]["state"] == "held"
         assert not alice.api(s)["rules"][0]["active"]
@@ -597,8 +638,17 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--screenshots")
+    parser.add_argument("--legacy-only", action="store_true")
     options = parser.parse_args()
+    if options.legacy_only and not options.previous:
+        parser.error("--legacy-only requires --previous")
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory() as root:
-            exercise(Path(root), options.previous, options.browser, options.screenshots)
+            exercise(
+                Path(root),
+                options.previous,
+                options.browser,
+                options.screenshots,
+                legacy_only=options.legacy_only,
+            )
