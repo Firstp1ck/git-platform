@@ -24,7 +24,8 @@ git archive 241bdd698332c089b5a8be58e05768f15e53356a backend cli | tar -xC "$tem
 git archive a3b507df3f9f9fad570559f16e158b5699e44b16 backend cli | tar -xC "$temp/advice"
 git archive 28b018c8b5684e771971a308b43f5d353fc941a4 backend cli | tar -xC "$temp/tooling"
 if [[ "${1:-}" == --browser ]]; then
-    mkdir "$temp/tooling/frontend" "$temp/personal/frontend"
+    mkdir "$temp/tooling/frontend" "$temp/personal/frontend" "$temp/community/frontend"
+    ln -s "$PWD/frontend/dist" "$temp/community/frontend/dist"
     ln -s "$PWD/frontend/dist" "$temp/personal/frontend/dist"
     ln -s "$PWD/frontend/dist" "$temp/tooling/frontend/dist"
 fi

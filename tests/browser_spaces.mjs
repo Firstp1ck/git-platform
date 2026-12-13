@@ -51,8 +51,25 @@ async function capture(page, name, focus) {
   await focus.evaluate((node) => node.removeAttribute("data-frame"));
 }
 
-try {
-  const owner = await signedIn("alice");
+async function legacy(owner) {
+  await owner.goto(url + "/new");
+  await expect(owner.getByRole("radio", { name: "Private" })).toBeChecked();
+  await owner.getByLabel("Repository name").fill("planned-web");
+  const hybrid = owner.getByRole("radio", { name: "Hybrid" });
+  await hybrid.check();
+  await owner.getByRole("button", { name: "Create repository" }).click();
+  await expect(owner.getByRole("alert")).toContainText("does not support");
+  await expect(hybrid).toBeChecked();
+  await owner.goto(url + "/repos/1");
+  await expect(
+    owner.getByRole("link", { name: "Issues", exact: true }),
+  ).toBeVisible();
+  await expect(
+    owner.getByRole("link", { name: "Spaces", exact: true }),
+  ).toHaveCount(0);
+}
+
+async function current(owner) {
   await owner.goto(root);
   await owner
     .getByRole("link", { name: /Release/ })
@@ -97,6 +114,12 @@ try {
       /notes\.txt|Private review|Checked in the private review/,
     ),
   ).toHaveCount(0);
+}
+
+try {
+  const owner = await signedIn("alice");
+  if (space) await current(owner);
+  else await legacy(owner);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

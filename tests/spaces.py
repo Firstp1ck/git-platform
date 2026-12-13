@@ -125,6 +125,22 @@ def exercise(
         session.login(user, passwords[user])
         return session
 
+    def check_web(space=None):
+        run(
+            "node",
+            ROOT / "tests/browser_spaces.mjs",
+            env=os.environ,
+            timeout=65,
+            stdin=json.dumps(
+                {
+                    "url": url,
+                    "passwords": {name: passwords[name] for name in ("alice", "dan")},
+                    "space": space,
+                    "screenshots": screenshots,
+                }
+            ),
+        )
+
     def gp(*args, actor="alice", cwd=folder, **extra):
         return json.loads(
             run(
@@ -185,6 +201,11 @@ def exercise(
                     ),
                 )
                 assert json.loads(failure.splitlines()[-1])["code"] == "not_found"
+            if browser:
+                check_web()
+                print(
+                    "The browser preserved the selected mode on the previous release."
+                )
             assert [row["name"] for row in gp("repo", "list")["items"]] == ["garden"]
             print(
                 "The current CLI kept the old public project readable and refused to downgrade Hybrid creation."
@@ -531,22 +552,7 @@ def exercise(
         assert all(value in rendered for value in ("Private review", "budget", tip))
         dan.api(pr, expected=404, error="not_found")
         if browser:
-            run(
-                "node",
-                ROOT / "tests/browser_spaces.mjs",
-                env=os.environ,
-                timeout=65,
-                stdin=json.dumps(
-                    {
-                        "url": url,
-                        "passwords": {
-                            name: passwords[name] for name in ("alice", "dan")
-                        },
-                        "space": sid,
-                        "screenshots": screenshots,
-                    }
-                ),
-            )
+            check_web(sid)
             assert (
                 ben.api(pr)["comments"][-1]["body"] == "Checked in the private review."
             )
