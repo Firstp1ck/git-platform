@@ -13,6 +13,7 @@ MAX_REQUEST_BYTES = 16 * 1024
 MAX_DOCKERFILE_BYTES = 64 * 1024
 TAG = re.compile(r"job/[a-z0-9][a-z0-9-]{0,31}:[a-z0-9][a-z0-9.-]{0,31}")
 NAME = re.compile(r"[a-z0-9-]{1,32}")
+DIRECTIVE = re.compile(r"\s*#\s*(syntax|escape|check)\s*=", re.IGNORECASE)
 PART = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CGROUP_PARENT = "/gpjob/docker"
 JOBNET = "gp-jobnet"
@@ -111,11 +112,12 @@ def check_dockerfile(text, built):
     """Raise Refusal unless the Dockerfile stays within the frozen rules."""
     if len(text.encode()) > MAX_DOCKERFILE_BYTES:
         raise Refusal("dockerfile-instruction", "too large")
-    for raw in text.splitlines():
-        if raw.strip().lower().replace(" ", "").startswith(("#syntax=", "#escape=", "#check=")):
+    # Refused on any line, not only the first: BuildKit reads directives from
+    # the leading comment block, and a stricter rule here cannot miss one.
+    # str.splitlines() and \s split and match a superset of what Docker does.
+    for raw in text.lstrip("\ufeff").splitlines():
+        if DIRECTIVE.match(raw.lstrip("\ufeff")):
             raise Refusal("dockerfile-instruction", "parser directive")
-        if raw.strip():
-            break
     stages = set()
     seen_from = False
     for line in logical_lines(text):

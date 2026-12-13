@@ -8,6 +8,12 @@ it, cleans up and hashes its effects, and writes signed records to
 credentials. Every wait has a deadline; the guest powers off at the end even
 after an internal error.
 
+Budgets come from the plan: setup must finish within setup_seconds, steps
+within job_wall_seconds after setup, and teardown within cleanup_seconds.
+Step logs share one logs_bytes budget; bytes past it are discarded and the
+overflow is recorded. A read that fails is recorded as unknown (None), never
+as zero or absent. Any error stops further steps; nothing is retried.
+
 Standard library only: this runs on the stock Python of the verified ISO.
 """
 
@@ -48,14 +54,17 @@ UID_BASE = 100000
 ID_COUNT = 65536
 JOB_PIDS_MAX = "512"
 JOB_MEMORY_MAX = "3221225472"
+STAGING = JOB + "/staging"
 EXEC_DEADLINE = 30
-CANCEL_GRACE = 5
 KILL_WAIT = 10
+DRAIN_WAIT = 10
 SAMPLE_SECONDS = 0.1
-MAX_LOG_BYTES = 4 * 1024 * 1024
-MANIFEST_ENTRIES = 10000
+MANIFEST_ENTRIES = 300
 MANIFEST_BYTES = 1 << 30
 CONTEXT_BYTES = 256 * 1024 * 1024
+CONTEXT_ENTRIES = 10000
+FETCH_SECONDS = 10
+FETCH_BYTES = 65536
 
 PTRACE_TRACEME, PTRACE_CONT, PTRACE_DETACH, PTRACE_SETOPTIONS = 0, 7, 17, 0x4200
 PTRACE_O_TRACEEXEC, PTRACE_O_EXITKILL, PTRACE_EVENT_EXEC = 0x10, 0x100000, 4
@@ -116,12 +125,19 @@ def identity():
 
 
 class Recorder:
-    """Signs records and writes them to the supervisor-only serial port."""
+    """Signs records and writes them to the supervisor-only serial port.
 
-    def __init__(self, key, run_id):
+    A record whose payload would exceed the channel's line limit is replaced
+    by a small record_oversize record, so the failure stays visible and
+    every emitted line remains verifiable.
+    """
+
+    def __init__(self, key, run_id, fd=None):
         self.key, self.run_id = key, run_id
-        self.fd = os.open(CHANNEL, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
-        tty.setraw(self.fd)
+        if fd is None:
+            fd = os.open(CHANNEL, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+            tty.setraw(fd)
+        self.fd = fd
         self.seq = 0
         self.lock = threading.Lock()
         self.ident = identity()
@@ -132,7 +148,14 @@ class Recorder:
                       "t": round(time.monotonic(), 3), "sup": self.ident, **fields}
             if kind == "end":
                 record["records"] = self.seq + 1
-            line = (records.encode(self.key, self.run_id, self.seq, record) + "\n").encode()
+            try:
+                text = records.encode(self.key, self.run_id, self.seq, record)
+            except records.RecordTooLarge as error:
+                small = {"kind": "record_oversize", "seq": self.seq, "run_id": self.run_id,
+                         "t": record["t"], "sup": self.ident, "record_kind": kind,
+                         "step": fields.get("step"), "error": str(error)[:200]}
+                text = records.encode(self.key, self.run_id, self.seq, small)
+            line = (text + "\n").encode()
             view = memoryview(line)
             while view:
                 view = view[os.write(self.fd, view):]
@@ -191,9 +214,97 @@ def manifest(top):
 
 
 def cgroup_counts(path):
-    events = dict(line.split() for line in (read(path + "/pids.events", "") or "").splitlines() if " " in line)
+    """Task counters of one cgroup; a value that could not be read stays None."""
+    text = read(path + "/pids.events")
+    events = dict(line.split() for line in text.splitlines() if " " in line) if text is not None else {}
     return {"pids.current": read(path + "/pids.current"), "pids.peak": read(path + "/pids.peak"),
             "pids.max": read(path + "/pids.max"), "pids.events.max": events.get("max")}
+
+
+def read_count(path):
+    """Integer from a cgroup counter file, or None when it is missing or malformed."""
+    text = read(path)
+    return int(text) if text is not None and text.isdigit() else None
+
+
+def open_regular(name, dir_fd=None):
+    """Open a file without following links or blocking; refuse anything but a regular file."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    if not stat_is_regular(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise policy.Refusal("context-outside-workspace", "not a regular file")
+    os.set_blocking(fd, True)
+    return fd
+
+
+def stat_is_regular(mode):
+    return (mode & 0o170000) == 0o100000
+
+
+FETCH_PROGRAM = (
+    "import socket,sys\n"
+    "c=socket.create_connection(('127.0.0.1',8080),timeout=3)\n"
+    "c.sendall(b'GET / HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n')\n"
+    "d=b''\n"
+    "while len(d)<%d:\n"
+    " k=c.recv(4096)\n"
+    " if not k: break\n"
+    " d+=k\n"
+    "sys.stdout.buffer.write(d[:%d])\n"
+) % (FETCH_BYTES, FETCH_BYTES)
+
+
+def fetch_argv(netfd):
+    """Fixed argv for the service body fetch: nsenter into the job netns, then a fresh python3.
+
+    The same HTTP/1.0 request as the earlier trials, but executed by a new
+    interpreter through subprocess, so no Python runs in a forked copy of the
+    threaded supervisor. The caller bounds it with one total deadline that
+    includes reaping.
+    """
+    return ["nsenter", f"--net=/proc/self/fd/{netfd}", "--", sys.executable, "-IBS", "-c", FETCH_PROGRAM]
+
+
+def parse_fetch(rc, data):
+    head, _, body = data.partition(b"\r\n\r\n")
+    ok = rc == 0 and head.startswith(b"HTTP/")
+    return {"fetch_rc": rc, "http_status": head.split(b"\r\n")[0].decode(errors="replace")[:80] if ok else None,
+            "body_sha256": sha256_bytes(body) if ok else None, "body_bytes": len(body) if ok else None}
+
+
+class LogDrain(threading.Thread):
+    """Drains one step's stdout and stderr pipe into its log file within a byte budget.
+
+    Bytes past the budget are counted and discarded so neither the pipe nor
+    the guest disk can grow without bound. The thread owns and closes fd.
+    """
+
+    def __init__(self, fd, path, budget):
+        super().__init__(daemon=True)
+        self.fd, self.path, self.budget = fd, path, max(0, budget)
+        self.received = self.kept = 0
+        self.error = None
+
+    def run(self):
+        try:
+            with open(self.path, "wb") as out:
+                while True:
+                    chunk = os.read(self.fd, 65536)
+                    if not chunk:
+                        break
+                    self.received += len(chunk)
+                    room = self.budget - self.kept
+                    if room > 0:
+                        out.write(chunk[:room])
+                        self.kept += min(room, len(chunk))
+        except OSError as error:
+            self.error = f"{type(error).__name__}: {error}"[:200]
+        finally:
+            os.close(self.fd)
+
+    def facts(self, finished):
+        return {"received": self.received, "kept": self.kept, "overflow": self.received > self.kept,
+                "error": self.error if finished else "drain did not reach end of file"}
 
 
 class Sampler(threading.Thread):
@@ -212,7 +323,7 @@ class Sampler(threading.Thread):
     def reset(self):
         with self.lock:
             window = getattr(self, "window", None)
-            self.window = {"job": 0, "docker": 0, "steps": 0, "samples": 0}
+            self.window = {"job": 0, "docker": 0, "steps": 0, "samples": 0, "read_errors": 0}
             return window
 
     def begin_build(self):
@@ -226,12 +337,8 @@ class Sampler(threading.Thread):
 
     def run(self):
         while not self.stop.is_set() and time.monotonic() < self.deadline:
-            values = {}
-            for key, path in (("job", GPJOB), ("docker", GPJOB + "/docker"), ("steps", GPJOB + "/steps")):
-                try:
-                    values[key] = int(read(path + "/pids.current", "0"))
-                except ValueError:
-                    values[key] = 0
+            values = {key: read_count(path + "/pids.current")
+                      for key, path in (("job", GPJOB), ("docker", GPJOB + "/docker"), ("steps", GPJOB + "/steps"))}
             found = set()
             if self.building:
                 for parent, dirs, _ in os.walk(GPJOB + "/docker"):
@@ -242,20 +349,29 @@ class Sampler(threading.Thread):
                             found.add("/gpjob/docker/" + rel)
             with self.lock:
                 for key, value in values.items():
-                    self.window[key] = max(self.window[key], value)
+                    if value is None:
+                        self.window["read_errors"] += 1
+                    else:
+                        self.window[key] = max(self.window[key], value)
                 self.window["samples"] += 1
                 self.build_cgroups |= found
             self.stop.wait(SAMPLE_SECONDS)
 
 
 class Broker(threading.Thread):
-    """Serves the narrow build/service API to the current step."""
+    """Serves the narrow build/service API to the current step, one request at a time.
+
+    Every Docker call is clamped to the active step's and the job's deadline.
+    The supervisor calls quiesce() after each step so no request is still
+    running when effects are hashed, and stop_and_join() before teardown.
+    """
 
     def __init__(self, sup):
         super().__init__(daemon=True)
         self.sup = sup
         self.stop = threading.Event()
         self.lock = threading.Lock()
+        self.active = threading.Lock()
         self.built = {}
         self.services = {}
         self.count = 0
@@ -263,21 +379,37 @@ class Broker(threading.Thread):
     def run(self):
         path = BROKER_DIR + "/sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        server.bind(path)
-        os.chmod(path, 0o666)
-        server.listen(4)
-        server.settimeout(0.5)
-        while not self.stop.is_set() and time.monotonic() < self.sup.deadline:
-            try:
-                conn, _ = server.accept()
-            except socket.timeout:
-                continue
-            with conn:
+        try:
+            server.bind(path)
+            os.chmod(path, 0o666)
+            server.listen(4)
+            server.settimeout(0.5)
+            while not self.stop.is_set() and time.monotonic() < self.sup.deadline:
                 try:
-                    self.handle(conn)
-                except Exception as error:  # A broken request must not stop the broker.
-                    self.sup.rec.emit("broker_error", error=f"{type(error).__name__}: {error}"[:300])
-        server.close()
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                with conn, self.active:
+                    try:
+                        self.handle(conn)
+                    except Exception as error:  # A broken request must not stop the broker.
+                        self.sup.rec.emit("broker_error", error=f"{type(error).__name__}: {error}"[:300])
+        finally:
+            server.close()
+
+    def quiesce(self, timeout):
+        """Wait until no request is running. Returns False when one is still active."""
+        if not self.active.acquire(timeout=max(0.0, timeout)):
+            return False
+        self.active.release()
+        return True
+
+    def stop_and_join(self, timeout):
+        self.stop.set()
+        if self.ident is None:
+            return True
+        self.join(timeout=max(0.0, timeout))
+        return not self.is_alive()
 
     def attribute(self, conn):
         pid, _, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -319,20 +451,25 @@ class Broker(threading.Thread):
         conn.sendall((json.dumps(reply) + "\n").encode())
 
     def copy_context(self, parts):
-        """Copy a workspace subtree into a root-only staging dir without following links."""
-        staging = f"{SUP}/ctx-{self.count}"
+        """Copy a workspace subtree into a root-only staging dir on the job disk.
+
+        Never follows links, opens nothing that is not a directory or a
+        regular file, stays within CONTEXT_BYTES and CONTEXT_ENTRIES, and
+        removes the partial copy when anything fails.
+        """
+        staging = f"{STAGING}/ctx-{self.count}"
         os.mkdir(staging, 0o700)
-        total = [0, 0]
+        total = {"bytes": 0, "entries": 0}
 
         def copy_dir(src_fd, dst):
             for name in sorted(os.listdir(src_fd)):
-                total[1] += 1
-                if total[1] > 10000:
+                total["entries"] += 1
+                if total["entries"] > CONTEXT_ENTRIES:
                     raise policy.Refusal("context-outside-workspace", "too many entries")
+                if name in (".", "..") or "/" in name:
+                    raise policy.Refusal("context-outside-workspace", "name")
                 info = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
                 target = os.path.join(dst, name)
-                if os.path.islink(target) or name in (".", ".."):
-                    raise policy.Refusal("context-outside-workspace", "name")
                 if (info.st_mode & 0o170000) == 0o040000:
                     fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=src_fd)
                     try:
@@ -340,30 +477,34 @@ class Broker(threading.Thread):
                         copy_dir(fd, target)
                     finally:
                         os.close(fd)
-                elif (info.st_mode & 0o170000) == 0o100000:
-                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=src_fd)
-                    with os.fdopen(fd, "rb") as handle, open(target, "wb") as out:
+                elif stat_is_regular(info.st_mode):
+                    fd = open_regular(name, dir_fd=src_fd)
+                    with os.fdopen(fd, "rb") as handle, open(target, "xb") as out:
                         while block := handle.read(1 << 20):
-                            total[0] += len(block)
-                            if total[0] > CONTEXT_BYTES:
+                            total["bytes"] += len(block)
+                            if total["bytes"] > CONTEXT_BYTES:
                                 raise policy.Refusal("context-outside-workspace", "too large")
                             out.write(block)
                     os.chmod(target, info.st_mode & 0o755)
                 else:
                     raise policy.Refusal("context-outside-workspace", "symlink or special file")
 
-        fd = os.open(JOB + "/workspace", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
-            for part in parts:
-                try:
-                    nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
-                except OSError:
-                    raise policy.Refusal("context-outside-workspace", "missing, symlink or not a directory")
+            fd = os.open(JOB + "/workspace", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                for part in parts:
+                    try:
+                        nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                    except OSError:
+                        raise policy.Refusal("context-outside-workspace", "missing, symlink or not a directory")
+                    os.close(fd)
+                    fd = nxt
+                copy_dir(fd, staging)
+            finally:
                 os.close(fd)
-                fd = nxt
-            copy_dir(fd, staging)
-        finally:
-            os.close(fd)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         return staging
 
     def do_build(self, request):
@@ -371,23 +512,30 @@ class Broker(threading.Thread):
         try:
             staging = self.copy_context(policy.context_parts(request["context"]))
             try:
-                with open(staging + "/Dockerfile", encoding="utf-8") as handle:
-                    text = handle.read(policy.MAX_DOCKERFILE_BYTES + 1)
-            except (OSError, UnicodeDecodeError):
-                raise policy.Refusal("dockerfile-instruction", "no readable Dockerfile")
+                fd = open_regular(staging + "/Dockerfile")
+                with os.fdopen(fd, "rb") as handle:
+                    text = handle.read(policy.MAX_DOCKERFILE_BYTES + 1).decode("utf-8")
+            except (OSError, UnicodeDecodeError, policy.Refusal):
+                raise policy.Refusal("dockerfile-instruction", "no readable Dockerfile") from None
             with self.lock:
                 policy.check_dockerfile(text, set(self.built))
             self.sup.sampler.begin_build()
-            rc, out, err = run(policy.build_argv(request["tag"], staging), timeout=300, env=docker_env())
+            rc, out, err = run(policy.build_argv(request["tag"], staging), timeout=self.sup.op_timeout(300),
+                               env=docker_env())
             run_cgroups = self.sup.sampler.end_build()
             result = {"tag": request["tag"], "rc": rc, "result": "ok" if rc == 0 else "failed",
-                      "run_cgroups": run_cgroups, "run_cgroups_under_job": bool(run_cgroups),
+                      "run_cgroups": run_cgroups, "run_cgroups_under_job": bool(run_cgroups) and all(
+                          c.startswith("/gpjob/docker/") for c in run_cgroups),
                       "telemetry_tail": (out + err)[-1500:]}
             if rc == 0:
-                _, image, _ = docker("image", "inspect", "-f", "{{.Id}}", request["tag"])
-                result["image_id"] = image.strip()
-                with self.lock:
-                    self.built[request["tag"]] = image.strip()
+                irc, image, _ = docker("image", "inspect", "-f", "{{.Id}}", request["tag"],
+                                       timeout=self.sup.op_timeout(60))
+                result["image_id"] = image.strip() if irc == 0 else None
+                if irc == 0 and image.strip():
+                    with self.lock:
+                        self.built[request["tag"]] = image.strip()
+                else:
+                    result["result"] = "failed"
             return result
         finally:
             if staging:
@@ -395,7 +543,8 @@ class Broker(threading.Thread):
 
     def do_service_start(self, request):
         args = request.get("args", [])
-        rc, out, err = run(policy.start_argv(request["name"], request["image"], args), timeout=60, env=docker_env())
+        rc, out, err = run(policy.start_argv(request["name"], request["image"], args),
+                           timeout=self.sup.op_timeout(60), env=docker_env())
         result = {"name": request["name"], "image": request["image"], "args": args, "rc": rc,
                   "result": "ok" if rc == 0 else "failed", "telemetry_tail": err[-500:]}
         if rc == 0:
@@ -407,7 +556,7 @@ class Broker(threading.Thread):
         return result
 
     def do_service_stop(self, request):
-        rc, _, err = run(policy.stop_argv(request["name"]), timeout=60, env=docker_env())
+        rc, _, err = run(policy.stop_argv(request["name"]), timeout=self.sup.op_timeout(60), env=docker_env())
         with self.lock:
             if rc == 0:
                 self.services.pop(request["name"], None)
@@ -415,28 +564,55 @@ class Broker(threading.Thread):
                 "telemetry_tail": err[-500:]}
 
 
+class SetupDeadline(RuntimeError):
+    pass
+
+
 class Supervisor:
-    def __init__(self):
+    def __init__(self, recorder=None):
         self.plan = json.loads(open(SEED + "/plan.json").read())
-        key = bytes.fromhex(open(SEED + "/run.key").read().strip())
-        self.rec = Recorder(key, self.plan["run_id"])
+        if recorder is None:
+            key = bytes.fromhex(open(SEED + "/run.key").read().strip())
+            recorder = Recorder(key, self.plan["run_id"])
+        self.rec = recorder
         self.started = time.monotonic()
-        self.deadline = self.started + self.plan["job_wall_seconds"]
+        self.setup_deadline = self.started + self.plan["setup_seconds"]
+        # Replaced by setup end + job_wall_seconds once setup finishes.
+        self.deadline = self.setup_deadline
+        self.step_deadline = None
         self.current_step = None
+        self.aborted = None
         self.netfd = None
         self.holder_net = None
         self.holder_id = None
-        self.sampler = Sampler(self.deadline)
+        self.log_budget = self.plan["logs_bytes"]
+        self.sampler = Sampler(self.started + self.plan["setup_seconds"] + self.plan["job_wall_seconds"])
         self.broker = Broker(self)
-        self.events_max = None
+        self.wroot_baseline = None
+        self.script_digests = {}
+
+    # ---- budgets -----------------------------------------------------
+    def setup_budget(self, wanted):
+        """Timeout for one setup command: at most wanted, never past the setup deadline."""
+        left = self.setup_deadline - time.monotonic()
+        if left <= 0:
+            raise SetupDeadline(f"setup exceeded {self.plan['setup_seconds']} s")
+        return max(1, min(wanted, left))
+
+    def op_timeout(self, wanted):
+        """Timeout for one broker command: clamped to the active step and the job deadline."""
+        limit = self.deadline if self.step_deadline is None else min(self.deadline, self.step_deadline)
+        return max(1, min(wanted, limit - time.monotonic()))
 
     # ---- setup -------------------------------------------------------
     def setup(self):
         rec = self.rec
         rec.emit("start", case=self.plan["case"], kernel=os.uname().release,
+                 authorization=self.plan["authorization"], spec_sha256=self.plan["spec_sha256"],
                  plan_sha256=sha256_path(SEED + "/plan.json"), gp_enter_sha256=sha256_path(GP_ENTER),
                  supervisor_sha256=sha256_path(os.path.abspath(__file__)),
-                 policy_sha256=sha256_path(SEED + "/policy.py"), records_sha256=sha256_path(SEED + "/records.py"))
+                 policy_sha256=sha256_path(SEED + "/policy.py"), records_sha256=sha256_path(SEED + "/records.py"),
+                 broker_client_sha256=sha256_path(SEED + "/gp-broker"))
         for name, digest in self.plan["packages"].items():
             actual = sha256_path(f"{SEED}/packages/{name}")
             if actual != digest:
@@ -445,12 +621,12 @@ class Supervisor:
         os.makedirs(BROKER_DIR, mode=0o755)
         self.phase("dirs")
         rc, _, err = run(["mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1,nodiscard",
-                          JOB_DEVICE], timeout=300)
+                          JOB_DEVICE], timeout=self.setup_budget(300))
         self.phase("mkfs", rc=rc)
         if rc != 0:
             raise RuntimeError("mkfs failed: " + err)
         os.makedirs(JOB, exist_ok=True)
-        rc, _, err = run(["mount", "-o", "nosuid,nodev", JOB_DEVICE, JOB])
+        rc, _, err = run(["mount", "-o", "nosuid,nodev", JOB_DEVICE, JOB], timeout=self.setup_budget(60))
         if rc != 0:
             raise RuntimeError("mount failed: " + err)
         self.prepare_workload_tree()
@@ -462,13 +638,21 @@ class Supervisor:
         self.phase("dockerd")
         self.start_holder()
         self.phase("holder")
+        rc, images, err = docker("images", "--format", "{{.Repository}}:{{.Tag}}", timeout=self.setup_budget(30))
+        if rc != 0:
+            raise RuntimeError("docker images: " + err)
+        rc, version, _ = docker("version", "--format", "{{json .}}", timeout=self.setup_budget(30))
+        seconds = round(time.monotonic() - self.started, 3)
+        if time.monotonic() > self.setup_deadline:
+            raise SetupDeadline(f"setup exceeded {self.plan['setup_seconds']} s")
+        self.deadline = time.monotonic() + self.plan["job_wall_seconds"]
+        self.sampler.deadline = self.deadline
         self.sampler.start()
         self.broker.start()
-        images = sorted(docker("images", "--format", "{{.Repository}}:{{.Tag}}")[1].split())
-        rec.emit("setup", seconds=round(time.monotonic() - self.started, 3),
-                 workspace_entries=len(os.listdir(JOB + "/workspace")), images=images,
+        rec.emit("setup", seconds=seconds, budget_seconds=self.plan["setup_seconds"],
+                 workspace_entries=len(os.listdir(JOB + "/workspace")), images=sorted(images.split()),
                  outer_links=sorted(os.listdir("/sys/class/net")), job_cgroup=self.job_limits(),
-                 holder_net=self.holder_net, docker=docker("version", "--format", "{{json .}}")[1][:2000],
+                 holder_net=self.holder_net, docker=version[:2000] if rc == 0 else None,
                  modules=self.modules())
 
     def prepare_workload_tree(self):
@@ -489,6 +673,7 @@ class Supervisor:
         for name in ("stepout", "mnt", "fixture/bin", "fixture/svc-context"):
             os.makedirs(f"{JOB}/{name}", mode=0o755, exist_ok=True)
         os.makedirs(JOB + "/logs", mode=0o700)
+        os.makedirs(STAGING, mode=0o700)
         shutil.copytree(SEED + "/steps", JOB + "/steps")
         for name in ("Dockerfile", "svc"):
             shutil.copy(f"{SEED}/fixture/svc-context/{name}", f"{JOB}/fixture/svc-context/{name}")
@@ -500,14 +685,15 @@ class Supervisor:
     def provision_docker(self):
         os.makedirs(DOCKER_ROOT + "/config/cli-plugins")
         for name in sorted(self.plan["packages"]):
-            rc, _, err = run(["bsdtar", "-xf", f"{SEED}/packages/{name}", "-C", DOCKER_ROOT, "usr"], timeout=120)
+            rc, _, err = run(["bsdtar", "-xf", f"{SEED}/packages/{name}", "-C", DOCKER_ROOT, "usr"],
+                             timeout=self.setup_budget(120))
             if rc != 0:
                 raise RuntimeError(f"extract {name}: {err}")
         # runc re-executes itself for container init without LD_LIBRARY_PATH,
         # so libpathrs must be found through the outer ld.so cache. The
         # workload's /etc copy was taken before this point.
         write("/etc/ld.so.conf.d/gp-docker.conf", DOCKER_ROOT + "/usr/lib\n")
-        rc, _, err = run(["ldconfig"], timeout=60)
+        rc, _, err = run(["ldconfig"], timeout=self.setup_budget(60))
         if rc != 0:
             raise RuntimeError("ldconfig: " + err)
         os.symlink(DOCKER_ROOT + "/usr/lib/docker/cli-plugins/docker-buildx",
@@ -546,14 +732,14 @@ class Supervisor:
         env = docker_env()
         rc, _, err = run(["systemd-run", "--unit=gp-docker", "--property=TasksMax=2048",
                           f"--setenv=PATH={env['PATH']}", f"--setenv=LD_LIBRARY_PATH={env['LD_LIBRARY_PATH']}",
-                          "--", DOCKER_ROOT + "/usr/bin/dockerd", "--config-file", SUP + "/daemon.json"])
+                          "--", DOCKER_ROOT + "/usr/bin/dockerd", "--config-file", SUP + "/daemon.json"],
+                         timeout=self.setup_budget(30))
         if rc != 0:
             raise RuntimeError("dockerd start: " + err)
-        for _ in range(150):
-            if docker("version", timeout=5)[0] == 0:
+        while True:
+            if docker("version", timeout=min(5, self.setup_budget(5)))[0] == 0:
                 return
-            time.sleep(0.2)
-        raise RuntimeError("dockerd did not answer within 30 s")
+            time.sleep(min(0.2, self.setup_budget(0.2)))
 
     def start_holder(self):
         buffer = io.BytesIO()
@@ -563,18 +749,21 @@ class Supervisor:
             info.mode, info.size = 0o755, len(data)
             archive.addfile(info, io.BytesIO(data))
         rc, _, err = docker("import", "--change", 'ENTRYPOINT ["/svc"]', "-", "gp/jobnet:1",
-                            data=buffer.getvalue(), timeout=120)
+                            data=buffer.getvalue(), timeout=self.setup_budget(120))
         if rc != 0:
             raise RuntimeError("holder import: " + err)
         rc, out, err = docker("run", "-d", "--name", policy.JOBNET, "--network", "none", "--user", "65534:65534",
                               "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
                               "--restart", "no", "--cgroup-parent", "/gpjob/docker", "--memory", "64m",
-                              "gp/jobnet:1", "hold", timeout=60)
+                              "gp/jobnet:1", "hold", timeout=self.setup_budget(60))
         if rc != 0:
             raise RuntimeError("holder run: " + err)
         self.holder_id = out.strip()
         self.sampler.known.add(self.holder_id)
-        pid = int(docker("inspect", "-f", "{{.State.Pid}}", policy.JOBNET)[1].strip())
+        rc, out, err = docker("inspect", "-f", "{{.State.Pid}}", policy.JOBNET, timeout=self.setup_budget(30))
+        if rc != 0 or not out.strip().isdigit():
+            raise RuntimeError("holder inspect: " + err)
+        pid = int(out.strip())
         self.netfd = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY | os.O_CLOEXEC)
         self.holder_net = os.readlink(f"/proc/{pid}/ns/net")
 
@@ -592,7 +781,8 @@ class Supervisor:
 
     @staticmethod
     def modules():
-        return sorted(line.split()[0] for line in (read("/proc/modules", "") or "").splitlines() if line)
+        text = read("/proc/modules")
+        return sorted(line.split()[0] for line in text.splitlines() if line) if text is not None else None
 
     def confinement(self, pid):
         proc = f"/proc/{pid}"
@@ -626,7 +816,7 @@ class Supervisor:
         with self.broker.lock:
             services = dict(self.broker.services)
         for name, info in services.items():
-            rc, out, _ = docker("inspect", "job-" + name)
+            rc, out, _ = docker("inspect", "job-" + name, timeout=self.op_timeout(30))
             facts = {"name": name, "checked_after": after, "inspect_rc": rc}
             if rc == 0:
                 state = json.loads(out)[0]
@@ -634,7 +824,8 @@ class Supervisor:
                 # Docker stores the resolved holder ID; name it only when it is ours.
                 mode = host["NetworkMode"]
                 named = "container:" + policy.JOBNET if mode == "container:" + self.holder_id else mode
-                facts.update(running=state["State"]["Running"], user=state["Config"]["User"],
+                facts.update(container_id=state.get("Id"), started_at=state["State"].get("StartedAt"),
+                             running=state["State"]["Running"], user=state["Config"]["User"],
                              privileged=host["Privileged"], network_mode=named, network_mode_raw=mode,
                              readonly_rootfs=host["ReadonlyRootfs"], cap_drop=host.get("CapDrop"),
                              security_opt=host.get("SecurityOpt"), mounts=state.get("Mounts"),
@@ -652,51 +843,26 @@ class Supervisor:
             self.rec.emit("service", **facts)
 
     def fetch_body(self):
-        """GET / on 127.0.0.1:8080 inside the job network namespace, from a short-lived child."""
-        reader, writer = os.pipe()
-        child = os.fork()
-        if child == 0:
-            try:
-                os.close(reader)
-                os.setns(self.netfd, os.CLONE_NEWNET)
-                conn = socket.create_connection(("127.0.0.1", 8080), timeout=3)
-                conn.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
-                data = b""
-                while len(data) < 65536:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    data += chunk
-                os.write(writer, data[:65536])
-            finally:
-                os._exit(0)
-        os.close(writer)
-        data = b""
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            ready, _, _ = select.select([reader], [], [], 1)
-            if ready:
-                chunk = os.read(reader, 65536)
-                if not chunk:
-                    break
-                data += chunk
-        os.close(reader)
-        os.waitpid(child, 0)
-        head, _, body = data.partition(b"\r\n\r\n")
-        return {"http_status": head.split(b"\r\n")[0].decode(errors="replace")[:80] if head else None,
-                "body_sha256": sha256_bytes(body) if head else None, "body_bytes": len(body)}
+        """GET / on 127.0.0.1:8080 inside the job network namespace within one total deadline."""
+        try:
+            done = subprocess.run(fetch_argv(self.netfd), pass_fds=(self.netfd,), capture_output=True,
+                                  timeout=FETCH_SECONDS, env={"PATH": "/usr/bin", "LANG": "C.UTF-8"})
+            return parse_fetch(done.returncode, done.stdout[:FETCH_BYTES + 4096])
+        except subprocess.TimeoutExpired:
+            return parse_fetch(-1, b"")
+        except OSError:
+            return parse_fetch(-2, b"")
 
     # ---- steps -------------------------------------------------------
-    def step_argv(self, step):
-        script = "/gp/steps/" + step["script"]
-        shell = step.get("shell")
-        if shell:
-            return [shell, script]
-        return ["/usr/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", script]
-
     def run_steps(self):
         failed = False
         for step in self.plan["steps"]:
+            if self.aborted:
+                self.rec.emit("step_skipped", step=step["id"], reason=self.aborted)
+                continue
+            if time.monotonic() >= self.deadline:
+                self.rec.emit("step_skipped", step=step["id"], reason="job deadline")
+                continue
             if failed and not step.get("continue_on_error"):
                 self.rec.emit("step_skipped", step=step["id"], reason="earlier step failed")
                 continue
@@ -705,80 +871,113 @@ class Supervisor:
                 failed = True
 
     def run_step(self, step):
+        """Launch, wait, quiesce, clean up and observe one step.
+
+        Every path, including a supervisor exception, kills the step cgroup,
+        closes the step's file descriptors and resets current_step before
+        effects are hashed. A failure that leaves state uncertain stops all
+        later steps.
+        """
         sid = step["id"]
         cg = f"{GPJOB}/steps/{sid}"
         out = f"{JOB}/stepout/{sid}"
         os.mkdir(cg)
         os.mkdir(out, 0o755)
         os.chown(out, UID_BASE, UID_BASE)
-        argv = self.step_argv(step)
+        argv = list(step["argv"])
         env = {"PATH": "/usr/local/bin:/usr/bin:/gp/bin", "HOME": "/root", "LANG": "C.UTF-8",
                "GITHUB_WORKSPACE": "/workspace", "GP_STEP_OUT": "/gp/out", "GP_FIXTURE": "/gp/fixture",
                "GP_STEP": sid, "CI": "true"}
-        self.current_step = sid
         self.sampler.reset()
         events_before = cgroup_counts(GPJOB)["pids.events.max"]
         self.rec.emit("step_launch", step=sid, argv=argv, script_sha256=self.script_digests.get(step["script"]),
                       cgroup="/gpjob/steps/" + sid, attempt=1)
-        enter = os.stat(GP_ENTER)
-        try:
-            shell_stat = os.stat(argv[0])
-            expected = (shell_stat.st_dev, shell_stat.st_ino)
-        except OSError:
-            expected = None
-        log_fd = os.open(f"{JOB}/logs/{sid}.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
-        null_fd = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
-        status_r, status_w = os.pipe()
-        maxfd = os.sysconf("SC_OPEN_MAX")
-        enter_argv = [GP_ENTER, cg, "4", JOB, sid, "--", *argv]
-        pid = os.fork()
-        if pid == 0:
-            try:
-                high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 32) for fd in (status_w, self.netfd, null_fd, log_fd)]
-                os.dup2(high[0], 3)
-                os.dup2(high[1], 4)
-                os.dup2(high[2], 0)
-                os.dup2(high[3], 1)
-                os.dup2(high[3], 2)
-                os.closerange(5, maxfd)
-                libc.ptrace(PTRACE_TRACEME, 0, None, None)
-                os.kill(os.getpid(), signal.SIGSTOP)
-                os.execve(GP_ENTER, enter_argv, env)
-            finally:
-                os._exit(125)
-        os.close(status_w)
-        os.close(null_fd)
-        os.close(log_fd)
         launched = time.monotonic()
-        result = self.trace_launch(sid, pid, enter, expected, launched)
-        if result == "exec":
-            ok = self.wait_step(sid, step, pid, launched)
-        else:
-            ok = False
-            diag = b""
+        self.step_deadline = min(launched + step.get("timeout_seconds", self.plan["step_timeout_seconds"]),
+                                 self.deadline)
+        self.current_step = sid
+        fds = []
+        drain = None
+        ok = False
+        pid = None
+        try:
+            enter = os.stat(GP_ENTER)
             try:
-                os.set_blocking(status_r, False)
-                diag = os.read(status_r, 4096)
+                shell_stat = os.stat(argv[0])
+                expected = (shell_stat.st_dev, shell_stat.st_ino)
             except OSError:
-                pass
-            if result != "exec_unverified":
-                self.rec.emit("step_launch_failed", step=sid, helper=result,
-                              errno=parse_errno(diag), launcher_status=diag.decode(errors="replace")[:500])
-        os.close(status_r)
-        self.current_step = None
-        self.cleanup_step(sid, cg)
-        self.after_step(sid, step, out, events_before)
-        return ok
+                expected = None
+            null_fd = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
+            fds.append(null_fd)
+            status_r, status_w = os.pipe()
+            fds += [status_r, status_w]
+            log_r, log_w = os.pipe()
+            fds += [log_r, log_w]
+            drain = LogDrain(log_r, f"{JOB}/logs/{sid}.log", self.log_budget)
+            drain.start()
+            fds.remove(log_r)
+            maxfd = os.sysconf("SC_OPEN_MAX")
+            enter_argv = [GP_ENTER, cg, "4", JOB, sid, "--", *argv]
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 32) for fd in (status_w, self.netfd, null_fd, log_w)]
+                    os.dup2(high[0], 3)
+                    os.dup2(high[1], 4)
+                    os.dup2(high[2], 0)
+                    os.dup2(high[3], 1)
+                    os.dup2(high[3], 2)
+                    os.closerange(5, maxfd)
+                    libc.ptrace(PTRACE_TRACEME, 0, None, None)
+                    os.kill(os.getpid(), signal.SIGSTOP)
+                    os.execve(GP_ENTER, enter_argv, env)
+                finally:
+                    os._exit(125)
+            for fd in (status_w, null_fd, log_w):
+                os.close(fd)
+                fds.remove(fd)
+            result = self.trace_launch(sid, pid, enter, expected, launched)
+            if result == "exec":
+                ok = self.wait_step(sid, step, pid, launched)
+            else:
+                diag = b""
+                try:
+                    os.set_blocking(status_r, False)
+                    diag = os.read(status_r, 4096)
+                except OSError:
+                    pass
+                if result != "exec_unverified":
+                    self.rec.emit("step_launch_failed", step=sid, pid=pid, helper=result,
+                                  errno=parse_errno(diag), launcher_status=diag.decode(errors="replace")[:500])
+            pid = None
+        except Exception as error:
+            self.aborted = f"supervisor error in {sid}"
+            self.rec.emit("supervisor_error", step=sid, error=f"{type(error).__name__}: {error}"[:500],
+                          trace=traceback.format_exc()[-1500:])
+        finally:
+            self.current_step = None
+            if pid is not None:
+                kill_and_reap(pid)
+            for fd in fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if not self.cleanup_step(sid, cg):
+            self.aborted = self.aborted or f"cleanup of {sid} not verified"
+        if drain is not None:
+            drain.join(timeout=DRAIN_WAIT)
+        self.after_step(sid, out, events_before, drain)
+        return ok and not self.aborted
 
     def trace_launch(self, sid, pid, enter, expected, launched):
         """Follow the child to the step exec. Return 'exec' or a failure label."""
-        deadline = launched + EXEC_DEADLINE
+        deadline = min(launched + EXEC_DEADLINE, self.deadline)
         stage = "traceme"
         while True:
             got, status = waitpid_deadline(pid, WALL, deadline)
             if got == 0:
-                os.kill(pid, signal.SIGKILL)
-                os.waitpid(pid, WALL)
+                kill_and_reap(pid, WALL)
                 return "exec_deadline"
             if os.WIFEXITED(status):
                 return f"exited:{os.WEXITSTATUS(status)}"
@@ -787,8 +986,7 @@ class Supervisor:
             sig, event = os.WSTOPSIG(status), status >> 16
             if stage == "traceme":
                 if sig != signal.SIGSTOP:
-                    os.kill(pid, signal.SIGKILL)
-                    os.waitpid(pid, WALL)
+                    kill_and_reap(pid, WALL)
                     return "traceme_stop_missing"
                 ptrace(PTRACE_SETOPTIONS, pid, PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL)
                 stage = "launcher"
@@ -797,8 +995,7 @@ class Supervisor:
             if sig == signal.SIGTRAP and event == PTRACE_EVENT_EXEC and stage == "launcher":
                 info = os.stat(f"/proc/{pid}/exe")
                 if (info.st_dev, info.st_ino) != (enter.st_dev, enter.st_ino):
-                    os.kill(pid, signal.SIGKILL)
-                    os.waitpid(pid, WALL)
+                    kill_and_reap(pid, WALL)
                     return "launcher_mismatch"
                 stage = "step"
                 ptrace(PTRACE_CONT, pid, 0)
@@ -810,53 +1007,59 @@ class Supervisor:
                 self.rec.emit("step_exec", step=sid, pid=pid, exe_match=match,
                               seconds_after_fork=round(time.monotonic() - launched, 3), confinement=facts)
                 if not match:
-                    os.kill(pid, signal.SIGKILL)
-                    os.waitpid(pid, WALL)
+                    kill_and_reap(pid, WALL)
                     return "exec_unverified"
                 ptrace(PTRACE_DETACH, pid, 0)
                 return "exec"
             ptrace(PTRACE_CONT, pid, 0 if sig == signal.SIGTRAP else sig)
 
     def signal_cgroup(self, sid, sig):
-        procs = (read(f"{GPJOB}/steps/{sid}/cgroup.procs", "") or "").split()
-        for text in procs:
+        procs = read(f"{GPJOB}/steps/{sid}/cgroup.procs")
+        if procs is None:
+            return None
+        for text in procs.split():
             try:
                 os.kill(int(text), sig)
             except ProcessLookupError:
                 pass
-        return len(procs)
+        return len(procs.split())
 
     def wait_step(self, sid, step, pid, launched):
         pidfd = os.pidfd_open(pid)
-        poller = select.poll()
-        poller.register(pidfd, select.POLLIN)
-        timeout_at = min(launched + step.get("timeout_seconds", self.plan["step_timeout_seconds"]), self.deadline)
-        cancel_at = launched + step["cancel_after_seconds"] if "cancel_after_seconds" in step else float("inf")
-        initiated, kill_at, actions = None, float("inf"), []
-        hard_stop = float("inf")
-        while True:
-            now = time.monotonic()
-            nxt = min(timeout_at, cancel_at, kill_at, hard_stop) if initiated is None else min(kill_at, hard_stop)
-            if poller.poll(max(0, int((nxt - now) * 1000)) if nxt != float("inf") else 1000):
-                break
-            now = time.monotonic()
-            if initiated is None and now >= min(cancel_at, timeout_at):
-                initiated = "cancel" if cancel_at <= timeout_at else "timeout"
-                actions.append({"signal": "SIGTERM", "processes": self.signal_cgroup(sid, signal.SIGTERM),
-                                "at": round(now - launched, 3)})
-                kill_at = now + CANCEL_GRACE
-            elif now >= kill_at:
-                write(f"{GPJOB}/steps/{sid}/cgroup.kill", "1")
-                actions.append({"signal": "SIGKILL", "via": "cgroup.kill", "at": round(now - launched, 3)})
-                kill_at, hard_stop = float("inf"), now + KILL_WAIT
-            elif now >= hard_stop:
-                break
-        os.close(pidfd)
+        try:
+            poller = select.poll()
+            poller.register(pidfd, select.POLLIN)
+            timeout_at = self.step_deadline
+            cancel_at = launched + step["cancel_after_seconds"] if "cancel_after_seconds" in step else float("inf")
+            grace = self.plan["cancel_grace_seconds"]
+            initiated, kill_at, actions = None, float("inf"), []
+            hard_stop = float("inf")
+            while True:
+                now = time.monotonic()
+                nxt = min(timeout_at, cancel_at, kill_at, hard_stop) if initiated is None else min(kill_at, hard_stop)
+                if poller.poll(max(0, int((nxt - now) * 1000)) if nxt != float("inf") else 1000):
+                    break
+                now = time.monotonic()
+                if initiated is None and now >= min(cancel_at, timeout_at):
+                    initiated = "cancel" if cancel_at <= timeout_at else "timeout"
+                    actions.append({"signal": "SIGTERM", "processes": self.signal_cgroup(sid, signal.SIGTERM),
+                                    "at": round(now - launched, 3)})
+                    kill_at = now + grace
+                elif now >= kill_at:
+                    write(f"{GPJOB}/steps/{sid}/cgroup.kill", "1")
+                    actions.append({"signal": "SIGKILL", "via": "cgroup.kill", "at": round(now - launched, 3)})
+                    kill_at, hard_stop = float("inf"), now + KILL_WAIT
+                elif now >= hard_stop:
+                    break
+        finally:
+            os.close(pidfd)
         got, status = waitpid_deadline(pid, 0, time.monotonic() + KILL_WAIT)
         record = {"step": sid, "pid": pid, "initiated": initiated, "actions": actions,
                   "seconds": round(time.monotonic() - launched, 3)}
         if got == 0:
             record["outcome"] = "unreaped"
+            self.aborted = f"step {sid} was not reaped"
+            kill_and_reap(pid)
         elif os.WIFEXITED(status):
             record.update(outcome="exited", code=os.WEXITSTATUS(status))
         else:
@@ -865,72 +1068,134 @@ class Supervisor:
         return record.get("outcome") == "exited" and record.get("code") == 0
 
     def cleanup_step(self, sid, cg):
-        leftover = len((read(cg + "/cgroup.procs", "") or "").split())
-        if leftover:
-            write(cg + "/cgroup.kill", "1")
+        """Kill what the step left, quiesce the broker, prove the cgroup empty and remove it.
+
+        The cgroup is killed before the broker is quiesced, so no leftover
+        process can start a new request after the in-flight ones finished.
+        Returns success.
+        """
+        procs = read(cg + "/cgroup.procs")
+        leftover = len(procs.split()) if procs is not None else None
+        error = None
+        try:
+            if leftover != 0:
+                write(cg + "/cgroup.kill", "1")
+        except OSError as failure:
+            error = f"cgroup.kill: {failure}"[:200]
         deadline = time.monotonic() + KILL_WAIT
-        while time.monotonic() < deadline and "populated 1" in (read(cg + "/cgroup.events", "") or ""):
+        while time.monotonic() < deadline and "populated 1" in (read(cg + "/cgroup.events") or ""):
             time.sleep(0.05)
-        emptied = "populated 0" in (read(cg + "/cgroup.events", "") or "")
+        emptied = "populated 0" in (read(cg + "/cgroup.events") or "")
+        quiesced = self.broker.quiesce(max(0.0, (self.step_deadline or 0) - time.monotonic()) + KILL_WAIT)
+        self.step_deadline = None
         removed = False
         if emptied:
             try:
                 os.rmdir(cg)
                 removed = True
-            except OSError:
-                pass
-        self.rec.emit("step_cleanup", step=sid, leftover_killed=leftover, emptied=emptied, removed=removed)
+            except OSError as failure:
+                error = error or f"rmdir: {failure}"[:200]
+        self.rec.emit("step_cleanup", step=sid, leftover_killed=leftover, emptied=emptied, removed=removed,
+                      broker_quiesced=quiesced, error=error)
+        return emptied and removed and quiesced and leftover is not None
 
-    def after_step(self, sid, step, out, events_before):
-        log = f"{JOB}/logs/{sid}.log"
-        size = os.path.getsize(log)
-        with open(log, "rb") as handle:
-            head = handle.read(2000)
-        if size > MAX_LOG_BYTES:
-            os.truncate(log, MAX_LOG_BYTES)
+    def after_step(self, sid, out, events_before, drain):
+        finished = drain is not None and not drain.is_alive()
+        log = drain.facts(finished) if drain is not None else {"received": None, "kept": None, "overflow": None,
+                                                               "error": "no log drain"}
+        if drain is not None:
+            self.log_budget -= drain.kept
+        head = b""
+        try:
+            with open(f"{JOB}/logs/{sid}.log", "rb") as handle:
+                head = handle.read(2000)
+        except OSError:
+            pass
         self.rec.emit("step_effects", step=sid, workspace=manifest(JOB + "/workspace"), out=manifest(out),
-                      log_bytes=size, log_head_telemetry=head.decode(errors="replace"))
+                      log=log, log_head_telemetry=head.decode(errors="replace"))
         window = self.sampler.reset()
-        limits = self.job_limits()
-        self.rec.emit("limits", step=sid, job=limits, sampled_max=window,
+        self.rec.emit("limits", step=sid, job=self.job_limits(), sampled_max=window,
                       events_max_before=events_before)
         self.rec.emit("protection", step=sid, job_pids_max=read(GPJOB + "/pids.max"),
                       modules=self.modules(), outer_links=sorted(os.listdir("/sys/class/net")),
                       outer_usr_bin_gp_forged_absent=not os.path.lexists("/usr/bin/gp-forged"),
                       scripts_unchanged=all(sha256_path(f"{JOB}/steps/{n}") == d for n, d in self.script_digests.items()),
                       seed_scripts_unchanged=all(sha256_path(f"{SEED}/steps/{n}") == d for n, d in self.script_digests.items()))
-        self.service_checks(sid)
+        if not self.aborted:
+            self.service_checks(sid)
 
     # ---- teardown ----------------------------------------------------
     def teardown(self):
+        """Stop workers, remove job containers and stop dockerd within cleanup_seconds.
+
+        Each part is attempted even when an earlier one failed; every failure
+        is listed in errors and a value that could not be read stays None.
+        """
         started = time.monotonic()
+        deadline = started + self.plan["cleanup_seconds"]
+        left = lambda wanted: max(1, min(wanted, deadline - time.monotonic()))  # noqa: E731
+        errors = []
         changes = {}
         try:
+            if self.wroot_baseline is None:
+                raise RuntimeError("workload tree was never prepared")
             after = manifest(JOB + "/wroot")
             for rel, facts in after.items():
                 if facts.get("type") == "file" and self.wroot_baseline.get(rel, {}).get("sha256") != facts.get("sha256"):
                     key = "usr/local/" + rel[len("usrlocal/"):] if rel.startswith("usrlocal/") else rel
                     changes[key] = {"sha256": facts.get("sha256"), "uid": facts["uid"]}
-        except (AttributeError, OSError) as error:
-            changes = {"error": str(error)}
+        except (AttributeError, OSError, RuntimeError) as error:
+            changes = {"error": str(error)[:200]}
         self.rec.emit("workload_root", changes=changes)
-        self.broker.stop.set()
+        broker_joined = not self.broker.is_alive() or self.broker.stop_and_join(left(10))
         self.sampler.stop.set()
-        ids = docker("ps", "-aq")[1].split()
-        if ids:
-            docker("rm", "-f", *ids, timeout=60)
-        left = docker("ps", "-aq")[1].split()
-        populated = []
-        for parent, dirs, _ in os.walk(GPJOB):
-            for name in dirs:
-                if "populated 1" in (read(os.path.join(parent, name, "cgroup.events"), "") or ""):
-                    populated.append(os.path.relpath(os.path.join(parent, name), CG))
-        self.rec.emit("teardown", containers_left=len(left), job_pids_current=read(GPJOB + "/pids.current"),
-                      steps_cgroups_left=len(os.listdir(GPJOB + "/steps")) - len([n for n in os.listdir(GPJOB + "/steps")
-                                                                                  if not os.path.isdir(f"{GPJOB}/steps/{n}")])
-                      if os.path.isdir(GPJOB + "/steps") else None,
-                      populated=populated, seconds=round(time.monotonic() - started, 3))
-        run(["systemctl", "stop", "gp-docker"], timeout=30)
+        self.sampler.join(timeout=left(5))
+        sampler_joined = not self.sampler.is_alive()
+        if not broker_joined:
+            errors.append("broker thread still running")
+        if not sampler_joined:
+            errors.append("sampler thread still running")
+        rc, out, err = docker("ps", "-aq", timeout=left(30))
+        rm_rc = None
+        if rc != 0:
+            errors.append(f"docker ps: rc {rc} {err[-200:]}")
+        elif out.split():
+            rm_rc, _, err = docker("rm", "-f", *out.split(), timeout=left(30))
+            if rm_rc != 0:
+                errors.append(f"docker rm: rc {rm_rc} {err[-200:]}")
+        rc, out, err = docker("ps", "-aq", timeout=left(30))
+        containers_left = len(out.split()) if rc == 0 else None
+        if rc != 0:
+            errors.append(f"docker ps after rm: rc {rc} {err[-200:]}")
+        populated, walk_error = [], None
+        try:
+            for parent, dirs, _ in os.walk(GPJOB, onerror=_raise):
+                for name in dirs:
+                    events = read(os.path.join(parent, name, "cgroup.events"))
+                    if events is None or "populated 1" in events:
+                        populated.append(os.path.relpath(os.path.join(parent, name), CG))
+        except OSError as error:
+            walk_error = str(error)[:200]
+            errors.append("cgroup walk: " + walk_error)
+        try:
+            steps_left = len([n for n in os.listdir(GPJOB + "/steps") if os.path.isdir(f"{GPJOB}/steps/{n}")])
+        except OSError as error:
+            steps_left = None
+            errors.append(f"steps cgroups: {error}"[:200])
+        stop_rc, _, err = run(["systemctl", "stop", "gp-docker"], timeout=left(30))
+        if stop_rc != 0:
+            errors.append(f"systemctl stop gp-docker: rc {stop_rc} {err[-200:]}")
+        job_pids = read(GPJOB + "/pids.current")
+        if job_pids is None:
+            errors.append("job pids.current unreadable")
+        seconds = round(time.monotonic() - started, 3)
+        if seconds > self.plan["cleanup_seconds"]:
+            errors.append(f"cleanup exceeded {self.plan['cleanup_seconds']} s")
+        complete = not errors and containers_left == 0 and steps_left == 0 and job_pids == "0" and not populated
+        self.rec.emit("teardown", containers_left=containers_left, docker_rm_rc=rm_rc, docker_stop_rc=stop_rc,
+                      job_pids_current=job_pids, steps_cgroups_left=steps_left, populated=populated,
+                      broker_joined=broker_joined, sampler_joined=sampler_joined, errors=errors,
+                      complete=complete, seconds=seconds, budget_seconds=self.plan["cleanup_seconds"])
 
     def main(self):
         try:
@@ -946,6 +1211,23 @@ class Supervisor:
         except Exception as error:
             self.rec.emit("supervisor_error", phase="teardown", error=f"{type(error).__name__}: {error}"[:500])
         self.rec.emit("end", seconds=round(time.monotonic() - self.started, 3))
+
+
+def _raise(error):
+    raise error
+
+
+def kill_and_reap(pid, options=0):
+    """SIGKILL a direct child and reap it within KILL_WAIT; returns True when reaped."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        got, _ = waitpid_deadline(pid, options, time.monotonic() + KILL_WAIT)
+    except ChildProcessError:
+        return True
+    return got != 0
 
 
 def parse_errno(diag):
