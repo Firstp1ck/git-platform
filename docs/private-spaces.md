@@ -22,6 +22,123 @@ without displaying private names. After login an inaccessible space and an
 unknown one give the same response. An eligible user with insufficient
 rights inside a space can see the action they cannot take.
 
+## Push gateway
+
+The gateway belongs on the server, at the point where the host accepts
+Git data. Both ordinary Git and `gp` must go through it. The client helps
+the user choose an audience and inspect the result. The server determines
+what can be stored, where it can be read and who may publish it.
+
+### One example
+
+Ben works on a private branch with people from the Release team. His push
+changes `README.md` and `internal/pricing.pdf`. An earlier commit added
+and then deleted a draft. The project owner wants the README change public.
+
+1. The gateway identifies Ben and the selected destination. It checks the
+   current grant, branch rules, file policies and any limits. The original
+   commits can go only to a store whose readers are allowed to see every
+   object in that history. A private push that succeeds updates exactly the
+   private ref Ben requested. His local and remote commit IDs agree.
+2. The gateway can show Ben the resulting private revision, eligible public
+   changes and withheld paths. Only authorized recipients see the report.
+   If a second team owns a restricted path that Ben's space cannot read,
+   refuse the whole update. Even a temporary copy of the original commit
+   in that space would share too much.
+3. The publisher reviews a proposed public change made from the README
+   alone. Recheck rights, file rules and both tips at confirmation. Write
+   a new commit with the public parent, then open a normal public PR.
+   The old draft, PDF, private commit messages and review notes stay private.
+   Record the mapping between both commits only in the private space.
+4. The public URL advertises only public data. Nobody following a public
+   checkout needs to install a custom Git client. A private checkout uses
+   the space's URL and cannot push to the public repository by default.
+
+Git cannot give two readers different trees for the same commit ID.
+Changing the tree or parents [creates a new commit](https://git-scm.com/docs/git-commit-tree).
+A successful push must never report a different revision as the one sent.
+Git's result describes the original destination. Publication has its own
+receipt and status. A publication failure leaves the private work intact.
+
+### Admission and enforcement
+
+- Resolve the numeric project, private audience and allowed operation before
+  serving discovery or accepting the request. Canonical and renamed URLs
+  share one policy. Select the store before advertising refs. Never advertise
+  private branch names or negotiate private objects on a public connection.
+- Keep policy in the host database. A committed file or a local Git setting
+  can suggest a destination, never change access. Start with explicit
+  branches, exact file paths and directory prefixes. Compare literal Git path
+  bytes on segment boundaries. Reject ambiguous paths or unsupported
+  entries. An inherited restriction cannot be relaxed by a child rule.
+  A write must satisfy every matching rule. Require a new audience for an
+  incompatible combination. A policy edit cannot undo earlier disclosures.
+- For projects opting into restrictions, cover every inbound path including
+  ordinary receive-pack, aliases, tags, the web editor if added, fork
+  submissions and updates, merges, imports and file upload APIs. Forbid
+  unsupported operations until they have equivalent checks. A private-only
+  branch or restricted path sent directly to the public URL must fail before
+  publication. Return a generic refusal to people outside the audience.
+- Keep incoming objects in an isolated, non-served staging area. Validate
+  the complete proposed ref set and newly introduced ancestry, including
+  merge parents, earlier trees, removals, renames, object types and tags.
+  Never accept a final diff as proof of a safe history. Enforce deadlines,
+  pack and traversal limits before committing. Reject an unsupported batch
+  as a unit. Rebuild the admitted reachable closure for the destination.
+  No unrelated input objects may follow it. Do not copy a raw incoming pack
+  into a public store, even for a push whose public tip looks safe.
+- [Git's pre-receive hook](https://git-scm.com/docs/git-receive-pack)
+  can reject a staged push in quarantine. Passing it admits the pack, so a
+  hook alone cannot split a mixed history or remove unrelated objects.
+  The council must choose between a staged receive followed by verified
+  publication and a simpler refusal of unconfirmed writes to restricted
+  public destinations. Preserve hook protections for missing branches and
+  reserved refs. Never execute code supplied by the project.
+- Pin the actor, credential scope, destination, previous and proposed tips,
+  policy and audience versions. Recheck them under the writer lock before
+  accepting. A failed check leaves destination refs and object stores
+  unchanged. Reconcile a crash after durable acceptance from that exact
+  decision. Report an uncertain acknowledgment honestly. Give the client a
+  way to look up the attempt without revealing other users' submissions.
+- Path rules limit what the gateway can publish. They cannot identify
+  content someone manually copies into a different file. A release preview
+  must show the actual exported bytes and public metadata. Never promise
+  to recall previously distributed data or detect every secret.
+
+### Proposed CLI
+
+Use the existing account selection, verified host, Git process isolation,
+JSON output and retry conventions in `gp`. The following examples are
+proposed commands for discussion. IDs and digests stand for values printed
+by the previous operation.
+
+```sh
+gp space create 7 --name Release --team release --role reviewer
+gp space invite 7 SPACE --user ben --role contributor
+gp space access 7 SPACE
+gp space clone 7 SPACE ./release
+cd release
+git switch -c candidate
+# Commit changes locally.
+gp space preview 7 SPACE --branch candidate
+git push -u origin candidate
+gp space status 7 SPACE --branch candidate
+gp space pr create 7 SPACE --base main --head candidate --title "Update guide"
+gp space upload 7 SPACE ./build.zip
+gp space publish preview 7 SPACE --branch candidate --base main --path README.md
+gp space publish confirm 7 SPACE --plan PLAN --sha256 DIGEST
+```
+
+Show the selected account, project, branch, destination, actual readers,
+policy conflicts and intended effect before a sensitive operation. Avoid
+copying private names into public links or shell history where an opaque
+identifier will do. Give script users a noninteractive confirmation that
+covers exactly the reviewed plan. Changes invalidate it. Never put secrets
+in arguments. A web confirmation must bind the same plan. The council
+should compare the examples with a shorter flow that infers safe defaults
+only from a verified checkout. A CLI preview is advisory until the host
+has verified the pushed bytes.
+
 ## Access proposal
 
 | Role | Rights in one space |
@@ -151,11 +268,10 @@ other private project data. Check disk exhaustion, interrupted creation,
 abandoned locks and safe reversal of empty migrations. Refuse a downgrade
 that would discard grants, audit history, receipts, pending jobs or data.
 
-## Optional release of selected work
+## Publishing through the gateway
 
-The safest initial state has no path from a private PR to public refs.
-If approved, add a separate **Prepare public PR** operation. The owner
-selects changes against a pinned public base and supplies fresh public
+A separate **Prepare public PR** operation preserves the private PR.
+The owner selects changes against a pinned public base and supplies fresh public
 text. Show exact paths, operations, file modes, resulting content, public
 author identity and destination before final confirmation. Start with
 nothing selected. A diff can miss private data elsewhere in a selected
@@ -173,13 +289,14 @@ even temporarily. If the public base, audience, rights or selection change
 before acceptance, discard the preview and require fresh review.
 
 A disposable Git 2.56.1 check used a private branch with two commits, a
-deleted draft, an extra file and an edited public guide. A fresh commit
-containing the selected guide had exactly one public parent. The public
+deleted draft, an extra file and an edited public guide. The receiving hook
+rejected an unexpected tip without retaining incoming objects. An approved
+push stored the original history privately. A fresh commit containing
+the selected guide had exactly one public parent. The public
 store and a fresh clone both lacked the private commits, the deleted blob
 and the extra blob. Both passed strict Git integrity checks. This tested
-the object layout only. Server authorization, UI, transport, atomic
-publication, concurrent changes and recovery still need implementation
-tests. Repeat the [Git experiment](../tests/private_history.py) with
+local Git admission and object layout. Server authorization, UI, smart HTTP,
+atomic publication, concurrency and recovery still need implementation tests. Repeat the [Git experiment](../tests/private_history.py) with
 `backend/.venv/bin/python -B tests/private_history.py` from the project root.
 
 ## Acceptance gates
@@ -200,8 +317,7 @@ tests. Repeat the [Git experiment](../tests/private_history.py) with
    and after each durable boundary. Replay the same request through a
    restart. Compare disk, database, permissions and independently fetched
    history. Exercise offline restore with withdrawn access and an old host.
-5. If release is enabled, verify the publication manifest in a fresh
-   public clone including the complete reachable history and event list.
+5. Verify the publication manifest in a fresh public clone, including the complete reachable history and event list.
    Check a deleted draft, an unselected file, an unchanged private prefix
    in a selected file, metadata and comments. Show an actionable refusal
    for unsupported content or a moved target.

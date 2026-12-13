@@ -10,6 +10,15 @@ The integration target is `feat/research-workflows`. Preserve the work on
 Discussions and PRs from forks. Check its integrated behavior before
 freezing any implementation contract that touches its routes or storage.
 
+## Confirmed direction
+
+The user wants maintainers to select any named account or team. Access
+applies only to the chosen work. A server-side gateway between Git push
+and the platform must check and apply permissions, including when private
+work reaches the public project. Extend the existing `gp` command with
+the setup, inspection, sharing and publication workflows of a forge CLI.
+The same decisions apply to the web client. The CLI cannot grant rights.
+
 ## Product decisions to review
 
 - Start in the repository. From the branch menu, file upload or new PR,
@@ -39,10 +48,11 @@ freezing any implementation contract that touches its routes or storage.
   private. Losing access must never fall back to a public write. A public
   PR is a separate operation with a separate final confirmation.
 
-The working defaults for review are explicit named accounts, teams as
-a reviewed selection, a separate checkout and an optional public PR from
-selected changes. Confirm any user choices before freezing these decisions.
-The council should test the cost of each default against the workflows.
+The proposed defaults for mixed pushes and ordinary Git are in the
+[gateway design](../../docs/private-spaces.md#push-gateway). Challenge
+the plan with one push containing a public fix, a private document and a
+private file deleted in an earlier commit. Identify exactly what a plain
+Git client receives and when the public project can see each object.
 
 ## What already exists
 
@@ -101,8 +111,8 @@ the revised proposal with fresh readers before parallel implementation.
    from the same approved commit. The parent owns live acceptance, old
    client checks, operator guidance and integration. Cover branch creation,
    a separate checkout, file uploads, private PRs, comments and review.
-3. Verify any approved release path separately. A private review remains
-   usable even if release is unavailable. Require public protections and
+3. Verify gateway publication separately. A private review remains usable
+   even if publication is unavailable. Require public protections and
    new public approvals, and report exactly when the release becomes visible.
 4. Run independent implementation reviews, then exercise the installed
    application with real Git, Waitress, SQLite, both CLI output modes and
