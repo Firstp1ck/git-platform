@@ -342,6 +342,18 @@ Opus committed the [dependency inventory and offline verifier](../../tests/actio
 
 **Download recipe, corrected.** With a mismatched checkout lock digest, `--urls` exited 1 after printing 208 rows. The recipe must check the command's exit status before using any row. An offline replay of the revised example with a local file source made zero reads with incomplete pins and verified all 225 packages with complete pins.
 
+Neon reviewed the offline verifier at `0e150ff`. The integration owner reproduced the five findings on `526df7e` with the pinned cache and small in-memory archives. CLI corrections in `f13356e` passed 11 tests and the original 225-archive check.
+
+| Finding | Disposition for check 6 |
+| --- | --- |
+| D1 | Accepted. A stale lock now emits zero URLs. All 225 valid URL pairs match the acquisition list. A simulated first fetch failure stops the Git recipe before a second fetch. |
+| D2 | Accepted. A combined URL and archive request returned success for a missing archive directory. The CLI now rejects the combination. Listing validated URLs works without an inventory. |
+| D3 | Accepted. Duplicate license entries and different archive roots mapping to the same notice both passed. Require one root and unambiguous metadata and notice paths. Preserve nested notices. |
+| D4 | Accepted. A root-level file and a JSON array as package metadata raised uncaught exceptions. Reject invalid packages individually. Check hashes before decompression and bound expanded bytes, member counts and metadata reads. |
+| D5 | Accepted. A missing archive directory produced 225 errors. A missing or blank directory argument now produces one error. The CLI also distinguishes oversized files from missing files and preserves Git's diagnostic. |
+
+**Performance suggestions.** Test one forward pass while correcting D3 and D4. This could avoid repeated gzip reads, but the saving needs measurement. Defer parallel downloads and a verification thread pool. Initial acquisition is infrequent and reusable. The local archive pass took under half a second. Neither suggestion resolves a correctness failure, and extra concurrent requests or buffers would raise resource use. Measure again if the inventory grows.
+
 ### M0 fixture review
 
 The initial fixture review at `48893bc` covers data only. This is a simple preparatory unit. The engine review covers the execution boundary separately.
