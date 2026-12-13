@@ -40,6 +40,14 @@ The [attempt inventory](attempts-2026-12-13.json) includes all 15 starts. The in
 
 The original fixture allowed development labels, but those labels used the same job plans. They could not expand the owner's one-repeat allowance. Thirteen guests resumed. The two K5 instances did not. Across all starts the launchers recorded 765.498 seconds in total and 448.699 seconds in the guest intervals. The latter includes prelaunch checks on resumed guests and excludes the two withheld cases.
 
+### Timing checks before the clean trial
+
+The final five exploratory starts took 95.627 seconds in total. Of that, 70.737 seconds fell inside the four resumed guest intervals. The other 24.890 seconds include the entire K5 refusal, seed preparation and host cleanup. The recordings do not separate those costs.
+
+The first setup exceeded 120 seconds during filesystem creation. In `3a0f01c` the worker enabled `nodiscard` and lazy journal initialization and raised the command timeout to 300 seconds. That timeout exceeded the 120-second setup budget. The setup checkpoint after filesystem creation reached 51.873 seconds in dev-03. It ranged from 0.092 to 0.665 seconds in the last four resumed guests. These measurements do not identify the cause of the variation.
+
+On 14 December the integration owner timed the [pinned service build](../../harness/confined/fixture/pins.json) separately under `t3-build` on the same host, with Go 1.27.5 and downloads disabled. The first build with an empty temporary Go build cache took 6.575 seconds. A second build to a fresh output file with the same cache took 0.164 seconds. Both binaries matched the pinned SHA-256. This single pair measures compilation only. It gives no estimate of end-to-end savings or evidence for sharing any workflow state between jobs.
+
 ## Not verified, and known weaknesses
 
 - **Signatures are not re-checkable from Git.** The per-run HMAC keys stay in the private evidence directory. The Git record gives each channel's SHA-256 and the validator verdicts.

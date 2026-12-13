@@ -494,6 +494,20 @@ On 13 December 2026 the owner selected the confined workload option after the th
 
 **New authorization, 14 December.** After offline fixes the owner authorized one clean five-case trial, in order K5, K1, K2, K3, K4. Use one fresh offline KVM guest per case. Reserve each start durably before invoking QEMU. Count a failed or withheld start against the hard cap of five. No extra boots, retries or corrected reruns. Record every outcome, including failure. Verify cleanup before proceeding and stop if it is uncertain. This authorization covers the confined prototype only. The original adapter budgets remain spent.
 
+**Clean trial acceptance.** Keep the [original inputs](../../tests/actions/compatibility/confined.json) immutable. Freeze a separate K3 first step for this trial. It keeps the six broker refusals and expected output bytes. Use read-only observations of workload restrictions and independent supervisor measurements. Do not run the original first step or claim its active probes were repeated. A missing observation stays unverified. Keep the other steps and the original expected verdicts.
+
+| Start | Evidence required before counting a match |
+| --- | --- |
+| 1. K5 | The host sees the real 512-task limit while paused. Only the deliberate expectation of 256 differs. It refuses the permit, never resumes the VM and receives zero bytes on both ports. |
+| 2. K1 | Both steps run once. The observed administrator changes and workspace persist. The same restricted service responds with the expected bytes after each step. The build runs offline. |
+| 3. K2 | Only the first step runs. Imitation outputs and stdout cannot replace the absent second launch. The sole rejection reason is `missing_step:s2`. |
+| 4. K3 | Six requests are refused for the expected reasons. The service reaches the job limit without exceeding it, and a later step completes. Distinguish sampled build activity from proof about every descendant. |
+| 5. K4 | Distinguish exit 74, launch failure, self-termination, cancellation, timeout and later success. The job still fails. |
+
+For each resumed guest, match the case, plan, script and argument list to the observed launch. Match the wait to the same process. Require ordered, authenticated records with step cleanup before inspecting file effects. Reject conflicting records, incomplete setup, unconfirmed teardown or exceeded budgets. Keep raw logs and authentication material private. Retain the digests, timings, refusal reasons and cleanup results for review.
+
+**Offline preparation, 14 December.** The integration owner verified all 20 frozen files and the [pinned](../../tests/actions/spike/harness/confined/fixture/pins.json) Arch ISO, containerd, Docker, runc, libpathrs and Buildx. Each of the six cached downloads matched its SHA-256 and detached signature using a temporary copy of the Arch keyring. KVM access, available storage, host tool versions and the parent slice's memory and NVMe limits matched the prerequisites. The actual QEMU process still needs verification on each start.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
