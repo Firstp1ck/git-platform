@@ -1652,3 +1652,44 @@ older servers, subscription input, delivery focus on phones and the
 client states. A missing configuration fails a new subscription with
 409 destination_changed. A worker pauses queued deliveries until it
 can read a valid file. Client confirmation never implies transmission.
+
+### Developer tooling planning notes
+
+Two read-only Astra passes at e9c91ed reviewed architecture and browser
+handoffs for Stage 7. Both favor extending the existing clients. The CLI
+selects an identity. The browser uses its own session. The server exposes
+the authenticated ordinary token's account and scope without returning
+credentials. Avoid a new service or schema migration if the existing
+permission and routing boundaries suffice.
+
+Keep a selector and trusted origin per canonical worktree in user-owned
+configuration. An explicit account overrides the binding. A missing
+named credential must never select the default. Ignore checked-in
+configuration and commit author details. Report resolved identity,
+source of credentials, repository, effective rights, helper availability
+and API and Git transport results separately. A successful anonymous
+read cannot verify authentication. Never test access by pushing.
+
+Use current IDs or resolve owner/name and aliases. Verify the complete
+origin, including port, before passing any credential to Git. Isolate
+configuration, prompts, URL rewrites, hooks, helpers and redirects.
+Clone into a new directory and handle an absent main or an empty remote.
+Check out a PR into a new directory at its verified detached head.
+Recheck the tip and refuse movement. Push only the current branch and
+the captured commit without force. Preserve the acknowledged result
+when follow-up verification fails.
+
+Print credential-free browse links by default. Preserve review tab,
+thread, path and line context, ref and expected OID through login.
+After a successful topic push, offer the existing new PR form with its
+source selected. Give the reviewer a copyable checkout command when the
+CLI can run outside the server checkout. Retain plain Git alternatives.
+Test wrong-account denial and reserved or Unicode path characters.
+
+Plan a versioned machine-readable operation catalog, bounded serial
+pagination and field selection. Preserve older response envelopes,
+status, retry hints, UUIDs and JSON stdout. No implicit write retries.
+Check Chromium, Firefox and WebKit availability before finalizing the
+compatibility matrix. Cover touch, keyboard, zoom, reduced motion,
+clipboard denial, history, network delays, expired access, stale tips
+and preservation of reading position. Measure requests on a real PR.
