@@ -157,3 +157,28 @@ dataset (2,500 repos, 12k stars, 3.5k grants, 250 teams, 6k activities,
    navigation (~105 ms -> ~805 ms). Reverted `React.lazy` and kept static asset
    gzip delivery in `http.py` (707 KB -> 208 KB over the wire, 3.4x smaller)
    with zero navigation delay.
+
+5. Independent Sol review found that a first anonymous read could start
+   before the SQLite connection was initialized. A connection kept idle
+   by the server could also lose the next CLI write. First-use and idle
+   connection tests now cover both fixes. Writes always open a fresh socket.
+6. Batch reads needed exact fallbacks for broken refs. A follow-up check
+   showed that an unreadable current branch could obscure historical
+   evidence. Verify the retained evidence independently. Defer PR lifecycle
+   reads through reconciliation, use a subquery for unpublished merges,
+   preserve the CLI option separator and vary static responses on encoding.
+7. Context7 was quota-limited. The installed, locked Django source confirmed
+   the SQLite connection initialization order.
+
+## Verification
+
+One Neon worker implemented the changes. Two independent Sol reviews
+and a focused recheck led to regression tests and the fixes above. The
+post-review run passed 313 Django tests including operator sandbox cases,
+187 CLI tests and both benchmark scales. The benchmark now uses disposable
+accounts and homes, ignores proxies and verifies repeated CLI and static
+responses. See docs/performance.md for the before and after measurements.
+The frontend worker checks passed 37 unit and 192 headless browser tests.
+The HTTPS and interrupted receive checks passed, including the surviving
+Git writer lock. A 63 MiB fork completed in 2.59 s. Four 16 MiB transfers
+and a comment completed in 2.69 s with 322.4 MiB peak server RSS.

@@ -428,6 +428,9 @@ re-enabling any route on the server.
 
 ## Verification and recovery
 
+See [performance measurements](docs/performance.md) for reproducible CLI,
+Git and HTTP benchmarks on two installation sizes.
+
 The browser tests require Chromium for the locked Playwright version. After
 setup, run `(cd frontend && bun run playwright install chromium)` if the
 browser is missing.
@@ -466,6 +469,8 @@ Allow up to 75 seconds for in-flight Git work.
 After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
 data directory, including hidden files, database, keys and bare repositories.
+SQLite uses write-ahead logging. Keep the database on local storage and
+include any remaining `-wal` and `-shm` files in the offline copy.
 Restore to a fresh private directory and set GIT_PLATFORM_DATA to that path.
 Keep the server offline. A backup can bring back revoked tokens, previous
 passwords and grants. Reconcile visibility, grants, teams and requests before
