@@ -211,6 +211,35 @@ def runner_limits(folder, rid, base, owner, cli, process):
     )
 
 
+def queue_after_revision_change(folder, repo, number, step, manage, git, cli, process):
+    rid = str(repo["id"])
+    review = cli("pr", "review", rid, number)
+    branch = ("ls-remote", repo["clone_url"], "refs/heads/main")
+    merge = ("pr", "merge", rid, number, *pin(review), "--queue", "--method", "squash")
+
+    def check(version, command, expected):
+        workflow = publish(folder, cli, rid, "verify", ["pull"], [command], version)
+        assert "checks_required" in cli("pr", "review", rid, number)["blockers"]
+        job = cli("pr", "run", rid, number, str(workflow["id"]), *pin(review))
+        process(rid)
+        row = cli("pr", "runner-checks", rid, number)["items"][0]
+        assert (row["run_id"], row["status"]) == (job["id"], expected), row
+
+    check(1, step, "success")
+    waiting = cli(*merge)
+    check(2, dict(step, argv=["/usr/bin/false"]), "failed")
+    manage("process_merge_queue", rid)
+    assert cli("merge", "show", rid, str(waiting["id"]))["status"] == "blocked"
+    assert git(*branch).split()[0] == review["revision"]["base_oid"]
+    check(3, step, "success")
+    ready = cli(*merge)
+    manage("process_merge_queue", rid)
+    result = cli("merge", "show", rid, str(ready["id"]))
+    assert result["status"] == "merged" and result["result"]["verified"]
+    assert git(*branch).split()[0] == result["result"]["oid"]
+    print("A failed replacement check blocked publication. A fresh success allowed it.")
+
+
 def exercise_automation(folder, url, passwords, manage, git, cli, process):
     repo = cli("repo", "create", "automation")
     rid = str(repo["id"])
@@ -331,3 +360,6 @@ def exercise_automation(folder, url, passwords, manage, git, cli, process):
     observations(folder, repo, manage, git, cli, step, head)
     if process:
         runner_limits(folder, rid, base, owner, cli, process)
+        queue_after_revision_change(
+            folder, repo, number, step, manage, git, cli, process
+        )

@@ -1422,3 +1422,12 @@ passed. The two focused tests passed again after changing one test literal.
 Ruff 0.17.7 with its broad defaults also reported existing CLI style
 findings. The changed files passed the repository's configured rules and
 formatter. No broad rewrites were made.
+
+The fresh Sol recheck approved efb71f6 with no unresolved findings.
+The five-release restore suite passed before integrating 0009. On the
+archived distribution server the new CLI identified all five unavailable
+automation reads and still displayed the manual policy and account
+credentials. The new opt-in queue test changes a required workflow after
+a passing run. It checks the unchanged remote tip after a failed check
+and compares the verified merge result with the remote after a fresh
+success. That sequence awaits execution on the integrated runner.

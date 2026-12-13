@@ -366,6 +366,24 @@ def distribution_upgrade(root, data, backend, env, token, base):
         receipt = cli(old, url, *publish)
         package = cli(old, url, *resolve)
         assert package["id"] == receipt["id"] and package["source"]["commit"] == base
+        for args in (
+            ("workflow", "list", "1"),
+            ("run", "list", "1"),
+            ("workflow", "requirements", "1", "--branch", "main"),
+            ("pr", "runner-checks", "1", "1"),
+            ("auth", "dispatch-tokens"),
+        ):
+            message = run(
+                sys.executable,
+                new,
+                *args,
+                env=dict(isolated, GIT_PLATFORM_URL=url),
+                denied=True,
+            )
+            assert "This server may not support automation." in message, args
+        assert cli(new, url, "policy", "show", "1", "--branch", "main")["version"] == 0
+        assert cli(new, url, "auth", "tokens")["items"]
+        print("The new CLI distinguished missing automation routes from access loss.")
     for target, version in (("upgrade", BACKEND), ("restore", backend)):
         copy = shutil.copytree(before, root / (target + "-distribution"))
         isolated["GIT_PLATFORM_DATA"] = str(copy)
