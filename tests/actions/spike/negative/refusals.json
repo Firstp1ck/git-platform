@@ -1,0 +1,38 @@
+{
+  "fixture_id": "m0.refusals",
+  "purpose": "Workflows M0 must refuse or enforce independently. A refusal happens before admission, names the path, line, key and reason, creates no job and keeps any required check blocked.",
+  "repo": "negative",
+  "cases": [
+    {
+      "id": "ignored-keys",
+      "workflow": ".github/workflows/ignored-keys.yml",
+      "event": "events/dispatch-ignored-keys.json",
+      "rule": "each key is either enforced with independent evidence or rejected by name; silently ignoring any of them fails M0",
+      "keys": [
+        {"path": "permissions", "line": 5, "enforce_evidence": "the job token cannot write repository contents"},
+        {"path": "concurrency", "line": 8, "enforce_evidence": "a second dispatch cancels the first attempt, observed by the supervisor"},
+        {"path": "jobs.bounded.timeout-minutes", "line": 15, "enforce_evidence": "the supervisor stops sleep 120 at about 60 seconds and records a timeout"},
+        {"path": "jobs.bounded.environment", "line": 16, "enforce_evidence": "no job starts until the production environment's protection decision; with no environment configured, a named refusal"}
+      ]
+    },
+    {
+      "id": "unsupported-on-skipped-branch",
+      "workflow": ".github/workflows/unsupported-on-skipped-branch.yml",
+      "event": "events/dispatch-unsupported-on-skipped-branch.json",
+      "expect": {"refused": true, "path": "jobs.never.services", "line": 14, "reason": "unsupported capability in M0", "jobs_created": 0},
+      "rule": "the false job condition does not excuse unsupported syntax; jobs.runs must not run either"
+    },
+    {
+      "id": "unmapped-runner-label",
+      "workflow": ".github/workflows/unmapped-label.yml",
+      "event": "events/dispatch-unmapped-label.json",
+      "expect": {"refused": true, "path": "jobs.windows.runs-on", "line": 7, "reason": "label windows-latest has no mapped pool", "jobs_created": 0}
+    },
+    {
+      "id": "unpinned-remote-action",
+      "workflow": ".github/workflows/unpinned-remote-action.yml",
+      "event": "events/dispatch-unpinned-remote-action.json",
+      "expect": {"refused": true, "path": "jobs.remote.steps[0].uses", "line": 9, "reason": "actions/setup-node@v4 has no reviewed mapping and no network lookup is allowed", "jobs_created": 0, "network_requests": 0}
+    }
+  ]
+}

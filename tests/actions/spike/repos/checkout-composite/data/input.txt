@@ -1,0 +1,2 @@
+Git Platform M0 checkout fixture
+line two without trailing spaces

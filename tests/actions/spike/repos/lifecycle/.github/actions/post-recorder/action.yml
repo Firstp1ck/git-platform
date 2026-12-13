@@ -1,0 +1,7 @@
+name: post-recorder
+description: Appends one line per main and post execution to workspace evidence files.
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

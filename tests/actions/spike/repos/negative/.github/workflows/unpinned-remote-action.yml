@@ -1,0 +1,11 @@
+name: unpinned remote action
+on:
+  workflow_dispatch:
+
+jobs:
+  remote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x

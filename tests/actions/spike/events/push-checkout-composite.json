@@ -1,0 +1,43 @@
+{
+  "synthetic": true,
+  "event_name": "push",
+  "payload": {
+    "ref": "refs/heads/main",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "a4520ca7e360407bc993554bd582ff4ae8338cdf",
+    "created": true,
+    "deleted": false,
+    "forced": false,
+    "base_ref": null,
+    "repository": {
+      "full_name": "fixture-owner/checkout-composite",
+      "name": "checkout-composite",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "pusher": {
+      "name": "fixture-writer",
+      "email": "fixture-writer@example.invalid"
+    },
+    "sender": {
+      "login": "fixture-writer"
+    },
+    "head_commit": {
+      "id": "a4520ca7e360407bc993554bd582ff4ae8338cdf",
+      "tree_id": "e18b92fb625def1bbdbd70d8f821cd9703b3a50c",
+      "message": "fixture: checkout-composite\n",
+      "timestamp": "2026-12-13T00:00:00Z",
+      "author": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      },
+      "committer": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+name: ignored keys
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ignored-keys
+  cancel-in-progress: true
+
+jobs:
+  bounded:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    environment: production
+    steps:
+      - name: Outlive the job timeout
+        run: sleep 120

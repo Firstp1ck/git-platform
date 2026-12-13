@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "cea52665de0d066d9e88f92f546483e30c226408",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/unmapped-label.yml",
+    "inputs": {},
+    "repository": {
+      "full_name": "fixture-owner/negative",
+      "name": "negative",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

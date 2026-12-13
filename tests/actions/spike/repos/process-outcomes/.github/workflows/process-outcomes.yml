@@ -1,0 +1,46 @@
+name: process outcomes
+on:
+  workflow_dispatch:
+
+jobs:
+  exit-74:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exit 74
+        run: exit 74
+
+  signal-term:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Terminate own shell
+        run: kill -TERM $$
+
+  launch-failure:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Missing shell
+        shell: /nonexistent/fixture-shell {0}
+        run: printf 'never\n'
+
+  inherited-output:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Leave child holding stdout
+        timeout-minutes: 2
+        run: |
+          ( sleep 5; printf 'ORPHAN-LATE-OUTPUT\n'; sleep 600 ) &
+          printf 'parent-exit\n'
+
+      - name: Following step
+        run: |
+          sleep 10
+          printf 'following\n'
+
+  memory-exhaustion:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Grow until the memory limit
+        timeout-minutes: 2
+        run: |
+          x=a
+          while :; do x="$x$x"; done

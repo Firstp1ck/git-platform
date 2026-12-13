@@ -1,0 +1,37 @@
+name: lifecycle
+on:
+  push:
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Record main and post
+        uses: ./.github/actions/post-recorder
+
+      - name: Skipped by condition
+        if: ${{ false }}
+        run: printf 'skipped\n' > evidence/skipped
+
+      - name: Tolerated error
+        continue-on-error: true
+        run: |
+          printf 'tolerated\n' > evidence/tolerated
+          exit 3
+
+      - name: Intentional failure
+        run: |
+          printf 'failing\n' > evidence/failing
+          exit 74
+
+      - name: Skipped after failure
+        run: printf 'unexpected\n' > evidence/after-failure
+
+      - name: Always after failure
+        if: ${{ always() }}
+        run: printf 'always\n' > evidence/always

@@ -1,0 +1,43 @@
+{
+  "synthetic": true,
+  "event_name": "push",
+  "payload": {
+    "ref": "refs/heads/main",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "ca578b1d226ed2df7c8d99ec40bb45dc11790a2d",
+    "created": true,
+    "deleted": false,
+    "forced": false,
+    "base_ref": null,
+    "repository": {
+      "full_name": "fixture-owner/shared-matrix",
+      "name": "shared-matrix",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "pusher": {
+      "name": "fixture-writer",
+      "email": "fixture-writer@example.invalid"
+    },
+    "sender": {
+      "login": "fixture-writer"
+    },
+    "head_commit": {
+      "id": "ca578b1d226ed2df7c8d99ec40bb45dc11790a2d",
+      "tree_id": "52548f2d8a9514026dc138e0e7b608a610bca7fb",
+      "message": "fixture: shared-matrix\n",
+      "timestamp": "2026-12-13T00:00:00Z",
+      "author": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      },
+      "committer": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+name: digest-file
+description: Writes the SHA-256 of a checked-out file as an output and copies the file.
+inputs:
+  path:
+    description: Workspace-relative file to digest.
+    required: true
+outputs:
+  sha256:
+    description: Lowercase hexadecimal SHA-256 of the input file.
+    value: ${{ steps.hash.outputs.sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: hash
+      shell: bash
+      env:
+        INPUT_FILE: ${{ inputs.path }}
+      run: |
+        sum=$(sha256sum "$INPUT_FILE" | cut -d' ' -f1)
+        printf 'sha256=%s\n' "$sum" >> "$GITHUB_OUTPUT"
+    - shell: bash
+      env:
+        INPUT_FILE: ${{ inputs.path }}
+      run: cp "$INPUT_FILE" composite-copy.txt

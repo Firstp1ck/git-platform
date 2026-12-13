@@ -1,0 +1,130 @@
+{
+  "fixture_id": "m0.lifecycle",
+  "workflow": {
+    "repo": "lifecycle",
+    "path": ".github/workflows/lifecycle.yml",
+    "sha256": "ae781fa3b2e9f8af552fabebf623325112a635a7282a9c96cab53b8d8a62d74e"
+  },
+  "local_action": {
+    "action.yml": "d39d630adb42326b2fadd9bb999a3f895dcd47991a2372ffcdea7063380db90b",
+    "main.js": "0db76030cb334816200484073268fbc6c3450a8ae7f0939ce84dd12e6ecf4c95",
+    "post.js": "24df24049d8608377e70af392fd1bd49176e216cd89e523c35703892ef2a3725",
+    "runtime": "node24 as declared by the local action"
+  },
+  "event": "events/push-lifecycle.json",
+  "derivation": "Hand-derived from GitHub's documented status functions, continue-on-error and post-if semantics. No engine output was used.",
+  "job": "lifecycle",
+  "steps": [
+    {
+      "ordinal": 1,
+      "phase": "main",
+      "name": "Check out",
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 2,
+      "phase": "main",
+      "name": "Record main and post",
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 3,
+      "phase": "main",
+      "name": "Skipped by condition",
+      "outcome": "skipped",
+      "conclusion": "skipped",
+      "process": "none launched"
+    },
+    {
+      "ordinal": 4,
+      "phase": "main",
+      "name": "Tolerated error",
+      "expected_process": {
+        "exit_code": 3
+      },
+      "outcome": "failure",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 5,
+      "phase": "main",
+      "name": "Intentional failure",
+      "expected_process": {
+        "exit_code": 74
+      },
+      "outcome": "failure",
+      "conclusion": "failure"
+    },
+    {
+      "ordinal": 6,
+      "phase": "main",
+      "name": "Skipped after failure",
+      "outcome": "skipped",
+      "conclusion": "skipped",
+      "process": "none launched"
+    },
+    {
+      "ordinal": 7,
+      "phase": "main",
+      "name": "Always after failure",
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 8,
+      "phase": "post",
+      "name": "Post Record main and post",
+      "executions": 1,
+      "outcome": "success",
+      "conclusion": "success"
+    },
+    {
+      "ordinal": 9,
+      "phase": "post",
+      "name": "Post Check out",
+      "executions": 1,
+      "outcome": "success",
+      "conclusion": "success"
+    }
+  ],
+  "post_order": "post phases run in reverse order of their main steps, after every main step",
+  "workspace_after": {
+    "present": {
+      "evidence/recorder-main": {
+        "text": "main\n",
+        "size": 5,
+        "sha256": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01"
+      },
+      "evidence/tolerated": {
+        "text": "tolerated\n",
+        "size": 10,
+        "sha256": "58f4e0715660f0d07b60f57dfd6eb1bcbfe844e0f30e6508c3da7a46d46ff5d5"
+      },
+      "evidence/failing": {
+        "text": "failing\n",
+        "size": 8,
+        "sha256": "bfbd1f4027c34dc84417d12e0bb39e9d08998d92c695a26b98d90245ed180417"
+      },
+      "evidence/always": {
+        "text": "always\n",
+        "size": 7,
+        "sha256": "0565e75d9e5b70dc2e9f30ff8effa92514b08f3a186db06dc3ecc92818a9d2e1"
+      },
+      "evidence/recorder-post": {
+        "text": "post state=main\n",
+        "size": 16,
+        "sha256": "d66525800bff2796c3c66d2cceafa3c8c80f78eecdc1cd4f7aba16c971515414"
+      }
+    },
+    "absent": [
+      "evidence/skipped",
+      "evidence/after-failure"
+    ],
+    "captured_by": "the trusted observer before workspace teardown"
+  },
+  "conclusion": "failure",
+  "teardown": "no job process remains and the workspace is removed after evidence capture",
+  "synthetic_steps": "Engine-created bookkeeping steps (for example job set-up and completion) are not user steps. Record them separately; they never satisfy or replace an expected step below."
+}

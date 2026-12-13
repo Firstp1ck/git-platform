@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "67db4116326e8becb4ec0ba2b065126b13ceb07c",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/cache-probe.yml",
+    "inputs": {
+      "key-suffix": "b"
+    },
+    "repository": {
+      "full_name": "fixture-owner/cache-probe",
+      "name": "cache-probe",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}
