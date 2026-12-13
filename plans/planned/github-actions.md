@@ -1,6 +1,8 @@
 # GitHub Actions compatibility for Git Platform
 
-**Planned, 13 December 2026.** No milestone has started. A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
+**Implementation preparation, 13 December 2026.** A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
+
+The [implementation checklist](#implementation-checklist) tracks the evidence for each milestone. Execution remains unapproved until the M0 experiment passes.
 
 Keep Django in charge of admission, permissions, scheduling and the merge decision. Try GitHub's workflow parser and expression evaluator with a one-job adapter to the GitHub runner worker first. The decisive question is whether Git Platform can authorize **one exact job**, observe its real execution and stop it without giving workflow code control of the result channel. Answer that in M0 before committing to a schema, worker stack or interface.
 
@@ -254,6 +256,7 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 | Private artifact code was uncommitted at inspection; resolved by `e43a479` before plan delivery. | Integration owner uses the committed implementation, rechecks storage and SQL assumptions and records the current base before implementation. Do not copy drafts or reserve a future migration number. | Baseline recheck before M1 and M6 |
 | Current discovery records only a ref digest. The queue command can repeatedly choose the same waiting entry. | M3 worker proves interruption-safe capture. M8 worker updates [merge command selection](../../backend/hosting/management/merge_commands.py) to yield on pending checks, preserve target order and give other eligible targets a turn. | Reliable triggers and queue checks |
 | Actual machine isolation, native OS capacity and trust configuration have no evidence yet. | Operator supplies approved disposable hosts and enforced budgets, later licensed OS images and a local issuer. Record unavailable combinations as unverified. | M0 execution, M2 admission, M7 federation and M9 platform certification |
+| The host has KVM and QEMU, but `dotnet --list-sdks` reported no installed SDK. No Windows or macOS host was linked at preflight. | Use verified, isolated tooling for the experiment. Record actual runtime and image versions. Require evidence from each native pool before certification. | M0 tooling and M9 certification |
 
 ### Product decisions before enablement
 
@@ -284,3 +287,118 @@ Astra, `gpt-6.3-astra` at high effort, authored draft `f8e3faf`. The integration
 Sol, `gpt-6.1-sol` at high effort, independently reviewed the plan and reported SOL-01. The integration owner accepted the finding because forwarded guest telemetry cannot establish M2's protected execution observations. M0 now requires the actual trust topology, maximum-privilege negative fixture and independent step and process evidence, and blocks M1 if that boundary is unproved. A fresh Sol pass verified this fix and found no direct contract or security regression. No plan blockers remain.
 
 The review verifies the planning contract. Engine feasibility, runtime compatibility, performance and operational isolation remain unproved until the assigned implementation milestones pass. No runtime tests or benchmarks ran during this planning task.
+
+## Implementation checklist
+
+Pushing a GitHub workflow currently creates no Actions jobs. The expected result is a traceable run of the approved workflow at that revision, with independently verified results, private outputs and a protected path to deployment.
+
+The accepted plan is `dffc224`. The implementation branch `feat/actions-runtime` starts at `origin/main` commit `41ea2e5` and carries the plan in `8e19250`. The planning PR stays separate. On this base, migration `0017_run_artifacts` still requires a native run and declared step. The store synchronizes files before commit, and reads require run success and current access. Recheck these facts before M1 and M6.
+
+Each entry includes the corresponding section's limits, failure cases and acceptance examples. Check it only with a reviewed revision and reproducible evidence. M0 through M11 run in order. Each wave is complex because it changes an execution boundary, durable data, a public contract or several components. Opus implements each wave. Sol reviews it independently. Astra checks the design and Neon checks edge cases in the same first round. A second round covers accepted fixes only.
+
+### Current contract and baseline
+
+Only native JSON workflows run at `8e19250`. The following checks passed on 13 December 2026 with Python 3.13.12 and Django 5.2.20, an offline locked environment and disposable data. These results establish the starting point. They do not certify an Actions worker.
+
+| Check | Observed result |
+| --- | --- |
+| In `backend`, `GIT_PLATFORM_RUNNER=1 uv run --offline --locked python -B manage.py test hosting.tests.test_automation hosting.tests.test_artifacts hosting.tests.test_runner_limits hosting.tests.test_runner_recovery --noinput` | 62 passed, including the operator sandbox and recovery tests |
+| In `backend`, `uv run --offline --locked python -B manage.py makemigrations --check --dry-run --noinput` | No changes detected |
+| From the root, `backend/.venv/bin/python -B -m unittest discover -s cli/tests -p test_runs.py` | 22 passed |
+
+### Decisions and evidence
+
+1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
+2. [ ] Record the owner's decisions on workflow approval, rerun pins, privacy, mirrors and secret sharing.
+3. [ ] Record deployment approval, artifact retention, fork and queue policy.
+4. [ ] Record maximum job privileges and the verification pools, budgets and network policy.
+5. [ ] Verify and record the plan edge cases. Before each wave, freeze its upstream examples, substitutions, companion repositories, payloads, dependencies, licenses, images and independent expected outcomes. Keep separate negative cases.
+
+### M0. One authorized job
+
+6. [ ] Freeze the spike fixtures and expected traces before writing the adapter. Pin exact sources, package locks, runtimes, image digests, notices, redistribution terms and maintenance owners.
+7. [ ] Diagram the controller, scheduler, engine, executor, launch and wait observer, result credentials and workflow code for each candidate. Identify the maximum effective privileges and which observations are independent.
+8. [ ] Try the GitHub parser, expressions and one-job worker against the unchanged shared matrix. Drive two selected cells in separate guests from recorded outputs. Check exact step order, one execution each, bytes, post hooks and intentional failure offline. Exercise real checkout and a local composite separately.
+9. [ ] Capture real upload v4, download v5 and cache service v2 lookup and save requests locally. Compare transferred bytes and digests across disposable jobs. Separate missing endpoints from engine limitations.
+10. [ ] Withhold the permit, interrupt execution, lose the acknowledgement and replay frames. Reject conflicts, missing steps, false success text and silently ignored features. Verify independent lifecycle and effects at maximum job privilege, including teardown.
+11. [ ] Record the reproducible command, measurements, ordered traces and decision. Try act under the same conditions if the preferred adapter requires a deep fork or service replacement. Allow one correction repeat per adapter within five engineering days. If either isolation or evidence is incomplete, stop before M1 with the smallest failing case and costed alternatives.
+
+### M1. Definitions and admissions
+
+12. [ ] Publish one versioned capability manifest in the wiki, API and clients. Start unsupported and require positive and negative evidence per syntax, event, endpoint, OS, runtime, action patch, engine, protocol and policy combination.
+13. [ ] Bound YAML and expression validation for both root extensions and the full dependency graph. Preserve bytes and `on`. Diagnose duplicate, cyclic, oversized, unknown, unsafe and unavailable values with locations even in skipped paths. Recheck deferred values. Distinguish unsupported, denied, filtered, skipped, waiting and cache miss outcomes.
+14. [ ] Implement the named Django record owners, immutable identities, foreign keys, repository uniqueness and transition guards in each responsible wave. Preserve lock order, short transactions and visibility checks. Verify race handling, lock waits, rejected SQL mutations and populated legacy and Hybrid migrations.
+15. [ ] Validate, preview, list, inspect history, approve and disable through the versioned repository routes and clients. Match unchanged bytes across commits and reject changed dependencies. Test unrestricted ownership, credential loss, simultaneous edits, corrected revisions and receipt replay. Persist failed admissions and block required work from the first pending evaluation.
+
+### M2. Linux execution
+
+16. [ ] Dispatch typed inputs, inspect status, cancel and fully rerun one shell job. Verify file commands, contexts, outcomes, skips and safe ordered logs with expiry. Share a workspace only within one job.
+17. [ ] Enroll separate pools, authenticate the supervisor, verify image and label selection and enforce all guest, daemon, descendant, storage, time and network limits. Exercise allowed gateways and denied traffic. Reject unenforced limits.
+18. [ ] Prove single-use permits, leased generations, heartbeats, watchdog, bounded retries and capacity waits. Verify duplicate dispatch, dropped responses, lost workers, cancellation on either side of launch and stale or incomplete results.
+19. [ ] Verify cleanup, quarantine and reconciliation with execution disabled. Reauthorize before publication. Exercise bounded dispatch and recovery commands, delayed log publication, retention and repeated recovery.
+
+### M3. Event capture
+
+20. [ ] Persist pre-receive identity and actual per-ref changes. Reconcile partial writes, two rapid pushes, tags, forced changes, deletion, recreation and missing pins. Prove no fabricated events and no later mutation hiding an unresolved receive.
+21. [ ] Capture proposal, review, issue, comment, release, mirror, merge, Hybrid public, dispatch and workflow lifecycle events with origin, actor, audience, event-time source and payload. Verify fair bounded processing, deduplication, recursion rules, source expiry, explicit gaps and pressure on queues.
+22. [ ] Check push, PR and default-branch selection, merge versus head, closed and merged PRs, historical CI and superseded protected sources. Verify ordered filters, diff bases and file, commit and timeout boundaries.
+23. [ ] Verify five-field schedules, UTC and IANA transitions, minimum interval, unique occurrences, competing timers, downtime coalescing and missing defaults.
+
+### M4. Actions, Git and APIs
+
+24. [ ] Resolve reviewed local, nested and mirrored actions and images to immutable content. Check branch and tag precedence, moved mappings and modified local bytes. Run checkout v4 and v6, both credential persistence modes, setup-node v4 and JS and composite actions with pre, main and post steps.
+25. [ ] Verify scoped smart HTTP, event SHA, synthetic merge files, shallow and full history, tags and sparse checkout. Deny hidden objects and unrelated history. Test missing objects, moved refs and credential cleanup.
+26. [ ] Apply permission overrides and all authority ceilings at issue, renewal and endpoint use. Keep job, transfer and control grants separate. Exercise role loss, expiry, long transfers, claim changes and cross-repository refusals.
+27. [ ] Verify local REST, GraphQL, Git, event and runtime URLs, method and field allowlists, limits, paging and errors. Fail unsupported operations even when caught. Check file commands, multiline values, masks, annotations, matchers, groups, truncation, cancellation and failed post hooks.
+
+### M5. Graph and containers
+
+28. [ ] Execute the seven-job shared matrix with independent color bytes and digests. Check phase-specific expressions, conditions, dynamic bounds, exclusions, duplicate cells, parallel limits, fail-fast, continued errors, output selection, status functions and dependency skips.
+29. [ ] Exercise nested reusable calls, typed false, output propagation, permission narrowing and exactly one post hook after failure. Reject cycles and excess growth. Check selected, failed and full reruns against a hand-written list, including expired inputs and actor changes.
+30. [ ] Race case-insensitive workflow and job groups. Check pending replacement, cancellation, queue limits, incompatible options, fairness and release after cleanup.
+31. [ ] Run Docker actions and the PostgreSQL example in isolated Linux guests. Verify both networking modes, port reuse, health failures, controller loss, forbidden options, cleanup and absence of residual layers.
+
+### M6. Artifacts and caches
+
+32. [ ] Generalize the existing store with exactly one native or Actions producer. Verify migration, old IDs and SQL guards, private staging, archive bounds, durable hashes, concurrent reservations, upload interruption, orphan cleanup, expiry and existing quotas.
+33. [ ] Exercise the original upload v4 with download v4 and v5, then v7 with v8. Check runtime claims, RPCs, signed transfers, ranges, archive and raw options, hidden files, names, patterns, IDs, collisions, overwrite, outputs and unsupported versions.
+34. [ ] Verify same-job, downstream and authorized cross-run access. Recheck cancellation, audience, membership, expiry and finalization during transfer. Test failed diagnostics, private Hybrid bytes and existing promotion restrictions.
+35. [ ] Exercise cache v4, v5 and v6 against service v2 including subactions, setup caching and cross-OS modes. Check lookup order, scope, trust, compression, immutable races, corruption, active readers, limits, eviction and cleanup. Reject legacy protocols.
+36. [ ] Run the frozen Node.js CI starter with the three specified versions in clean guests. Verify the exact revision, install, build, tests, repeat hits and changed-lockfile misses.
+
+### M7. Secrets and deployments
+
+37. [ ] Test variable precedence, explicit inheritance and forwarding, authenticated secret storage, key rotation, rewrapping and recovery. Verify split masks and absence of secret material in logs, artifacts, outputs, diagnostics, audit, receipts and backups.
+38. [ ] Exercise environment filters, timers, independent review without a worker lease and expiry. Bind approval to all pins, actors, digests, versions, permissions and audiences. Reject self-approval, replay with changed input, role loss and rotation while waiting.
+39. [ ] Confirm promotion and deployment provenance and record intent before effects. Test duplicate approvals, cancellation, lost responses, repeated promotion and reconciliation against one local receiver ledger.
+40. [ ] Verify local HTTPS OIDC discovery, JWKS and rotating signatures with a local verifier. Check subject, issuer, audience, expiry, job, attempt, caller and revocation. Document external trust and expiry limits.
+
+### M8. Required checks
+
+41. [ ] Exercise the two-repository PR from H1 to H2, verified merge M, lost rerun reply, stale success, restored H1, changed base and reopen. Verify actual Git parents and trees. Test conflicts, failed plans, filtered or skipped jobs and every required matrix child.
+42. [ ] Use one latest-admission predicate through final SQL authorization. Verify public blockers and private details, native and manual separation, older editors, simultaneous edits and protection even when execution is disabled.
+43. [ ] Verify immediate merges and single-change queue candidates with `merge_group`, exact object publication, squash parents and Hybrid packs. Yield while waiting, preserve target order and test other targets, cancellation and interruptions around intent.
+44. [ ] Test checkout v7 and approved fork generations on isolated pools. Check hidden source denial, target workflow restrictions, upstream trust and separation from privileged writes, deployments and protected caches.
+
+### M9. Platforms and clients
+
+45. [ ] Verify Windows and macOS on actual licensed disposable pools, with native shells, paths, environment files, permissions, runtimes, inventories, limits, teardown and all advertised labels. Distinguish missing capacity from unsupported platforms.
+46. [ ] Exercise independently authorized repository checkouts and downloads, bounded nested submodules and verified LFS objects. Check missing data, redirects and credential separation.
+47. [ ] Verify API, web and CLI workflow list, show, validate, approve, disable, dispatch and requirements. Check previews, diagnostics, policy changes and versioned pins.
+48. [ ] Verify run list, show, jobs, logs, rerun and cancel, graph and accessible list, queue and review waits, search, annotations, long logs and PR details.
+49. [ ] Verify artifact list, download and promotion, cache list and deletion, variables, protected secret entry, environments and deployment list, show, approve and reject. Check confirmation, expiry, usage and history.
+50. [ ] Check shared contracts, old clients and servers, receipts after response loss, access revocation, paging, CSRF, terminal and JSON output, URL navigation, keyboard control, desktop and 320px layouts and approval recovery.
+
+### M10 and M11. Performance and operations
+
+51. [ ] Record baseline phase, resource, transfer, storage and cost measurements. Compare eligible local caches, verified sources, signed images and bounded warm placement. Alternate paired cold, warm, changed, saturated and disabled runs. Verify output and stale dependency checks. Report failures, noise, counts and distributions.
+52. [ ] Only trial isolated copy-on-write BuildKit state if justified. Check protected generation changes, losing writers, cleanup, corruption, storage ceilings and exclusion of credentials. Retain only measured improvements with equivalent results.
+53. [ ] Verify native and Compose packaging, independent startup, demo, scheduler, worker enrollment and revocation, operator diagnostics, quotas and emergency disablement. Document configuration and recovery.
+54. [ ] Verify offline backups and migration of empty, populated and Hybrid data, interruption, trigger preservation, downgrade gates, incompatible writers and mixed worker versions in both directions.
+55. [ ] Restore twice offline. Check external epoch rotation, invalidation, disabled integrations, unknown effects, source and artifact integrity, revocations and reenrollment without replaying work.
+
+### Delivery
+
+56. [ ] Verify native workflows with Actions off and on. Include old fixtures, dispatch, artifacts, limits, recovery, logs and landing. Run the local suite, browser restore, deployment checks and isolated worker corpus on the integrated candidate.
+57. [ ] Exercise GUI workflows and capture evidence. Run Terra and Sonnet sequentially from reset states, have Sol reproduce findings and verify accepted fixes.
+58. [ ] Match published support rows to tested combinations, record limitations and close all required checks. Archive only after verification. Update against the latest default branch, publish the PR with evidence, obtain fresh Fable and Astra reviews and leave it green and unmerged. Confirm disposable workers and test resources are gone.
