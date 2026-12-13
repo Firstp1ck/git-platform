@@ -122,6 +122,7 @@ def proposal_endpoint(args, repo):
         base_oid=args.base_oid,
         head_oid=args.head_oid,
         visibility_version=args.visibility_version,
+        upstream_name=args.upstream_name,
         source_visibility_version=args.source_visibility_version,
         generation=str(args.generation),
         confirm="publish-history",
@@ -289,6 +290,7 @@ def preview(data, args):
             *pins,
             "visibility_version",
             "source_visibility_version",
+            "upstream_name",
             "generation",
             "files",
         }
@@ -300,6 +302,7 @@ def preview(data, args):
         and all(sha1(data[key]) and data[key] != "0" * 40 for key in pins)
         and data["head_oid"] not in (data["base_oid"], data["merge_base_oid"])
         and version(data["visibility_version"])
+        and slug(data["upstream_name"])
         and version(data["source_visibility_version"])
         and version(data["generation"])
         and (data["generation"] > 0) == bool(args.number)
@@ -401,7 +404,7 @@ def preview_command(args):
 def warning(args):
     if args.action in ("fork_create", "fork_update"):
         return (
-            f"{DISCLOSURE} Upstream {args.id} {safe(args.base)} at {args.base_oid}. "
+            f"{DISCLOSURE} Upstream {args.id} {args.upstream_name} {safe(args.base)} at {args.base_oid}. "
             f"Fork {args.source} {safe(args.head)} at {args.head_oid}. "
             f"Visibility versions {args.visibility_version} and {args.source_visibility_version}. "
             f"Generation {args.generation}."
@@ -572,11 +575,17 @@ def preview_block(args, data):
         action = f"pr create-fork {args.id} --title TITLE --body BODY"
     flags = " ".join(
         f"--{key.replace('_', '-')} {data[key]}"
-        for key in ("base_oid", "head_oid", "visibility_version", "source_visibility_version")
+        for key in (
+            "upstream_name",
+            "base_oid",
+            "head_oid",
+            "visibility_version",
+            "source_visibility_version",
+        )
     )
     return "\n".join(
         [
-            f"Upstream {args.id}  {safe(args.base)}  {data['base_oid']}  visibility version {data['visibility_version']}",
+            f"Upstream {args.id}  {data['upstream_name']}  {safe(args.base)}  {data['base_oid']}  visibility version {data['visibility_version']}",
             f"Fork {args.source}  {safe(args.head)}  {data['head_oid']}  visibility version {data['source_visibility_version']}",
             f"Merge base {data['merge_base_oid']}  generation {data['generation']}",
             "Changed files",

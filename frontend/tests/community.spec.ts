@@ -386,3 +386,31 @@ test("slow filters cannot replace newer results and long titles wrap with enlarg
   await fits(page);
   await expect(page.getByText("Earlier question")).toHaveCount(0);
 });
+
+test("closing a discussion preserves an uncertain reply and its request ID", async ({ page }) => {
+  let closed = false;
+  const attempts: unknown[] = [];
+  await open(page, path, {
+    ...visitor,
+    [path]: (route) =>
+      send(closed ? { ...c.topic, state: "closed", can_reply: false, can_answer: false } : c.topic)(
+        route,
+      ),
+    [path + "/replies"]: (route) => {
+      attempts.push(route.request().postDataJSON());
+      return attempts.length === 1 ? route.abort() : send(c.replied)(route);
+    },
+  });
+  const reply = page.getByRole("textbox", { name: "Reply" });
+  await reply.fill("Keep this draft");
+  await button(page, "Post reply").click();
+  await expect(button(page, "Retry original post")).toBeVisible();
+  closed = true;
+  await button(page, "Refresh access").click();
+  await expect(page.getByText("This discussion is closed to replies.")).toBeVisible();
+  await expect(reply).toHaveValue("Keep this draft");
+  await button(page, "Retry original post").click();
+  await expect(page.getByText("Reply posted.")).toBeVisible();
+  expect(attempts).toEqual([expect.objectContaining({ request_id: uuid }), attempts[0]]);
+  await expect(reply).toHaveCount(0);
+});

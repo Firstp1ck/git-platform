@@ -261,6 +261,8 @@ def exercise_community(
             data["head_oid"],
             "--visibility-version",
             str(data["visibility_version"]),
+            "--upstream-name",
+            data["upstream_name"],
             "--source-visibility-version",
             str(data["source_visibility_version"]),
             "--confirm-publish-history",
@@ -282,6 +284,14 @@ def exercise_community(
         "Please review.",
         *flags(before),
     ]
+    assert before["upstream_name"] == "garden"
+    cli("repo", "rename", rid, "renamed-garden")
+    remote = cli("repo", "show", rid)["clone_url"]
+    cli(*create, actor="bob", error="visibility_changed")
+    git("-C", upstream, "cat-file", "-e", first, denied=True)
+    reviewed = preview()
+    assert reviewed["upstream_name"] == "renamed-garden"
+    create = [*create[:7], *flags(reviewed)]
     receipt = cli(*create, actor="bob", warnings=(base, first))
     number = str(receipt["number"])
     path = root + "/pulls/" + number
@@ -357,6 +367,8 @@ def exercise_community(
     current = cli("pr", "review", rid, number)
     assert current["generation"] == 3 and "approvals_missing" in current["blockers"]
     if browser:
+        withheld = commit("Still private until publication is confirmed")
+        local("push", copy["clone_url"], "main", actor="bob")
         run(
             "node",
             ROOT / "tests/browser_community.mjs",
@@ -374,6 +386,11 @@ def exercise_community(
             ),
             timeout=90,
         )
+        messages = cli("discussion", "show", rid, topic)["messages"]
+        assert messages[-1]["body"] == "The checks passed locally."
+        assert guest.api(path)["fork"]["head_oid"] == latest
+        git("-C", upstream, "cat-file", "-e", withheld, denied=True)
+        local("switch", "-c", "approved", latest)
     cli("pr", "decide", rid, number, "approve", *pin(current))
     landing = cli(
         "pr", "merge", rid, number, *pin(current), "--method", "merge", "--queue"
@@ -460,10 +477,10 @@ def exercise_community(
     guest_git("-C", history, "fetch", remote, retained)
     assert guest_git("-C", history, "rev-parse", "FETCH_HEAD") == intermediate
     manage("reconcile_proposals", rid)
-    cli("repo", "visibility", rid, "private", "--confirm", "alice/garden")
+    cli("repo", "visibility", rid, "private", "--confirm", "alice/renamed-garden")
     assert cli("community", "inbox", actor="bob")["items"] == []
     cli("discussion", "show", rid, topic, actor="bob", error="repository_not_found")
-    manage("grant", "alice/garden", "bob", "reader")
+    manage("grant", "alice/renamed-garden", "bob", "reader")
     private = cli("community", "show", rid, actor="bob")
     assert private["can_post"] and not private["can_propose"]
     cli(*post, actor="bob", error="visibility_changed")

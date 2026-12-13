@@ -54,6 +54,8 @@ FLAGS = [
     BASE,
     "--visibility-version",
     "1",
+    "--upstream-name",
+    "relay",
     "--source-visibility-version",
     "0",
     "--confirm-publish-history",

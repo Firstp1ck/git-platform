@@ -419,3 +419,27 @@ test("guests return to the fork form and a missing fork links to the private for
   await page.getByRole("link", { name: "Fork this repository" }).click();
   await expect(page.getByLabel("Fork name")).toHaveValue("relay");
 });
+
+test("a confirmed source removal clears the pending publication and private paths", async ({
+  page,
+}) => {
+  let removed = false;
+  await open(page, create, {
+    ...visitor,
+    [sources]: (r) => send(removed ? { items: [] } : c.sources)(r),
+    [repo + "/fork-pulls"]: (r) => r.abort(),
+  });
+  await button(page, "Compare branches").click();
+  await page.getByLabel("Title").fill(c.publish.title);
+  await consent(page).check();
+  await button(page, publish).click();
+  await expect(button(page, "Retry original publication")).toBeVisible();
+  removed = true;
+  await button(page, "Refresh access").click();
+  await expect(button(page, "Retry original publication")).toHaveCount(0);
+  await expect(page.getByText("README.md")).toHaveCount(0);
+  removed = false;
+  await button(page, "Refresh access").click();
+  await expect(select(page, "Source fork")).toHaveValue("12");
+  await expect(button(page, "Retry original publication")).toHaveCount(0);
+});

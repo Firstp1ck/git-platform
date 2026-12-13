@@ -12,7 +12,7 @@ from django.db.models import Q, Sum
 
 from . import merges, reviews
 from . import proposal_store as store
-from .access import authorized, forbidden
+from .access import SLUG, authorized, forbidden
 from .api import endpoint, fields, optional_fields, positive, read_snapshot
 from .collaboration import record, replay, submission
 from .errors import Limit, Problem, Unavailable, bounded, invalid
@@ -27,6 +27,7 @@ from .workflows import version
 SELECTION = ("source_id", "base", "head")
 PUBLICATION = (
     *SELECTION,
+    "upstream_name",
     "base_oid",
     "head_oid",
     "visibility_version",
@@ -99,7 +100,7 @@ def select(actor, pk, number, data, receipt, previous=None):
     selection = Selection(repo, edge, pull, pin)
     if pin and (pin.fork_id != edge.pk or pin.branch != data["head"] or pull.base != data["base"]):
         raise invalid()
-    if audience_changed:
+    if audience_changed or (receipt and data["upstream_name"] != repo.name):
         raise visibility_changed()
     if receipt and versions != (
         data["visibility_version"],
@@ -246,6 +247,7 @@ def process(request, pk, number, data, receipt=None):
                         **data,
                         **revision,
                         generation=checked.generation,
+                        upstream_name=checked.repo.name,
                         visibility_version=checked.repo.visibility_version,
                         source_visibility_version=checked.fork.target.visibility_version,
                     )
@@ -277,6 +279,8 @@ def preview(request, pk):
 def publish(request, pk, number=None):
     extra = () if number else ("title", "body")
     receipt, data = submission(request, *PUBLICATION, *extra)
+    if not re.fullmatch(SLUG, data["upstream_name"]):
+        raise invalid()
     if data["confirm"] != "publish-history" or not all(
         re.fullmatch(OID, data[key]) for key in ("base_oid", "head_oid")
     ):

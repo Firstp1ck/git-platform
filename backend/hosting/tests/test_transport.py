@@ -839,6 +839,7 @@ client.post("/api/v1/repos/1/fork-pulls",data=os.environ["PAYLOAD"],content_type
                     generation="0",
                     visibility_version="1",
                     source_visibility_version="0",
+                    upstream_name="relay",
                     title="Contribution",
                     body="",
                     confirm="publish-history",

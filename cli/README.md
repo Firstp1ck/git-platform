@@ -427,12 +427,12 @@ list. These revisions can remain available after closure, squash, updates
 and later private pushes. The fork itself can stay private.
 
 Human preview prints the publication command. Replace TITLE and BODY,
-or use the following example with both full lowercase SHA-1 IDs and both
+or use the following example with the upstream name, both full lowercase SHA-1 IDs and both
 visibility versions from that one preview. Use `--body ''` for no description.
 
 ```bash
 gp pr create-fork 7 --title 'Document checks' --body 'Add a local command.' \
-  --source 12 --base main --head main --base-oid "$BASE" --head-oid "$HEAD" \
+  --upstream-name "$UPSTREAM_NAME" --source 12 --base main --head main --base-oid "$BASE" --head-oid "$HEAD" \
   --visibility-version "$UPSTREAM_VERSION" --source-visibility-version "$FORK_VERSION" \
   --confirm-publish-history
 gp pr show 7 42
@@ -440,13 +440,13 @@ gp pr checkout 7 42 ../proposal-42
 ```
 
 A push alone never updates the PR. The original author can preview a
-different head on the same fork and branch pair. Replace all four values
+different head on the same fork and branch pair. Replace the upstream name and all four values
 from the new preview and use its current `generation` for `G`.
 
 ```bash
 gp pr preview-fork 7 --number 42 --source 12 --base main --head main
 gp pr update-fork 7 42 --generation "$G" --source 12 --base main --head main \
-  --base-oid "$BASE" --head-oid "$HEAD" --visibility-version "$UPSTREAM_VERSION" \
+  --upstream-name "$UPSTREAM_NAME" --base-oid "$BASE" --head-oid "$HEAD" --visibility-version "$UPSTREAM_VERSION" \
   --source-visibility-version "$FORK_VERSION" --confirm-publish-history
 ```
 

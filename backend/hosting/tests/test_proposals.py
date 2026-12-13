@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 
 from hosting import observations, proposal_store
@@ -39,6 +40,7 @@ class ProposalTests(CommunityCase):
         self.create_data = dict(
             **self.branches,
             **self.pin,
+            upstream_name="relay",
             confirm="publish-history",
             visibility_version="1",
             source_visibility_version="0",
@@ -76,6 +78,17 @@ class ProposalTests(CommunityCase):
     def recover(self):
         call_command("reconcile_proposals", "1", stdout=io.StringIO())
 
+    def test_rename_between_preview_and_publish_requires_new_consent(self):
+        preview = self.member.get(self.preview, self.branches).json()
+        self.assertEqual(preview["upstream_name"], "relay")
+        self.change("/rename", name="renamed")
+        self.error(
+            self.write(self.member, self.open, **self.create_data), 409, "visibility_changed"
+        )
+        git(self.bare, "cat-file", "-e", self.first, success=False)
+        self.create_data["upstream_name"] = "renamed"
+        self.submit()
+
     def test_private_history_preview_retained_after_source_loss_and_squash(self):
         self.assertEqual(
             self.member.get(self.url + "/fork-sources").json(),
@@ -86,6 +99,7 @@ class ProposalTests(CommunityCase):
             dict(
                 **self.pin,
                 source_id=2,
+                upstream_name="relay",
                 head="main",
                 base="main",
                 generation=0,
@@ -417,6 +431,13 @@ class ProposalTests(CommunityCase):
         self.assertFalse(Pull.objects.exists())
         git(self.bare, "cat-file", "-e", self.first, success=False)
 
+    def test_symbolic_pin_is_unavailable_even_at_same_oid(self):
+        self.submit()
+        git(self.bare, "update-ref", "refs/heads/copy", self.first)
+        git(self.bare, "symbolic-ref", self.ref, "refs/heads/copy")
+        self.assertEqual(git(self.bare, "rev-parse", self.ref), self.first)
+        self.error(self.member.get(self.detail + "/review"), 503, "service_unavailable")
+
     @override_settings(REVIEW_ROUTES=["openai-api"])
     def test_wrong_pin_never_falls_back_to_branch(self):
         self.submit()
@@ -494,6 +515,29 @@ class ProposalTests(CommunityCase):
         self.assertTrue(self.client.get(self.detail).json()["fork"]["ready"])
         git(self.bare, "cat-file", "-e", self.first)
 
+    def test_external_pull_requires_first_revision_at_commit(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Pull.objects.create(
+                repo=self.repo_row,
+                number=1,
+                author_id=self.repo_row.owner_id,
+                request_id=key(),
+                head="lab:topic",
+                base="main",
+                title="Orphan",
+                body="",
+            )
+            connection.check_constraints()
+        self.assertFalse(Pull.objects.exists())
+
+    def test_git_branch_is_not_trimmed_like_prose(self):
+        name = "\u00a0"
+        git(self.copy, "update-ref", "refs/heads/" + name, self.first)
+        preview = self.member.get(self.preview, self.branches | dict(head=name)).json()
+        self.assertEqual(preview["head"], name)
+        self.ok(self.member, self.open, **self.create_data | dict(head=name))
+        self.assertEqual(ProposalRevision.objects.get().branch, name)
+
     def test_sql_pins_edges_and_transitions(self):
         self.submit()
         for assignment in (
@@ -510,6 +554,7 @@ class ProposalTests(CommunityCase):
         self.sql_denied("UPDATE hosting_fork SET source_id=2")
         self.sql_denied("DELETE FROM hosting_fork")
         self.sql_denied("DELETE FROM hosting_proposalrevision")
+        self.sql_denied("DELETE FROM hosting_proposalidentity")
         self.sql_denied("INSERT OR REPLACE INTO hosting_fork SELECT * FROM hosting_fork")
         self.sql_denied(
             "INSERT OR REPLACE INTO hosting_proposalrevision SELECT * FROM hosting_proposalrevision"
@@ -609,6 +654,8 @@ class ProposalTests(CommunityCase):
             self.error(
                 self.write(self.member, self.open, **self.create_data), 409, "visibility_changed"
             )
+
+        self.create_data["upstream_name"] = "renamed"
 
         def revoke(*args):
             result = snapshot(*args)

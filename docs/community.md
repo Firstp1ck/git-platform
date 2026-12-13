@@ -134,15 +134,18 @@ updates a published PR and takes only the publication fields. Both return
 Use 403 forbidden for a different author. The common publication fields are
 
 ```text
-source_id base head base_oid head_oid visibility_version
+source_id upstream_name base head base_oid head_oid visibility_version
 source_visibility_version generation confirm
 ```
 
 Send generation "0" on creation, otherwise the current upstream lifecycle
 generation. Require confirm="publish-history". Check versions for both
 repositories, then expected generation and both exact tips (409
-revision_changed) before taking the snapshot. A changed upstream name
-must not silently retarget a numeric repository ID. An accepted revision
+revision_changed) before taking the snapshot. The preview returns the upstream repository slug as
+upstream_name. Bind it to the receipt. On first publication reject a
+renamed upstream with 409 visibility_changed, including a rename between
+preview and submission. An authorized exact retry can recover its receipt
+after a rename. An accepted revision
 survives later renames, credential expiry and loss of the source branch,
 source access or Git storage. Protect the database fork association against
 deletion. Do not add a repository deletion feature.
@@ -340,7 +343,7 @@ gp pr create-fork ID --title TITLE --body TEXT PUBLICATION_FLAGS
 gp pr update-fork ID N --generation G PUBLICATION_FLAGS
 ```
 
-PUBLICATION_FLAGS are --source ID --base BRANCH --head BRANCH
+PUBLICATION_FLAGS are --upstream-name NAME --source ID --base BRANCH --head BRANCH
 --base-oid OID --head-oid OID --visibility-version V
 --source-visibility-version V --confirm-publish-history. Set generation
 to "0" for creation. Human preview includes the full disclosure, IDs,

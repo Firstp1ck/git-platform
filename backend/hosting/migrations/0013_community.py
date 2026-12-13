@@ -247,6 +247,24 @@ def guards():
 
 
 def proposal_guards():
+    # Pull allocation precedes its first revision inside one transaction.
+    # A deferred reference enforces the pair at commit, including raw SQL.
+    yield migrations.RunSQL(
+        """CREATE TABLE hosting_proposalidentity (
+            pull_id INTEGER PRIMARY KEY,
+            generation INTEGER NOT NULL DEFAULT 1 CHECK(generation=1),
+            FOREIGN KEY (pull_id,generation) REFERENCES hosting_proposalrevision(pull_id,generation)
+                DEFERRABLE INITIALLY DEFERRED
+        )""",
+        "DROP TABLE hosting_proposalidentity",
+    )
+    yield trigger(
+        "require_first_proposal",
+        "AFTER INSERT ON hosting_pull WHEN instr(NEW.head,':')",
+        "INSERT INTO hosting_proposalidentity(pull_id) VALUES(NEW.id)",
+    )
+    yield guard("retain_proposal_identity", "BEFORE DELETE ON hosting_proposalidentity", "1")
+    yield guard("fixed_proposal_identity", "BEFORE UPDATE ON hosting_proposalidentity", "1")
     yield guard(
         "proposal_pull_fields",
         "BEFORE INSERT ON hosting_pull",
@@ -280,7 +298,8 @@ def proposal_guards():
         f"""typeof(NEW.generation)!='integer' OR NEW.generation NOT BETWEEN 1 AND 999999999999999999
         OR typeof(NEW.size)!='integer' OR NEW.size NOT BETWEEN 1 AND 67108864
         OR typeof(NEW.pack)!='blob' OR length(NEW.pack)!=NEW.size
-        OR {invalid_text("branch", 4096)} OR length(cast(NEW.branch AS blob))>4096 OR instr(NEW.branch,':')
+        OR typeof(NEW.branch)!='text' OR instr(NEW.branch,char(0))
+        OR length(cast(NEW.branch AS blob)) NOT BETWEEN 1 AND 4096 OR instr(NEW.branch,':')
         OR {invalid_text("sha256", 64)} OR length(NEW.sha256)!=64 OR NEW.sha256 GLOB '*[^a-f0-9]*'
         OR {invalid_text("head_oid", 40)} OR length(NEW.head_oid)!=40 OR NEW.head_oid GLOB '*[^a-f0-9]*'
         OR {invalid_text("base_oid", 40)} OR length(NEW.base_oid)!=40 OR NEW.base_oid GLOB '*[^a-f0-9]*'

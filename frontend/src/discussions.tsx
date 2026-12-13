@@ -246,9 +246,10 @@ type ComposerProps = {
   paused: boolean;
   refresh: () => void;
   onReply?: (id: number) => void;
+  unavailable?: boolean;
   dirty?: (value: boolean) => void;
 };
-function Composer({ path, access, paused, refresh, onReply, dirty }: ComposerProps) {
+function Composer({ path, access, paused, refresh, onReply, dirty, unavailable }: ComposerProps) {
   const reply = !!onReply;
   const post = useWrite<{ number: number } | { id: number }>(
     reply ? path + "/replies" : path,
@@ -268,12 +269,14 @@ function Composer({ path, access, paused, refresh, onReply, dirty }: ComposerPro
   useEffect(() => {
     if (created) navigate(path + "/" + created, { replace: true });
   }, [created, path, navigate]);
+  const blocked = !post.attempt && (changed || unavailable);
   const frozen = post.locked || paused;
   const unsaved = !created && (!!body || !!title || post.locked);
   useEffect(() => {
     dirty?.(unsaved);
     return () => dirty?.(false);
   }, [dirty, unsaved]);
+  if (unavailable && !unsaved) return null;
   function edit() {
     post.clearError();
     setInvalid("");
@@ -283,7 +286,7 @@ function Composer({ path, access, paused, refresh, onReply, dirty }: ComposerPro
       className="panel pad stack community-frame"
       onSubmit={(e) => {
         e.preventDefault();
-        if (paused || (!post.attempt && changed)) return;
+        if (paused || blocked) return;
         if (!reply && (!title.trim() || !validLength(title, 200)))
           return setInvalid("Enter a title of up to 200 characters.");
         if (!validBody(body)) return setInvalid(bodyHint);
@@ -376,7 +379,7 @@ function Composer({ path, access, paused, refresh, onReply, dirty }: ComposerPro
       <WriteProblem {...post} />
       <div className="actions">
         {!reply && <Link to={path}>Cancel</Link>}
-        <button className="primary" disabled={paused || post.pending || (!post.attempt && changed)}>
+        <button className="primary" disabled={paused || post.pending || blocked}>
           {post.pending
             ? "Posting…"
             : post.attempt
@@ -554,11 +557,10 @@ function Discussion({ root, path }: { root: string; path: string }) {
           </article>
         );
       })}
-      {!data.hidden &&
-        open &&
-        access.data &&
-        (data.can_reply && access.data.can_post ? (
+      {access.data &&
+        (access.data.can_post && (data.can_reply || !open || data.hidden) ? (
           <Composer
+            unavailable={!open || data.hidden || !data.can_reply}
             path={path}
             access={access.data}
             paused={locked}
@@ -570,9 +572,9 @@ function Discussion({ root, path }: { root: string; path: string }) {
               navigate(path + "#reply-" + id, { replace: true });
             }}
           />
-        ) : (
+        ) : open && !data.hidden ? (
           <SignIn access={access.data} />
-        ))}
+        ) : null)}
       {!open && !data.hidden && <p className="notice">This discussion is closed to replies.</p>}
     </section>
   );

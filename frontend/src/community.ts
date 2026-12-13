@@ -98,6 +98,7 @@ export const sources = z.object({ items: z.array(z.object({ id, name })).max(100
 export const preview = z
   .object({
     source_id: id,
+    upstream_name: name,
     base: name,
     head: name,
     base_oid: sha,
@@ -116,6 +117,7 @@ export type Publication = z.infer<typeof publication>;
 export function pins(p: Preview) {
   return {
     source_id: String(p.source_id),
+    upstream_name: p.upstream_name,
     base: p.base,
     head: p.head,
     base_oid: p.base_oid,

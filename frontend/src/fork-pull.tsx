@@ -186,6 +186,15 @@ function Publisher({
       : null;
 
   const submitted = useRef<Preview | null>(null);
+  const sourceDenied = !update && !!selection.source && !!selection.options && !selection.selected;
+  const sourceChecked = !!update || !!selection.selected;
+  useEffect(() => {
+    if (sourceDenied) {
+      submitted.current = null;
+      requestPreview(false);
+      confirm(false);
+    }
+  }, [sourceDenied]);
   const write = useWrite(
     update ? root + "/pulls/" + update.number + "/fork-revisions" : root + "/fork-pulls",
     publication.refine(
@@ -196,6 +205,7 @@ function Publisher({
         (!update || receipt.number === update.number),
     ),
     true,
+    !sourceDenied,
   );
   const result = useRead(write.attempt ? null : path, preview, false, String(comparison), {
     version: generation,
@@ -204,6 +214,7 @@ function Publisher({
   const matches =
     value &&
     value.source_id === id &&
+    value.upstream_name === repo.name &&
     value.head === head &&
     value.base === base &&
     value.generation === expected &&
@@ -264,9 +275,10 @@ function Publisher({
     }
     if (error.code === "fork_not_found") selection.setFrom(undefined);
   }
-  const attempt = write.attempt;
+  const attempt = sourceDenied ? undefined : write.attempt;
   const available = !!pin && confirmed && !paused;
-  const canRetry = !!attempt && !paused && !write.pending && access.can_propose && !!user;
+  const canRetry =
+    !!attempt && sourceChecked && !paused && !write.pending && access.can_propose && !!user;
   const shown = attempt ? submitted.current : pin;
   const previewError = result.error;
   return (
@@ -283,7 +295,10 @@ function Publisher({
         }
         if (!attempt) submitted.current = pin!;
         write.send(
-          attempt?.payload ?? { ...pins(pin!), ...(!update && { title, body }) },
+          attempt?.payload ?? {
+            ...pins(pin!),
+            ...(!update && { title, body }),
+          },
           (receipt) => {
             if (update) {
               close?.();
@@ -312,6 +327,11 @@ function Publisher({
           reset={reset}
           load={load}
         />
+      )}
+      {attempt && selection.sourceList.error && (
+        <Problem error={selection.sourceList.error} retry={selection.sourceList.retry}>
+          Check fork access before retrying publication.
+        </Problem>
       )}
       {!attempt && path && !value && !previewError && <Loading>Comparing branches</Loading>}
       {!attempt && previewError && (

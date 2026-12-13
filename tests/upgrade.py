@@ -705,6 +705,8 @@ def community_upgrade(
             head,
             "--visibility-version",
             version,
+            "--upstream-name",
+            preview["upstream_name"],
             "--source-visibility-version",
             str(preview["source_visibility_version"]),
             "--confirm-publish-history",

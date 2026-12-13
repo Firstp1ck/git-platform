@@ -70,6 +70,9 @@ try {
     await capture("answered-question", answer);
     await page.setViewportSize({ width: 320, height: 820 });
     await capture("answered-question-phone", answer);
+    await page.getByRole("textbox", { name: "Reply" }).fill("The checks passed locally.");
+    await page.getByRole("button", { name: "Post reply" }).click();
+    await expect(page.getByText("The checks passed locally.", { exact: true })).toBeVisible();
     await page.goto(pull);
     const update = page.getByRole("button", {
       name: "Update from fork",
@@ -80,6 +83,18 @@ try {
     await capture("fork-update-phone", update);
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture("fork-update", update);
+    await update.click();
+    const confirm = page.getByRole("checkbox", {
+      name: "Publish this commit and all reachable history",
+    });
+    const submit = page.getByRole("button", { name: "Publish revision", exact: true });
+    await expect(confirm).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await confirm.check();
+    await expect(submit).toBeEnabled();
+    await confirm.uncheck();
+    await page.getByRole("button", { name: "Cancel update" }).click();
+    await expect(update).toBeFocused();
   }
   assert.deepEqual(errors, []);
 } finally {

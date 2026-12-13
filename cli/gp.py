@@ -415,6 +415,7 @@ def proposal_commands(pulls):
         for side in ("base", "head"):
             parser.option(f"--{side}-oid", required=True, type=pinned_oid)
         parser.option("--visibility-version", required=True, type=version)
+        parser.option("--upstream-name", required=True, type=identifier)
         parser.option("--source-visibility-version", required=True, type=version)
         parser.option(
             "--confirm-publish-history",

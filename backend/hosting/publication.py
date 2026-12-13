@@ -11,7 +11,7 @@ from .browse import is_safe_branch
 from .errors import Unavailable, invalid
 from .git import READ_TIMEOUT, GitFailure, git, repository_path
 from .git import oid as oid
-from .proposal_store import current
+from .proposal_store import current, inspect_ref
 
 LOCK_TIMEOUT = 3
 # Git defaults to a smaller inexact rename search in diff-tree than in merge-tree.
@@ -127,8 +127,11 @@ class Publication:
         base_ref = "refs/heads/" + pull.base
         pin = current(pull)
         head_ref = pin.ref if pin else "refs/heads/" + pull.head
-        found = self.refs_map(base_ref, head_ref)
-        base, head = found.get(base_ref), found.get(head_ref)
+        if pin:
+            base, head = self.ref(base_ref), inspect_ref(self, head_ref)
+        else:
+            found = self.refs_map(base_ref, head_ref)
+            base, head = found.get(base_ref), found.get(head_ref)
         if not base or not head or (pin and head != pin.head_oid):
             return None
         common = self.run("merge-base", base, head, missing_ok=True)
@@ -303,7 +306,7 @@ class Publication:
             except FileNotFoundError:
                 continue
             return "recovery_required"
-        if attempt.pull.external and self.ref(attempt.source_ref) != attempt.head_oid:
+        if attempt.pull.external and inspect_ref(self, attempt.source_ref) != attempt.head_oid:
             return "recovery_required"
         target = self.ref(attempt.target_ref)
         refs = (self.ref(result), self.ref(source))

@@ -224,7 +224,7 @@ export function Conversation({
       reply.clearError();
     }
   }, [permitted]);
-  const canResolve = canComment && (canManage || user === item.author);
+  const canResolve = permitted && (canManage || user === item.author);
   const state = useChange(
     refresh,
     (problem) => {
@@ -291,7 +291,7 @@ export function Conversation({
           <p>{message.body}</p>
         </div>
       ))}
-      {state.feedback}
+      {canComment && state.feedback}
       <div className="row">
         {canComment && !writing && (
           <button
@@ -304,7 +304,7 @@ export function Conversation({
           </button>
         )}
         {posted && <span role="status">Reply posted.</span>}
-        {canResolve && (
+        {canComment && canResolve && (
           <button
             className="push"
             disabled={state.locked || updating}
