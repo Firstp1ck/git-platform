@@ -461,7 +461,7 @@ of two writer grants. Race a summary and verification against a private
 interval. Test both directions of client compatibility. Verify
 migrated data and SQL guards after migration and offline restore. Check lifecycle
 counts after backfill and direct inserts. Include an old PR with a deleted
-branch and a collision in a populated Stage 3 backup. Cover author,
+branch and a collision in a populated backup from migration 0006. Cover author,
 reviewer, guest, reader, scoped writer and revoked access in both clients.
 
 ## Website

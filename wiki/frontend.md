@@ -36,9 +36,10 @@ for eligibility, ordering and recovery rules.
 
 ## From sign-in to review
 
-After sign-in, show the active account, Sign out, accessible repositories and
-New repository. The creation form names the owner and private visibility.
-Keep the name editable after a conflict. Cancel returns to the list.
+After sign-in, **Repositories** shows the active account, **Sign out** and
+**New repository**. The creation form shows the owner and defaults to
+**Private**. The owner can also choose **Hybrid** or **Public**.
+A name conflict leaves the field editable. **Cancel** returns to the list.
 
 Code opens the default branch or the first available branch. Give the clone
 URL a copy action with a selectable fallback. For an empty repository show
@@ -47,9 +48,11 @@ show the branch picker, copyable commit, path breadcrumbs and directory links.
 Keep slashes in branch names separate from path separators. Show text with
 line numbers. Explain binary files and size limits.
 
-Pull requests lists linked titles, numbers, authors and branches. Only
-owners and writers see New pull request. Readers can still comment. Carry the
-selected branch into New pull request. Label the choices From and Into.
+**Pull requests** lists linked titles, numbers, authors and branches.
+Owners and writers can open a pull request between project branches.
+Readers can still comment. When the project accepts outside contributions,
+eligible contributors can [open a pull request from a fork](community.md).
+Carry the selected branch into New pull request. Label the choices From and Into.
 Include title and description. Keep input when correcting identical branches,
 a missing branch or an empty comparison. Cancel returns to the list.
 

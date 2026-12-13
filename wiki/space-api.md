@@ -1,10 +1,9 @@
 # Using a Hybrid repository
 
-This is the implementation contract for [private spaces](private-spaces.md).
-The owner can keep a public project and share a branch, file or review
-with a list of people. A space has one audience. Create another space for
-a different audience. The public remote never serves space history, even
-to its owner. Existing Private and Public projects need no conversion.
+Use this API to create [private spaces](private-spaces.md) in a Hybrid
+repository. Each space shares its branches, files and reviews with one
+group. Create a separate space for a different group. The public remote
+never serves space history, even to its owner.
 
 ## Wire conventions
 
@@ -49,13 +48,16 @@ never downgrade a requested Hybrid creation to Public.
 
 ## Creating and switching
 
-Keep the old private creation request. For an explicit choice also support
-POST /api/v1/repositories with name and mode (private, public or hybrid)
-plus request_id. Return {id}. Create the empty ordinary view in that mode
-atomically. A new Hybrid repository has no direct writes until configured.
-GET R/mode returns the mode example. enabled means this installation
-supports Hybrid storage. It is true on fresh installations, including
-for Private and Public repositories. can_create means this user can create spaces here.
+`POST /api/v1/repos` with just a name creates a private repository.
+To choose the mode, send `POST /api/v1/repositories` with `name`, `mode`
+(`private`, `public` or `hybrid`) and `request_id`. The server creates the
+empty repository and its mode together and returns `{id}`. A new Hybrid
+repository blocks direct public pushes until the owner sets the write scope.
+
+`GET R/mode` returns the [mode details](fixtures/spaces.json). The
+`enabled` flag reports whether the installation supports Hybrid storage.
+It can be true for a Private or Public repository. Check `mode` for the
+repository's setting and `can_create` for permission to create spaces.
 Only an owner sees delegates. Only authorized public writers see branches
 and paths. Use empty arrays otherwise. Acknowledgment applies to one
 writer and one version. For a Hybrid project require it before direct

@@ -1,11 +1,11 @@
 # Attachments, tags, releases and packages
 
-A reviewer can open a private recording from a discussion. A user
+A reviewer can open a recording attached to an issue or pull request. A user
 installing a package can identify who published it and which source
 revision they chose. Someone looking for a Git tag can go straight to
 it, even when nobody has written release notes.
 
-This proposal follows [developer examples 6, 8 and 9](github-research/developer-perspectives.md)
+These workflows follow [developer examples 6, 8 and 9](github-research/developer-perspectives.md)
 and [Firstpick’s request F8](github-research/firstpick-feedback.md#f8-finding-tags-and-releases).
 An inaccessible download must never produce an empty release list or a
 file that looks complete. A recorded source commit is a publisher’s

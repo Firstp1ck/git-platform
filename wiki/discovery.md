@@ -41,7 +41,8 @@ POST accepts a request_id UUID alongside its named string fields. Return
 before replay. Repeated writes keep their original result even when a
 newer action has changed the current value. Refetch current state after
 a write. Use the existing limits and errors for invalid input, denial,
-conflict and overflow. Preserve all Stage 2 commands and responses.
+conflict and overflow. Keep [account and repository operations](identity.md#account-and-repository-api)
+compatible across clients.
 
 ## People, stars and discovery
 

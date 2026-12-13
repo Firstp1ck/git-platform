@@ -1,41 +1,37 @@
-# Local hosting contract
+# Repository and review API
 
-This document describes the base hosting and review API. The
-[identity contract](identity.md#stage-2-interface) takes precedence for
-anonymous access, grant management, HTTPS and repository fields. The
-[collaboration contract](collaboration.md) adds private issue tracking,
-inline threads, search and notifications under the same prefix.
-The [tooling contract](tooling.md#api-access-from-scripts) covers the
-public schema, bearer identity and optional paging and field selection
-on the repository, issue and pull request lists. The original list
-shapes and ordering below apply when no query parameters are supplied.
-The [community contract](community.md) adds repository discussions and
-a separate submission route for PRs from direct forks. In those PRs,
-`head` is a display label. Use the `fork` metadata on the detail response
-to identify the submitted revision.
+Start with `GET /api/v1/schema` to find the available operations, access
+requirements, request fields and paging rules. You can read the catalog
+without signing in. The [scripting guide](tooling.md#api-access-from-scripts)
+shows how to use it with `gp`.
 
-The server listens on http://127.0.0.1:8000. Serve the built frontend for
-non-API web routes including reloads. Use JSON under /api/v1 with no trailing
-slash. All paths below except the Git remote are relative to that prefix.
+The default local address is `http://127.0.0.1:8000`. For remote access,
+[configure HTTPS](identity.md#operator-checklist). The server also serves
+the web client on the same origin. The JSON routes below are relative
+to `/api/v1` and have no trailing slash. Git remotes use `/git/`.
 IDs and numbers are positive integers. Commit IDs are full hex strings.
 All dates are UTC ISO 8601 strings. Usernames and repository names are
 lowercase ASCII slugs, 1 to 64 characters, starting with a letter or digit,
 then letters, digits, underscores or hyphens.
-Use the integer repository ID in API, CLI and web routes. The repository
-list supplies IDs alongside owner and name. A direct link needs only the ID.
-Only Git remotes use owner/name as the lookup key. See [example responses](fixtures/responses.json).
+Use the repository ID in API routes, web links and CLI commands. If you
+know the owner and name, `GET /resolve/{owner}/{name}` returns the
+repository, including its ID and current clone URL. The resolver and Git
+both accept [names reserved after a rename](discovery.md#names-and-independent-forks).
+See the [response examples](fixtures/responses.json).
 
-## Bounds for the local release
+## Request and response limits
 
-- Allow 200 characters in a title and 16,000 in a description or comment,
+- Allow 200 characters in a PR title and 16,000 in a PR description or general comment,
   counted as Unicode code points. Require nonblank titles and comments.
-  Reject invalid fields with 400. Allow an empty description.
-- Return at most 1,000 items per list, including embedded comments, and
+  Reject invalid fields with 400. Allow an empty description. [Issues
+  and line discussions](collaboration.md#shared-rules) have separate limits.
+- Return at most 1,000 items per unpaged list, including embedded comments, and
   500 changed paths per comparison. Exceeding either returns 413 limit_exceeded
   with no partial list. Prevent writes that would make a discussion unreadable.
 - Limit each blob or patch preview to 512 KiB. Return 200 with kind too_large
   and null text beyond that limit. Use 413 for oversized requests. Allow
-  1 MiB JSON bodies and 64 MiB Git requests and responses. Allow up to
+  1 MiB JSON bodies, [16 MiB file uploads](distribution.md) and 64 MiB
+  Git requests and responses. Allow up to
   1 MiB extra on the wire for HTTP chunk framing. A transport-level
   rejection may be plain text. The CLI and browser must handle non-JSON errors.
 
@@ -44,16 +40,21 @@ Only Git remotes use owner/name as the lookup key. See [example responses](fixtu
 - GET /session returns {user: string|null, csrf: string}. POST /login with
   {username,password} and POST /logout with {} return the same shape, with
   the current CSRF token. Use X-CSRFToken on all session writes including
-  login. Only the session and login routes allow anonymous access.
-- CLI uses Authorization: Bearer with a token from GIT_PLATFORM_TOKEN.
-  Git uses Basic with the matching username and token as password. Both
-  use the same operator-issued token. The CLI defaults to the local origin
-  and refuses remote hosts or redirects that could forward credentials.
-- Owner and writer can push, create PRs, read and comment. A reader can
-  read and comment. The creator is the immutable owner. Only an operator
-  manages writer and reader grants. Nonmembers get 404 repository_not_found
-  on private resources. Missing or invalid authentication gives 401,
-  insufficient role 403. Git challenges missing credentials with Basic.
+  login. Guests can browse and clone public repositories, including the
+  public side of a Hybrid project. A private space requires separate access.
+- The CLI sends a bearer token from `GIT_PLATFORM_TOKEN` or a
+  [named account](tooling.md#picking-an-account). Git uses HTTP Basic
+  with the account name and a token as the password. Use a dedicated
+  [space token](hybrid-guide.md#push-and-review-a-private-branch) for private spaces.
+- Owners manage direct and team grants. Owners and writers can push
+  and open same-repository PRs, subject to branch and publication rules.
+  Readers can comment. A read-only token cannot post comments, even
+  for a writer. Check [effective permissions](identity.md#access-decisions)
+  and the [rules for outside contributors](community.md).
+- Missing or invalid credentials on a protected route give 401. Git
+  challenges for credentials with Basic. A signed-in user without access
+  to a private repository gets 404 repository_not_found. An action that
+  requires a stronger role on a visible repository gives 403.
 - Errors use {code,detail}. Validation uses 400, conflicts 409, size limits
   413 and temporary failures 503. A stale comparison returns 409 with
   code revision_changed. Enforce the documented limits. Never present
@@ -64,7 +65,7 @@ Only Git remotes use owner/name as the lookup key. See [example responses](fixtu
   access. Distinguish missing resources inside a readable repo with a
   different code, such as path_not_found.
 
-Use the following JSON codes for API failures, including CSRF rejection.
+These are common errors. Individual operations can return additional codes.
 Authenticate and check repository permissions before looking up private
 branches, paths, pull requests or previous submissions.
 
@@ -80,14 +81,26 @@ branches, paths, pull requests or previous submissions.
 
 ## Repositories and Git
 
-- GET /repos returns {items: Repo[]}. POST /repos {name} returns Repo.
-  GET /repos/{id} returns Repo. Repo is {id,owner,name,role,clone_url}
-  with role owner, writer or reader. Remote /git/{owner}/{name}.git.
+Without query parameters, `GET /repos` lists your memberships in ascending
+ID order. To request a page or select fields, use `before`, `limit` or
+`fields` on the [repository, issue or PR lists](tooling.md#api-access-from-scripts).
+Paged responses use descending IDs for repositories and descending local
+numbers for issues and PRs. They include `next` and at most 25 items.
+
+- GET /repos returns {items: Repo[]} by default. GET /repos/{id} returns
+  one Repo. The full response includes id, owner, name, visibility, role,
+  can_collaborate, can_push, can_administer, can_request_access and clone_url.
+  Roles are owner, writer, reader and visitor. Use GET /repos/{id}/mode
+  to distinguish Hybrid from Public. The ordinary clone URL ends in
+  /git/{owner}/{name}.git.
+- POST /repos {name} creates a private repository and returns Repo.
   The signed-in user owns new repositories. Only that owner can resume a
   pending creation by repeating the request. An existing ready name in
   their namespace returns 409 repo_exists.
   Initialize HEAD to main. If main is missing, show the first available
   branch in the browser. Explain explicit branch selection for Git clones.
+- To choose a mode, [POST /repositories](space-api.md#creating-and-switching)
+  with name, mode and request_id. The response contains the repository ID.
 - Under /repos/{id}, GET /branches returns {items: [{name,oid}]}.
   GET /tree?ref=&path= returns {oid,items: [{name,kind}]} with kind
   tree, blob or unsupported. The root path is empty. GET /blob?ref=&path=
@@ -106,12 +119,18 @@ on (author, request_id) separately for PRs and comments in SQL. On both
 operations, recheck permission first and replay before reading branch tips.
 Clients retain the key for retry.
 
-- GET /pulls returns {items: Pull[]}. POST /pulls with
-  {base,head,title,body,request_id} returns Pull. Pull is
-  {number,base,head,title,body,author,created_at}. Base and head are distinct
-  branch names in this repository. Require a common ancestor and changes.
+- `GET /pulls` returns `{items: Pull[]}` by default, newest number first.
+  Each pull request includes `number`, `base`, `head`, `title`, `body`,
+  `author`, `created_at` and `state` (`open`, `closed` or `merged`).
+- `POST /pulls` takes `base`, `head`, `title`, `body` and `request_id`.
+  Choose two different branches in the same repository with a common
+  ancestor and changes to review. The response contains the new pull
+  request. A retry returns the original `open` state, so read the PR
+  again to see its current state.
 - GET /pulls/{number} returns Pull plus {comments: Comment[]}, oldest first.
-  Keep discussion readable when a branch is gone.
+  For [PRs from forks](community.md), head is a display label. Use the
+  additional fork object to identify the published revision. The discussion
+  remains readable when a branch is gone.
 - GET /pulls/{number}/files returns {revision,files: string[]}. Revision is
   {base_oid,head_oid,merge_base_oid}. Disable rename detection for the
   file list and patch. A moved file appears as deletion and addition.
@@ -132,9 +151,12 @@ Clients retain the key for retry.
   comments with their original revision. For inline anchors, use the
   [line discussion endpoints](collaboration.md).
 
-Resolve both branch tips once per comparison operation and use the captured
-object IDs for all subsequent Git reads. On an existing PR, missing branches
-or ancestry give comparison_unavailable on files, patches and new comments.
+For a same-repository PR, the server resolves both branch tips once per
+comparison. For a fork PR, it compares the target branch with the revision
+published upstream. A later push to the fork leaves that revision unchanged
+until the author publishes an update. The server uses the captured IDs for
+all Git reads in that comparison. If a required branch or common ancestor
+is missing, files, patches and new comments return comparison_unavailable.
 If the comparison exists but either supplied tip moved, patches and new
 comments return revision_changed before path lookup. For comments check access, then
 replay, then compare the displayed IDs with the resolved tips. That check
@@ -143,13 +165,8 @@ even before the SQL commit. Always return the IDs actually reviewed.
 
 ## Operator and CLI
 
-Provide management commands for user creation, token issue/revocation
-and grant/revoke. Never pass a password or token as a command argument.
-Document commands and limits. The CLI supports repo list/create, branches,
-tree, blob, PR list/create/show/files/patch/comment, explicit revision inputs,
-JSON output, a visible request ID for uncertain writes and nonzero errors.
-Use GIT_PLATFORM_URL for a loopback HTTP origin override, --json for JSON,
---request-id to replay a PR or comment, and --base-oid and --head-oid to
-select the displayed revision for a patch or comment.
-Keep web and CLI operations on this one contract. A schema and pagination
-can follow once the first implementation establishes the resource shapes.
+See the [operator guide](../TECHNICAL.md) for account creation, token
+revocation and grants. Never pass a password or token as a command argument.
+The [CLI guide](../cli/README.md) covers local and HTTPS connections,
+JSON output and retries. Use `--request-id` to replay a PR or comment
+and `--base-oid` and `--head-oid` to select the reviewed revision.

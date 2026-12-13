@@ -4,16 +4,17 @@ Choose **Private** if everyone should need project access to read the code.
 Choose **Public** if all Git history belongs in a public clone. Choose
 **Hybrid** when the project is public and some work needs a smaller audience.
 The owner chooses the mode during creation or in **Settings → Access**.
-Fresh installations support all three modes. Private is the default.
+**Private** is the default.
 Only Hybrid repositories send pushes through the extra gateway.
 See the [gp examples](../cli/README.md#share-private-work-in-a-hybrid-project)
 for the same workflow from the terminal.
 
 ## What a public clone receives
 
-A clone made before the switch keeps its public URL and existing history.
-Fetching from that URL gives you public changes, including approved releases
-from a space. Even the owner needs a separate checkout to fetch private work.
+If you switch from Public to Hybrid, existing clones keep their URL
+and history. Fetching from that URL gives you public changes, including
+files published from a space. Even the owner needs the private URL to
+fetch work from a space.
 A person who has already downloaded a file can keep it after losing access.
 
 For a project that already has private history, start a fresh Hybrid project
@@ -45,30 +46,54 @@ Adding them back to the team requires a fresh invitation to the space.
 
 ## Push and review a private branch
 
-Select a public base branch when creating the space if you want to work
-from the public code. Issue a Git credential from the space in the browser.
-Select write access only if you need to push. Check the readers and automatic
-publication rules. Keep the credential out of command lines and Git URLs.
+For this example, create a space from a public `main` branch that has
+at least one commit. The space gets a copy of that branch. If you started
+with an empty space, [push an initial commit](#start-with-an-empty-space)
+first.
 
-Use the private address shown in the space. For example, with that address
-in `SPACE_URL`, start in a new directory with the following commands.
+In the space, check who can read your work and which files can be
+published automatically. Issue a space token with write access.
+Set `SPACE_URL` to the private clone URL shown in the space. Keep the
+token out of the URL and the command line. When Git prompts you, enter
+your account name and use the space token as the password.
+
+Clone into a new directory, separate from your public checkout.
 
 ```sh
 git clone -c credential.useHttpPath=true "$SPACE_URL" release-review
 cd release-review
 git switch -c candidate
-git push -u origin candidate
 ```
 
-Use your account name and the dedicated space credential when Git asks.
-Keep the public checkout separate. If the audience or publication rules
-change, review the new terms and renew consent on the existing write
-credential. Fetching can continue while writes are paused. An actual
-revocation requires a new grant and credential.
+Make and commit your changes, then run `git push -u origin candidate`.
+Open a pull request **inside the space** from `candidate` into `main`.
+Merging there keeps the change private. Use a separate source branch
+for any automatic publication rule.
 
-Open a pull request inside the space to compare two of its branches.
-A private merge stays in the space. If you want to publish some files
-automatically, use a separate source branch for the rule.
+If the audience or publication rules change, review the new terms and
+renew consent on the existing write token. You can still fetch while
+writes are paused. If you lose access, you'll need a new grant and token.
+
+### Start with an empty space
+
+An empty space has no branch to review. Use its private clone URL and
+write token as described above. Create a new directory for the checkout,
+then push the first commit to `main`.
+
+```sh
+mkdir private-review && cd private-review
+git init -b main
+git config credential.useHttpPath true
+git remote add origin "$SPACE_URL"
+printf '%s\n' 'Release review' > README.md
+git add README.md
+git commit -m "Start release review"
+git push -u origin main
+git switch -c candidate
+```
+
+You can now commit changes on `candidate`, push that branch and open a
+private pull request against `main`.
 
 ## Share future edits automatically
 

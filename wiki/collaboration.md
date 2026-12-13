@@ -1,33 +1,35 @@
-# Private collaboration
+# Issues, line discussions and notifications
 
 Someone investigating a regression can search a branch for an example,
 file an issue and link it to the fix. A reviewer can discuss a particular
 line from either client and find replies in an inbox. An old comment still
 shows what it referred to after the code changes.
 
-See the [worked examples](fixtures/collaboration.json). This extends the [local contract](contract.md) and [interface](frontend.md).
-Keep the existing URLs, payloads, auth, errors, roles, local-only transport
-and plain text rendering. Git owns code. SQLite owns issues, edges,
-threads, replies, receipts and inbox rows. Use additive migrations from
-0001. Stop the server, back up the full data directory, run setup and
-restart. Restore that copy with the previous application for rollback.
+The [API](contract.md) and [web client](frontend.md) use the same
+[access rules](identity.md#access-decisions). Git stores the code.
+SQLite stores issues, links, threads, replies, receipts and inbox entries.
+See the [worked examples](fixtures/collaboration.json).
 
 ## Shared rules
 
 Paths below are relative to /api/v1. R means /repos/{id}, P means
 R/pulls/{number}, I means R/issues/{number}, T means P/threads/{thread}.
-Every new POST includes a request_id UUID in addition to the listed fields.
+Every POST described here includes a request_id UUID in addition to the listed fields.
 All request fields are strings, including line and target numbers (positive
 decimal). IDs, line and issue/PR numbers in responses are positive JSON
 integers. Dates are UTC ISO 8601. Lists are {items:[...]} unless specified.
 Authored means {author,created_at,body}. Message adds id to Authored.
 
-Check current access and required role before private lookups or replay.
-A nonmember gets repository_not_found. A missing item within the authorized
-scope gets 404 not_found. Readers, writers and owners can file and discuss
-issues, start and reply to threads, search, and manage their own inbox.
-Writers and owners can manage issue state and relationships. A thread's
-author or a writer or owner may resolve and reopen it.
+Guests can read issues and line discussions in public projects. Private
+projects require membership. A signed-in user without access gets
+404 repository_not_found. A missing item within a visible project gives
+404 not_found. Check access before every lookup and replay.
+
+Readers, writers and owners can file issues, comment, start threads and
+manage their own inbox. Read-only tokens cannot write. Writers and owners
+can also change issue state and relationships. A thread's author, a writer
+or the owner can resolve and reopen it. See the [fork author exception](community.md#participation)
+for contributors discussing their own proposals.
 
 Serialize SQL writes under IMMEDIATE. Use per-user UUID uniqueness for
 new writes (one shared namespace across these new endpoints). Store the
@@ -178,8 +180,9 @@ create a real highlight and scroll target without a DOM element per line.
 The CLI lists all states by default so scripts can see closed issues. The
 website defaults to open work with an explicit filter to see closed issues.
 
-GET R/issues takes no query fields. Both clients filter the bounded list
-locally. The website uses ?state=open|closed|all&level=top|all. CLI JSON
+The website and `gp issue list` request the full issue list and filter it
+locally. API callers can also [page through issues and select fields](tooling.md#api-access-from-scripts)
+with before, limit and fields. The website uses ?state=open|closed|all&level=top|all. CLI JSON
 returns the filtered items envelope. GET /notifications requires state.
 Omit before on the first page. Empty, duplicate, unknown or malformed
 parameters give 400 invalid_input. Use 1–18 digits for positive decimal

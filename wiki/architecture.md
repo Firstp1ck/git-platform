@@ -1,10 +1,9 @@
 # Git hosting and review
 
-Run one web application on a trusted Linux machine, bound to 127.0.0.1.
-A contributor can push a branch, open a pull request, inspect its changes
-and discuss it from the website or the CLI. Standard Git handles the wire
-protocol and creates merge commits. Repositories start private. The owner
-decides whether to make their contents readable without signing in.
+Git Platform runs on one Linux host. A contributor can push a branch,
+open a pull request, inspect its changes and discuss it on the website
+or from the CLI. The owner chooses **Private**, **Hybrid** or **Public**
+when creating the repository. **Private** is the default.
 
 [Reports 1, 13, 24 and 28](github-research/research-evidence.md) describe
 incomplete diffs, unstable navigation and gaps in CLI review. [Discussions
@@ -15,14 +14,11 @@ neither a workload estimate nor a performance benchmark.
 
 ## What runs where
 
-Use Django with a versioned JSON API and a React and TypeScript client.
-Serve the built website and API on the same origin. A Python CLI calls that
-API over loopback HTTP or an [explicit HTTPS origin](identity.md#operator-checklist).
-Follow the [template assessment](github-research/template-fit.md)
-for controls, API conventions and tests. Leave desktop lifecycle and employee
-accounts out. Use short SQLite transactions on the single host.
-Revisit PostgreSQL before sharing the server across hosts or when concurrent
-writes exceed what the local tests establish.
+Django serves the React client and the versioned JSON API on the same
+origin. The Python CLI calls the API over loopback HTTP or an
+[explicit HTTPS origin](identity.md#operator-checklist). SQLite stores
+accounts and project records. Git stores the contents and history of
+each repository.
 
 | Owner | Data and responsibilities |
 | --- | --- |
@@ -53,11 +49,9 @@ the transaction that writes or replays a result. Keep the inbox limited
 to current members. Account recovery consumes the code, changes the
 password and revokes the user's tokens in one transaction.
 
-An existing forge would save work on hosting and administration. Build the
-small review application here to control how web and CLI review revisions
-and errors agree. Delegate transport to [Git's HTTP backend](https://git-scm.com/docs/git-http-backend).
-Keeping a second forge database in sync would add a second owner for grants.
-Revisit that choice if production hosting becomes the main goal.
+The browser and CLI send review requests to the same API. Django checks
+each request against the same grants, including Git requests that it
+passes to [Git's HTTP backend](https://git-scm.com/docs/git-http-backend).
 
 ## One change from push to review
 
@@ -77,9 +71,24 @@ Revisit that choice if production hosting becomes the main goal.
 4. If the response to a comment is lost, Bob can submit the same request ID
    to retrieve the original result. Check access before replay. Check replay
    before freshness so a later push cannot hide a successful submission.
-5. The operator removes Bob's only grant. His next web, API and Git requests
+5. Alice removes Bob's only grant. His next web, API and Git requests
    lose access. In-flight requests and copies already cloned are outside this
    guarantee.
+
+## Private work and mirrors
+
+In a [Hybrid repository](hybrid-guide.md), the public clone URL always
+serves the public Git history. Each private space has its own Git store,
+URL and access list. Invited contributors use the space URL to fetch
+private changes. When a [publication rule](private-spaces.md) matches,
+the gateway copies the selected files into a new commit on a public
+review branch. The original commit stays in the space.
+
+A [mirror](mirrors.md) copies selected Git branches and tags in one
+direction. A Hybrid project can push its public history to another server.
+It cannot pull from a mirror or mirror a private space. For an existing
+destination, **Preserve** stops the sync if it would delete a branch or
+rewrite history. **Exact** requires a new, empty destination.
 
 ## Operational limits
 
@@ -90,7 +99,10 @@ logs and client storage. Restrict hosts, avoid cross-origin access, serve
 private data without caching and render repository content as text.
 
 Use bounded Git calls, explicit argument arrays, a controlled environment,
-timeouts and output limits. Never execute a submitted checkout. Reject
+timeouts and output limits. The web server never runs project code.
+If an operator enables [workflow execution](automation.md#execution-and-recovery),
+a separate worker exports the pinned revision and runs each step inside
+a Linux sandbox with read-only source and no network access. Reject
 unsupported sizes and formats visibly. Keep diagnostics free of source and
 credentials. Stop the service before backing up or restoring the database,
 keys and repositories together. Verify refs, membership and comments on an

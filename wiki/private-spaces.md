@@ -205,7 +205,7 @@ receipt and status. A publication failure leaves the private work intact.
   hook alone cannot split a mixed history or remove unrelated objects.
   Require staged receive and independent publication for mixed pushes.
   Preserve hook protections for missing branches and
-  reserved refs. Never execute code supplied by the project.
+  reserved refs. The Git gateway must never run project code.
 - Pin the actor, credential scope, destination, previous and proposed tips,
   policy and audience versions. Recheck them under the writer lock before
   accepting. A failed check leaves destination refs and object stores

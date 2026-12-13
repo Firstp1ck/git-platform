@@ -1,17 +1,18 @@
 # Identity, visibility and hosting
 
-Keep repositories private by default. Opening an account or adding a team
-never publishes existing work. A guest can read a deliberately public
-project and clone it. Public visibility makes all reachable Git branches
-and history, issues and reviews readable. Explain those consequences
-before publishing. Making a repository private stops future access and
-cannot undo a clone.
+Repositories are private by default. When you make one public, anyone
+who can reach the server can clone its branches and history and read
+its issues and reviews. Check the history for files you deleted before
+publishing. Making the repository private again stops future guest
+access. People who cloned it keep their copies.
+
+In a [Hybrid repository](hybrid-guide.md), these rules apply to the
+public side. Each private space has its own access list and Git URL.
 
 ## Operator checklist
 
-Keep the default loopback listener for a local installation. Public means
-anyone who can reach that installation can read the repository. Changing
-visibility leaves the listener and proxy configuration alone.
+Keep the default loopback listener for a local installation. Making a
+repository public leaves the listener and proxy configuration unchanged.
 
 For remote access, configure a TLS proxy on the same trusted host. Choose
 one DNS name and port. Set the same origin in the server environment and
@@ -82,13 +83,11 @@ public discovery. Use an explicit confirmation that identifies the target
 when changing visibility. Separate personal account security from
 repository settings and installation recovery.
 
-## Stage 2 interface
+## Account and repository API
 
-Extend the [local API](contract.md) and [collaboration rules](collaboration.md).
-For Stage 2 this contract supersedes their anonymous-access restrictions,
-operator-only grant management, loopback-only client origin and original
-Repo fields. Preserve the CLI commands, membership list and private defaults.
-Add 403 invalid_password for session password confirmation failures and
+These rules apply to the [repository API](contract.md) and
+[collaboration routes](collaboration.md). A failed password confirmation
+in a session returns 403 invalid_password. Throttled requests return
 429 rate_limited with Retry-After in whole seconds. Both use {code,detail}.
 
 Write requests use string fields. Use the same UUID receipts for new
