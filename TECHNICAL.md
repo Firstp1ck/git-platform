@@ -8,6 +8,13 @@ Use this guide to run a single Linux installation. For daily work, see
 Before changing an existing host, read [Backup](#back-up-the-installation),
 [Upgrade](#upgrade-an-existing-host) and [Restore](#restore-an-offline-copy).
 
+For a persistent host, follow the [Docker Compose and systemd guide](docs/deployment.md).
+It covers [first setup](docs/deployment.md#before-you-start),
+[repository timers](docs/deployment.md#repository-timers) and
+[stopping services for upgrades](docs/deployment.md#upgrade-or-switch-deployments).
+The foreground commands below assume a native checkout. For Compose, use
+the [container equivalents](docs/deployment.md#docker-compose).
+
 ## Select the installation
 
 Keep `GIT_PLATFORM_DATA` on local storage, outside the checkout and any
@@ -231,8 +238,10 @@ forked it keeps their independent copy.
 
 ## Run the queue
 
-An operator runs the queue explicitly. From `backend/` with the same data
-directory as the server, process up to ten waiting attempts in repository 7.
+An operator can run the queue manually or enable a
+[merge timer](docs/deployment.md#repository-timers). From `backend/` with
+the same data directory as the server, process up to ten waiting
+attempts in repository 7.
 
 ```bash
 uv run --locked python manage.py process_merge_queue 7 --limit 10
@@ -439,6 +448,10 @@ Investigate a mismatch before reopening access.
 
 ## Upgrade an existing host
 
+For Compose or systemd, use the
+[deployment upgrade steps](docs/deployment.md#upgrade-or-switch-deployments)
+with the checks below.
+
 Start with a verified [offline backup](#back-up-the-installation). Keep
 writers stopped. Check for existing refs under `refs/git-platform`,
 including `refs/git-platform/proposals`, before upgrading older hosts.
@@ -447,9 +460,9 @@ inspect the refs offline. If an earlier merge is still publishing or needs
 recovery, use the previous release to [reconcile it](#recover-an-interrupted-merge)
 before retrying.
 
-Set `GIT_PLATFORM_DATA` to the original directory. Check the path before
-running `./scripts/setup.sh` from the new checkout root. Skip the first
-account creation step when restarting the server. For an installation
+Set `GIT_PLATFORM_DATA` to the original directory. For a foreground host,
+check the path before running `./scripts/setup.sh` from the new checkout root.
+Skip the first account creation step when restarting the server. For an installation
 where the top-level `platform.sqlite3` is still a **file**, follow the
 [one-time Hybrid upgrade](docs/hybrid-guide.md#operator-checklist) if you
 want Hybrid support. Fresh installations already have it. Leave the

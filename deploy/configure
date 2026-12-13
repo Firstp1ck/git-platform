@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Create a fresh configuration without replacing an existing installation.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+data=${GIT_PLATFORM_DATA:-"$HOME/.local/share/git-platform"}
+port=${GIT_PLATFORM_PORT:-8000}
+if (( EUID == 0 )); then
+    echo 'Use a dedicated, unprivileged account.' >&2
+    exit 2
+fi
+if [[ ! $data =~ ^/[a-zA-Z0-9_./-]+$ || $data != "$(realpath -m -- "$data")" ||
+      $data/ == "$(pwd -P)/"* || ! $port =~ ^[1-9][0-9]{0,4}$ ]] ||
+      (( port < 1024 || port > 65535 )); then
+    echo 'Use a plain absolute data path outside the checkout and port 1024–65535.' >&2
+    exit 2
+fi
+if [[ -e .env || -L .env || -e $data || -L $data ]]; then
+    echo 'Fresh installations only. Keep existing .env and data for upgrades.' >&2
+    exit 2
+fi
+mkdir -p -- "$(dirname "$data")"
+mkdir -- "$data"
+set -C
+printf 'GIT_PLATFORM_USER=%s:%s\nGIT_PLATFORM_DATA=%s\nGIT_PLATFORM_PORT=%s\n' \
+    "$EUID" "$(id -g)" "$data" "$port" >.env
+echo "Created .env and $data. Keep them together across upgrades."

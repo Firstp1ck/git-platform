@@ -1,0 +1,13 @@
+[Unit]
+Description=Git Platform worker %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/git-platform/backend
+EnvironmentFile=%h/git-platform/.env
+EnvironmentFile=-%h/.config/git-platform/%i.env
+ExecStart=/bin/sh ../deploy/run job %i
+TimeoutStartSec=20min
+TimeoutStopSec=90s
+UMask=0077
+NoNewPrivileges=yes

@@ -1,0 +1,14 @@
+**
+!backend/manage.py
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/hosting/
+backend/hosting/**/__pycache__/
+backend/hosting/tests/
+!frontend/package.json
+!frontend/bun.lock
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/src/
+!deploy/run
+!deploy/health.py

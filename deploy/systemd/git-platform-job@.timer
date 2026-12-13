@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically run Git Platform worker %i
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

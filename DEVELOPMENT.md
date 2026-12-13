@@ -105,6 +105,27 @@ upgrades and old clients, including a host without Discussions, an older
 public clone after enabling Hybrid and restored mirrors that must stay
 paused. Omit `--browser` to skip the web compatibility checks.
 
+### Deployment checks
+
+Run these as an unprivileged user after building the website. The smoke
+test creates disposable data, pushes to a private repository, checks worker
+dispatch and verifies the same commit after restarting on native Linux.
+The optional image test starts the first server through Compose and
+reopens its data with the native service command. The test removes its
+temporary containers. It leaves the local image available for reuse.
+
+```bash
+backend/.venv/bin/python -B tests/deployment.py
+systemd-analyze --user verify deploy/systemd/*
+docker build -t git-platform:smoke .
+backend/.venv/bin/python -B tests/deployment.py --compose-image git-platform:smoke
+```
+
+The systemd check needs a user manager. To check scheduling, use a
+disposable account with the [native deployment](docs/deployment.md#native-systemd).
+Enable the merge timer for a test repository, check the journal for a
+completed attempt scan, then disable the timer and stop the service.
+
 ### Focused and optional checks
 
 Use the built website for browser scenarios. The large and host-specific

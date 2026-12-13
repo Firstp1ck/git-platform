@@ -1,2 +1,5 @@
 handoffs/
 plans/archive/
+
+.env
+compose.override.yaml

@@ -27,17 +27,20 @@ Search by owner or repository name. **Stars** lists projects you follow.
 Already have an account? Sign in at your host and skip to
 [Create a repository](#create-a-repository).
 
-For a new host, use Linux with Bash, Git including `git-http-backend`,
-uv, Python 3.13, Bun and Node.js. Keep your data in a private directory
-on local storage. **If you have existing data, [back it up offline](TECHNICAL.md#back-up-the-installation)
-before running setup.**
+For a new Linux host, choose how you want to run Git Platform.
 
-1. [Set up the checkout](DEVELOPMENT.md#set-up-a-checkout) and keep that
-   terminal open.
-2. [Create the first account and start the host](TECHNICAL.md#create-the-first-account-and-start-the-host).
-   The example uses the account `alice`.
-3. Open [Git Platform on this machine](http://127.0.0.1:8000) and sign in.
-   You should see **Repositories** and **New repository**.
+| Method | When to use it |
+| --- | --- |
+| [Docker Compose](docs/deployment.md) | Recommended for self-hosting. Build the image from this checkout and keep repositories and accounts in a private host directory. |
+| [Native systemd](docs/deployment.md#native-systemd) | Use Linux user services, schedule jobs per repository or run workflows in the native sandbox. Start with [configuration](docs/deployment.md#before-you-start). |
+| [Foreground server](DEVELOPMENT.md#set-up-a-checkout) | For development, set up the checkout, then [create an account and start the host](TECHNICAL.md#create-the-first-account-and-start-the-host). |
+
+**Already have data?** [Back up and upgrade the existing installation](docs/deployment.md#upgrade-or-switch-deployments)
+before running migrations.
+
+Sign in at [the local address](http://127.0.0.1:8000) or your configured
+URL. The examples use `alice`. You should see **Repositories** and
+**New repository**.
 
 Keep plain HTTP local. For access from another machine, follow the
 [HTTPS setup](TECHNICAL.md#remote-access) before sending credentials.

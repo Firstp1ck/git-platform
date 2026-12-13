@@ -1,0 +1,32 @@
+FROM oven/bun:1.4.5 AS bun
+FROM node:24-bookworm-slim AS web
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /build
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY frontend/index.html frontend/tsconfig.json ./
+COPY frontend/src ./src
+RUN bun run build
+
+FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
+FROM python:3.13-slim-trixie AS python
+WORKDIR /app/backend
+COPY --from=uv /uv /usr/local/bin/uv
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --no-python-downloads
+
+FROM python:3.13-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* && test -x "$(git --exec-path)/git-http-backend"
+WORKDIR /app/backend
+COPY --from=python /app/backend/.venv ./.venv
+COPY --from=web /build/dist /app/frontend/dist
+COPY backend/manage.py ./
+COPY backend/hosting ./hosting
+COPY deploy/run deploy/health.py /app/deploy/
+RUN test -x hosting/receive_hooks/update && test -f hosting/spaces/logging.py \
+    && chmod -R a+rX hosting manage.py /app/deploy /app/frontend/dist
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GIT_PLATFORM_DATA=/data
+USER 10001:10001
+ENTRYPOINT ["/bin/sh", "../deploy/run"]
+CMD ["web"]

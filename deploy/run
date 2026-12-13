@@ -1,0 +1,53 @@
+#!/bin/sh
+# Run from backend/ in both the image and the systemd user units.
+set -eu
+umask 077
+python=.venv/bin/python
+: "${GIT_PLATFORM_DATA:?Set GIT_PLATFORM_DATA}"
+case "$GIT_PLATFORM_DATA" in
+    /*) ;;
+    *) echo 'Use an absolute data directory.' >&2; exit 2 ;;
+esac
+if [ "$(id -u)" = 0 ]; then
+    echo 'Run Git Platform as an unprivileged user.' >&2
+    exit 2
+fi
+if [ -e "$GIT_PLATFORM_DATA/platform.sqlite3" ] || [ -e "$GIT_PLATFORM_DATA/format-2" ]; then
+    if [ ! -f "$GIT_PLATFORM_DATA/secret_key" ]; then
+        echo 'Missing installation key. Restore the complete offline backup.' >&2
+        exit 1
+    fi
+elif [ "$1" != migrate ]; then
+    echo 'Missing database. Check the installation path before running setup.' >&2
+    exit 1
+fi
+case "$1" in
+    web|job)
+        # Upgrades are explicit and offline. Never serve a pending schema.
+        if ! "$python" manage.py migrate --check --noinput; then
+            echo 'Schema check failed. Check storage and complete the offline upgrade.' >&2
+            exit 1
+        fi
+        ;;
+esac
+case "$1" in
+    web)
+        exec "$python" manage.py serve --port "${GIT_PLATFORM_PORT:-8000}"
+        ;;
+    job)
+        id=${2#*-}
+        case "$id" in
+            ''|0*|*[!0-9]*) echo 'Expected a positive repository ID.' >&2; exit 2 ;;
+        esac
+        case "${2%%-*}" in
+            merge) command=process_merge_queue ;;
+            mirror) command=sync_mirrors ;;
+            scan) command=scan_workflows ;;
+            delivery) command=deliver_events ;;
+            runner) command=process_automation ;;
+            *) echo 'Unknown worker.' >&2; exit 2 ;;
+        esac
+        exec "$python" manage.py "$command" "$id"
+        ;;
+    *) exec "$python" manage.py "$@" ;;
+esac

@@ -1,0 +1,19 @@
+# Optional overlay. Keep only the integrations you use.
+services:
+  web:
+    environment:
+      GIT_PLATFORM_DESTINATIONS: /etc/git-platform/destinations.json
+      GIT_PLATFORM_MIRRORS: /etc/git-platform/mirrors.json
+      GIT_PLATFORM_MIRROR_VAULT: /var/lib/git-platform-vault
+    volumes:
+      - type: bind
+        source: ${GIT_PLATFORM_CONFIG_DIR:?Set GIT_PLATFORM_CONFIG_DIR}
+        target: /etc/git-platform
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GIT_PLATFORM_VAULT_DIR:?Set GIT_PLATFORM_VAULT_DIR}
+        target: /var/lib/git-platform-vault
+        bind:
+          create_host_path: false

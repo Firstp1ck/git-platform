@@ -1,0 +1,38 @@
+services:
+  web:
+    build: .
+    user: "${GIT_PLATFORM_USER:?Set GIT_PLATFORM_USER to uid:gid in .env}"
+    # Waitress only listens on the Linux host's loopback interface.
+    network_mode: host
+    environment:
+      - GIT_PLATFORM_PORT=${GIT_PLATFORM_PORT:-8000}
+      - GIT_PLATFORM_HTTPS_ORIGIN
+      - GIT_PLATFORM_REVIEW_ROUTES
+    volumes:
+      - type: bind
+        source: ${GIT_PLATFORM_DATA:?Set GIT_PLATFORM_DATA to an absolute private directory}
+        target: /data
+        bind:
+          create_host_path: false
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 90s
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "../deploy/health.py"]
+      interval: 30s
+      start_period: 15s
+      start_interval: 2s
+      timeout: 6s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
