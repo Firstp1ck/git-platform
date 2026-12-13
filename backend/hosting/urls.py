@@ -5,6 +5,7 @@ from . import (
     advice,
     api,
     automation,
+    catalog,
     code_search,
     collaboration,
     contributions,
@@ -44,6 +45,8 @@ FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 
 urlpatterns = [
+    path("api/v1/schema", catalog.schema),
+    path("api/v1/account/identity", accounts.identity),
     re_path(REPO + r"/advice-policy\Z", advice.policy),
     re_path(PULL + r"/advice-preview\Z", advice.preview),
     re_path(PULL + r"/advice\Z", advice.entries),
