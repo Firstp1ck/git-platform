@@ -531,6 +531,14 @@ For each resumed guest, match the case, plan, script and argument list to the ob
 | A temporary ledger advanced to K1 with a duplicate outcome index and with a K1 outcome for K5's reservation. | Bind every outcome to one matching reservation. Persist the ledger directory before starting. Distinguish a matching partial set from a completed trial. |
 | Source inspection found that a failed reservation could leave scratch, an unstarted sampler could interrupt teardown and failed step cleanup still led to effect collection. | Preserve the consumed start on error, clean up resources acquired so far and require verified cleanup before measuring effects. |
 
+**Final Neon review at `c12b88c`.** Neon independently identified the root scan and missing sample. The K4 recording proves a missed sample once. Whether the timer fires during a short step depends on scheduling. The integration owner also confirmed that the monitor reader could still be active when cleanup tried to read from the same pipe. Stop the reader before issuing a shutdown command. An empty-list assertion in the ledger tests exercised nothing, although a separate CLI test refused location overrides. Use a real check for that assertion.
+
+With synthetic records, the validator accepted a second terminal record, a Boolean process ID and contradictions between the cleanup summary and the worker, cgroup or ISO observations. Require the underlying observations to agree. The broker waits for the active operation. The five cases use synchronous requests and establish no guarantee about pending socket connections in a general executor.
+
+**Offline performance check.** The five [guest packages](../../tests/actions/spike/harness/confined/fixture/pins.json) totaled 75,292,877 bytes. The integration owner timed package staging under `t3-build` on the same NVMe volume, with a warm-up and five alternating pairs per condition. Both methods checked the source and destination SHA-256. The median time with buffered writes was 771 ms for the existing path and 66 ms for hashing during the copy. With `fsync` on each destination and the starting order reversed, medians were 763 ms and 1,499 ms respectively. The shared build slice reported high I/O pressure during that run. Keep the existing path. The comparisons cannot establish a stable gain for guest startup.
+
+Use the read-only preflight to refuse ineligible cases before preparing the seed. Keep the locked reservation as the final authority. Defer combining ownership changes with file hashing and changing polling intervals. Neither has demonstrated a job-level benefit, and each would change the code being verified.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
