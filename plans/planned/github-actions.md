@@ -450,6 +450,22 @@ All 121 combined harness tests passed. The new file adds 30 tests. Both guest sc
 
 **Second review of the original harness at `b94bd8f`.** Sol and Astra found that an unreadable disk could still produce a complete launcher record. Astra also found that the evidence collector rejected valid case labels, that a loaded but inactive scope counted as absent, and that the harness removed files before confirming the domain was gone. The integration owner reproduced all four and corrected them in `8e4f8d3`. Seven failing cases across the [collector](../../tests/actions/spike/harness/test_summarize.py) and [teardown checks](../../tests/actions/spike/harness/test_vm.py) passed after the change. All 123 tests passed. The host recognized a nonexistent scope and the 102 curated files remained identical. These small corrections received local verification only. No third review or additional trial of the old engines ran.
 
+**Neon's second review at the same revision.** The integration owner reproduced three more issues in the original experiment and fixed them locally. This completed the second review round.
+
+- A late report for claim 2 changed the result of the [withheld-permit case](../../tests/actions/spike/negative/observations.json) from `recovery_required` to `none`. A cancellation and teardown for that unissued claim produced `cancelled`. All 20 frozen sequences start with claim 1 leased. At `a5ba84b` the [reference judge](../../tests/actions/spike/harness/observations.py) retains the lease until a newer permit is accepted. This rule applies to the synthetic cases only.
+- Empty runtime or deadline arguments passed preflight and could leave an unusable case directory. The seed builder accepted 1,766 seconds, which the guest would silently change to 240. At `0e6e40b` both entry points reject invalid deadlines before creating scratch. The accepted range is 1–1,765 seconds.
+- A failed cleanup or truncated serial report could silently enter a comparison. The raw record remained available, but a summary could misstate the result. The [collector](../../tests/actions/spike/harness/summarize.py) now refuses explicit incomplete or truncated records at `0e6e40b`. This seven-line check needs no new dependency. None of the 28 earlier captures has the new flags. The refusal preserves those inputs and avoids treating a partial report as complete.
+
+Eight regression cases failed at `56538c9`. All 127 tests then passed, the fixture check matched 50 files, seven repositories and four pins, all 21 documented cases passed preflight, and the 28 original records yielded the same 102 files byte for byte. No VM or adapter was rerun for these checks.
+
+**Performance follow-up.** The following ideas remain optional. The offline tools have no measured deadline violation. No end-to-end speedup has been demonstrated.
+
+| Workload | Observed cost and decision |
+| --- | --- |
+| Parse and compile the reviewed subset | The 11 admission tests started Node 38 times in 2.746 seconds on one run. Keep the direct CLI checks. If this becomes a bottleneck, compare ten paired runs against batched parsing and measure wall and child CPU time while checking the same diagnostics. |
+| Check workspace and service snapshots | A flat 10,000-file tree required 20,000 calls to `lstat` and 22 ms on a warm local filesystem. The repeated lookup is measurable but small. Defer changing the traversal until a larger cost appears on actual inputs. |
+| Collect and copy evidence | Reading extracted files again verifies the bytes written to disk. A streaming hash of source bytes would change that assurance. Defer streaming copies and removing the intermediate JSON copy until a benchmark with populated 256 MiB disks shows a memory or I/O problem. Compare captured digests, rejection cases, elapsed time, read bytes and peak memory together. |
+
 ### Executor design opinions
 
 The owner requested independent opinions from Astra, Fable and Carbon before choosing a path. These assessments considered the original requirement for VM-wide administration. The [subsequent decision](#confined-linux-prototype) applies to the new experiment.
