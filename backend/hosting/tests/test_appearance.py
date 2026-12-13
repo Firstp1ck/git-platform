@@ -26,7 +26,7 @@ class AppearanceTests(BackendCase):
         self.file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "themes.json"
         self.enterContext(patch.dict(os.environ, GIT_PLATFORM_THEMES=str(self.file)))
         self.file.touch(mode=0o600)
-        self.catalog = SAMPLE["catalog"].copy()
+        self.catalog = deepcopy(SAMPLE["catalog"])
         del self.catalog["configuration"]
         self.file.write_text(json.dumps(self.catalog))
         self.saved = deepcopy(SAMPLE["saved"]["settings"])
@@ -178,3 +178,21 @@ class AppearanceTests(BackendCase):
                 self.assertEqual(result.json()["configuration"], "invalid")
                 self.assertEqual(result.json()["themes"], [])
                 self.assertNotIn(str(path).encode(), result.content)
+
+    def test_explicit_surface_contrast_in_both_libraries(self):
+        for colors in CONTRACT["invalidContrast"]:
+            with self.subTest(colors=colors):
+                self.saved["themes"][0]["palette"]["colors"] = colors
+                self.error(
+                    self.post(self.owner, ACCOUNT, **change(self.saved)), 400, "invalid_input"
+                )
+                self.catalog["themes"][0]["palette"]["colors"] = colors
+                self.file.write_text(json.dumps(self.catalog))
+                self.assertEqual(browser().get(CATALOG).json()["configuration"], "invalid")
+
+    def test_catalog_directory_does_not_leak_descriptors(self):
+        directory = self.file.parent
+        with patch.dict(os.environ, GIT_PLATFORM_THEMES=str(directory)):
+            for _ in range(3):
+                self.assertEqual(browser().get(CATALOG).json()["configuration"], "invalid")
+        self.assertFalse(any(fd.resolve() == directory for fd in Path("/proc/self/fd").iterdir()))

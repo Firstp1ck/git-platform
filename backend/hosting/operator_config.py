@@ -18,7 +18,7 @@ def read_operator_file(path):
     if any(path.is_relative_to(root.resolve()) for root in (settings.DATA, settings.WEB_ROOT)):
         raise ValueError
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
-    with os.fdopen(fd, "rb") as stream:
+    try:
         info = os.fstat(fd)
         if (
             not stat.S_ISREG(info.st_mode)
@@ -29,7 +29,10 @@ def read_operator_file(path):
             or Path(f"/proc/self/fd/{fd}").resolve(strict=True) != path
         ):
             raise ValueError
-        raw = stream.read(MAX_BYTES + 1)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(MAX_BYTES + 1)
+    finally:
+        os.close(fd)
     if len(raw) > MAX_BYTES:
         raise ValueError
     return json.loads(raw.decode(), object_pairs_hook=unique_fields)

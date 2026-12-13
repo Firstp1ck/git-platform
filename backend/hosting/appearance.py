@@ -28,12 +28,17 @@ MAX_PALETTE_BYTES = 16 * 1024
 PAIRS = (
     ("text", "canvas"),
     ("text", "surface"),
+    ("text", "surfaceRaised"),
     ("textMuted", "canvas"),
+    ("textMuted", "surface"),
+    ("textMuted", "surfaceRaised"),
     ("accentForeground", "accent"),
     ("codeForeground", "codeBackground"),
     ("diffAdded", "diffAddedBackground"),
     ("diffRemoved", "diffRemovedBackground"),
     ("focus", "canvas"),
+    ("focus", "surface"),
+    ("focus", "surfaceRaised"),
 )
 
 
