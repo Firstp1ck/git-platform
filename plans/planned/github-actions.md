@@ -520,6 +520,17 @@ For each resumed guest, match the case, plan, script and argument list to the ob
 
 **Offline preparation, 14 December.** The integration owner verified all 20 frozen files and the [pinned](../../tests/actions/spike/harness/confined/fixture/pins.json) Arch ISO, containerd, Docker, runc, libpathrs and Buildx. Each of the six cached downloads matched its SHA-256 and detached signature using a temporary copy of the Arch keyring. KVM access, available storage, host tool versions and the parent slice's memory and NVMe limits matched the prerequisites. The actual QEMU process still needs verification on each start.
 
+**Offline checks at `7d325f1`.** Opus froze the [clean specification](../../tests/actions/spike/harness/confined/clean-20261214/spec.json) in `75e8b1c` before changing the harness in `c12b88c`. The integrated revision passed 75 confined checks, 127 harness tests and 17 dependency tests. The new validator rejected all 15 exploratory records as the earlier format. K5 preflight found zero reservations. The second review by Sol and Astra and the following offline checks identified outstanding issues before the first start.
+
+| Evidence checked by the integration owner | Required correction |
+| --- | --- |
+| The pinned ISO's SquashFS lists 1,264 entries including the `etc` directory. A synthetic tree with that count triggered the 300-entry cutoff before `usrlocal/bin/gp-tool`. | Bound the root inventory separately from a step's serialized output. Report incomplete measurements. |
+| The earlier K4 launch failure had no sample between the 100 ms timer ticks. The validator requires a real sample for every step. | Collect a synchronous count in each step window as well as periodic readings. |
+| All 11 historical shell executions matched their launch arguments after removing the final delimiter. A synthetic K1 with different observed arguments still passed. | Compare the actual stopped process arguments with the pinned plan. |
+| The original clean validator accepted three separate synthetic K5 records with an abnormal exit, a timeout and a tripped watchdog. | Require deliberate shutdown and normal exit after the expected refusal. |
+| A temporary ledger advanced to K1 with a duplicate outcome index and with a K1 outcome for K5's reservation. | Bind every outcome to one matching reservation. Persist the ledger directory before starting. Distinguish a matching partial set from a completed trial. |
+| Source inspection found that a failed reservation could leave scratch, an unstarted sampler could interrupt teardown and failed step cleanup still led to effect collection. | Preserve the consumed start on error, clean up resources acquired so far and require verified cleanup before measuring effects. |
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
