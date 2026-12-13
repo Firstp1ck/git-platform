@@ -430,6 +430,15 @@ Opus addressed N1 and N2 in `a23bab9` and `6245d19`, integrated at `99116d2`. A 
 
 On the combined branch the [harness suite](../../tests/actions/spike/README.md#offline-checks) passed 91 tests and the [dependency suite](../../tests/actions/dependencies/README.md) passed 17. These checks cover parsing, compilation and synthetic data. The revised harness has not run another guest.
 
+### Executor design opinions
+
+The owner requested independent opinions from Astra, Fable and Carbon before choosing a path. The approved privilege requirement remains in force. These are design assessments, not test results.
+
+- **Astra** recommends limiting further work under unrestricted administration to two engineering days of feasibility review. Before attempting another adapter, name the component that can independently establish successful launch, wait status, process limits and the effects of a step. Stop if the job controls that component.
+- **Carbon** found no credible authority in the current unrestricted guest. Its alternative keeps one fresh VM per job and gives the workflow administrator access inside a persistent, isolated workload. A separate supervisor in the VM owns the process records and limits. Docker operations would be restricted. That changes decision 4 and needs owner approval. The estimated four to five days for a Linux feasibility test assume the runner and container integration is small. The estimate is unverified.
+
+The integration owner checked the proposed runner change against version 2.339.0. [Shell](https://github.com/actions/runner/blob/v2.339.0/src/Runner.Worker/Handlers/ScriptHandler.cs) and [Node](https://github.com/actions/runner/blob/v2.339.0/src/Runner.Worker/Handlers/NodeScriptActionHandler.cs) handlers use `StepHost`. [Container actions](https://github.com/actions/runner/blob/v2.339.0/src/Runner.Worker/Handlers/ContainerActionHandler.cs) and [service startup](https://github.com/actions/runner/blob/v2.339.0/src/Runner.Worker/ContainerOperationProvider.cs) have separate Docker paths. A change confined to `StepHost` cannot establish coverage for all of them. Before pricing a runner fork, test process observation independently of the runner, including the case where a process ends before launch is confirmed. A file observed after a step also needs a rule for concurrent writers in a shared workspace.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
