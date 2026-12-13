@@ -105,6 +105,8 @@ def run(argv, timeout=60, env=None, data=None):
         return done.returncode, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace")[-4000:]
     except subprocess.TimeoutExpired:
         return -1, "", f"timeout after {timeout}s"
+    except OSError as error:
+        return -2, "", f"{type(error).__name__}: {error}"
 
 
 def identity():
@@ -440,7 +442,10 @@ class Supervisor:
                 raise RuntimeError(f"package digest mismatch {name}")
         os.makedirs(SUP, mode=0o700)
         os.makedirs(BROKER_DIR, mode=0o755)
-        rc, _, err = run(["mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1", JOB_DEVICE], timeout=120)
+        self.phase("dirs")
+        rc, _, err = run(["mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1,nodiscard",
+                          JOB_DEVICE], timeout=300)
+        self.phase("mkfs", rc=rc)
         if rc != 0:
             raise RuntimeError("mkfs failed: " + err)
         os.makedirs(JOB, exist_ok=True)
@@ -448,10 +453,14 @@ class Supervisor:
         if rc != 0:
             raise RuntimeError("mount failed: " + err)
         self.prepare_workload_tree()
+        self.phase("workload_tree")
         self.provision_docker()
+        self.phase("docker_extract")
         self.prepare_cgroups()
         self.start_docker()
+        self.phase("dockerd")
         self.start_holder()
+        self.phase("holder")
         self.sampler.start()
         self.broker.start()
         images = sorted(docker("images", "--format", "{{.Repository}}:{{.Tag}}")[1].split())
@@ -559,6 +568,10 @@ class Supervisor:
         pid = int(docker("inspect", "-f", "{{.State.Pid}}", policy.JOBNET)[1].strip())
         self.netfd = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY | os.O_CLOEXEC)
         self.holder_net = os.readlink(f"/proc/{pid}/ns/net")
+
+    def phase(self, name, **fields):
+        """Telemetry for bring-up timing; not used by the validator."""
+        self.rec.emit("phase", name=name, seconds=round(time.monotonic() - self.started, 3), **fields)
 
     # ---- observations -----------------------------------------------
     def job_limits(self):
