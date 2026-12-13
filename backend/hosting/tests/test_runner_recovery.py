@@ -1,5 +1,6 @@
 """Exercise real committed claims across process death, outside TestCase's transaction."""
 
+import fcntl
 import os
 import sqlite3
 import subprocess
@@ -28,7 +29,7 @@ Workflow.objects.create(repo=repo,author=owner,name="check",version=1,
 INTERRUPT = """
 import os,sys,time,subprocess
 from django.core.management import call_command
-from hosting import admission,sandbox
+from hosting import admission,runner,sandbox
 from hosting.models import Workflow
 from hosting.git import git
 flow=Workflow.objects.get()
@@ -38,6 +39,37 @@ point=os.environ['INTERRUPT_AT']
 start=sandbox.start
 execute=sandbox.execute
 read=sandbox.read
+update=runner.update
+def register(run,**changes):
+    if 'workspace' in changes and point=='staged':
+        os._exit(76)
+    update(run,**changes)
+    if 'workspace' in changes and point=='registered':
+        os._exit(76)
+runner.update=register
+if point=='export':
+    runner.export=lambda *args: os._exit(76)
+if point=='cleanup':
+    def interrupted_export(*args):
+        raise OSError()
+    runner.export=interrupted_export
+    remove=runner.remove
+    def abandon(*args):
+        popen=subprocess.Popen
+        def hold(command,**opts):
+            wrapper='''
+import os,sys,time
+until=time.monotonic()+4
+while not os.path.exists(sys.argv[1]) and time.monotonic()<until:
+    time.sleep(.01)
+os.execv(sys.argv[2],sys.argv[2:])
+'''
+            release=os.path.join(os.environ['GIT_PLATFORM_DATA'],'release')
+            popen([sys.executable,'-I','-S','-c',wrapper,release,*command],**opts)
+            os._exit(76)
+        subprocess.Popen=hold
+        remove(*args)
+    runner.remove=abandon
 def delayed(*args,**kwargs):
     popen=subprocess.Popen
     def postpone(command,**opts):
@@ -123,3 +155,59 @@ class InterruptionTests(unittest.TestCase):
                 self.assertEqual(
                     self.db.execute("SELECT count(*) FROM hosting_runlog").fetchone()[0], 0
                 )
+
+    def test_death_around_workspace_registration(self):
+        for point in ("staged", "registered", "export"):
+            with self.subTest(point=point):
+                self.manage("shell", "-c", INTERRUPT, point=point, code=76)
+                row = self.latest()
+                self.assertEqual(row["status"], "running")
+                self.assertIsNone(row["launch"])
+                final = self.root / f".run-1-{row['claim']}"
+                (directory,) = self.root.glob(".run-*")
+                info = directory.lstat()
+                self.assertEqual(info.st_mode & 0o777, 0o700)
+                self.assertFalse(list(directory.iterdir()))
+                self.assertEqual(
+                    row["workspace"], None if point == "staged" else f"{info.st_dev}:{info.st_ino}"
+                )
+                self.assertEqual(directory == final, point == "export")
+                self.manage("reconcile_automation", "1")
+                self.manage("reconcile_automation", "1")
+                self.assertEqual(self.latest()["reason"], "interrupted")
+                self.assertFalse(list(self.root.glob(".run-*")))
+
+    def test_unregistered_stage_with_content_is_preserved(self):
+        self.manage("shell", "-c", INTERRUPT, point="staged", code=76)
+        (directory,) = self.root.glob(".run-*")
+        sentinel = directory / "unexpected"
+        sentinel.write_text("preserve")
+        self.manage("reconcile_automation", "1", code=1)
+        self.assertEqual(self.latest()["status"], "recovery_required")
+        self.assertEqual(sentinel.read_text(), "preserve")
+        sentinel.unlink()
+        self.manage("reconcile_automation", "1")
+        self.assertEqual(self.latest()["reason"], "interrupted")
+
+    def test_orphan_cleanup_retains_the_execution_lock(self):
+        self.manage("shell", "-c", INTERRUPT, point="cleanup", code=76)
+        with (self.root / ".execution-1.lock").open("rb") as lock:
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.manage("reconcile_automation", "1", code=1)
+                self.assertEqual(self.latest()["status"], "running")
+            finally:
+                (self.root / "release").touch()
+            until = time.monotonic() + 6
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= until:
+                        self.fail("Cleanup did not release the execution lock")
+                    time.sleep(0.02)
+        self.assertFalse(list(self.root.glob(".run-*")))
+        self.manage("reconcile_automation", "1")
+        self.assertEqual(self.latest()["reason"], "interrupted")
