@@ -28,11 +28,22 @@ try {
       ),
       name,
     );
-    if (screenshots)
+    if (screenshots) {
       await page.screenshot({
         path: join(screenshots, name + ".png"),
         fullPage: true,
       });
+      const focus =
+        name === "automation-run-phone"
+          ? ".automation section.panel:last-of-type"
+          : "section.panel:has(textarea.definition)";
+      assert.equal(await page.locator(focus).count(), 1);
+      await page.screenshot({
+        path: join(screenshots, name + "-framed.png"),
+        fullPage: true,
+        style: `${focus} { outline: 2px solid #ce5500; outline-offset: 2px; }`,
+      });
+    }
   }
   await page.context().addCookies(cookies);
   await page.goto(root + "/pulls/" + number + "?tab=merge");
