@@ -1,6 +1,8 @@
 # GitHub Actions compatibility for Git Platform
 
-**M0 in progress, 13 December 2026.** A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
+**M0 failed, 13 December 2026.** Neither tested engine independently verified steps under guest administrator and Docker access. [The executor decision](#m0-executor-decision) blocks M1. Production execution is unchanged.
+
+A maintainer should be able to push an existing `.github/workflows/ci.yml`, inspect the jobs it created, require its result on a pull request and promote the tested output through an approved deployment. The workflow must run on this installation even when GitHub is unreachable. Supply approved copies of its dependencies locally for that case.
 
 The [implementation checklist](#implementation-checklist) tracks the evidence for each milestone. Execution remains unapproved until the M0 experiment passes.
 
@@ -34,7 +36,7 @@ Private artifacts were uncommitted during drafting and are now implemented in `e
 
 ## M0. Prove the engine boundary first
 
-These upstream links were checked on 13 December 2026 and can change. Context7 returned "Monthly quota exceeded". The evidence comes from upstream docs and source inspection. There is no working adapter or measured comparison yet.
+These upstream links were checked on 13 December 2026 and can change. Context7 returned "Monthly quota exceeded". The initial candidate selection used upstream docs and source inspection. The [experiment](../../tests/actions/spike/evidence/decision-m0-2026-12-13.md) records what actually ran.
 
 | Candidate | What to reuse | What the installation would own |
 | --- | --- | --- |
@@ -252,7 +254,9 @@ In M0 freeze the workflow files, companion repositories, event payloads, action 
 
 | Open dependency | Owner and recommended resolution | Blocks |
 | --- | --- | --- |
-| No proven one-job engine or stable internal worker interface. Context7 was unavailable. | Opus records pinned source and traces. Sol independently checks negative cases, notices and upgrade impact. Integration owner accepts a passing adapter or returns the failed experiment. | M1 |
+| The GitHub worker and act both observe steps inside the job-controlled guest. Each adapter used its correction repeat. | Decide how to protect launch, wait, limits and workspace observations before any new adapter trial. Preserve the approved privilege model until the owner changes it. | M1 |
+| The [profile](../../tests/actions/spike/expected/profile.json) specifies one writable disk. The experiment used two. The matrix run also included an excluded defining job and a producer retry. The service origins used HTTP on loopback. | Keep the original expected results. Test the exact selected jobs and origin contract on an approved executor. Record boot, permit and cleanup separately. | M0 checks 7–11 |
+| The action inventory establishes package identity. It does not establish bundled contents, complete notices or redistribution permission. | Keep action, runtime and image redistribution disabled pending review. See [dependency evidence](#m0-action-dependencies). | M1 |
 | Private artifact code was uncommitted at inspection; resolved by `e43a479` before plan delivery. | Integration owner uses the committed implementation, rechecks storage and SQL assumptions and records the current base before implementation. Do not copy drafts or reserve a future migration number. | Baseline recheck before M1 and M6 |
 | Current discovery records only a ref digest. The queue command can repeatedly choose the same waiting entry. | M3 worker proves interruption-safe capture. M8 worker updates [merge command selection](../../backend/hosting/management/merge_commands.py) to yield on pending checks, preserve target order and give other eligible targets a turn. | Reliable triggers and queue checks |
 | Local Linux boots and guest Docker are verified. Independent step evidence, enforceable guest limits, native Windows and macOS capacity and trust configuration are still open. | Prove effective limits on fresh workers. Require licensed native images and a local issuer before enabling the corresponding capabilities. | M0 execution, M2 admission, M7 federation and M9 platform certification |
@@ -384,6 +388,35 @@ Neon reviewed the same data at `48893bc`. The integration owner used Python unde
 | F12 | Accepted. Direct lookup failed for the combined repository name `shared-matrix, cache-probe`. The manifest's event lists also missed the forged-success dispatch. Require resolvable repository keys and complete event coverage. | 6 |
 
 **Optional timing change, deferred.** An executor waiting for output handles could spend 120 seconds on the timeout path. Reducing the fixture limit to one minute would affect only that path and the worst-case memory test. The cost is visible, reversible test time with unknown frequency. Changing two test inputs and their pins needs no production code, but risks changing the failure class. Keep the existing deadline and measure the actual wait first. Compare paired runs on equivalent fresh guests before changing it.
+
+### M0 executor decision
+
+Opus froze the [privilege profile and diagrams](../../tests/actions/spike/trust-boundaries.md) at `9f4985b`, added the parser and reference judge at `824a3e4` and recorded the KVM experiments at `9cd09b4`. The additional fixture cases at `0fbd265` came after those experiments. The integration owner combined the worker tip `9514630` with the inventory at `77c9bcb`. See the [decision and cost estimates](../../tests/actions/spike/evidence/decision-m0-2026-12-13.md), [raw input pins](../../tests/actions/spike/evidence/pins.json) and [paired results](../../tests/actions/spike/evidence/summary.json).
+
+| Check | Evidence on the integrated branch | Disposition |
+| --- | --- | --- |
+| 6 | The fixture verifier checked 50 files, seven companion Git commits and four action pins. All 225 dependency records matched the pinned locks and archives. | Open for licensing, complete runtime inventory and redistribution review. |
+| 7 | The two [diagrams](../../tests/actions/spike/trust-boundaries.md) identify the guest observer. All 28 KVM records show the host limits, distinct VM names and no network device. The guest reported lifting its own 512-task ceiling. | Host supervision alone cannot attest guest limits or process outcomes. The actual disk layout differs from the diagram. |
+| 8 | Green producer and consumer ran in separate guests. Run ID 500 also included the defining job and two producer attempts. Checkout and lifecycle failed twice before the final compiler change. | No proof of exact job selection, checkout cleanup, intended failure, post hooks or step effects. |
+| 9 | Local copies of the service state from both guests contained the same ZIP with the expected six bytes. All three cache-hit file digests and both restored-payload digests matched. The unsupported origin triggered cache v1 and still reported success. | The artifacts and cache observations describe the protocol. Authorization, rejection of unsupported protocols and independent workspace reads remain open. |
+| 10 | The two-step [boundary case](../../tests/actions/spike/expected/boundary.json) gave matching runner exit, timeout, report and exported digests despite the omitted step. The act exports differed. The memory case returned no result. | Neither backend provided protected launch and wait records. The synthetic judge exercises ordering, retries and teardown rules only. |
+| 11 | The 28 launches took 410.263 seconds in total, including setup and shutdown. Recorded teardown checks reported no remaining VM resources. Both correction allowances are spent. | Stop before M1. Require a new decision before further trials. No Windows or macOS evidence is available. |
+
+At `77c9bcb` the integration owner ran the [fixture and harness checks](../../tests/actions/spike/README.md) and [dependency verifier](../../tests/actions/dependencies/README.md) through `t3-build`. All 21 harness tests passed. Regenerating the summary from the local captures reproduced the summary and all 101 tracked files under `runs/`. The integration owner checked the host command lines, limits, serial digests and exported member digests against all 28 original records. Those checks establish capture integrity. They do not authenticate the guest's claims.
+
+**First review at `77c9bcb`.** Accepted Sol's findings on the incomplete memory result and the checkout job ID. The job is `composite`. Accepted Astra's findings on the scope of the comparison, unmeasured boot cost, disk mismatch and the proposed executor designs. A message before launch and a later VM exit cannot identify the executed process or its wait status. Moving guest results over another channel has the same limitation. The proposed next decision is a bounded feasibility assessment under the approved privileges. A protected supervisor that restricts workload administration requires a separate product decision.
+
+**Neon findings at the same revision.** These apply to the offline harness. No additional job ran during review.
+
+| Finding | Integration owner's check and decision |
+| --- | --- |
+| N1 | A second exit at a new sequence number replaced exit 74 with zero. A new claim after teardown reused the previous success. Accept the fixes for repeated process outcomes and claim isolation. Retain cancellation precedence after teardown as specified by the [frozen derivation rules](../../tests/actions/spike/negative/observations.json). No conflict can yield success. |
+| N2 | The parser expanded both three-color matrices as expected and refused all four original negative inputs at the expected lines. It also admitted a template with a missing dependency, two unsupported runner forms and a schedule. Require the same refusals before compiling a job. The inline F6 empty-permissions example also failed for an unmapped checkout tag. Isolate it using the reviewed pin without changing the original. |
+| N3 | Accepted. An exception during output collection can bypass later cleanup. Bound archive and serial handling and isolate teardown from collection failures before reusing this harness. |
+| N4 | Accepted the runtime, disk path, I/O and Docker lifetime gaps. The host launcher adds 30 seconds to its input. The guest daemon defaults to 60 seconds. Checking the XML and recording the parent I/O settings alone cannot enforce the launch contract. Host memory accounting alone cannot classify guest exhaustion. |
+| N5 | Accepted. Undrained process output, weak absence checks and live helpers during capture make failure reports incomplete. The original summarizer could confuse a failed export with an empty one. Correct the reproduction arguments and keep guest data separate from host lifecycle facts. |
+
+**Performance suggestions, deferred.** The median time outside the measured VM interval was 7.359 seconds per case, with a range of 4.072–17.115. The two Node binaries have identical hashes and each occupies 126,954,960 bytes. Caching verified boot inputs, sharing immutable runtime bytes and starting Docker on demand may reduce repeated work. No timings isolate those costs. Preserve full input checks and Docker availability. If an executor passes, compare ten alternating pairs per change on the same host, recording preparation and cleanup separately, peak memory and I/O. No speedup follows from the current data.
 
 ### Decisions and evidence
 
