@@ -530,6 +530,24 @@ class ProposalTests(CommunityCase):
             connection.check_constraints()
         self.assertFalse(Pull.objects.exists())
 
+    def test_external_pull_refuses_ascii_control_bytes_before_commit(self):
+        for control in ("\t", "\x01", "\x1f", "\x7f"):
+            with (
+                self.subTest(control=control),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
+                Pull.objects.create(
+                    repo=self.repo_row,
+                    number=1,
+                    author_id=self.repo_row.owner_id,
+                    request_id=key(),
+                    head="lab:" + control,
+                    base="main",
+                    title="Invalid",
+                    body="",
+                )
+
     def test_git_branch_is_not_trimmed_like_prose(self):
         name = "\u00a0"
         git(self.copy, "update-ref", "refs/heads/" + name, self.first)

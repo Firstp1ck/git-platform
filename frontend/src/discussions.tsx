@@ -447,7 +447,7 @@ function Discussion({ root, path }: { root: string; path: string }) {
     const clears = !item.hidden && data.answer_id && (!id || String(data.answer_id) === id);
     return (
       <button
-        disabled={locked || (!id && replyDirty)}
+        disabled={locked || (!id && !item.hidden && replyDirty)}
         onClick={() => action("moderate", { reply_id: id, hidden: String(!item.hidden) }, label)}
       >
         {label}
@@ -492,7 +492,7 @@ function Discussion({ root, path }: { root: string; path: string }) {
           <div className="row">
             {!data.hidden && (
               <button
-                disabled={locked || replyDirty}
+                disabled={locked || (open && replyDirty)}
                 onClick={() =>
                   action("state", { state: open ? "closed" : "open" }, "change discussion state")
                 }
@@ -501,7 +501,7 @@ function Discussion({ root, path }: { root: string; path: string }) {
               </button>
             )}
             {moderation(data)}
-            {replyDirty && (
+            {replyDirty && !data.hidden && open && (
               <span className="hint">
                 Finish or clear your reply before closing or hiding this discussion.
               </span>

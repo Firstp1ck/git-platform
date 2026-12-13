@@ -191,10 +191,11 @@ function Publisher({
   useEffect(() => {
     if (sourceDenied) {
       submitted.current = null;
+      selection.setFrom(undefined);
       requestPreview(false);
       confirm(false);
     }
-  }, [sourceDenied]);
+  }, [sourceDenied, selection.setFrom]);
   const write = useWrite(
     update ? root + "/pulls/" + update.number + "/fork-revisions" : root + "/fork-pulls",
     publication.refine(
@@ -576,7 +577,7 @@ function ForkPicker({
           <div className="pair">
             <Branch
               label="From"
-              value={head}
+              value={selected ? head : ""}
               names={heads}
               disabled={locked}
               change={(v) => {

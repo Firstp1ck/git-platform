@@ -273,6 +273,8 @@ def proposal_guards():
         OR length(NEW.body)>16000 OR instr(NEW.body,char(0))
         OR length(cast(NEW.base AS blob)) NOT BETWEEN 1 AND 4096
         OR instr(NEW.base,':') OR instr(NEW.base,char(0))
+        OR NEW.head GLOB ('*['||char(1)||'-'||char(31,127)||']*')
+        OR NEW.base GLOB ('*['||char(1)||'-'||char(31,127)||']*')
         OR NEW.number NOT BETWEEN 1 AND 1000
         OR NEW.number!=1+(SELECT count(*) FROM hosting_pull WHERE repo_id=NEW.repo_id)
         OR NOT EXISTS(SELECT 1 FROM auth_user WHERE id=NEW.author_id
@@ -299,6 +301,7 @@ def proposal_guards():
         OR typeof(NEW.size)!='integer' OR NEW.size NOT BETWEEN 1 AND 67108864
         OR typeof(NEW.pack)!='blob' OR length(NEW.pack)!=NEW.size
         OR typeof(NEW.branch)!='text' OR instr(NEW.branch,char(0))
+        OR NEW.branch GLOB ('*['||char(1)||'-'||char(31,127)||']*')
         OR length(cast(NEW.branch AS blob)) NOT BETWEEN 1 AND 4096 OR instr(NEW.branch,':')
         OR {invalid_text("sha256", 64)} OR length(NEW.sha256)!=64 OR NEW.sha256 GLOB '*[^a-f0-9]*'
         OR {invalid_text("head_oid", 40)} OR length(NEW.head_oid)!=40 OR NEW.head_oid GLOB '*[^a-f0-9]*'

@@ -414,3 +414,29 @@ test("closing a discussion preserves an uncertain reply and its request ID", asy
   expect(attempts).toEqual([expect.objectContaining({ request_id: uuid }), attempts[0]]);
   await expect(reply).toHaveCount(0);
 });
+
+test("moderators can reopen a discussion without losing an unsent reply", async ({ page }) => {
+  let closed = false;
+  await open(page, path, {
+    [access]: send({ ...c.community, can_administer: true }),
+    [path]: (r) =>
+      send({
+        ...c.topic,
+        can_moderate: true,
+        state: closed ? "closed" : "open",
+        can_reply: !closed,
+        can_answer: !closed,
+      })(r),
+    [path + "/state"]: (r) => {
+      closed = false;
+      return send(c.ok)(r);
+    },
+  });
+  const reply = page.getByRole("textbox", { name: "Reply" });
+  await reply.fill("Still needed");
+  closed = true;
+  await button(page, "Refresh discussion").click();
+  await button(page, "Reopen discussion").click();
+  await expect(button(page, "Post reply")).toBeEnabled();
+  await expect(reply).toHaveValue("Still needed");
+});

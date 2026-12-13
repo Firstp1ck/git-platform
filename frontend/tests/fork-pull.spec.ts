@@ -426,7 +426,9 @@ test("a confirmed source removal clears the pending publication and private path
   let removed = false;
   await open(page, create, {
     ...visitor,
-    [sources]: (r) => send(removed ? { items: [] } : c.sources)(r),
+    [sources]: (r) => send(removed ? { items: [{ id: 13, name: "other" }] } : c.sources)(r),
+    [fork + "/branches"]: send({ items: [{ name: "internal-draft", oid: c.preview.head_oid }] }),
+    [preview]: send({ ...c.preview, head: "internal-draft" }),
     [repo + "/fork-pulls"]: (r) => r.abort(),
   });
   await button(page, "Compare branches").click();
@@ -438,6 +440,7 @@ test("a confirmed source removal clears the pending publication and private path
   await button(page, "Refresh access").click();
   await expect(button(page, "Retry original publication")).toHaveCount(0);
   await expect(page.getByText("README.md")).toHaveCount(0);
+  await expect(select(page, "From")).not.toContainText("internal-draft");
   removed = false;
   await button(page, "Refresh access").click();
   await expect(select(page, "Source fork")).toHaveValue("12");

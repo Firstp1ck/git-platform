@@ -50,6 +50,7 @@ try {
   await expect(page).toHaveURL(url + "/");
   if (legacy) {
     await page.goto(pull);
+    await page.getByRole("link", { name: /^Discussion \(/ }).click();
     await expect(
       page.getByText("Original review", { exact: true }),
     ).toBeVisible();
