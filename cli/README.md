@@ -176,9 +176,15 @@ Keep the filters and use each integer `next` as the next page number.
 Stop at null. These routes reject `--paginate` and `--fields`. gp checks
 the requested page, counts, row count and next page before printing JSON.
 
-General writes cover issues, discussions, pull creation, projects,
-profile edits, stars and inbox state. Supply a UTF-8 JSON object in
-a regular file or pipe it to `--input -`. Omit `request_id` in the body.
+General writes cover issues, PR comments and threads, same-repository
+pull creation, projects, profile edits, stars and notification state.
+Use the dedicated commands for community settings, Discussions and fork
+publication. You can read these routes with `gp api`. The `participant`
+access level requires a signed-in account or a token within its scope.
+For example, `gp api /community-inbox --paginate` reads your timeline.
+
+For writes, supply a UTF-8 JSON object in a regular file or pipe it to
+`--input -`. Omit `request_id` in the body.
 gp inserts the canonical lowercase UUID from `--request-id`. Keep the
 input and encoded request within 1 MiB. gp never automatically resubmits
 a write. If the outcome is uncertain, keep the same host, account,
@@ -201,7 +207,8 @@ python3.13 cli/gp.py repo show 7
 `repo list` shows your memberships. `explore` shows public repositories.
 Use `--anonymous` before the command to ignore the token and omit
 Authorization. It works only with `explore`, `repo show`, `branches`, `tree`, `overview`,
-`blob`, `search`, `issue list`, `issue show`, and `pr list`, `show`, `files`,
+`blob`, `search`, `community show`, `discussion list`, `discussion show`,
+`issue list`, `issue show`, and `pr list`, `show`, `files`,
 `patch`, `issues`, `threads`, `review`, `reviews` or `checks`. It also works with
 `merge list`, `merge show`, `repo resolve`, `repo social`,
 `profile show`, `profile pins`, `profile repos`, `profile activity`, `project list`, `project show`,
@@ -279,7 +286,8 @@ never silently drops a filter.
 ## Publish or restrict a repository
 
 New repositories are private. Publishing exposes every reachable branch
-and its history, tags, issues and reviews. Anyone can clone the repository,
+and its history, tags, issues, reviews, visible discussions and the history of
+published fork revisions, including old proposals. Anyone can clone the repository,
 read releases and download assets and packages. Discussion attachments stay
 member-only. Making the repository private again stops future public reads.
 Existing clones, independent forks and downloaded copies survive.
@@ -344,6 +352,126 @@ If the source disappears, only cancellation is offered. For HTTP 413
 retry the same operation and UUID. Cancellation takes the pending target ID
 and exact name and generates a fresh UUID. Reuse that cancellation UUID if
 its response is lost. A successful cancellation retires the fork UUID.
+
+## Invite participation and discuss a question
+
+Outside participation starts disabled. An owner with an unrestricted
+account token can enable it with the current settings `version`. This lets
+signed-in visitors with unrestricted accounts post discussions and propose
+changes from their own direct forks while the repository is public.
+Turning it off stops those posts, proposals and updates. Existing history
+stays available to readers. Members with collaboration rights can still
+post, including in private repositories with a scoped write token.
+Check `can_post` and `can_propose` in `community show`.
+
+```bash
+gp community show 7
+gp community set 7 --outside true --version 0
+gp --anonymous discussion list 7 --category qna --state open --q 'run the tests'
+gp community show 7
+gp discussion create 7 --category qna --title 'How do I run the tests?' \
+  --body 'Is there a quick local check?' --visibility-version 1
+gp discussion show 7 3
+gp discussion reply 7 3 --body 'Run scripts/check.sh.' --visibility-version 1
+gp community inbox
+```
+
+Check the audience before each post and copy its `visibility_version`
+from `community show`. Use a nonblank title up to 200 characters and
+a nonblank body up to 4,000. Categories are `general`, `ideas` and `qna`.
+Search matches a literal title substring of 1–100 characters, ignoring
+ASCII case. Keep your filters and pass `--before N` with the returned
+`next` for older topics or timeline entries. Both lists return up to 25.
+The timeline links to discussions and fork PRs you can still read and
+has no unread state. It is separate from `notifications list`.
+
+For each control below use the current discussion `version` from
+`discussion show`. Replace the example IDs and versions with yours.
+A topic author with posting rights or a writer can select or replace
+the accepted answer on open Q&A. The link points to the original reply.
+Writers and owners can close a topic to replies, reopen it or moderate
+individual replies and whole topics. Omit `--reply` to hide or restore
+the topic. Hiding a topic or its answer clears the selection permanently.
+Restoring a topic leaves individually hidden replies hidden.
+
+```bash
+gp discussion answer 7 3 9 --version 1
+gp discussion unanswer 7 3 --version 2
+gp discussion close 7 3 --version 3
+gp discussion hide 7 3 --reply 9 --version 4
+gp discussion restore 7 3 --reply 9 --version 5
+gp discussion reopen 7 3 --version 6
+```
+
+On `community_changed`, `discussion_changed` or `visibility_changed`,
+read the setting, topic or audience again before making a new decision.
+An older host may return `not_found` on these commands. Ordinary PR
+review and notifications still work there.
+
+## Propose a commit from your fork
+
+Use an unrestricted account. Select the public upstream by ID and a
+direct fork listed under your account. Here upstream 7 and private fork
+12 both use `main`. Push your change to the fork before previewing it.
+
+```bash
+gp community show 7
+gp pr sources 7
+gp pr preview-fork 7 --source 12 --base main --head main
+```
+
+**Review the full history before confirming.** The author, fork branch
+name, commit, metadata and all reachable history can become public,
+including deleted files and merged ancestors outside the changed-file
+list. These revisions can remain available after closure, squash, updates
+and later private pushes. The fork itself can stay private.
+
+Human preview prints the publication command. Replace TITLE and BODY,
+or use the following example with both full lowercase SHA-1 IDs and both
+visibility versions from that one preview. Use `--body ''` for no description.
+
+```bash
+gp pr create-fork 7 --title 'Document checks' --body 'Add a local command.' \
+  --source 12 --base main --head main --base-oid "$BASE" --head-oid "$HEAD" \
+  --visibility-version "$UPSTREAM_VERSION" --source-visibility-version "$FORK_VERSION" \
+  --confirm-publish-history
+gp pr show 7 42
+gp pr checkout 7 42 ../proposal-42
+```
+
+A push alone never updates the PR. The original author can preview a
+different head on the same fork and branch pair. Replace all four values
+from the new preview and use its current `generation` for `G`.
+
+```bash
+gp pr preview-fork 7 --number 42 --source 12 --base main --head main
+gp pr update-fork 7 42 --generation "$G" --source 12 --base main --head main \
+  --base-oid "$BASE" --head-oid "$HEAD" --visibility-version "$UPSTREAM_VERSION" \
+  --source-visibility-version "$FORK_VERSION" --confirm-publish-history
+```
+
+Both writes print the disclosure, pins and request UUID on stderr before
+submission. After success gp checks the current PR. With `--json`, stdout
+keeps the original receipt even when the import is pending, another
+revision is current or the refresh fails. Read `pr show` again before
+checking out. If the outcome is unknown, repeat the identical command
+with the original account, flags and `--request-id UUID`. After a definite
+`revision_changed` or `visibility_changed`, preview again and review the
+new values before confirming a new submission.
+
+`author:branch` is a label. Checkout fetches the published proposal ref
+from the upstream alone. Reopening can advance the generation while the
+ref stays unchanged. gp verifies the commit, current ref, generation,
+readiness and upstream URL before publishing a detached checkout.
+A missing ref, missing metadata or pending import leaves no checkout.
+
+While outside participation is enabled, a nonmember author with
+`fork.can_comment` can use `pr comment`, `pr thread`, `pr reply` and
+resolve or reopen their own threads on this public PR. This grants no
+general member permissions. Updates invalidate prior votes, checks and
+queued merges. Fork PRs cannot run workflows, so required runner checks
+can block a merge. Review the [shared contract](../docs/community.md)
+for limits and recovery details.
 
 ## Stars, profiles and activity
 
@@ -550,7 +678,7 @@ python3.13 cli/gp.py pr patch 7 42 --path src/notes.txt --base-oid "$BASE" --hea
 python3.13 cli/gp.py pr comment 7 42 --body 'That clarifies the change.' --base-oid "$BASE" --head-oid "$HEAD"
 ```
 
-Opening a pull request requires push access.
+Opening a same-repository pull request requires push access and two different branches.
 On `revision_changed`, refresh the files and review the new patch before
 submitting a new comment. On `comparison_unavailable`, `pr show` still
 displays the discussion and each comment's original tips.
@@ -842,7 +970,7 @@ changes. Scheduled workflows use UTC.
 
 ## Request a run and inspect its output
 
-Writers can submit the current branch tip or an open PR. For a branch,
+Writers can submit the current branch tip or an open same-repository PR. For a branch,
 set `OID` to the full lowercase commit ID on the workflow's branch.
 For a PR, take the generation and both tips from the same
 [`pr review` response](#review-a-specific-comparison). The runner tests

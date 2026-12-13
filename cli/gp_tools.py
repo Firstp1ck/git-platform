@@ -54,7 +54,14 @@ def tip(client, repo, branch):
 
 
 def pull(client, repo, number):
-    return lookup(client, "detail", f"/repos/{repo['id']}/pulls/{number}", number=number)
+    return lookup(
+        client,
+        "detail",
+        f"/repos/{repo['id']}/pulls/{number}",
+        number=number,
+        id=repo["id"],
+        identity=client.identity,
+    )
 
 
 def browse(args, client):
@@ -128,18 +135,39 @@ def checkout(args, client, git):
     try:
         with gp_git.destination(args.directory) as (parent, name):
             repo = resolve(args, client)
-            branch = None
+            branch = fork = None
             if args.action == "checkout":
-                branch = pull(client, repo, args.number)["head"]
-                if not branch_name(branch, limit=4096):
-                    raise invalid("Invalid pull head branch.")
-                expected = tip(client, repo, branch)
+                detail = pull(client, repo, args.number)
+                fork = detail.get("fork")
+                if fork:
+                    if not fork["ready"]:
+                        raise Failure(
+                            "service_unavailable", "Import pending. Check pr show before checkout."
+                        )
+                else:
+                    branch = detail["head"]
+                    if not branch_name(branch, limit=4096):
+                        raise invalid("Invalid pull head branch.")
+                    expected = tip(client, repo, branch)
             with gp_git.stage(parent) as (fd, cwd):
-                oid = gp_git.fetch(git, client, repo, cwd, branch)
-                if branch is not None and (
-                    oid != expected
-                    or tip(client, repo, branch) != expected
-                    or repository(client, repo["id"])["clone_url"] != repo["clone_url"]
+                oid = gp_git.fetch(git, client, repo, cwd, branch, fork=fork)
+                if fork:
+                    current = pull(client, repo, args.number).get("fork")
+                    if not current or any(
+                        current[k] != fork[k]
+                        for k in ("ready", "ref", "generation", "head_oid", "branch")
+                    ):
+                        raise Failure(
+                            "revision_changed",
+                            "The fork revision changed. Check pr show before checkout.",
+                        )
+                elif branch and (oid != expected or tip(client, repo, branch) != expected):
+                    raise Failure(
+                        "revision_changed", "Pull head moved. Review it before checking out."
+                    )
+                if (
+                    args.action == "checkout"
+                    and repository(client, repo["id"])["clone_url"] != repo["clone_url"]
                 ):
                     raise Failure(
                         "revision_changed",
@@ -157,7 +185,7 @@ def checkout(args, client, git):
     return dict(
         id=repo["id"],
         directory=os.path.abspath(args.directory),
-        branch=None if branch else "main",
+        branch=None if args.action == "checkout" else "main",
         oid=oid,
     )
 

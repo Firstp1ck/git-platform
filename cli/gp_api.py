@@ -6,6 +6,7 @@ import sys
 import time
 from urllib.parse import urlencode
 
+import gp_community
 from gp_http import MAX_JSON, Failure, invalid, strict_json
 from gp_personal import LIBRARY_PATHS, PAGE, PAGE_SIZE, library_page
 from gp_response import positive, search_cursor, slug
@@ -220,7 +221,17 @@ def operation(args, schema):
         or not row["client"]
         or row["response"] not in ("object", "items")
         or row["access"]
-        not in ("public", "read", "member", "collaborate", "push", "owner", "account", "bearer")
+        not in (
+            "public",
+            "read",
+            "member",
+            "participant",
+            "collaborate",
+            "push",
+            "owner",
+            "account",
+            "bearer",
+        )
         or args.anonymous
         and row["access"] not in ("public", "read")
     ):
@@ -345,6 +356,10 @@ def read(client, args, row):
         if args.path == "/account/identity" and not params:
             return client.verify()
         data = client.api(path, limit=budget)
+        if row["path"] in gp_community.READS and not gp_community.api_read(
+            row["path"], args, params, data, client.identity
+        ):
+            raise invalid("Invalid community response or page cursor.")
         check_result(data, row, params, aggregate=args.paginate)
         if not args.paginate:
             return data

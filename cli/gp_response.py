@@ -157,7 +157,8 @@ def authored(row):
 
 def pull(row):
     return (
-        positive(row["number"])
+        isinstance(row, dict)
+        and positive(row["number"])
         and name(row["base"])
         and name(row["head"])
         and row["base"] != row["head"]
@@ -167,6 +168,74 @@ def pull(row):
         and len(row["title"]) <= 200
         and authored(row)
     )
+
+
+PULL_FIELDS = {"number", "base", "head", "title", "body", "author", "created_at", "state"}
+FORK_FLAGS = ("ready", "can_comment", "can_update")
+
+
+def pull_detail(row, args):
+    if "fork" not in row:
+        return ":" not in row["head"] and items(row["comments"], comment)
+    fork = row["fork"]
+    if not (
+        row.keys() == PULL_FIELDS | {"comments", "fork"}
+        and isinstance(fork, dict)
+        and fork.keys() == {"branch", "head_oid", "ref", "generation", "source_id", *FORK_FLAGS}
+        and branch_name(row["base"], limit=4096)
+        and branch_name(fork["branch"], limit=4096)
+        and row["head"] == row["author"] + ":" + fork["branch"]
+        and text(row["title"], 200)
+        and text(row["body"], 16000, blank=True)
+        and timestamp(row["created_at"])
+        and sha1(fork["head_oid"])
+        and fork["head_oid"] != "0" * 40
+        and positive(fork["generation"])
+        and all(type(fork[key]) is bool for key in FORK_FLAGS)
+        and ordered(row["comments"], "id", fork_comment)
+    ):
+        return False
+    # Reopening advances the lifecycle without resubmitting the commit.
+    submitted = re.fullmatch(
+        rf"refs/git-platform/proposals/{args.number}/([1-9][0-9]{{0,17}})", fork["ref"]
+    )
+    if not submitted or int(submitted[1]) > fork["generation"]:
+        return False
+    identity = getattr(args, "identity", None)
+    if fork["can_comment"] and (args.anonymous or identity and identity["scope"] == "read"):
+        return False
+    if not fork["can_update"]:
+        return fork["source_id"] is None
+    return (
+        fork["ready"]
+        and fork["can_comment"]
+        and row["state"] == "open"
+        and positive(fork["source_id"])
+        and fork["source_id"] != args.id
+        and (not identity or identity["scope"] == "account" and identity["user"] == row["author"])
+    )
+
+
+def fork_comment(row):
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"id", "author", "body", "base_oid", "head_oid", "created_at"}
+        and positive(row["id"])
+        and slug(row["author"])
+        and sha1(row["base_oid"])
+        and sha1(row["head_oid"])
+        and text(row["body"], 16_000)
+        and timestamp(row["created_at"])
+    )
+
+
+def listed_pull(row):
+    if not (pull(row) and row.keys() <= PULL_FIELDS):
+        return False
+    if ":" not in row["head"]:
+        return True
+    prefix = row["author"] + ":"
+    return row["head"].startswith(prefix) and branch_name(row["head"][len(prefix) :], limit=4096)
 
 
 def tips(row):
@@ -1021,7 +1090,7 @@ def validate(args, data, origin):
                     return False
                 return is_oid(data["oid"]) and preview(data)
             case "pulls":
-                return items(data["items"], pull)
+                return items(data["items"], listed_pull)
             case "pull":
                 return (
                     pull(data)
@@ -1031,11 +1100,7 @@ def validate(args, data, origin):
                     )
                 )
             case "detail":
-                return (
-                    pull(data)
-                    and data["number"] == args.number
-                    and items(data["comments"], comment)
-                )
+                return pull(data) and data["number"] == args.number and pull_detail(data, args)
             case "files":
                 revision = data["revision"]
                 return (
@@ -1101,6 +1166,19 @@ def safe(value, *, multiline=False):
     )
 
 
+def shell_argument(value):
+    if value.isprintable():
+        return shlex.quote(value)
+    # Bash byte escapes preserve invisible ref characters across copy and paste.
+    return "$'" + "".join(f"\\x{byte:02x}" for byte in value.encode()) + "'"
+
+
+def command(args, action):
+    account = f" --account {args.account}" if args.account else ""
+    guest = " --anonymous" if args.anonymous else ""
+    return f"gp{account}{guest} {action}"
+
+
 def repo_line(row):
     role = row["role"]
     if row["can_administer"]:
@@ -1122,6 +1200,36 @@ def pull_line(row):
         f"{safe(row['head'])} -> {safe(row['base'])}  "
         f"by {row['author']}  {safe(row['created_at'])}  state {row.get('state', 'unknown')}"
     )
+
+
+def fork_block(args, row):
+    fork = row["fork"]
+    number = row["number"]
+    lines = [
+        f"Fork revision  {fork['head_oid']}  generation {fork['generation']}",
+        f"Published ref  {fork['ref']}",
+        "  ".join(f"{key} {'yes' if fork[key] else 'no'}" for key in FORK_FLAGS),
+        "Workflows cannot run on fork pull requests. Required runner checks block merging.",
+    ]
+    if fork["ready"]:
+        lines.append(
+            "Ready for checkout  " + command(args, f"pr checkout {args.id} {number} DIRECTORY")
+        )
+        if fork["can_comment"]:
+            lines.append("Use pr comment, pr thread or pr reply to participate in this review.")
+    else:
+        lines.append(
+            "Import pending. Check again with " + command(args, f"pr show {args.id} {number}")
+        )
+    if fork["can_update"]:
+        lines.append(
+            command(
+                args,
+                f"pr preview-fork {args.id} --number {number} --source {fork['source_id']} "
+                f"--base={shell_argument(row['base'])} --head={shell_argument(fork['branch'])}",
+            )
+        )
+    return "\n".join(lines)
 
 
 def body_block(body):
@@ -1567,6 +1675,8 @@ def human(args, data):
             return "\n".join(map(pull_line, data["items"])) or "No pull requests."
         case "pull" | "detail":
             blocks = [pull_line(data)]
+            if action == "detail" and "fork" in data:
+                blocks.append(fork_block(args, data))
             if action == "pull":
                 blocks.append(
                     f"PR creation snapshot. Check current state with gp pr show {args.id} {data['number']}."

@@ -16,9 +16,10 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from test_gp import CLI, EXAMPLE, TOKEN
+from test_gp import CLI, EXAMPLE, FIXTURES, TOKEN
 
 BASIC = "Basic " + base64.b64encode(f"lab:{TOKEN}".encode()).decode()
+COMMUNITY = json.loads((FIXTURES / "community.json").read_bytes())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -38,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ("/api/v1/repos/7", "/api/v1/resolve/lab/old", "/api/v1/resolve/lab/relay"):
             return host.repo
         if url.path == "/api/v1/repos/7/pulls/42":
-            return EXAMPLE["detail"]
+            return host.pull
         if url.path == "/api/v1/repos/7/branch":
             branch = parse_qs(url.query)["name"][0]
             result = subprocess.run(
@@ -99,6 +100,11 @@ class Handler(BaseHTTPRequestHandler):
         if host.claim:
             host.claim.mkdir()
             host.claim = None
+        if host.after_fetch and url.path.endswith("/git-upload-pack"):
+            host.after_fetch()
+        if host.after_discovery and url.path.endswith("/info/refs"):
+            change, host.after_discovery = host.after_discovery, None
+            change()
         self.reply(200, payload, kind)
 
     do_POST = do_GET
@@ -153,6 +159,7 @@ class SmartHTTPTests(unittest.TestCase):
         host.repo = dict(EXAMPLE["repo"], clone_url=self.origin + "/git/lab/relay.git")
         host.lose = host.move = host.fail_main = host.block = False
         host.expected, host.claim = BASIC, None
+        host.pull, host.after_fetch, host.after_discovery = EXAMPLE["detail"], None, None
         worker = threading.Thread(target=host.serve_forever, args=(0.05,))
         worker.start()
         self.addCleanup(worker.join, 3)
@@ -271,6 +278,123 @@ class SmartHTTPTests(unittest.TestCase):
         self.gp_env["SSL_CERT_DIR"] = str(roots)
         self.assertTrue(self.gp("doctor", "7")["upload_pack"])
         self.push(self.clone())
+
+    def proposal(self):
+        self.start()
+        source = self.clone()
+        base = self.push(source)["oid"]
+        (source / "notes α.txt").write_text("proposed\n")
+        self.git(source, "commit", "-am", "Proposed change")
+        oid = self.git(source, "rev-parse", "HEAD")
+        fork = dict(COMMUNITY["reopened_fork"], head_oid=oid)
+        self.host.pull = dict(COMMUNITY["pull"], fork=fork)
+        bare = self.root / "relay.git"
+        self.git(bare, "fetch", str(source), f"HEAD:{fork['ref']}")
+        self.assertNotEqual(base, oid)
+        self.host.calls.clear()
+        return bare, fork
+
+    def test_published_ref_survives_reopen_without_using_an_upstream_branch(self):
+        _, fork = self.proposal()
+        for guest in (False, True):
+            dest = self.root / ("public" if guest else "member")
+            flags = []
+            if guest:
+                flags = ["--anonymous"]
+                self.host.repo.update(
+                    visibility="public",
+                    role="visitor",
+                    can_push=False,
+                    can_collaborate=False,
+                    can_administer=False,
+                )
+                self.host.expected = None
+            result = self.gp(
+                *flags,
+                "pr",
+                "checkout",
+                "lab/old",
+                "42",
+                dest,
+                GIT_CONFIG_COUNT="99",
+                GIT_DIR="/invalid",
+            )
+            self.assertEqual(
+                result, dict(id=7, directory=str(dest), branch=None, oid=fork["head_oid"])
+            )
+            self.assertEqual(self.git(dest, "rev-parse", "HEAD"), fork["head_oid"])
+            self.assertEqual(self.git(dest, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+            self.assertEqual((dest / "notes α.txt").read_text(), "proposed\n")
+            self.assertEqual(
+                self.git(dest, "remote", "get-url", "origin"), self.host.repo["clone_url"]
+            )
+            self.assertFalse(
+                self.git(dest, "for-each-ref", "refs/heads", "refs/remotes", "refs/tags")
+            )
+            self.assertNotIn(TOKEN, (dest / ".git/config").read_text())
+            self.assertNotIn(BASIC, (dest / ".git/config").read_text())
+            self.git(dest, "fsck", "--strict")
+            paths = [path for _, path, _ in self.host.calls]
+            self.assertEqual(paths.count("/api/v1/repos/7/pulls/42"), 2)
+            self.assertEqual(paths[-1], "/api/v1/repos/7")
+            self.assertFalse(any("/branch" in path for path in paths))
+            for _, path, auth in self.host.calls:
+                if path.startswith("/git/"):
+                    self.assertTrue(path.startswith("/git/lab/relay.git/"))
+                    self.assertEqual(auth, self.host.expected)
+                else:
+                    self.assertEqual(auth, None if guest else "Bearer " + TOKEN)
+
+    def test_proposal_refusal_leaves_no_checkout(self):
+        bare, fork = self.proposal()
+        target = self.root / "proposed"
+
+        def refuse():
+            self.gp("pr", "checkout", "7", "42", target, code=3)
+            self.assertFalse(target.exists())
+            self.assertFalse(list(self.root.glob(".gp-*")))
+            self.assertFalse(any(path.endswith("/branch") for _, path, _ in self.host.calls))
+
+        original = self.host.pull
+        for bad in (
+            None,
+            dict(fork, ready=False),
+            dict(fork, ref="refs/heads/main"),
+            dict(fork, ref=fork["ref"] + "0"),
+        ):
+            self.host.pull = dict(original, fork=bad)
+            if bad is None:
+                del self.host.pull["fork"]
+            refuse()
+            self.assertFalse(any(path.startswith("/git/") for _, path, _ in self.host.calls))
+
+        for changes in (
+            dict(ready=False),
+            dict(generation=3),
+            dict(head_oid="1" * 40),
+            dict(ref="refs/git-platform/proposals/42/2"),
+        ):
+            self.host.pull = original
+            current = dict(original, fork=dict(fork, **changes))
+            self.host.after_fetch = lambda row=current: setattr(self.host, "pull", row)
+            refuse()
+            self.assertIn("git-upload-pack", self.host.calls[-2][1])
+        repo = self.host.repo
+        self.host.pull = original
+        self.host.after_fetch = lambda: setattr(
+            self.host,
+            "repo",
+            dict(repo, name="changed", clone_url=self.origin + "/git/lab/changed.git"),
+        )
+        refuse()
+        self.host.after_fetch, self.host.repo = None, repo
+        self.host.after_discovery = lambda: self.git(bare, "update-ref", fork["ref"], "main")
+        refuse()
+        self.assertIn("fetched proposal", self.err)
+        refuse()
+        self.git(bare, "update-ref", "-d", fork["ref"])
+        self.git(bare, "update-ref", "refs/heads/" + fork["ref"], fork["head_oid"])
+        refuse()
 
     def test_https_clone_push_and_anonymous_read(self):
         self.start(tls=True)
