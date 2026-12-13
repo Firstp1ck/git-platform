@@ -5,19 +5,17 @@ import ipaddress
 import json
 import os
 import re
-import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.conf import settings
 
-from .api import unique_fields
 from .errors import Problem
 from .models import EVENTS
+from .operator_config import read_operator_file
 from .origin import normalize
 from .workflows import NAME
 
-MAX_BYTES = 64 * 1024
 MAX_TARGETS = 32
 
 
@@ -140,26 +138,7 @@ def parse(row):
 
 
 def read_config(path, key):
-    if not path.is_absolute() or path.resolve(strict=True) != path:
-        raise ValueError
-    if any(path.is_relative_to(root.resolve()) for root in (settings.DATA, settings.WEB_ROOT)):
-        raise ValueError
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or stat.S_IMODE(info.st_mode) != 0o600
-            or info.st_uid != os.geteuid()
-            or info.st_nlink != 1
-            or info.st_size > MAX_BYTES
-            or Path(f"/proc/self/fd/{fd}").resolve(strict=True) != path
-        ):
-            raise ValueError
-        raw = stream.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError
-    data = json.loads(raw.decode(), object_pairs_hook=unique_fields)
+    data = read_operator_file(path)
     if not isinstance(data, dict) or set(data) != {key}:
         raise ValueError
     rows = data[key]
