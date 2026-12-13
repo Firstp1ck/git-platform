@@ -6,6 +6,9 @@ Owners can grant access to people and teams or publish a repository for
 anyone who can reach the installation. Writers can merge or squash a
 reviewed change immediately or put it in a queue.
 
+See the [feature comparison with GitHub](docs/github-research/feature-comparison.md)
+for the differences by task and the research behind the changes.
+
 The server listens on 127.0.0.1. Keep plain HTTP local. For remote access,
 follow the [HTTPS proxy checklist](docs/identity.md#operator-checklist)
 and configure the same HTTPS origin in the server and CLI.
@@ -180,8 +183,9 @@ stale request and submit it again after review.
 
 ## Publish a repository
 
-Publishing makes all reachable branches and their history, issues, reviews
-and project boards readable without signing in. Review that content first. To publish
+Publishing makes all reachable branches and their history, issues, reviews,
+visible discussions, published fork revisions and project boards readable
+without signing in. Review that content first. To publish
 alice/relay, replace 7 with its ID and confirm its full name.
 
 ```bash
@@ -193,6 +197,44 @@ backend/.venv/bin/python cli/gp.py --anonymous explore
 Signed-in visitors can request reader access. Making the repository
 private again stops future guest reads. Anyone who already cloned or
 forked it keeps their independent copy.
+
+## Invite questions and fixes
+
+Members can use **Discussions** on private and public repositories.
+To invite signed-in visitors to participate in a public project, the
+owner can enable outside contributions in **Settings → Community**.
+This is off by default. Visitors can then start discussions, reply and
+submit a change from their own direct fork. They receive no push access.
+Turning the setting off stops new outside submissions and updates.
+Published content stays visible to people who can read the repository.
+
+Use **General** for conversation, **Ideas** for proposals or **Q&A** for
+a question with an accepted answer. The question author or a writer can
+select an answer. Writers can close a topic or hide a post. Hiding an
+accepted answer clears the selection, even if the post is later restored.
+Find replies and contributions under **Notifications → Community**.
+
+### Send a change from a fork
+
+1. [Fork the project](#fork-or-rename-a-repository), push your branch
+   to the copy, then choose **Propose upstream**. You can also start
+   from **Pull requests → Open from a fork** in the original project.
+2. Select the upstream base and your source branch. Both can be named
+   `main`. Check the project, commit IDs and changed paths.
+3. **Inspect the entire history before confirming.** Publishing copies
+   the chosen commit and all its ancestors, including deleted files,
+   merged history and commit metadata. Anyone who can read the upstream
+   project can fetch that history, even after a squash or closure. Your
+   fork can remain private.
+4. To send another revision, push to the same source branch and select
+   **Update from fork** on the PR. Until you confirm again, reviewers
+   see the last submitted commit. An update requires fresh approvals
+   and checks and makes waiting merge attempts stale.
+
+Fork PRs cannot run upstream workflows. A required runner check blocks
+the merge. Review the exact revision locally before deciding how to
+proceed. See the [participation and publication rules](docs/community.md)
+for limits, API calls and CLI commands.
 
 ## Find and follow work
 
@@ -443,9 +485,11 @@ Run `backend/.venv/bin/python -B tests/acceptance.py --large-fork` to
 exercise the fork size limit, restart and cancellation. With a full Git
 history, `./scripts/check-restore.sh` also opens offline backups with
 the review, identity, discovery, merge, distribution, workflow,
-integration, review agent and developer tooling versions of the server.
+integration, review agent, developer tooling and personal discovery versions
+of the server.
 Add `--browser` to check the current web build against the previous
-server, including filtered links and profiles without pin support.
+servers, including filtered links, profiles without pin support and an
+ordinary PR on a host without Discussions.
 The discovery check also runs old and new clients against each other’s
 servers. On Linux, run `backend/.venv/bin/python -B tests/distribution.py --load`
 to time four simultaneous 16 MiB uploads and a discussion comment and
@@ -513,6 +557,30 @@ on versions that support them. If you
 cannot identify affected accounts, rotate credentials for all of them.
 Verify refs, comments and grants before reopening access or retiring
 the previous copy.
+
+### Recover a fork submission
+
+Before upgrading, check for existing refs under
+`refs/git-platform/proposals`. Migration 0013 refuses collisions. Preserve
+the affected repositories and investigate the refs before retrying.
+Use the pre-upgrade backup if rolling back would discard contributions
+or receipts.
+
+If a PR shows a pending revision after an interruption, keep the database
+and bare repositories together. Stop the host and workers, preserve an
+offline copy and run the following command from `backend/` for the upstream
+repository, here ID 7.
+
+```bash
+uv run --locked python manage.py reconcile_proposals 7
+```
+
+Reconciliation verifies the saved pack and the published ref. If the
+repository is busy, wait for the writer to finish and retry. If a
+digest, ref or lock is inconsistent, keep the project offline. Preserve
+the evidence and compare it with a known good backup before any repair.
+Verify the submitted commit in the upstream repository before reopening
+traffic. Never substitute the current fork tip.
 
 ### Refresh discovery after an upgrade or restore
 

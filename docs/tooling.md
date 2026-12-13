@@ -448,7 +448,7 @@ in push_unverified. Once the requested commit is verified, failure to
 check main affects only the optional link. Return success with new_pull
 null and warn on stderr if the check failed unexpectedly.
 
-For PR checkout the relevant tip is the pull's current head branch.
+For same-repository PR checkout the relevant tip is the current head branch.
 Read the pull and resolve that branch by name, fetch it into a clean
 repository, then verify the exact branch and repository identity again.
 This works even if the base was deleted. Never run code or recursively

@@ -29,7 +29,9 @@ Git diagnostics in these responses.
 - A PR starts open at generation 1. Closing cancels any waiting attempt.
   Reopening increments the generation. Merged is terminal. Preserve the
   description, history and comments after a branch disappears. Files and
-  patches retain their original semantics of comparing current refs.
+  patches compare current refs. A [fork submission](community.md#proposing-a-change)
+  uses its published ref. An explicit update advances the generation and
+  invalidates waiting attempts, even if a later update restores an old tip.
   Show historical landing evidence separately.
 - Bind each decision, check and attempt to PR, generation, base_oid and
   head_oid. Use full lowercase SHA-1 commit IDs. Only the latest decision
@@ -68,7 +70,9 @@ POST only, set server-controlled receive.hideRefs for HEAD and every
 present protected refs/heads/NAME. Git enforces the rule even if policy changed
 since discovery. Keep HEAD available for clone. Apply transfer.hideRefs
 for refs/git-platform including the prefix itself on discovery and RPC
-for both services. Reserve refs/git-platform/merges/{id}/result and
+for both services. Only upload-pack exposes the
+[published proposal refs](community.md#snapshot-admission-and-recovery)
+under refs/git-platform/proposals. Reserve refs/git-platform/merges/{id}/result and
 refs/git-platform/merges/{id}/source. Disable repository hooks and
 replacement objects. When a protected branch is missing, hideRefs would
 also hide unrelated descendants. For that POST only, use the application’s

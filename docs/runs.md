@@ -1,7 +1,9 @@
 # Workflow and runner contract
 
 An owner publishes a test definition once. A writer can request it on a specific
-branch tip or open PR. An operator runs the queue in a bounded Linux
+branch tip or open same-repository PR. [PRs from forks](community.md)
+are excluded from automatic and manual runs. Required runner checks
+remain unsatisfied on these PRs. An operator runs the queue in a bounded Linux
 sandbox. A new PR attempt blocks a required check immediately. Failing
 to start the sandbox cannot turn into a passing check.
 

@@ -158,6 +158,9 @@ Test an interrupted copy and a retry after the directory was published.
 A completed fork remains an independent copy when the source becomes
 private, just like an earlier clone. Explain this when publishing. Hide
 source links on access loss. Recheck access before returning a fork receipt.
+Opening a [pull request from the copy](community.md#proposing-a-change)
+requires a separate confirmation. The upstream receives the chosen
+commit and its ancestry. Future pushes to the fork stay independent.
 
 Use the existing receipt namespace. A pending fork reserves its UUID
 across all receipt-backed writes by that actor. Reject changed payloads

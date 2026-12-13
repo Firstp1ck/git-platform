@@ -32,6 +32,7 @@ writes exceed what the local tests establish.
 | Reviews | SQL owns numbered pull requests, branch names, authors and revision-bound comments, lifecycle, decisions and checks. Enforce relationships and uniqueness in the database. |
 | Issues | SQL owns issue numbers, parent links, directed blocking links and references to pull requests. Serialize cycle checks with changes to the graph. |
 | Line discussions | Validate an anchor against Git's patch. Keep the original excerpt, side, line and commit IDs in SQL so replies survive branch deletion. |
+| Repository discussions | Store questions, replies, accepted answers and moderation state together. Check repository visibility before listing personal events. |
 | Inbox | Insert a separate notice per eligible recipient in the same transaction as the new message. Check current grants before paging or changing state. |
 | Discovery | Derive activity from authored issues and reviews. Filter profiles, activity, stars and fork links using the viewer's current access. |
 | Projects | Each board belongs to one repository. Cards point to real issues and pull requests there and retain their column when an issue closes. |
@@ -140,6 +141,23 @@ the pins and clears the temporary IDs in the same statement. Deleting
 a pin outside a replacement advances the version too. For example,
 making a project private removes it from every profile and invalidates
 any open editor that could otherwise restore it.
+
+## Publishing from a fork
+
+The [community contract](community.md) separates a private working copy
+from a public submission. The author confirms the specific upstream and
+source revisions. The host locks both repositories in ID order and checks
+the selected history in an isolated Git repository. Before any object
+enters the upstream repository, SQLite commits the exact pack, digest,
+submission metadata and retry receipt together.
+
+The host imports the pack into the upstream repository and verifies the
+immutable proposal ref before marking the revision ready. After a crash,
+the saved pack lets the operator complete that same submission even if
+the source branch has disappeared. Reopening a PR advances its review
+generation without publishing another revision. An explicit update
+advances the generation and publishes a new ref. Earlier revisions stay
+fetchable by readers of the upstream project.
 
 ## Publishing a reviewed change
 

@@ -7,6 +7,10 @@ The [tooling contract](tooling.md#api-access-from-scripts) covers the
 public schema, bearer identity and optional paging and field selection
 on the repository, issue and pull request lists. The original list
 shapes and ordering below apply when no query parameters are supplied.
+The [community contract](community.md) adds repository discussions and
+a separate submission route for PRs from direct forks. In those PRs,
+`head` is a display label. Use the `fork` metadata on the detail response
+to identify the submitted revision.
 
 The server listens on http://127.0.0.1:8000. Serve the built frontend for
 non-API web routes including reloads. Use JSON under /api/v1 with no trailing

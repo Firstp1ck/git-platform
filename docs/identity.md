@@ -55,8 +55,9 @@ Treat session, bearer, Git Basic and anonymous requests as distinct
 principals. Explicit invalid credentials always fail. Effective rights
 are the union of ownership and the strongest current individual or team
 role, restricted by any token scope. Guest access is limited to public
-reads. An authenticated visitor with no grant can use only the same
-read operations plus personal actions such as requesting access. Never
+reads. An authenticated visitor can also request access, star and fork
+public projects. The [community setting](community.md#participation)
+can grant specific discussion and fork submission rights. Never
 turn public access into a reader grant. Protect owner settings with an
 unrestricted credential or session. Account security changes require
 a session and password confirmation. Refresh permissions after changes
@@ -105,7 +106,7 @@ to a hidden repository must not reveal it.
 | Principal | Role returned by Repo | Allowed changes |
 | --- | --- | --- |
 | Anonymous | visitor on public repos | None |
-| Signed-in nonmember | visitor on public repos | Request access |
+| Signed-in nonmember | visitor on public repos | Request access, star, fork and participate when the owner allows outside contributions |
 | Session or account token | Current member role | Existing role permissions, owner settings for owners |
 | Read token | reader in its one repo | None, including inbox changes |
 | Write token | writer for owners and writers, reader after a downgrade | Current role's collaboration permissions, push for writers, own inbox state for that repo |
@@ -131,10 +132,11 @@ Every Repo includes four booleans from the same access decision used
 for enforcement. Both clients use these fields and show effective access.
 
 - can_collaborate permits reader actions such as filing an issue and
-  commenting. The existing rules for changing one's own threads apply
-  only with this capability. An authenticated visitor or read token
-  gets 403 forbidden on thread state changes even for their own thread.
-- can_push permits writer actions, including PR creation and issue triage.
+  commenting. The narrow fork author exception allows eligible visitors
+  to discuss their own fork PR and change the state of threads they
+  started there. Read tokens cannot change thread state.
+- can_push permits writer actions, including same-repository PR creation
+  and issue triage. Fork submission uses can_propose separately.
 - can_administer permits owner settings. Never infer it from a username.
 - can_request_access permits a signed-in unrestricted visitor to request
   access, including repeating a pending request. It is false when signed
@@ -167,7 +169,7 @@ checking write permission and replay. An inaccessible row still returns
   details are never public. Preserve the 401 response for anonymous reads
   of private or missing repositories, 404 for signed-in nonmembers.
   Public status does not add a repository to anyone's personal inbox.
-  Visitor writes require login and a grant, apart from access requests.
+  Check the specific participation rules for visitor actions.
 - Git allows anonymous public upload-pack discovery and fetch. Private or
   missing remotes still challenge unauthenticated requests. Receive-pack
   still requires an authenticated writer. Challenge anonymous pushes
