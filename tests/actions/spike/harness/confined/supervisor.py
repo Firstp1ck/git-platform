@@ -27,6 +27,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -59,7 +60,11 @@ EXEC_DEADLINE = 30
 KILL_WAIT = 10
 DRAIN_WAIT = 10
 SAMPLE_SECONDS = 0.1
+# Per-step effect manifests travel in one record line, so they stay small;
+# the workload root is only diffed inside the guest and gets its own bound.
 MANIFEST_ENTRIES = 300
+ROOT_MANIFEST_ENTRIES = 10000
+CMDLINE_BYTES = 65536
 MANIFEST_BYTES = 1 << 30
 CONTEXT_BYTES = 256 * 1024 * 1024
 CONTEXT_ENTRIES = 10000
@@ -119,8 +124,8 @@ def run(argv, timeout=60, env=None, data=None):
 
 
 def identity():
-    stat = read("/proc/self/stat")
-    fields = stat[stat.rindex(")") + 2:].split()
+    text = read("/proc/self/stat")
+    fields = text[text.rindex(")") + 2:].split()
     return {"pid": os.getpid(), "start": int(fields[19])}
 
 
@@ -185,8 +190,12 @@ def shift_tree(top):
             os.lchown(entry, shift_id(info.st_uid), shift_id(info.st_gid))
 
 
-def manifest(top):
-    """Map relative path -> facts for every entry under top, bounded."""
+def manifest(top, limit=MANIFEST_ENTRIES):
+    """Map relative path -> facts for every entry under top, at most limit entries.
+
+    Past the limit the result carries a "__truncated__" entry. One lstat per
+    entry; its st_mode decides the type, so a path is never re-examined.
+    """
     result, hashed = {}, 0
     for parent, dirs, files in os.walk(top):
         dirs.sort()
@@ -194,12 +203,13 @@ def manifest(top):
             entry = os.path.join(parent, name)
             rel = os.path.relpath(entry, top)
             info = os.lstat(entry)
-            facts = {"uid": info.st_uid, "gid": info.st_gid, "mode": oct(info.st_mode & 0o7777)}
-            if os.path.islink(entry):
+            mode = info.st_mode
+            facts = {"uid": info.st_uid, "gid": info.st_gid, "mode": oct(mode & 0o7777)}
+            if stat.S_ISLNK(mode):
                 facts.update(type="link", target=os.readlink(entry)[:256])
-            elif os.path.isdir(entry):
+            elif stat.S_ISDIR(mode):
                 facts["type"] = "dir"
-            elif os.path.isfile(entry):
+            elif stat.S_ISREG(mode):
                 facts.update(type="file", size=info.st_size)
                 if hashed + info.st_size <= MANIFEST_BYTES:
                     facts["sha256"] = sha256_path(entry)
@@ -207,10 +217,53 @@ def manifest(top):
             else:
                 facts["type"] = "other"
             result[rel] = facts
-            if len(result) >= MANIFEST_ENTRIES:
+            if len(result) >= limit:
                 result["__truncated__"] = {"type": "truncated"}
                 return result
     return result
+
+
+class SnapshotTruncated(RuntimeError):
+    """A workload root snapshot hit its entry or hashing bound."""
+
+
+def root_snapshot(top):
+    """Complete manifest of the workload root; raises SnapshotTruncated instead of a partial one.
+
+    A file left unhashed by the byte budget is treated as truncation too,
+    because its change could not be detected.
+    """
+    result = manifest(top, ROOT_MANIFEST_ENTRIES)
+    if "__truncated__" in result:
+        raise SnapshotTruncated(f"workload root snapshot exceeded {ROOT_MANIFEST_ENTRIES} entries")
+    unhashed = [rel for rel, facts in result.items() if facts["type"] == "file" and "sha256" not in facts]
+    if unhashed:
+        raise SnapshotTruncated(f"workload root snapshot left {len(unhashed)} files unhashed")
+    return result
+
+
+def root_changes(baseline, top):
+    """Changed or new regular files of the workload root, keyed by their guest path."""
+    if baseline is None:
+        raise RuntimeError("workload tree was never prepared")
+    changes = {}
+    for rel, facts in root_snapshot(top).items():
+        if facts["type"] == "file" and baseline.get(rel, {}).get("sha256") != facts["sha256"]:
+            key = "usr/local/" + rel[len("usrlocal/"):] if rel.startswith("usrlocal/") else rel
+            changes[key] = {"sha256": facts["sha256"], "uid": facts["uid"]}
+    return changes
+
+
+def read_cmdline(path):
+    """Full argv from a /proc/PID/cmdline file: only the final NUL is removed; None when unreadable or too long."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(CMDLINE_BYTES + 1)
+    except OSError:
+        return None
+    if not data or len(data) > CMDLINE_BYTES or not data.endswith(b"\0"):
+        return None
+    return [part.decode(errors="replace") for part in data[:-1].split(b"\0")]
 
 
 def cgroup_counts(path):
@@ -308,7 +361,13 @@ class LogDrain(threading.Thread):
 
 
 class Sampler(threading.Thread):
-    """Samples job cgroup task counts and cgroups created during builds."""
+    """Samples job cgroup task counts and cgroups created during builds.
+
+    The thread samples every SAMPLE_SECONDS. A step shorter than that could
+    end with no sample at all, so run_step also calls sample() once
+    synchronously inside every step window. Both paths read the same files
+    and count failures the same way; nothing is ever filled in.
+    """
 
     def __init__(self, deadline):
         super().__init__(daemon=True)
@@ -335,27 +394,39 @@ class Sampler(threading.Thread):
             self.building = False
             return sorted(self.build_cgroups)
 
+    def sample(self):
+        """Read the task counters once and add the reading to the current window."""
+        values = {key: read_count(path + "/pids.current")
+                  for key, path in (("job", GPJOB), ("docker", GPJOB + "/docker"), ("steps", GPJOB + "/steps"))}
+        found = set()
+        if self.building:
+            for parent, dirs, _ in os.walk(GPJOB + "/docker"):
+                for name in dirs:
+                    cg = os.path.join(parent, name)
+                    rel = os.path.relpath(cg, GPJOB + "/docker")
+                    if rel.split("/")[0] not in self.known and read(cg + "/cgroup.procs", ""):
+                        found.add("/gpjob/docker/" + rel)
+        with self.lock:
+            for key, value in values.items():
+                if value is None:
+                    self.window["read_errors"] += 1
+                else:
+                    self.window[key] = max(self.window[key], value)
+            self.window["samples"] += 1
+            self.build_cgroups |= found
+
     def run(self):
         while not self.stop.is_set() and time.monotonic() < self.deadline:
-            values = {key: read_count(path + "/pids.current")
-                      for key, path in (("job", GPJOB), ("docker", GPJOB + "/docker"), ("steps", GPJOB + "/steps"))}
-            found = set()
-            if self.building:
-                for parent, dirs, _ in os.walk(GPJOB + "/docker"):
-                    for name in dirs:
-                        cg = os.path.join(parent, name)
-                        rel = os.path.relpath(cg, GPJOB + "/docker")
-                        if rel.split("/")[0] not in self.known and read(cg + "/cgroup.procs", ""):
-                            found.add("/gpjob/docker/" + rel)
-            with self.lock:
-                for key, value in values.items():
-                    if value is None:
-                        self.window["read_errors"] += 1
-                    else:
-                        self.window[key] = max(self.window[key], value)
-                self.window["samples"] += 1
-                self.build_cgroups |= found
+            self.sample()
             self.stop.wait(SAMPLE_SECONDS)
+
+    def stop_and_join(self, timeout):
+        """Stop the thread; True when it is not running (including never started)."""
+        self.stop.set()
+        if self.ident is None:
+            return True
+        self.join(timeout=max(0.0, timeout))
+        return not self.is_alive()
 
 
 class Broker(threading.Thread):
@@ -667,7 +738,7 @@ class Supervisor:
         os.chmod(wroot + "/var/tmp", 0o1777)
         for name in ("etc", "root", "usrlocal", "home", "opt", "srv", "var"):
             shift_tree(f"{wroot}/{name}")
-        self.wroot_baseline = manifest(wroot)
+        self.wroot_baseline = root_snapshot(wroot)
         os.makedirs(JOB + "/workspace")
         os.chown(JOB + "/workspace", UID_BASE, UID_BASE)
         for name in ("stepout", "mnt", "fixture/bin", "fixture/svc-context"):
@@ -809,7 +880,7 @@ class Supervisor:
             "dev": sorted(os.listdir(proc + "/root/dev")),
             "mounts": mounts,
             "exe": os.readlink(proc + "/exe"),
-            "argv": read(proc + "/cmdline", "").split("\0")[:8],
+            "argv": read_cmdline(proc + "/cmdline"),
         }
 
     def service_checks(self, after):
@@ -866,24 +937,53 @@ class Supervisor:
             if failed and not step.get("continue_on_error"):
                 self.rec.emit("step_skipped", step=step["id"], reason="earlier step failed")
                 continue
+            residue = self.step_residue()
+            if residue:
+                self.aborted = f"residue before {step['id']}"
+                self.rec.emit("step_skipped", step=step["id"], reason="residue: " + ", ".join(residue)[:300])
+                continue
             outcome = self.run_step(step)
             if not outcome and not step.get("continue_on_error"):
                 failed = True
 
+    def step_residue(self):
+        """What an earlier step left that must not leak into the next one; empty when clean."""
+        residue = []
+        if self.current_step is not None:
+            residue.append(f"current step {self.current_step}")
+        if self.step_deadline is not None:
+            residue.append("step deadline still set")
+        try:
+            residue += [f"cgroup {name}" for name in sorted(os.listdir(GPJOB + "/steps"))
+                        if os.path.isdir(f"{GPJOB}/steps/{name}")]
+        except OSError as error:
+            residue.append(f"steps cgroup unreadable: {error}"[:120])
+        if not self.broker.quiesce(0):
+            residue.append("broker request active")
+        return residue
+
+    def prepare_step_dirs(self, cg, out):
+        os.mkdir(cg)
+        os.mkdir(out, 0o755)
+        os.chown(out, UID_BASE, UID_BASE)
+
+    def reap(self, sid, pid, options=0):
+        """kill_and_reap that stops later steps when the child could not be reaped."""
+        if not kill_and_reap(pid, options):
+            self.aborted = self.aborted or f"step {sid} was not reaped"
+
     def run_step(self, step):
         """Launch, wait, quiesce, clean up and observe one step.
 
-        Every path, including a supervisor exception, kills the step cgroup,
-        closes the step's file descriptors and resets current_step before
-        effects are hashed. A failure that leaves state uncertain stops all
-        later steps.
+        Every path, including a supervisor exception, takes one synchronous
+        sample, kills the step cgroup, closes the step's file descriptors and
+        resets current_step. Effects are hashed only after cleanup, broker
+        quiescence and the log drain all finished; otherwise they are
+        withheld. A failure that leaves state uncertain stops all later steps.
         """
         sid = step["id"]
         cg = f"{GPJOB}/steps/{sid}"
         out = f"{JOB}/stepout/{sid}"
-        os.mkdir(cg)
-        os.mkdir(out, 0o755)
-        os.chown(out, UID_BASE, UID_BASE)
         argv = list(step["argv"])
         env = {"PATH": "/usr/local/bin:/usr/bin:/gp/bin", "HOME": "/root", "LANG": "C.UTF-8",
                "GITHUB_WORKSPACE": "/workspace", "GP_STEP_OUT": "/gp/out", "GP_FIXTURE": "/gp/fixture",
@@ -895,12 +995,13 @@ class Supervisor:
         launched = time.monotonic()
         self.step_deadline = min(launched + step.get("timeout_seconds", self.plan["step_timeout_seconds"]),
                                  self.deadline)
-        self.current_step = sid
         fds = []
         drain = None
         ok = False
         pid = None
         try:
+            self.prepare_step_dirs(cg, out)
+            self.current_step = sid
             enter = os.stat(GP_ENTER)
             try:
                 shell_stat = os.stat(argv[0])
@@ -955,19 +1056,33 @@ class Supervisor:
             self.rec.emit("supervisor_error", step=sid, error=f"{type(error).__name__}: {error}"[:500],
                           trace=traceback.format_exc()[-1500:])
         finally:
+            self.sampler.sample()
             self.current_step = None
             if pid is not None:
-                kill_and_reap(pid)
+                self.reap(sid, pid)
             for fd in fds:
                 try:
                     os.close(fd)
                 except OSError:
                     pass
-        if not self.cleanup_step(sid, cg):
+        try:
+            cleaned = self.cleanup_step(sid, cg)
+        except Exception as error:
+            cleaned = False
+            self.rec.emit("supervisor_error", step=sid, phase="step_cleanup",
+                          error=f"{type(error).__name__}: {error}"[:500])
+        finally:
+            self.step_deadline = None
+        if not cleaned:
             self.aborted = self.aborted or f"cleanup of {sid} not verified"
         if drain is not None:
             drain.join(timeout=DRAIN_WAIT)
-        self.after_step(sid, out, events_before, drain)
+        try:
+            self.after_step(sid, out, events_before, drain, cleaned)
+        except Exception as error:
+            self.aborted = self.aborted or f"supervisor error after {sid}"
+            self.rec.emit("supervisor_error", step=sid, phase="after_step",
+                          error=f"{type(error).__name__}: {error}"[:500], trace=traceback.format_exc()[-1500:])
         return ok and not self.aborted
 
     def trace_launch(self, sid, pid, enter, expected, launched):
@@ -977,7 +1092,7 @@ class Supervisor:
         while True:
             got, status = waitpid_deadline(pid, WALL, deadline)
             if got == 0:
-                kill_and_reap(pid, WALL)
+                self.reap(sid, pid, WALL)
                 return "exec_deadline"
             if os.WIFEXITED(status):
                 return f"exited:{os.WEXITSTATUS(status)}"
@@ -986,7 +1101,7 @@ class Supervisor:
             sig, event = os.WSTOPSIG(status), status >> 16
             if stage == "traceme":
                 if sig != signal.SIGSTOP:
-                    kill_and_reap(pid, WALL)
+                    self.reap(sid, pid, WALL)
                     return "traceme_stop_missing"
                 ptrace(PTRACE_SETOPTIONS, pid, PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL)
                 stage = "launcher"
@@ -995,7 +1110,7 @@ class Supervisor:
             if sig == signal.SIGTRAP and event == PTRACE_EVENT_EXEC and stage == "launcher":
                 info = os.stat(f"/proc/{pid}/exe")
                 if (info.st_dev, info.st_ino) != (enter.st_dev, enter.st_ino):
-                    kill_and_reap(pid, WALL)
+                    self.reap(sid, pid, WALL)
                     return "launcher_mismatch"
                 stage = "step"
                 ptrace(PTRACE_CONT, pid, 0)
@@ -1007,7 +1122,7 @@ class Supervisor:
                 self.rec.emit("step_exec", step=sid, pid=pid, exe_match=match,
                               seconds_after_fork=round(time.monotonic() - launched, 3), confinement=facts)
                 if not match:
-                    kill_and_reap(pid, WALL)
+                    self.reap(sid, pid, WALL)
                     return "exec_unverified"
                 ptrace(PTRACE_DETACH, pid, 0)
                 return "exec"
@@ -1059,7 +1174,7 @@ class Supervisor:
         if got == 0:
             record["outcome"] = "unreaped"
             self.aborted = f"step {sid} was not reaped"
-            kill_and_reap(pid)
+            self.reap(sid, pid)
         elif os.WIFEXITED(status):
             record.update(outcome="exited", code=os.WEXITSTATUS(status))
         else:
@@ -1099,20 +1214,30 @@ class Supervisor:
                       broker_quiesced=quiesced, error=error)
         return emptied and removed and quiesced and leftover is not None
 
-    def after_step(self, sid, out, events_before, drain):
+    def after_step(self, sid, out, events_before, drain, cleaned):
         finished = drain is not None and not drain.is_alive()
         log = drain.facts(finished) if drain is not None else {"received": None, "kept": None, "overflow": None,
                                                                "error": "no log drain"}
         if drain is not None:
             self.log_budget -= drain.kept
-        head = b""
-        try:
-            with open(f"{JOB}/logs/{sid}.log", "rb") as handle:
-                head = handle.read(2000)
-        except OSError:
-            pass
-        self.rec.emit("step_effects", step=sid, workspace=manifest(JOB + "/workspace"), out=manifest(out),
-                      log=log, log_head_telemetry=head.decode(errors="replace"))
+        withheld = None
+        if not cleaned:
+            withheld = "step cleanup or broker quiescence not verified"
+        elif drain is not None and not finished:
+            withheld = "log drain did not finish"
+        if withheld:
+            # Hashing now could observe files a leftover process is still writing.
+            self.aborted = self.aborted or f"effects of {sid} withheld"
+            self.rec.emit("step_effects", step=sid, withheld=withheld, workspace=None, out=None, log=log)
+        else:
+            head = b""
+            try:
+                with open(f"{JOB}/logs/{sid}.log", "rb") as handle:
+                    head = handle.read(2000)
+            except OSError:
+                pass
+            self.rec.emit("step_effects", step=sid, workspace=manifest(JOB + "/workspace"), out=manifest(out),
+                          log=log, log_head_telemetry=head.decode(errors="replace"))
         window = self.sampler.reset()
         self.rec.emit("limits", step=sid, job=self.job_limits(), sampled_max=window,
                       events_max_before=events_before)
@@ -1135,22 +1260,15 @@ class Supervisor:
         deadline = started + self.plan["cleanup_seconds"]
         left = lambda wanted: max(1, min(wanted, deadline - time.monotonic()))  # noqa: E731
         errors = []
-        changes = {}
         try:
-            if self.wroot_baseline is None:
-                raise RuntimeError("workload tree was never prepared")
-            after = manifest(JOB + "/wroot")
-            for rel, facts in after.items():
-                if facts.get("type") == "file" and self.wroot_baseline.get(rel, {}).get("sha256") != facts.get("sha256"):
-                    key = "usr/local/" + rel[len("usrlocal/"):] if rel.startswith("usrlocal/") else rel
-                    changes[key] = {"sha256": facts.get("sha256"), "uid": facts["uid"]}
-        except (AttributeError, OSError, RuntimeError) as error:
+            changes = root_changes(self.wroot_baseline, JOB + "/wroot")
+        except (OSError, RuntimeError) as error:
             changes = {"error": str(error)[:200]}
         self.rec.emit("workload_root", changes=changes)
-        broker_joined = not self.broker.is_alive() or self.broker.stop_and_join(left(10))
-        self.sampler.stop.set()
-        self.sampler.join(timeout=left(5))
-        sampler_joined = not self.sampler.is_alive()
+        # Either worker may never have started when setup failed; that must
+        # not stop the Docker cleanup below.
+        broker_joined = self.broker.stop_and_join(left(10))
+        sampler_joined = self.sampler.stop_and_join(left(5))
         if not broker_joined:
             errors.append("broker thread still running")
         if not sampler_joined:

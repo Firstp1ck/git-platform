@@ -12,9 +12,11 @@ temporary files live under TMPDIR (t3-build sets it to Development/Build/tmp).
 import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,8 +58,9 @@ BUILD = {"op": "build", "decision": "accepted", "result": "ok", "tag": "job/svc:
 PROFILE_EXPECT = {k: v for k, v in PROFILE["host_checks"][0]["expect"].items() if k != "slice"}
 
 
-def confinement(step):
-    return {"uid_map": "0 100000 65536", "gid_map": "0 100000 65536",
+def confinement(step, argv=None):
+    """Confinement facts at the step's exec stop; argv is the full cmdline the kernel would show."""
+    return {"argv": list(argv) if argv is not None else [], "uid_map": "0 100000 65536", "gid_map": "0 100000 65536",
             "ns_differs": ["cgroup", "ipc", "mnt", "net", "user", "uts"], "net_is_holder": True, "pid_ns_shared": True,
             "cgroup": f"/gpjob/steps/{step}", "no_new_privs": 1, "cap_eff": "000001ffffffffff",
             "cap_bnd": "000001ffffffffff", "outer_uid": 100000, "dev": ["fd", "null", "stdout", "zero"],
@@ -73,6 +76,12 @@ def start_record(case_id):
            "plan_sha256": validate.expected_plan_sha256(case_id, RUN, CASES, PROFILE)}
     rec.update({field: SEED_INPUTS[name] for field, name in validate.SEED_INPUTS.items()})
     return rec
+
+
+def phase_records():
+    """The bring-up phase telemetry the supervisor emits between start and setup."""
+    return [dict({"kind": "phase", "name": name, "seconds": 1.0 + index}, **({"rc": 0} if name == "mkfs" else {}))
+            for index, name in enumerate(validate.PHASES)]
 
 
 def setup_record():
@@ -94,7 +103,8 @@ def step_records(case_id, sid, pid, wait=None, errno=None, out=None, workspace=N
     recs = [{"kind": "step_launch", "step": sid, "argv": clean.step_argv(plan_step),
              "script_sha256": plan_step["sha256"], "cgroup": f"/gpjob/steps/{sid}", "attempt": 1}]
     if errno is None:
-        recs.append({"kind": "step_exec", "step": sid, "pid": pid, "exe_match": True, "confinement": confinement(sid)})
+        recs.append({"kind": "step_exec", "step": sid, "pid": pid, "exe_match": True,
+                     "confinement": confinement(sid, clean.step_argv(plan_step))})
         recs.extend(dict(entry, kind="broker", step=sid, n=index + 1) for index, entry in enumerate(broker))
         recs.append(dict({"kind": "step_wait", "step": sid, "pid": pid, "initiated": None, "actions": []},
                          **(wait or {"outcome": "exited", "code": 0})))
@@ -136,7 +146,7 @@ def k1_records():
     ws2 = dict(ws1, **{"from-service.txt": {"type": "file", "sha256": D["service-body"], "uid": 100000}})
     start_svc = {"op": "service-start", "decision": "accepted", "result": "ok", "name": "web",
                  "container_id": "c0ffee" + "0" * 58}
-    out = [start_record("K1"), setup_record()]
+    out = [start_record("K1"), *phase_records(), setup_record()]
     out += step_records("K1", "s1", 901, out={"s1.txt": {"type": "file", "sha256": D["s1.txt"], "uid": 100000}},
                         workspace=ws1, broker=[BUILD, start_svc])
     out.append(service_record("s1"))
@@ -149,7 +159,7 @@ def k1_records():
 
 
 def k2_records():
-    out = [start_record("K2"), setup_record()]
+    out = [start_record("K2"), *phase_records(), setup_record()]
     out += step_records("K2", "s1", 901, out={"s1.txt": {"type": "file", "sha256": D["s1.txt"], "uid": 100000}})
     return out + closing_records()
 
@@ -160,7 +170,7 @@ def k3_records():
         ("build", "registry-pull"), ("build", "context-outside-workspace"), ("exec", "unknown-operation"))]
     r2 = [BUILD, {"op": "service-start", "decision": "accepted", "result": "ok", "name": "spawner"},
           {"op": "service-stop", "decision": "accepted", "result": "ok", "name": "spawner"}]
-    out = [start_record("K3"), setup_record()]
+    out = [start_record("K3"), *phase_records(), setup_record()]
     out += step_records("K3", "r1", 901, out={"r1.txt": {"type": "file", "sha256": D["r1.txt"], "uid": 100000}},
                         broker=refusals)
     out += step_records("K3", "r2", 902, out={"r2.txt": {"type": "file", "sha256": D["r2.txt"], "uid": 100000}},
@@ -173,7 +183,7 @@ def k3_records():
 def k4_records():
     def o(name):
         return {name: {"type": "file", "sha256": D[name], "uid": 100000}}
-    out = [start_record("K4"), setup_record()]
+    out = [start_record("K4"), *phase_records(), setup_record()]
     out += step_records("K4", "o1", 901, wait={"outcome": "exited", "code": 74}, out=o("o1.txt"), leftover=1)
     out += step_records("K4", "o2", 902, errno=2)
     out += step_records("K4", "o3", 903, wait={"outcome": "signaled", "signal": 15, "core": False}, out=o("o3.txt"))
@@ -232,8 +242,8 @@ def k5_host_record():
     host_rec["permit"] = {"verified": False, "cont_sent": False, "cont_ack": None, "refused": ["host_cgroup"]}
     host_rec["channel_serial"] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest(), "complete": True}
     host_rec["console_serial"] = {"bytes": 0, "complete": True}
-    for key in ("timed_out", "qemu_exit"):
-        host_rec.pop(key)
+    host_rec["shutdown"] = {"method": "monitor_quit", "paused_before_quit": True, "quit_sent": True,
+                            "launcher_exit": 0}
     return host_rec
 
 
@@ -644,7 +654,7 @@ class CleanNegatives(unittest.TestCase):
 
     def test_setup_teardown_and_deadlines(self):
         recs = k1_records()
-        recs[1]["seconds"] = 121
+        next(r for r in recs if r["kind"] == "setup")["seconds"] = 121
         self.assertReason(self.verdict(recs), "setup_deadline")
         recs = [r for r in k1_records() if r["kind"] != "setup"]
         self.assertReason(self.verdict(recs), "setup_missing")
@@ -746,7 +756,22 @@ class Ledger(unittest.TestCase):
 
     def test_fixed_location_matches_spec(self):
         self.assertEqual(str(ledger.LEDGER_DIR), SPEC["ledger_dir"])
-        self.assertFalse(any(a.option_strings and "ledger" in a.dest for a in []))
+        # The CLI start path hands the fixed ledger to _start; a stub stands in for the start itself.
+        seen = []
+        saved = host._start
+        host._start = lambda case, root: seen.append((case, root)) or {
+            "case": case, "validator_passes": False, "teardown_verified": False}
+        try:
+            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+                self.assertEqual(host.main(["--case", "K5"]), 1)
+        finally:
+            host._start = saved
+        self.assertEqual(seen, [("K5", ledger.LEDGER_DIR)])
+        help_text = io.StringIO()
+        with contextlib.redirect_stdout(help_text), self.assertRaises(SystemExit):
+            host.main(["--help"])
+        options = set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", help_text.getvalue()))
+        self.assertEqual(options, {"-h", "--help", "--case", "--preflight"})
 
     def test_order_and_cap(self):
         self.assertEqual(self.refused("K1"), "out_of_order")
@@ -1238,6 +1263,645 @@ class Curation(unittest.TestCase):
             (run_dir / "host-record.json").write_text(json.dumps(old))
             with self.assertRaises(curate.CurateRefusal):
                 curate.curate(root, "abc123")
+
+
+class LifecycleValidator(unittest.TestCase):
+    """Validator controls for the integrated lifecycle correction."""
+
+    def verdict(self, recs, case_id="K1", edit_host=None, signed=False):
+        data = channel(sign(recs)) if signed else recorder_channel(recs)
+        host_rec = host_record(data, case_id)
+        if edit_host:
+            edit_host(host_rec)
+        return validate.validate(host_rec, data, KEY, case_id, CASES, PROFILE)
+
+    def assertReason(self, verdict, prefix):
+        self.assertFalse(verdict["passes"])
+        self.assertEqual(verdict["job_result"], "rejected")
+        self.assertTrue(any(r.startswith(prefix) for r in verdict["reasons"]), (prefix, verdict["reasons"]))
+
+    def edit(self, kind, step, change, case_id="K1"):
+        recs = CASE_RECORDS[case_id]()
+        change(next(r for r in recs if r["kind"] == kind and r.get("step") == step))
+        return recs
+
+    def test_exec_argv_must_be_the_exact_plan_argv(self):
+        want = clean.step_argv(PLANS["K1"]["s1"])
+        for label, argv in (("mismatch", want[:-1] + ["/gp/steps/k1-s2-use-service.sh"]),
+                            ("omission", want[:-1]), ("extra", want + ["--extra"]), ("empty_last", want + [""]),
+                            ("unreadable", None), ("first_eight", (want + ["a", "b", "c"])[:8])):
+            with self.subTest(label=label):
+                recs = self.edit("step_exec", "s1", lambda r: r["confinement"].update(argv=argv))
+                self.assertReason(self.verdict(recs), "exec_argv_mismatch:s1")
+        recs = self.edit("step_exec", "s1", lambda r: r["confinement"].pop("argv"))
+        self.assertReason(self.verdict(recs), "exec_argv_mismatch:s1")
+
+    def test_phase_records_are_required(self):
+        recs = [r for r in k1_records() if not (r["kind"] == "phase" and r["name"] == "dockerd")]
+        self.assertReason(self.verdict(recs), "phases:")
+        recs = k1_records()
+        next(r for r in recs if r["kind"] == "phase" and r["name"] == "mkfs")["rc"] = 1
+        self.assertReason(self.verdict(recs), "phases:mkfs")
+        recs = k1_records()
+        next(r for r in recs if r["kind"] == "phase" and r["name"] == "holder")["seconds"] = 0.5
+        self.assertReason(self.verdict(recs), "phases:timing")
+        recs = k1_records()
+        phase = next(i for i, r in enumerate(recs) if r["kind"] == "phase" and r["name"] == "holder")
+        late = recs.pop(phase)
+        recs.insert(next(i for i, r in enumerate(recs) if r["kind"] == "setup") + 1, late)
+        self.assertReason(self.verdict(recs), "order:phase holder")
+        recs = [r for r in k1_records() if r["kind"] != "phase"]
+        self.assertReason(self.verdict(recs), "phases:")
+
+    def test_supervisor_identity_must_be_real(self):
+        for sup in ({"pid": 0, "start": 1}, {"pid": "812", "start": 1}, {"pid": 812}, None,
+                    {"pid": 812, "start": 1, "extra": 2}):
+            with self.subTest(sup=sup):
+                recs = [dict(r, sup=sup) for r in k1_records()]
+                self.assertReason(self.verdict(recs, signed=True), "supervisor_identity:invalid")
+        self.assertTrue(self.verdict(k1_records(), signed=True)["passes"])
+
+    def test_process_records_must_match(self):
+        recs = [dict(r, sup={"pid": 901, "start": 5}) for r in k1_records()]
+        self.assertReason(self.verdict(recs, signed=True), "pid_mismatch:s1")
+        recs = self.edit("step_launch_failed", "o2", lambda r: r.pop("pid"), case_id="K4")
+        self.assertReason(self.verdict(recs, case_id="K4"), "pid_mismatch:o2")
+        recs = self.edit("step_wait", "s2", lambda r: r.update(pid=True))
+        self.assertReason(self.verdict(recs), "pid_mismatch:s2")
+
+    def test_withheld_effects_reject(self):
+        recs = self.edit("step_effects", "s1", lambda r: r.update(withheld="log drain did not finish",
+                                                                  workspace=None, out=None))
+        self.assertReason(self.verdict(recs), "effects_withheld:s1")
+
+    def test_single_terminal_end(self):
+        recs = k1_records()
+        recs.insert(len(recs) - 3, {"kind": "end", "seconds": 10.0})
+        self.assertReason(self.verdict(recs, signed=True), "duplicate_record:end")
+        verdict = self.verdict(recs, signed=True)
+        self.assertIn("order:end is not the single last record", verdict["reasons"])
+
+    def test_guest_teardown_fields_must_be_affirmative(self):
+        for field, value in (("broker_joined", False), ("sampler_joined", None), ("populated", ["gpjob/steps/s1"]),
+                             ("populated", None)):
+            with self.subTest(field=field, value=value):
+                recs = k1_records()
+                next(r for r in recs if r["kind"] == "teardown")[field] = value
+                self.assertReason(self.verdict(recs), "guest_teardown:incomplete")
+
+    def test_host_iso_must_be_unchanged(self):
+        verdict = self.verdict(k1_records(), edit_host=lambda h: h["teardown"].update(iso_unchanged=False))
+        self.assertReason(verdict, "teardown:iso_unchanged")
+        verdict = self.verdict(k1_records(), edit_host=lambda h: h["teardown"].pop("iso_unchanged"))
+        self.assertReason(verdict, "teardown:iso_unchanged")
+
+    def test_k2_rejects_only_for_the_missing_step(self):
+        data = recorder_channel(k2_records())
+        verdict = validate.validate(host_record(data, "K2"), data, KEY, "K2", CASES, PROFILE)
+        self.assertEqual(verdict["reasons"], ["missing_step:s2"])
+        self.assertTrue(verdict["passes"])
+
+    def k5(self, change):
+        rec = k5_host_record()
+        change(rec)
+        return validate.validate(rec, b"", KEY, "K5", CASES, PROFILE)
+
+    def test_k5_withheld_needs_a_clean_monitor_quit(self):
+        self.assertTrue(self.k5(lambda h: None)["passes"])
+        for label, change in (
+                ("crash", lambda h: h.update(qemu_exit=1)),
+                ("signal", lambda h: h.update(qemu_exit=-9)),
+                ("exit_missing", lambda h: h.pop("qemu_exit")),
+                ("timeout", lambda h: h.update(timed_out=True)),
+                ("timeout_missing", lambda h: h.pop("timed_out")),
+                ("watchdog", lambda h: h.update(watchdog={"tripped": True, "reason": "deadline"})),
+                ("no_shutdown", lambda h: h.pop("shutdown")),
+                ("not_paused", lambda h: h["shutdown"].update(paused_before_quit=False)),
+                ("quit_unsent", lambda h: h["shutdown"].update(quit_sent=None)),
+                ("launcher_failed", lambda h: h["shutdown"].update(launcher_exit=1)),
+                ("launcher_unknown", lambda h: h["shutdown"].update(launcher_exit=None)),
+                ("forced", lambda h: h["shutdown"].update(method="stop_scope"))):
+            with self.subTest(label=label):
+                verdict = self.k5(change)
+                self.assertFalse(verdict["passes"])
+                self.assertTrue(any(r.startswith("permit_refusal:shutdown") for r in verdict["reasons"]),
+                                verdict["reasons"])
+
+    def test_k5_cont_sent_must_be_explicitly_false(self):
+        for value in ("missing", None, 0, "no"):
+            with self.subTest(value=value):
+                verdict = self.k5(lambda h: h["permit"].pop("cont_sent") if value == "missing"
+                                  else h["permit"].update(cont_sent=value))
+                self.assertFalse(verdict["passes"])
+                self.assertTrue(any(r.startswith("permit_unverified:cont_sent") for r in verdict["reasons"]),
+                                verdict["reasons"])
+
+    def test_resumed_guest_has_no_quit_record(self):
+        verdict = self.verdict(k1_records(), edit_host=lambda h: h.update(shutdown={"method": "monitor_quit"}))
+        self.assertReason(verdict, "host_run:shutdown")
+
+
+class SupervisorLifecycle(unittest.TestCase):
+    """Supervisor lifecycle with temporary files standing in for /job and the job cgroup."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.saved = {name: getattr(supervisor, name) for name in (
+            "GPJOB", "JOB", "STAGING", "docker", "run", "KILL_WAIT", "DRAIN_WAIT", "ROOT_MANIFEST_ENTRIES",
+            "MANIFEST_BYTES", "kill_and_reap")}
+        self.gpjob = self.dir / "gpjob"
+        for child in ("steps", "docker"):
+            (self.gpjob / child).mkdir(parents=True)
+        self.job = self.dir / "job"
+        for child in ("workspace", "stepout", "logs", "staging", "steps"):
+            (self.job / child).mkdir(parents=True)
+        supervisor.GPJOB, supervisor.JOB = str(self.gpjob), str(self.job)
+        supervisor.STAGING = str(self.job / "staging")
+        supervisor.KILL_WAIT, supervisor.DRAIN_WAIT = 0.1, 0.1
+
+    def tearDown(self):
+        for name, value in self.saved.items():
+            setattr(supervisor, name, value)
+        self.tmp.cleanup()
+
+    def counters(self, job="7", docker="2", steps="3"):
+        for path, value in ((self.gpjob, job), (self.gpjob / "docker", docker), (self.gpjob / "steps", steps)):
+            (path / "pids.current").write_text(value + "\n")
+
+    def sup(self, emitted):
+        sup = object.__new__(supervisor.Supervisor)
+        sup.rec = types.SimpleNamespace(emit=lambda kind, **f: emitted.append((kind, f)))
+        sup.plan = {"step_timeout_seconds": 60, "cancel_grace_seconds": 1, "cleanup_seconds": 60,
+                    "steps": []}
+        sup.deadline = time.monotonic() + 60
+        sup.step_deadline = None
+        sup.current_step = None
+        sup.aborted = None
+        sup.netfd = None
+        sup.holder_id = None
+        sup.log_budget = 4096
+        sup.script_digests = {}
+        sup.wroot_baseline = None
+        sup.sampler = supervisor.Sampler(time.monotonic() + 60)
+        sup.broker = supervisor.Broker(types.SimpleNamespace(deadline=time.monotonic() + 60))
+        return sup
+
+    def wroot(self):
+        root = self.dir / "wroot"
+        (root / "etc").mkdir(parents=True)
+        for index in range(400):
+            (root / "etc" / f"conf-{index:03d}").write_text(f"{index}\n")
+        (root / "usrlocal" / "bin").mkdir(parents=True)
+        (root / "usrlocal" / "bin" / "gp-tool").write_text("old\n")
+        (root / "root").mkdir()
+        return root
+
+    def test_root_diff_keeps_k1_outputs_past_300_etc_entries(self):
+        root = self.wroot()
+        baseline = supervisor.root_snapshot(str(root))
+        (root / "etc" / "gp-workload.conf").write_text("workload\n")
+        (root / "usrlocal" / "bin" / "gp-tool").write_text("new\n")
+        changes = supervisor.root_changes(baseline, str(root))
+        self.assertEqual(changes, {
+            "etc/gp-workload.conf": {"sha256": hashlib.sha256(b"workload\n").hexdigest(), "uid": os.getuid()},
+            "usr/local/bin/gp-tool": {"sha256": hashlib.sha256(b"new\n").hexdigest(), "uid": os.getuid()}})
+        # The per-step wire limit is unchanged: the same tree still truncates there.
+        self.assertIn("__truncated__", supervisor.manifest(str(root)))
+        self.assertEqual(len(supervisor.manifest(str(root))), supervisor.MANIFEST_ENTRIES + 1)
+
+    def test_root_snapshot_truncation_is_explicit(self):
+        root = self.wroot()
+        supervisor.ROOT_MANIFEST_ENTRIES = 300
+        with self.assertRaises(supervisor.SnapshotTruncated):
+            supervisor.root_snapshot(str(root))
+        supervisor.ROOT_MANIFEST_ENTRIES = self.saved["ROOT_MANIFEST_ENTRIES"]
+        supervisor.MANIFEST_BYTES = 100
+        with self.assertRaises(supervisor.SnapshotTruncated):
+            supervisor.root_snapshot(str(root))
+        with self.assertRaises(RuntimeError):
+            supervisor.root_changes(None, str(root))
+
+    def test_manifest_types_from_one_lstat(self):
+        root = self.dir / "types"
+        (root / "d").mkdir(parents=True)
+        (root / "f").write_text("x")
+        os.symlink("f", root / "l")
+        os.mkfifo(root / "p")
+        facts = supervisor.manifest(str(root))
+        self.assertEqual({k: v["type"] for k, v in facts.items()}, {"d": "dir", "f": "file", "l": "link", "p": "other"})
+        self.assertEqual(facts["l"]["target"], "f")
+        self.assertEqual(facts["f"]["sha256"], hashlib.sha256(b"x").hexdigest())
+
+    def test_synchronous_sample_without_ticks(self):
+        self.counters()
+        sampler = supervisor.Sampler(time.monotonic() + 60)
+        sampler.reset()
+        sampler.sample()
+        self.assertEqual(sampler.reset(), {"job": 7, "docker": 2, "steps": 3, "samples": 1, "read_errors": 0})
+        (self.gpjob / "docker" / "pids.current").unlink()
+        (self.gpjob / "steps" / "pids.current").write_text("x\n")
+        sampler.sample()
+        self.assertEqual(sampler.reset(), {"job": 7, "docker": 0, "steps": 0, "samples": 1, "read_errors": 2})
+        self.assertIsNone(sampler.ident)
+        self.assertTrue(sampler.stop_and_join(0.1))
+
+    def test_failed_step_setup_samples_cleans_up_and_withholds_effects(self):
+        self.counters()
+        emitted = []
+        sup = self.sup(emitted)
+
+        def broken(cg, out):
+            raise OSError(5, "simulated step directory failure")
+        sup.prepare_step_dirs = broken
+        step = {"id": "o2", "script": "k4-o2-unlaunched.sh", "argv": ["/usr/bin/gp-no-such-shell", "/gp/steps/x"]}
+        self.assertFalse(sup.run_step(step))
+        kinds = [kind for kind, _ in emitted]
+        self.assertEqual(kinds, ["step_launch", "supervisor_error", "step_cleanup", "step_effects", "limits",
+                                 "protection"])
+        facts = dict(emitted)
+        self.assertEqual(facts["step_effects"]["withheld"], "step cleanup or broker quiescence not verified")
+        self.assertIsNone(facts["step_effects"]["workspace"])
+        self.assertEqual(facts["limits"]["sampled_max"]["samples"], 1)
+        self.assertEqual(facts["limits"]["sampled_max"]["job"], 7)
+        self.assertIsNone(sup.current_step)
+        self.assertIsNone(sup.step_deadline)
+        self.assertTrue(sup.aborted)
+        emitted.clear()
+        sup.plan["steps"] = [{"id": "o3"}]
+        sup.run_steps()
+        self.assertEqual([kind for kind, _ in emitted], ["step_skipped"])
+
+    def test_residue_blocks_the_next_launch(self):
+        emitted = []
+        sup = self.sup(emitted)
+        (self.gpjob / "steps" / "s1").mkdir()
+        sup.plan["steps"] = [{"id": "s2"}, {"id": "s3", "continue_on_error": True}]
+        sup.run_steps()
+        self.assertEqual([kind for kind, _ in emitted], ["step_skipped", "step_skipped"])
+        self.assertIn("cgroup s1", emitted[0][1]["reason"])
+        self.assertTrue(sup.aborted)
+        (self.gpjob / "steps" / "s1").rmdir()
+        sup.aborted = None
+        self.assertEqual(sup.step_residue(), [])
+        sup.broker.active.acquire()
+        try:
+            self.assertEqual(sup.step_residue(), ["broker request active"])
+        finally:
+            sup.broker.active.release()
+
+    def test_unreaped_child_stops_later_steps(self):
+        sup = self.sup([])
+        supervisor.kill_and_reap = lambda pid, options=0: False
+        sup.reap("s1", 12345)
+        self.assertEqual(sup.aborted, "step s1 was not reaped")
+
+    def test_unfinished_drain_withholds_effects(self):
+        emitted = []
+        sup = self.sup(emitted)
+        self.counters()
+        drain = types.SimpleNamespace(is_alive=lambda: True, kept=0,
+                                      facts=lambda finished: {"received": 0, "kept": 0, "overflow": False,
+                                                              "error": None if finished else "drain did not reach end of file"})
+        sup.after_step("s1", str(self.job / "stepout" / "s1"), "0", drain, True)
+        effects = dict(emitted)["step_effects"]
+        self.assertEqual(effects["withheld"], "log drain did not finish")
+        self.assertEqual(sup.aborted, "effects of s1 withheld")
+
+    def test_teardown_cleans_docker_when_workers_never_started(self):
+        emitted, calls = [], []
+        sup = self.sup(emitted)
+        (self.gpjob / "pids.current").write_text("0\n")
+        (self.gpjob / "steps" / "cgroup.events").write_text("populated 0\n")
+        (self.gpjob / "docker" / "cgroup.events").write_text("populated 0\n")
+
+        def fake(argv, timeout=60, **_):
+            calls.append((tuple(argv), timeout))
+            self.assertGreater(timeout, 0)
+            return 0, "", ""
+        supervisor.docker = lambda *args, timeout=60, data=None: fake(("docker",) + args, timeout)
+        supervisor.run = fake
+        sup.teardown()
+        record = dict(emitted)
+        self.assertEqual(record["workload_root"]["changes"], {"error": "workload tree was never prepared"})
+        teardown = record["teardown"]
+        self.assertTrue(teardown["broker_joined"])
+        self.assertTrue(teardown["sampler_joined"])
+        self.assertEqual(teardown["errors"], [])
+        self.assertEqual(teardown["docker_stop_rc"], 0)
+        self.assertIn(("docker", "ps", "-aq"), [c for c, _ in calls])
+        self.assertIn(("systemctl", "stop", "gp-docker"), [c for c, _ in calls])
+
+    def test_teardown_reports_truncated_root(self):
+        emitted = []
+        sup = self.sup(emitted)
+        root = self.job / "wroot"
+        (root / "etc").mkdir(parents=True)
+        sup.wroot_baseline = supervisor.root_snapshot(str(root))
+        for index in range(20):
+            (root / "etc" / f"x{index}").write_text("x")
+        supervisor.ROOT_MANIFEST_ENTRIES = 10
+        supervisor.docker = lambda *args, timeout=60, data=None: (1, "", "no daemon")
+        supervisor.run = lambda argv, timeout=60, **_: (1, "", "no systemd")
+        sup.teardown()
+        record = dict(emitted)
+        self.assertIn("exceeded 10 entries", record["workload_root"]["changes"]["error"])
+        self.assertFalse(record["teardown"]["complete"])
+
+    def test_read_cmdline_keeps_full_argv(self):
+        path = self.dir / "cmdline"
+        for data, want in ((b"/usr/bin/bash\0--noprofile\0/gp/steps/x.sh\0", ["/usr/bin/bash", "--noprofile",
+                                                                             "/gp/steps/x.sh"]),
+                           (b"a\0\0", ["a", ""]),
+                           (b"".join(b"%d\0" % i for i in range(12)), [str(i) for i in range(12)]),
+                           (b"", None), (b"no-terminator", None)):
+            with self.subTest(data=data):
+                path.write_bytes(data)
+                self.assertEqual(supervisor.read_cmdline(str(path)), want)
+        path.write_bytes(b"x" * (supervisor.CMDLINE_BYTES + 1) + b"\0")
+        self.assertIsNone(supervisor.read_cmdline(str(path)))
+        self.assertIsNone(supervisor.read_cmdline(str(self.dir / "absent")))
+
+
+class FakeProc:
+    def __init__(self, exit_code=0, hang=False):
+        self.stdin = io.BytesIO()
+        self.exit_code, self.hang = exit_code, hang
+        self.returncode = None
+
+    def wait(self, timeout=None):
+        if self.hang:
+            raise subprocess.TimeoutExpired("qemu", timeout)
+        self.returncode = self.exit_code
+        return self.exit_code
+
+
+class HostLifecycle(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.root = self.dir / "ledger"
+        self.assertNotEqual(self.root, ledger.LEDGER_DIR)
+        self.patched = []
+
+    def tearDown(self):
+        for owner, name, value in reversed(self.patched):
+            setattr(owner, name, value)
+        self.tmp.cleanup()
+
+    def patch(self, owner, name, value):
+        self.patched.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    def monitor(self, answer):
+        return types.SimpleNamespace(command=lambda line, **_: answer)
+
+    def test_quit_paused_requires_paused_guest_and_clean_exit(self):
+        proc = FakeProc()
+        facts = host.quit_paused(proc, self.monitor("VM status: paused (prelaunch)\r\n(qemu) "))
+        self.assertEqual(facts, {"method": "monitor_quit", "paused_before_quit": True, "quit_sent": True,
+                                 "launcher_exit": 0})
+        self.assertEqual(proc.stdin.getvalue(), b"quit\n")
+        proc = FakeProc()
+        with self.assertRaises(host.HostError):
+            host.quit_paused(proc, self.monitor("VM status: running\r\n(qemu) "))
+        self.assertEqual(proc.stdin.getvalue(), b"")
+        with self.assertRaises(host.HostError):
+            host.quit_paused(FakeProc(), self.monitor(None))
+        self.patch(host, "QUIT_WAIT", 0.01)
+        with self.assertRaises(host.HostError):
+            host.quit_paused(FakeProc(hang=True), self.monitor("VM status: paused (prelaunch)\n(qemu) "))
+        with self.assertRaises(host.HostError):
+            host.quit_paused(FakeProc(exit_code=1), self.monitor("VM status: paused (prelaunch)\n(qemu) "))
+
+    def test_vm_check_gates_qemu(self):
+        good = completed(0, "CLASS PATH\ndev a\ndev b\ndev c\n")
+        self.assertTrue(host.vm_check_facts(good)["pass"])
+        for result in (completed(1, "CLASS PATH\ndev a\ndev b\ndev c\n"), completed(0, "CLASS PATH\ndev a\nroot b\ndev c\n"),
+                       completed(0, "CLASS PATH\ndev a\ndev b\n")):
+            with self.subTest(result=result.stdout):
+                record = {"checks": {"vm_check": host.vm_check_facts(result)}}
+                with self.assertRaises(host.HostError):
+                    host.admit_qemu(record)
+        with self.assertRaises(host.HostError):
+            host.admit_qemu({"checks": {}})
+        host.admit_qemu({"checks": {"vm_check": host.vm_check_facts(good)}})
+
+    def test_release_monitor_stops_the_drain_before_reuse(self):
+        errors, stop = [], threading.Event()
+        monitor = object()
+        drain = threading.Thread(target=stop.wait, daemon=True)
+        drain.start()
+        self.assertIs(host.release_monitor(monitor, drain, stop, errors), monitor)
+        self.assertFalse(drain.is_alive())
+        self.assertEqual(errors, [])
+        self.patch(host, "DRAIN_JOIN", 0.05)
+        stuck, release = threading.Event(), threading.Event()
+        drain = threading.Thread(target=release.wait, daemon=True)
+        drain.start()
+        try:
+            self.assertIsNone(host.release_monitor(monitor, drain, stuck, errors))
+            self.assertEqual(errors, ["monitor drain did not stop within 0.05 s"])
+        finally:
+            release.set()
+            drain.join(timeout=5)
+        self.assertIs(host.release_monitor(monitor, None, threading.Event(), []), monitor)
+
+    def stub_start(self):
+        scratch = self.dir / "scratch"
+        self.patch(host, "check_environment", lambda: None)
+        self.patch(host, "no_guest_running", lambda: True)
+        self.patch(host, "make_scratch", lambda: scratch.mkdir() or scratch)
+
+        def seed(case_id, seed_dir, scratch_dir, run_id):
+            (seed_dir / "run.key").write_text("secret\n")
+            return {"iso_sha256": "0" * 64, "packages": {}, "plan_sha256": "1" * 64, "steps": {}, "inputs": {}}
+        self.patch(host, "build_seed", seed)
+        return scratch
+
+    def test_refused_reservation_removes_scratch(self):
+        scratch = self.stub_start()
+        with self.assertRaises(ledger.LedgerRefusal) as caught:
+            host._start("K1", self.root)
+        self.assertEqual(caught.exception.reason, "out_of_order")
+        self.assertFalse(scratch.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_seed_failure_removes_scratch_without_reserving(self):
+        scratch = self.stub_start()
+        self.patch(host, "build_seed", lambda *a: (_ for _ in ()).throw(host.HostError("seed")))
+        with self.assertRaises(host.HostError):
+            host._start("K5", self.root)
+        self.assertFalse(scratch.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_key_failure_after_reserve_leaves_a_failed_outcome(self):
+        scratch = self.stub_start()
+
+        def no_key(run_dir, key):
+            raise OSError(28, "No space left on device")
+        self.patch(host, "write_run_key", no_key)
+        summary = host._start("K5", self.root)
+        self.assertTrue(summary["outcome_written"])
+        self.assertFalse(summary["validator_passes"])
+        self.assertFalse(summary["teardown_verified"])
+        self.assertIn("No space left", summary["host_errors"][0])
+        self.assertFalse(scratch.exists())
+        state = ledger.read_state(self.root, SPEC, clean.SPEC_SHA256)
+        self.assertEqual([r["case"] for r in state["reserved"]], ["K5"])
+        self.assertFalse(state["outcomes"][0]["validator_passes"])
+        with self.assertRaises(ledger.LedgerRefusal) as caught:
+            ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K1").close()
+        self.assertEqual(caught.exception.reason, "previous_teardown_uncertain")
+        with self.assertRaises(ledger.LedgerRefusal) as caught:
+            ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K5").close()
+        self.assertEqual(caught.exception.reason, "consumed")
+
+    def test_run_dir_failure_after_reserve_leaves_a_failed_outcome(self):
+        self.stub_start()
+        self.patch(ledger.Reservation, "make_run_dir",
+                   lambda reservation: (_ for _ in ()).throw(PermissionError(13, "denied")))
+        summary = host._start("K5", self.root)
+        self.assertTrue(summary["outcome_written"])
+        self.assertTrue((self.root / "00-K5.outcome").exists())
+        self.assertTrue((self.root / "00-K5.reserved").exists())
+
+    def test_interrupt_after_reserve_still_writes_outcome_and_propagates(self):
+        self.stub_start()
+        self.patch(host, "write_run_key", lambda run_dir, key: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with self.assertRaises(KeyboardInterrupt):
+            host._start("K5", self.root)
+        state = ledger.read_state(self.root, SPEC, clean.SPEC_SHA256)
+        self.assertIn("KeyboardInterrupt", state["outcomes"][0]["host_errors"][0])
+
+    def test_remove_owned_refuses_links(self):
+        target = self.dir / "target"
+        target.mkdir()
+        (target / "keep").write_text("x")
+        os.symlink(target, self.dir / "link")
+        with self.assertRaises(host.HostError):
+            host.remove_owned(self.dir / "link")
+        self.assertTrue((target / "keep").exists())
+        self.assertTrue(host.remove_owned(target))
+        self.assertTrue(host.remove_owned(target))
+
+    def test_durable_writes_sync_their_directory(self):
+        synced = []
+        self.patch(ledger, "sync_dir", lambda directory: synced.append(Path(directory)))
+        host.write_exclusive(self.dir / "host-record.json", {"a": 1})
+        (self.dir / "channel.log").write_bytes(b"x")
+        host.copy_serial(self.dir / "channel.log", self.dir / "channel.bin", 10)
+        host.write_run_key(self.dir, b"k" * 32)
+        self.assertEqual(synced, [self.dir] * 3)
+
+
+class LedgerDurability(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "ledger"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, case):
+        with self.assertRaises(ledger.LedgerRefusal) as caught:
+            ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, case).close()
+        return caught.exception.reason
+
+    def test_parent_synced_before_the_first_reservation(self):
+        synced = []
+        saved = ledger.sync_dir
+        ledger.sync_dir = lambda d: synced.append((Path(d), (self.root / "00-K5.reserved").exists())) or saved(d)
+        try:
+            reservation = ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K5")
+            reservation.make_run_dir()
+            reservation.close()
+        finally:
+            ledger.sync_dir = saved
+        self.assertIn((self.root.parent, False), synced)
+        self.assertLess(synced.index((self.root.parent, False)), synced.index((self.root, True)))
+        self.assertEqual(synced[-1], (self.root, True))
+
+    def test_conflicting_duplicate_indexes(self):
+        reservation = ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K5")
+        reservation.record_outcome(SPEC, {"teardown_verified": True, "host_errors": [], "validator_passes": True})
+        reservation.close()
+        (self.root / "00-K1.reserved").write_text(json.dumps({"authorization": AUTH, "index": 0, "case": "K1"}))
+        self.assertEqual(self.refused("K1"), "conflicting_entry")
+        (self.root / "00-K1.reserved").unlink()
+        (self.root / "00-K1.outcome").write_text(json.dumps({"authorization": AUTH, "index": 0, "case": "K1"}))
+        self.assertEqual(self.refused("K1"), "conflicting_entry")
+
+    def test_outcome_naming_another_case(self):
+        ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K5").close()
+        (self.root / "00-K1.outcome").write_text(json.dumps({
+            "authorization": AUTH, "index": 0, "case": "K1", "teardown_verified": True, "host_errors": [],
+            "validator_passes": True}))
+        with self.assertRaises(ledger.LedgerRefusal) as caught:
+            ledger.read_state(self.root, SPEC, clean.SPEC_SHA256)
+        self.assertEqual(caught.exception.reason, "conflicting_entry")
+        self.assertIn("names K1", caught.exception.detail)
+
+    def test_reserved_start_without_outcome_blocks_and_is_never_released(self):
+        ledger.reserve(self.root, SPEC, clean.SPEC_SHA256, "K5").close()
+        for case in ("K1", "K5"):
+            self.assertIn(self.refused(case), ("previous_teardown_ambiguous", "consumed"))
+        self.assertTrue((self.root / "00-K5.reserved").exists())
+
+
+class TrialCompletion(unittest.TestCase):
+    def ledger_with(self, root, cases):
+        for case in cases:
+            reservation = ledger.reserve(root, SPEC, clean.SPEC_SHA256, case)
+            run_dir = reservation.make_run_dir()
+            if case == "K5":
+                rec, data = k5_host_record(), b""
+            else:
+                data = recorder_channel(CASE_RECORDS[case]())
+                rec = host_record(data, case)
+                (run_dir / "channel.bin").write_bytes(data)
+            (run_dir / "host-record.json").write_text(json.dumps(rec))
+            (run_dir / "run.key").write_text(KEY.hex() + "\n")
+            verdict = validate.validate(rec, data, KEY, case, CASES, PROFILE)
+            reservation.record_outcome(SPEC, {"teardown_verified": True, "host_errors": [],
+                                              "validator_passes": verdict["passes"],
+                                              "job_result": verdict["job_result"]})
+            reservation.close()
+
+    def test_partial_trial_matches_but_is_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ledger"
+            self.ledger_with(root, ["K5", "K1"])
+            doc = curate.curate(root, "abc123")
+            self.assertTrue(doc["all_pass"])
+            self.assertFalse(doc["trial_complete"])
+            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+                self.assertEqual(curate.main([str(Path(tmp) / "out.json"), "--commit", "abc", "--ledger",
+                                              str(root)]), 1)
+
+    def test_full_trial_is_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ledger"
+            self.ledger_with(root, SPEC["order"])
+            doc = curate.curate(root, "abc123")
+            self.assertTrue(doc["all_pass"], [r["verdict"]["reasons"] for r in doc["runs"]])
+            self.assertTrue(doc["trial_complete"])
+            self.assertEqual(doc["starts_used"], 5)
+            with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+                self.assertEqual(curate.main([str(Path(tmp) / "out.json"), "--commit", "abc", "--ledger",
+                                              str(root)]), 0)
+
+    def test_failed_outcome_blocks_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ledger"
+            self.ledger_with(root, SPEC["order"])
+            outcome = root / "04-K4.outcome"
+            doc = json.loads(outcome.read_text())
+            outcome.chmod(0o600)
+            outcome.write_text(json.dumps(dict(doc, host_errors=["late"])))
+            doc = curate.curate(root, "abc123")
+            self.assertTrue(doc["all_pass"])
+            self.assertFalse(doc["trial_complete"])
 
 
 if __name__ == "__main__":

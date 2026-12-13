@@ -11,9 +11,15 @@ and refused if it still contains a private path or a run key.
 Host records older than the clean format are refused, so the exploratory
 13 December records cannot be curated by this revision.
 
-Task counts come from cgroup counters and a periodic sampler. The sampler
-reads at an interval and may miss short-lived processes; only pids.peak and
-pids.events are complete.
+Task counts come from cgroup counters, a periodic sampler and one
+synchronous sample per step. Sampling may miss short-lived processes; only
+pids.peak and pids.events are complete.
+
+all_pass says that every collected run matches its expectation.
+trial_complete says more: all five starts were used in the authorized
+order, each has a durable ledger outcome with verified teardown, no host
+error and a passing validator that agrees with the re-run verdict. The
+exit status is 0 only for a complete trial.
 
   python3 -IB curate.py OUT.json --commit SHA [--ledger DIR]
 """
@@ -32,8 +38,8 @@ import records  # noqa: E402
 import validate  # noqa: E402
 
 PRIVATE = re.compile(r"/mnt/SSD|/home/|/run/user/|Development/")
-SAMPLER_NOTE = ("sampled_max is read every 0.1 s from cgroup counters and may miss short-lived processes; "
-                "pids.peak and pids.events.max are the complete kernel counters")
+SAMPLER_NOTE = ("sampled_max is read every 0.1 s and once synchronously in each step from cgroup counters, and may "
+                "miss short-lived processes; pids.peak and pids.events.max are the complete kernel counters")
 
 
 class CurateRefusal(RuntimeError):
@@ -128,39 +134,47 @@ def check_private(doc, keys):
 def curate(root, commit):
     spec = clean.load_spec()
     state = ledger.read_state(root, spec, clean.SPEC_SHA256)
-    runs, keys = [], []
+    runs, keys, durable = [], [], []
     for doc in state["reserved"]:
         name = f"{doc['index']:02d}-{doc['case']}"
         run, key = curate_run(root / name, doc["case"])
-        outcome = state["outcomes"].get(doc["index"]) or {}
+        recorded = state["outcomes"].get(doc["index"])
+        outcome = recorded or {}
         run["ledger_outcome"] = pick(outcome, ("teardown_verified", "validator_passes", "job_result"))
+        run["ledger_outcome"]["recorded"] = recorded is not None
         run["ledger_outcome"]["host_error_count"] = len(outcome.get("host_errors") or []) \
             if outcome.get("host_errors") is not None else None
+        durable.append(recorded is not None and outcome.get("teardown_verified") is True
+                       and outcome.get("host_errors") == [] and outcome.get("validator_passes") is True
+                       and outcome.get("job_result") == run["verdict"]["job_result"])
         runs.append(run)
         keys.append(key)
+    all_pass = bool(runs) and all(r["verdict"]["passes"] for r in runs)
+    complete = (all_pass and [r["case"] for r in runs] == spec["order"] and len(runs) == spec["start_cap"]
+                and all(durable))
     out = {"format": "confined.trial-evidence 2", "authorization": spec["authorization"],
            "spec_sha256": clean.SPEC_SHA256, "harness_commit": commit, "starts_used": len(runs),
            "start_cap": spec["start_cap"],
            "classification": "host facts are independent; channel records are supervisor-signed with a per-run key "
                              "kept privately; workload output, logs and the console port are not copied",
            "sampler": SAMPLER_NOTE,
-           "all_pass": bool(runs) and all(r["verdict"]["passes"] for r in runs), "runs": runs}
+           "all_pass": all_pass, "trial_complete": complete, "runs": runs}
     check_private(out, keys)
     return out
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--ledger", type=Path, default=ledger.LEDGER_DIR,
                         help="read-only input; defaults to the fixed clean-trial ledger")
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     doc = curate(options.ledger, options.commit)
     options.out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
-    print(json.dumps({"all_pass": doc["all_pass"], "runs": [(r["start"], r["verdict"]["job_result"],
-                                                             r["verdict"]["passes"]) for r in doc["runs"]]}))
-    return 0 if doc["all_pass"] else 1
+    print(json.dumps({"all_pass": doc["all_pass"], "trial_complete": doc["trial_complete"],
+                      "runs": [(r["start"], r["verdict"]["job_result"], r["verdict"]["passes"]) for r in doc["runs"]]}))
+    return 0 if doc["trial_complete"] else 1
 
 
 if __name__ == "__main__":

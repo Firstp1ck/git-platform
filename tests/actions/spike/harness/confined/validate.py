@@ -28,7 +28,7 @@ import clean  # noqa: E402
 import records  # noqa: E402
 
 FIXTURE = clean.FIXTURE
-TEARDOWN_KEYS = ("qemu_absent", "scope_absent", "domain_absent", "vm_dir_absent", "scratch_absent")
+TEARDOWN_KEYS = ("qemu_absent", "scope_absent", "domain_absent", "vm_dir_absent", "scratch_absent", "iso_unchanged")
 GATE = ("vm_check", "qemu_binary", "qemu_devices", "host_cgroup", "host_parent_io", "vm_state_location",
         "qemu_paused")
 SEED_INPUTS = {"supervisor_sha256": "supervisor.py", "policy_sha256": "policy.py", "records_sha256": "records.py",
@@ -38,6 +38,8 @@ STEP_KINDS = ("step_exec", "step_wait", "step_launch_failed", "step_cleanup", "s
 KNOWN_KINDS = {"start", "phase", "setup", "step_launch", "broker", "service", "step_skipped", "workload_root",
                "teardown", "supervisor_error", "broker_error", "record_oversize", "diagnostic", "end", *STEP_KINDS}
 FAULT_KINDS = ("supervisor_error", "broker_error", "record_oversize")
+# Bring-up phases the supervisor reports before setup, in this order.
+PHASES = ("dirs", "mkfs", "workload_tree", "docker_extract", "dockerd", "holder")
 CAP = re.compile(r"[0-9a-f]{16}")
 DIGITS = re.compile(r"[0-9]{1,12}")
 
@@ -127,6 +129,8 @@ def check_permit_sent(host, reasons):
         reasons.append("permit_unverified:" + ",".join(failed or ["serial_or_flag"]))
     if permit.get("cont_ack") is not True:
         reasons.append("permit_unverified:cont_ack")
+    if host.get("shutdown") is not None:
+        reasons.append("host_run:shutdown recorded for a resumed guest")
     if host.get("timed_out") is not False or host.get("qemu_exit") != 0 or \
             (host.get("watchdog") or {}).get("tripped") is not False:
         reasons.append("host_run:" + json.dumps({"timed_out": host.get("timed_out"), "qemu_exit": host.get("qemu_exit"),
@@ -153,7 +157,18 @@ def check_permit_withheld(host, channel, observed, reasons):
         reasons.append("permit_refusal:serial_before_permit")
     if permit.get("verified") is not False or permit.get("cont_ack") is not None:
         reasons.append("permit_refusal:flags")
-    observed.update(permit="refused", cont_sent=False,
+    # A withheld permit counts only when the still-paused guest was quit
+    # through the monitor and the launcher then exited 0 by itself. A crash,
+    # a forced stop or a timeout is a failed start, not a refusal.
+    shutdown = host.get("shutdown") or {}
+    if shutdown.get("method") != "monitor_quit" or shutdown.get("paused_before_quit") is not True \
+            or shutdown.get("quit_sent") is not True or shutdown.get("launcher_exit") != 0 \
+            or host.get("qemu_exit") != 0 or host.get("timed_out") is not False \
+            or (host.get("watchdog") or {}).get("tripped") is not False:
+        reasons.append("permit_refusal:shutdown " + json.dumps(
+            {"shutdown": host.get("shutdown"), "qemu_exit": host.get("qemu_exit"), "timed_out": host.get("timed_out"),
+             "watchdog": host.get("watchdog")}, sort_keys=True)[:200])
+    observed.update(permit="refused", cont_sent=permit.get("cont_sent"),
                     serial_console_bytes=(host.get("console_serial") or {}).get("bytes"),
                     supervisor_channel_bytes=(host.get("channel_serial") or {}).get("bytes"))
     if observed["serial_console_bytes"] != 0 or observed["supervisor_channel_bytes"] != 0 or channel:
@@ -260,6 +275,7 @@ class Sequence:
         self.current = None
         self.after_steps = False
         self.broker, self.services = [], []
+        self.phases = []
 
     def once(self, kind, record):
         if kind in self.single:
@@ -275,6 +291,14 @@ class Sequence:
             self.reasons.append(f"unknown_record:{kind}")
         elif kind in FAULT_KINDS:
             self.reasons.append(f"{kind}:" + str(r.get("error") or r.get("record_kind"))[:80])
+        elif kind == "end":
+            if "end" in self.single:
+                self.reasons.append("duplicate_record:end")
+            self.single.setdefault("end", r)
+        elif kind == "phase":
+            if "setup" in self.single or self.order or "start" not in self.single:
+                self.reasons.append(f"order:phase {r.get('name')}")
+            self.phases.append(r)
         elif kind in ("start", "setup"):
             if kind == "setup" and self.order:
                 self.reasons.append("order:setup after a step")
@@ -392,7 +416,11 @@ def check_start(start, case_id, plan_sha, host, spec, reasons):
             reasons.append(f"start_mismatch:{field}")
 
 
-def check_step_records(sid, entry, plan_step, profile, budgets, reasons):
+def valid_pid(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def check_step_records(sid, entry, plan_step, profile, budgets, reasons, supervisor_pid=None):
     launch = entry["launch"]
     if launch.get("argv") != clean.step_argv(plan_step) or launch.get("script_sha256") != plan_step["sha256"] \
             or launch.get("cgroup") != f"/gpjob/steps/{sid}" or launch.get("attempt") != 1:
@@ -401,12 +429,19 @@ def check_step_records(sid, entry, plan_step, profile, budgets, reasons):
         rec = entry["exec"]
         if rec.get("exe_match") is not True:
             reasons.append(f"exec_unverified:{sid}")
+        # The full argv the kernel shows at the step's exec stop, not the plan's claim.
+        if (rec.get("confinement") or {}).get("argv") != clean.step_argv(plan_step):
+            reasons.append(f"exec_argv_mismatch:{sid}")
         bad = check_confinement(sid, rec.get("confinement"), profile, None)
         if bad:
             reasons.append(f"confinement:{sid}:{','.join(bad[:6])}")
     if "wait" in entry and "exec" in entry:
         pid_exec, pid_wait = entry["exec"].get("pid"), entry["wait"].get("pid")
-        if not isinstance(pid_exec, int) or pid_exec <= 0 or pid_exec != pid_wait:
+        if not valid_pid(pid_exec) or pid_exec != pid_wait or pid_exec == supervisor_pid:
+            reasons.append(f"pid_mismatch:{sid}")
+    if "launch_failed" in entry:
+        pid_failed = entry["launch_failed"].get("pid")
+        if not valid_pid(pid_failed) or pid_failed == supervisor_pid:
             reasons.append(f"pid_mismatch:{sid}")
     if "wait" in entry and entry["wait"].get("outcome") not in ("exited", "signaled"):
         reasons.append(f"incomplete_step:{sid}:{entry['wait'].get('outcome')}")
@@ -419,6 +454,8 @@ def check_step_records(sid, entry, plan_step, profile, budgets, reasons):
             or count(cleanup.get("leftover_killed")) is None or cleanup.get("broker_quiesced") is not True:
         reasons.append(f"cleanup:{sid}")
     effects = entry.get("step_effects")
+    if effects is not None and "withheld" in effects:
+        reasons.append(f"effects_withheld:{sid}")
     log = (effects or {}).get("log")
     kept = count((log or {}).get("kept")) if isinstance(log, dict) else None
     if not isinstance(log, dict) or kept is None or count(log.get("received")) is None:
@@ -442,6 +479,20 @@ def check_step_records(sid, entry, plan_step, profile, budgets, reasons):
     return kept or 0
 
 
+def check_phases(seq, budgets, reasons):
+    """Each bring-up phase exactly once, in order, before setup, within the setup budget; mkfs rc 0."""
+    names = [r.get("name") for r in seq.phases]
+    if names != list(PHASES):
+        reasons.append("phases:" + ",".join(str(n) for n in names)[:120])
+        return
+    seconds = [r.get("seconds") for r in seq.phases]
+    if not all(isinstance(t, (int, float)) and not isinstance(t, bool) for t in seconds) \
+            or seconds != sorted(seconds) or seconds[-1] > budgets["setup_seconds"]:
+        reasons.append("phases:timing")
+    if seq.phases[PHASES.index("mkfs")].get("rc") != 0:
+        reasons.append("phases:mkfs")
+
+
 def check_teardown(seq, budgets, common, reasons):
     teardown = seq.single.get("teardown")
     if teardown is None:
@@ -452,7 +503,9 @@ def check_teardown(seq, budgets, common, reasons):
             count(teardown.get("job_pids_current")) != want["job_pids_current"] or \
             teardown.get("steps_cgroups_left") != want["steps_cgroups_left"]:
         reasons.append("guest_teardown")
-    if teardown.get("complete") is not True or teardown.get("errors") != [] or teardown.get("docker_stop_rc") != 0:
+    if teardown.get("complete") is not True or teardown.get("errors") != [] or teardown.get("docker_stop_rc") != 0 \
+            or teardown.get("broker_joined") is not True or teardown.get("sampler_joined") is not True \
+            or teardown.get("populated") != []:
         reasons.append("guest_teardown:incomplete")
     seconds = teardown.get("seconds")
     if not isinstance(seconds, (int, float)) or seconds > budgets["cleanup_seconds"]:
@@ -523,7 +576,9 @@ def validate(host, channel, key, case_id, cases=None, profile=None):
     if channel_facts.get("bytes") != len(channel) or channel_facts.get("sha256") != hashlib.sha256(channel).hexdigest():
         reasons.append("channel_digest:host record and channel bytes differ")
     permit = host.get("permit") or {}
-    if not permit.get("cont_sent"):
+    if permit.get("cont_sent") is not True:
+        if permit.get("cont_sent") is not False:
+            reasons.append("permit_unverified:cont_sent " + json.dumps(permit.get("cont_sent"))[:40])
         check_permit_withheld(host, channel, observed, reasons)
         job_result = "rejected" if reasons else "not_started"
         return finish(job_result, reasons, expected, observed, case_id)
@@ -539,12 +594,21 @@ def validate(host, channel, key, case_id, cases=None, profile=None):
     idents = {json.dumps(r.get("sup"), sort_keys=True) for r in recs}
     if len(idents) != 1:
         reasons.append(f"supervisor_identity:{len(idents)}")
+    sup = recs[0].get("sup") if recs else None
+    supervisor_pid = sup.get("pid") if isinstance(sup, dict) else None
+    if not isinstance(sup, dict) or set(sup) != {"pid", "start"} or not valid_pid(supervisor_pid) \
+            or count(sup.get("start")) is None:
+        reasons.append("supervisor_identity:invalid")
+        supervisor_pid = None
 
     plan = {step["id"]: step for step in clean.case_plan(case_id, spec, cases)}
     launch_ids = list(case["supervisor_launch"])
     seq = Sequence(list(plan), launch_ids, reasons)
     for index, r in enumerate(recs):
         seq.feed(index, r)
+    ends = [r.get("seq") for r in recs if r.get("kind") == "end"]
+    if len(ends) > 1 or (ends and ends[0] != recs[-1].get("seq")):
+        reasons.append("order:end is not the single last record")
     if recs and recs[-1].get("kind") == "end":
         seq.close_current()
         if "teardown" not in seq.single:
@@ -561,7 +625,7 @@ def validate(host, channel, key, case_id, cases=None, profile=None):
     for sid, entry in seq.steps.items():
         observed["steps"][sid] = step_outcome(entry)
         if sid in plan:
-            log_total += check_step_records(sid, entry, plan[sid], profile, budgets, reasons)
+            log_total += check_step_records(sid, entry, plan[sid], profile, budgets, reasons, supervisor_pid)
     if log_total > budgets["logs_bytes"]:
         reasons.append(f"log_budget:{log_total}")
 
@@ -583,6 +647,7 @@ def validate(host, channel, key, case_id, cases=None, profile=None):
     for sid, want in expected.get("effects", {}).items():
         match_effects(sid, want, seq.steps.get(sid, {}).get("step_effects"), reasons)
 
+    check_phases(seq, budgets, reasons)
     setup = seq.single.get("setup")
     initial = common["initial"]
     if setup is None:
