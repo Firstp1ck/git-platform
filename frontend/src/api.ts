@@ -33,7 +33,7 @@ export const audit = z.object({
   ),
   next: id.nullable(),
 });
-const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+export const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
 export const pendingForks = z.object({
   items: z.array(z.object({ id, name, request_id: uuid, source: repo.nullable() })),
   next: id.nullable(),
@@ -425,6 +425,15 @@ export function useWrite<T>(
       (attempt && body !== attempt.payload)
     )
       return;
+    if (replayable && !attempt && !crypto.randomUUID) {
+      setError(
+        new Failure(
+          "secure_context",
+          "Open this site over HTTPS or on loopback before submitting changes.",
+        ),
+      );
+      return;
+    }
     const permission = active.current;
     sending.current = true;
     setPending(true);
@@ -477,8 +486,57 @@ export function validLength(value: string, limit: number) {
   return Array.from(value).length <= limit;
 }
 
+// A private error can include filenames, draft text or a submitted password.
+// Display only known guidance, even when the host returns an unexpected envelope.
+function spaceError(path: string, code: string, fallback: string) {
+  switch (code) {
+    case "space_changed":
+      return "The audience or publication rules changed. Refresh and review the current people and rules before deciding again.";
+    case "revision_changed":
+      return "This review or a branch changed. Refresh and compare the current tips before submitting again.";
+    case "mode_changed":
+    case "mode_transition_required":
+      return "The repository mode changed. Refresh access before continuing.";
+    case "plan_changed":
+      return "The preview changed or expired. Check the current settings and preview again.";
+    case "hybrid_disabled":
+      return "Hybrid storage is disabled. Ask the operator to enable it.";
+    case "policy_conflict":
+      return "A restriction conflicts with this action. Check branch protections, publication rules and matching file contents.";
+    case "file_removed":
+      return "This file has been withdrawn.";
+    case "repository_not_found":
+    case "not_found":
+    case "forbidden":
+      return path === "/repositories"
+        ? "This host does not support the selected mode."
+        : "This private view is unavailable. Check your access.";
+    case "repo_exists":
+      return "That repository name is taken. Choose another.";
+    case "limit_exceeded":
+      return "The server limit was reached. Check file sizes, storage and list limits.";
+    case "request_id_conflict":
+      return "That request ID was already used. Check the original result.";
+    case "service_unavailable":
+    case "recovery_required":
+      return "The server is settling an earlier change. Check its status or contact the operator.";
+    case "invalid_input":
+      return "Check the names, selections and permissions, then try again.";
+    default:
+      return credentialError(path, code, fallback);
+  }
+}
+
 export function responseFailure(path: string, response: Response, data: unknown, post: boolean) {
   const error = z.object({ code: name, detail: name }).safeParse(data);
+  if (path === "/repositories" && response.status === 404)
+    return new Failure(
+      "not_found",
+      "This host does not support the selected mode.",
+      false,
+      404,
+      post,
+    );
   const fallback =
     response.status === 413
       ? "This request exceeds the server limit."
@@ -492,6 +550,9 @@ export function responseFailure(path: string, response: Response, data: unknown,
         ? "limit_exceeded"
         : (error.data?.code ?? "http_error");
   const wait = response.headers.get("Retry-After");
+  const privateAction =
+    path === "/repositories" ||
+    /^\/repos\/\d+\/(?:mode|spaces|space-preview|space-confirm|space-plans)(?:[/?]|$)/.test(path);
   const sensitive =
     path === "/login" ||
     path === "/recover" ||
@@ -504,9 +565,11 @@ export function responseFailure(path: string, response: Response, data: unknown,
           (wait && /^[1-9]\d*$/.test(wait)
             ? "Try again in " + wait + " seconds."
             : "Try again later.")
-      : sensitive
-        ? credentialError(path, code, fallback)
-        : (error.data?.detail ?? fallback),
+      : privateAction
+        ? spaceError(path, code, fallback)
+        : sensitive
+          ? credentialError(path, code, fallback)
+          : (error.data?.detail ?? fallback),
     (response.status >= 500 && !(response.status === 503 && code === "recovery_required")) ||
       response.status === 408 ||
       (!!post && !error.success && ![401, 413, 429].includes(response.status)),

@@ -15,7 +15,7 @@ import {
   dispatchTokens,
   type CreatedToken,
 } from "./api";
-import { CopyValue, LeaveGuard, Loading, Problem } from "./ui";
+import { OneTime, CopyValue, LeaveGuard, Loading, Problem } from "./ui";
 
 import { Biography, PendingForks } from "./account-discovery";
 import { workflows, unsupported } from "./automation";
@@ -58,18 +58,6 @@ function Confirmation({
       <button className={cancel ? "danger" : "primary"} disabled={pending}>
         {pending ? "Working…" : action}
       </button>
-    </div>
-  );
-}
-
-function OneTime({ label, value, done }: { label: string; value: string; done: () => void }) {
-  const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => panel.current?.focus(), []);
-  return (
-    <div className="stack notice" tabIndex={-1} ref={panel}>
-      <strong role="status">Save your {label} now. It won’t be shown again.</strong>
-      <CopyValue value={value} label={label} />
-      <button onClick={done}>I’ve saved it</button>
     </div>
   );
 }

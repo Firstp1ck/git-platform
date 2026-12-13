@@ -22,7 +22,7 @@ import { newPullLink } from "./pulls";
 function codeLink(id: number, ref: string, path = "", view = "tree") {
   return "/repos/" + id + "?" + new URLSearchParams({ ref, path, view });
 }
-export function Code({ repo }: { repo: Repo }) {
+export function Code({ repo, hybrid }: { repo: Repo; hybrid?: boolean }) {
   const [query] = useSearchParams();
   const { data, error, retry } = useRead("/repos/" + repo.id + "/branches", branches);
   const navigate = useNavigate();
@@ -80,7 +80,12 @@ export function Code({ repo }: { repo: Repo }) {
       ) : !names.length || !ref ? (
         <section className="panel pad stack">
           <h2>This repository is empty</h2>
-          {!repo.can_push || !remote ? (
+          {hybrid && repo.can_push ? (
+            <p>
+              Set the exact branch and paths in the public write scope before pushing a first
+              commit. <Link to={"/repos/" + repo.id + "/spaces"}>Check public access</Link>
+            </p>
+          ) : !repo.can_push || !remote ? (
             <p>Files will appear after the first push.</p>
           ) : (
             <>

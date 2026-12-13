@@ -36,6 +36,12 @@ export function returnTarget(search: string) {
   if (parts[1] === "people" && parts.length === 3 && slug.test(parts[2]!)) return target;
   if (parts[1] === "r" && parts.length === 4 && slug.test(parts[2]!) && slug.test(parts[3]!))
     return target;
+  if (
+    /^\/repos\/[1-9]\d{0,17}\/spaces(?:\/[a-f0-9]{32}(?:\/(?:access|code|pulls(?:\/(?:new|[1-9]\d{0,17}))?))?)?$/.test(
+      path,
+    )
+  )
+    return path;
   const match =
     /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,

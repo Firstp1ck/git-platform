@@ -64,6 +64,7 @@ export async function open(page: Page, url: string, handlers: Record<string, Han
     // Existing scenarios exercise the previous host's lists and root tree.
     if (
       path.endsWith("/community") ||
+      /^\/repos\/\d+\/mode$/.test(path) ||
       path === "/community-inbox" ||
       path === "/library" ||
       path === "/library/stars" ||
@@ -110,6 +111,7 @@ export async function capture(page: Page, name: string) {
 }
 
 function captureOutline(name: string) {
+  if (name.startsWith("spaces-")) return ".space-banner, .space-panel, .mode-picker";
   if (name.startsWith("community-")) return ".community-frame";
   if (name.startsWith("personal-"))
     return ".library-search, .feed-intro, .library-entry:first-child, .pin-order, .pin-picker, .public-pins, .recent, .readme, .tip a";

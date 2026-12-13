@@ -322,3 +322,23 @@ export function More({
     </div>
   );
 }
+
+export function OneTime({
+  label,
+  value,
+  done,
+}: {
+  label: string;
+  value: string;
+  done: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => panel.current?.focus(), []);
+  return (
+    <div className="stack notice" tabIndex={-1} ref={panel}>
+      <strong role="status">Save your {label} now. It won’t be shown again.</strong>
+      <CopyValue value={value} label={label} />
+      <button onClick={done}>I’ve saved it</button>
+    </div>
+  );
+}
