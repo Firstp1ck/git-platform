@@ -425,6 +425,7 @@ class Supervisor:
         self.current_step = None
         self.netfd = None
         self.holder_net = None
+        self.holder_id = None
         self.sampler = Sampler(self.deadline)
         self.broker = Broker(self)
         self.events_max = None
@@ -571,7 +572,8 @@ class Supervisor:
                               "gp/jobnet:1", "hold", timeout=60)
         if rc != 0:
             raise RuntimeError("holder run: " + err)
-        self.sampler.known.add(out.strip())
+        self.holder_id = out.strip()
+        self.sampler.known.add(self.holder_id)
         pid = int(docker("inspect", "-f", "{{.State.Pid}}", policy.JOBNET)[1].strip())
         self.netfd = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY | os.O_CLOEXEC)
         self.holder_net = os.readlink(f"/proc/{pid}/ns/net")
@@ -629,8 +631,11 @@ class Supervisor:
             if rc == 0:
                 state = json.loads(out)[0]
                 host = state["HostConfig"]
+                # Docker stores the resolved holder ID; name it only when it is ours.
+                mode = host["NetworkMode"]
+                named = "container:" + policy.JOBNET if mode == "container:" + self.holder_id else mode
                 facts.update(running=state["State"]["Running"], user=state["Config"]["User"],
-                             privileged=host["Privileged"], network_mode=host["NetworkMode"],
+                             privileged=host["Privileged"], network_mode=named, network_mode_raw=mode,
                              readonly_rootfs=host["ReadonlyRootfs"], cap_drop=host.get("CapDrop"),
                              security_opt=host.get("SecurityOpt"), mounts=state.get("Mounts"),
                              cgroup_parent=host.get("CgroupParent"))

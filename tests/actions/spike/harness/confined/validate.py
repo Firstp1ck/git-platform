@@ -63,7 +63,9 @@ def check_confinement(step, facts, profile, holder_net):
     for key in ("uid_map", "gid_map"):
         if facts.get(key) != want[key]:
             bad.append(key)
-    if facts.get("ns_differs") != sorted(want["namespaces_differ_from_supervisor"]):
+    # net is expected to differ from the supervisor's: it must equal the
+    # holder's namespace instead, which net_is_holder checks.
+    if [n for n in facts.get("ns_differs", []) if n != "net"] != sorted(want["namespaces_differ_from_supervisor"]):
         bad.append("ns_differs")
     if facts.get("net_is_holder") is not True:
         bad.append("net")

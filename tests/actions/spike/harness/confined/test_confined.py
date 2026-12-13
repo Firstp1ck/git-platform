@@ -29,7 +29,7 @@ D = CASES["digests"]
 
 def confinement(step):
     return {"uid_map": "0 100000 65536", "gid_map": "0 100000 65536",
-            "ns_differs": ["cgroup", "ipc", "mnt", "user", "uts"], "net_is_holder": True, "pid_ns_shared": True,
+            "ns_differs": ["cgroup", "ipc", "mnt", "net", "user", "uts"], "net_is_holder": True, "pid_ns_shared": True,
             "cgroup": f"/gpjob/steps/{step}", "no_new_privs": 1, "cap_eff": "000001ffffffffff",
             "cap_bnd": "000001ffffffffff", "outer_uid": 100000, "dev": ["fd", "null", "stdout", "zero"],
             "mounts": [{"point": "/", "root": "/", "opts": "ro", "fstype": "tmpfs", "source": "gp-root"},
