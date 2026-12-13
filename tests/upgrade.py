@@ -417,6 +417,7 @@ def upgrade(
     discovery_backend=None,
     landing_backend=None,
     distribution_backend=None,
+    automation_backend=None,
 ):
     env = {
         "PATH": os.environ["PATH"],
@@ -695,6 +696,8 @@ def upgrade(
         submit = f"{path}/{published['id']}/dispatch"
         admitted = api(submit, dispatch, credential=owner_last)
     manage("migrate", "hosting", "0009", "--noinput")
+    if automation_backend:
+        backup = shutil.copytree(data, root / "before-integrations")
     refused_downgrade(data, env, "0008", "Removing automation would discard")
     manage("migrate", "--noinput")
     assert schema(data) == current
@@ -708,6 +711,26 @@ def upgrade(
     print(
         "Downgrade guards preserved workflows, cancelled runs, releases, reviews and aliases."
     )
+    if automation_backend:
+        restored = dict(env, GIT_PLATFORM_DATA=str(backup))
+        run(
+            sys.executable,
+            automation_backend / "manage.py",
+            "reconcile_automation",
+            "1",
+            "--cancel-waiting",
+            cwd=automation_backend,
+            env=restored,
+        )
+        schema(backup)
+        with server(restored, backend=automation_backend) as url:
+            assert api(path, workflow, credential=owner_last) == published
+            assert api(submit, dispatch, credential=owner_last) == admitted
+            restored_runs = api("/automation/runs", credential=owner_last)["items"]
+            assert len(restored_runs) == 1
+            assert restored_runs[0]["id"] == admitted["id"]
+            assert restored_runs[0]["status"] == "cancelled"
+        print("The automation server restored its workflow and cancelled the pending job once.")
     if discovery_backend:
         upgrade_discovery(
             root, before_landing, discovery_backend, env, git, owner_last, head

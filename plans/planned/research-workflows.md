@@ -15,6 +15,11 @@ integrated implementation, then verify accepted fixes.
 
 ## Problems
 
+The stage 6a combined check exited with signal 15 after 151 seconds
+during CLI tests. The resource controller recorded zero OOM kills.
+The shell did not report why it received the signal. Preserve the
+completed checks and run the CLI and remaining live checks separately.
+
 Antigravity reported a five-hour third-party usage limit before Opus
 returned any automation round-one findings. The configured fallback
 was GPT Sol through Codex. This reduced the panel to two inference
@@ -1569,3 +1574,20 @@ execution enabled. The live browser and CLI exercised real isolated
 commands on the PR head, including cancellation, failed and successful
 replacement checks. The five offline restore baselines and HTTPS passed.
 Inspected desktop workflow validation and the 320px searchable log.
+
+
+### Workflow verification baseline
+
+At 5b8497e typechecking, the production build, 25 web unit tests, 131
+headless Chromium scenarios and migration checks passed. The default
+Django run discovered 208 tests and skipped the 25 operator-only tests.
+The separate 52-test run enabled all 25. The standalone 115 CLI tests
+and upgrade passed in the first split batch. All four live browser
+workflows passed in the second. The release retains dependency directive
+and bundle size warnings. Review was by Sol in two rounds. The design
+council used Sol for the rate-limited Opus slot.
+
+Added 5b8497e to the offline restore script. All six releases opened
+their respective backups. The workflow release cancelled the waiting
+job without enabling execution, then returned the original workflow and
+job receipts without requeueing.
