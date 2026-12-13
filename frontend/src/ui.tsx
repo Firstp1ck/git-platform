@@ -1,5 +1,5 @@
 import { Check, Copy, Globe, LockKeyhole, RefreshCw, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker } from "react-router";
 
 import type { Failure } from "./api";
@@ -153,16 +153,43 @@ export function WriteProblem({
   );
 }
 
+export function useConfirmation<T>() {
+  const [choice, choose] = useState<T>();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const previous = useRef<T | undefined>(undefined);
+  useEffect(() => {
+    if (choice !== undefined) cancel.current?.focus();
+    else if (previous.current !== undefined) trigger.current?.focus();
+    previous.current = choice;
+  }, [choice]);
+  return {
+    choice,
+    open: (value: T, button: HTMLButtonElement) => {
+      trigger.current = button;
+      choose(value);
+    },
+    cancel,
+    dismiss: useCallback(() => choose(undefined), []),
+  };
+}
+
 export function LeaveGuard({
   active,
   within,
   message = "Leaving clears this draft. Any submission may still finish.",
 }: {
   active: boolean;
-  within?: string;
+  within?: string | ((path: string, search: string) => boolean);
   message?: string;
 }) {
-  const blocker = useBlocker(({ nextLocation }) => active && nextLocation.pathname !== within);
+  const blocker = useBlocker(
+    ({ nextLocation }) =>
+      active &&
+      !(typeof within === "function"
+        ? within(nextLocation.pathname, nextLocation.search)
+        : nextLocation.pathname === within),
+  );
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!active) return;

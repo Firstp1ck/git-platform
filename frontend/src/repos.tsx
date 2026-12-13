@@ -35,6 +35,7 @@ import { Tags } from "./tags";
 import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
+import { Contributions, ContributionPage } from "./contributions";
 import { Review } from "./review";
 
 export function NewRepo({ user }: { user: string }) {
@@ -124,7 +125,9 @@ function RepoRoutes({ root }: { root: string }) {
     (problem: Failure) => {
       if (
         problem.code === "forbidden" ||
-        (problem.status === 403 && problem.code !== "csrf_failed")
+        (problem.status === 403 &&
+          problem.code !== "csrf_failed" &&
+          problem.code !== "automation_declined")
       ) {
         denyAutomation(true);
         // A refused mutation may leave the caller with member read access.
@@ -223,6 +226,11 @@ function Workspace({
   const unavailable = (
     <p role="alert">
       Only repository members can view runs. {automationDenied && "Refresh access to try again."}
+    </p>
+  );
+  const contributionAccess = privateAccess ? undefined : (
+    <p role="alert">
+      Only repository members can view declared contributions. Refresh access to try again.
     </p>
   );
   const history = useSearchHistory(current.role + "/" + current.visibility);
@@ -357,7 +365,10 @@ function Workspace({
           path="search"
           element={<SearchPage root={root} history={history} canPush={data.can_push} />}
         />
-        <Route path="issues" element={<Issues root={root} canCreate={data.can_collaborate} />} />
+        <Route
+          path="issues"
+          element={<Issues root={root} canCreate={data.can_collaborate} member={privateAccess} />}
+        />
         <Route
           path="issues/new"
           element={
@@ -374,6 +385,14 @@ function Workspace({
           }
         />
         <Route path="issues/:number" element={<IssuePage repo={current} />} />
+        <Route
+          path="contributions"
+          element={contributionAccess ?? <Contributions key={current.role} repo={current} />}
+        />
+        <Route
+          path="contributions/:proposal"
+          element={contributionAccess ?? <ContributionPage repo={current} />}
+        />
         <Route path="runs" element={privateAccess ? <Runs repo={current} /> : unavailable} />
         <Route
           path="runs/:runId"
@@ -387,7 +406,7 @@ function Workspace({
             <Route path=":item" element={<Publication key={kind} repo={current} kind={kind} />} />
           </Route>
         ))}
-        <Route path="pulls" element={<Pulls repo={data} />} />
+        <Route path="pulls" element={<Pulls repo={data} member={privateAccess} />} />
         <Route path="pulls/new" element={<NewPull repo={current} />} />
         <Route path="pulls/:number" element={<Review repo={current} />} />
         <Route
