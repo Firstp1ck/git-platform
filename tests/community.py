@@ -156,6 +156,40 @@ def exercise_community(
     assert not guest.api(root + "/community")["can_post"]
     version = str(community["visibility_version"])
     topic = discussions(cli, guest, rid, root, version)
+    alice = Session(url)
+    alice.login("alice", passwords["alice"])
+
+    def scoped(target, scope):
+        return alice.api(
+            "/account/tokens",
+            {
+                "repo_id": target,
+                "scope": scope,
+                "password": passwords["alice"],
+                "issuance_id": str(uuid4()),
+            },
+        )["token"]
+
+    unrelated = cli("repo", "create", "other")
+    other = scoped(str(unrelated["id"]), "read")
+    reader, writer = scoped(rid, "read"), scoped(rid, "write")
+    assert cli("api", "/community-inbox", token=other)["items"] == []
+    assert cli("api", "/community-inbox", token=reader)["items"]
+    assert not cli("community", "show", rid, token=reader)["can_post"]
+    assert cli("community", "show", rid, token=writer)["can_post"]
+    cli("pr", "sources", rid, token=writer, error="forbidden")
+    post = [
+        "discussion",
+        "reply",
+        rid,
+        topic,
+        "--body",
+        "More checks soon.",
+        "--visibility-version",
+        version,
+    ]
+    cli(*post, token=reader, error="forbidden")
+    assert cli(*post, token=writer)["id"] > 0
     cli(
         "issue",
         "create",

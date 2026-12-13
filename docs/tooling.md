@@ -90,10 +90,12 @@ Stage beside the destination in a private random directory and publish
 with no replacement. Clean up only this command's unpublished copy. Leave
 the canonical origin free of credentials. Check out main if present.
 Retain an unborn main when absent and explain how to select a branch.
-For PR checkout resolve the current PR and head tip, fetch the exact
+For ordinary PR checkout resolve the current PR and head tip, fetch the exact
 branch, compare the fetched commit and recheck the branch. Publish a new
 detached checkout at that commit only on agreement. A deleted or moved
 source must leave the destination absent. Do not update a user's branch.
+For [fork PRs](community.md#cli), fetch and verify the published snapshot
+from the target. A later push to the contributor's fork is independent.
 
 On push require the current symbolic branch, the confirmed full 40-digit
 lowercase commit ID and a local origin that resolves to this repository
@@ -235,7 +237,11 @@ invalid explicit credential even on an anonymous read.
   token ceilings and action-specific validations always apply. For example,
   advice preview needs collaborate, shared advice needs member to read,
   administrative settings need owner, and star and profile edits need
-  account. Check these against handlers as well as decorator flags.
+  account. The [community](community.md#participation) participant descriptor
+  permits signed-in accounts within credential scope. Discussion writes
+  additionally require current posting rights. The collaborator requirement
+  for PR comments and threads allows a narrow exception for a published fork
+  PR's own author. Check these against handlers as well as decorator flags.
 - Query, body and fields are sorted distinct arrays. Include optional
   keys in query and body. The four binary uploads have body `["$bytes"]`,
   replay receipt and client false. Their request_id is part of

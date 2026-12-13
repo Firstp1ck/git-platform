@@ -31,6 +31,10 @@ on repository publication in both clients.
   discussions even on private projects. On a public project with outside
   enabled, unrestricted signed-in visitors can also post. No scoped visitor
   writes, anonymous writes, read-only token writes or dedicated credentials.
+  A scoped writer with actual membership and can_collaborate can post
+  discussions in the scoped repository. An ordinary scoped token can
+  read only its own timeline entries in the scoped repository, intersected
+  with current readability. Never derive posting rights from role alone.
 - can_propose requires an unrestricted account, public upstream and outside
   enabled. Ownership of a direct fork is checked separately. Turning this off
   stops new proposals and updates. Already published history stays readable
@@ -237,7 +241,8 @@ Preserve the existing policy, independent review, CAS, merge and squash
 rules. Never run a workflow on a fork PR, even manually or by rerun. Exclude
 it at observation, admission and in SQL. A manual request gives 409
 run_unavailable. Required runner checks remain unsatisfied. Explain that
-blocker and suppress the Run control. Ordinary CI after an actual merge
+blocker and suppress the Run control. Keep runner details member-only.
+Visitors see only the general restriction. Ordinary CI after an actual merge
 is unchanged.
 
 ## Persistence and compatibility
@@ -274,9 +279,14 @@ Give each entry a link to the readable topic or PR. Preserve existing inbox
 notifications.
 
 Document all new operations in /schema. Use read for repository-visible
-GETs, account for the timeline, source picker and preview, owner for setting
-changes, push for moderation/state, account for other new writes with the
-additional restrictions above. Keep all new writes out of generic gp api.
+GETs, participant for the personal timeline and discussion creation, reply
+and answer actions, owner for setting changes, push for moderation/state,
+account for the picker, preview and both proposal writes. Participant is
+a new v1 access descriptor for a signed-in ordinary principal within its
+scope, subject to the operation-specific author, membership or outside
+rules. Teach gp api to recognize it and reject anonymous requests. Keep
+existing PR comment descriptors for the ordinary collaborator route and
+document the narrow author exception. Keep all new writes out of generic gp api.
 All new GETs are JSON and eligible for generic reads, with no mutations.
 Legacy servers giving 404 not_found on /community leave ordinary reviews,
 settings and notices usable. Guests see a sign-in return link on public

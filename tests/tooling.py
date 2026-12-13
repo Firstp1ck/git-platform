@@ -49,6 +49,7 @@ def check_catalog(document, *, excerpt=False):
             "public",
             "read",
             "member",
+            "participant",
             "collaborate",
             "push",
             "owner",
