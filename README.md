@@ -328,6 +328,32 @@ permanently, even for the owner. Older Git URLs continue to enforce the
 repository's current permissions. To use the new name locally, copy the
 current clone URL and run `git remote set-url origin URL` in your checkout.
 
+## Keep a copy on another Git server
+
+Open **Settings → Mirrors** as the repository owner. Choose **Push** to
+send this project to another server or **Pull** to bring changes here.
+Each link runs in one direction. A Hybrid project can send its public
+history only. Private spaces cannot be mirrored.
+
+Choose **Preserve** for an existing destination. A deletion, rewrite or
+independent change stops the whole update for review. For **Exact**,
+first create a separate, empty destination on the receiving server.
+Leave out the initial README and license. Exact can replace history and
+delete branches or tags it previously synchronized. Keep the old copy.
+
+Select an operator connection or enter an HTTPS URL if enabled. Review the
+branch selection and tags before requesting a preview. The worker contacts
+the other server for that preview. Approving it allows future transfers
+of all history reachable from those tips. An annotated tag can bring in
+commits from outside the selected branches. Issues, pull requests, release
+assets and Git LFS payloads stay on their original server.
+
+Use `gp mirror list ID` to check progress. A queued preview or sync needs
+an operator to run `uv run --locked python manage.py sync_mirrors ID` from
+`backend/`. Schedule that command even for sync after push. Each scan
+checks for local changes. See the [mirror guide](docs/mirrors.md) for
+connection settings, approval commands and conflict recovery.
+
 ## Share a build or a discussion file
 
 Open **Tags** to browse a specific Git tag, even if it has no release.
@@ -541,7 +567,8 @@ to exercise real isolated jobs and merge checks against a disposable host.
 
 Stop the server with Ctrl+C or SIGTERM and wait for a clean exit before
 backing up, upgrading or restoring. Stop workflow scans, execution,
-delivery timers, active delivery workers and merge processing too.
+delivery timers, active delivery workers, mirror timers, mirror workers
+and merge processing too.
 Allow up to 75 seconds for in-flight Git work.
 After a forced stop, check for remaining Git processes and verify the
 repository state before taking a backup. Copy the complete private
@@ -558,6 +585,13 @@ including the reserved `platform.sqlite3` directory, `format-2`, `hybrid`
 and `spaces`. From `backend/`, run `uv run --locked python manage.py disarm_spaces`
 offline after restoring. Follow the [operator checklist](docs/hybrid-guide.md#operator-checklist)
 to reconcile each affected repository before reopening access.
+
+After restoring a host with mirrors, run
+`uv run --locked python manage.py disarm_mirrors` offline from `backend/`.
+Keep the operator file and credential directory outside the backup. Verify
+the current credentials and both repositories before approving a fresh
+preview. A local restore cannot undo a push to another server. Migration
+0015 protects retained mirror history and receipts against rollback.
 
 On versions with integrations, keep delivery disabled after restore.
 From `backend/`, run `uv run --locked python manage.py disarm_deliveries`
