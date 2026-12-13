@@ -1,5 +1,6 @@
 """Exercise migration of an installation containing the original review schema."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -483,7 +484,7 @@ def tooling_compatibility(root, data, env, previous, token):
     print("Both clients read all three lists before and after the catalog upgrade.")
 
 
-def personal_upgrade(root, data, env, previous, token, base):
+def personal_upgrade(root, data, env, previous, token, base, password=None):
     copy = shutil.copytree(data, root / "before-personal")
     old = previous.parent / "cli/gp.py"
     new = ROOT / "cli/gp.py"
@@ -521,6 +522,14 @@ def personal_upgrade(root, data, env, previous, token, base):
         cli(old, "repo", "star", "1")
         for args in (("repo", "list"), ("starred",), ("profile", "show", "alice")):
             assert cli(old, *args) == cli(new, *args)
+        if password:
+            run(
+                "node",
+                ROOT / "tests/browser_legacy_library.mjs",
+                stdin=json.dumps({"url": url, "password": password}),
+                env=os.environ,
+                timeout=60,
+            )
         cli(new, "library", "stars", "--q", "relay", missing=True)
         cli(new, "overview", "1", "--ref", "main", missing=True)
         cli(new, "pins", "show", missing=True)
@@ -585,7 +594,13 @@ def upgrade(
     integrations_backend=None,
     advice_backend=None,
     tooling_backend=None,
+    *,
+    browser=False,
 ):
+    if browser and not tooling_backend:
+        raise ValueError(
+            "--browser requires the tooling baseline from scripts/check-restore.sh"
+        )
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
@@ -690,7 +705,15 @@ def upgrade(
     if advice_backend:
         tooling_compatibility(root, data, env, advice_backend, owner_last)
     if tooling_backend:
-        personal_upgrade(root, data, env, tooling_backend, owner_last, base)
+        personal_upgrade(
+            root,
+            data,
+            env,
+            tooling_backend,
+            owner_last,
+            base,
+            owner_password if browser else None,
+        )
     manage("migrate", "--noinput")
     with closing(sqlite3.connect(data / "platform.sqlite3")) as db:
         assert guards.items() <= triggers(db).items()
@@ -1141,5 +1164,13 @@ assert Comment.objects.get().body == 'Original review'
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("baselines", nargs="*", type=Path)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gp-upgrade-") as temp:
-        upgrade(Path(temp), *(Path(path).resolve() for path in sys.argv[1:]))
+        upgrade(
+            Path(temp),
+            *(path.resolve() for path in args.baselines),
+            browser=args.browser,
+        )
