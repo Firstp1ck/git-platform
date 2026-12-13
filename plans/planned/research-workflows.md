@@ -2026,3 +2026,32 @@ Unicode and a space. Request a projection that omits its paging key
 and compare complete results against ordinary lists. Reuse a request
 ID on a general issue write and assert one issue. Keep this separate
 from the review agent integration tests.
+
+### Stage 7 rehearsal and discovery scan limits
+
+The new --tooling acceptance case reached the first schema read and
+failed as expected on the previous CLI, which lacks that command.
+The test is opt-in during implementation. A separate live probe against
+the current host used a synthetic user with a process-local Basic header.
+I checked the service packet, flush and content type on three upload-pack
+advertisements and then cloned the corresponding repositories. Git
+2.56.1 left main unborn both on an empty repository and with only topic
+present. The second clone retained origin/topic. Once main existed,
+the third clone checked it out. Every origin URL remained credential-free.
+
+For the follow-up discovery design I constructed trees with 1,000
+regular Python files in a subtree repeated at 10, 50 and 100 distinct
+paths. I used the existing supervised Git adapter with a two-second
+deadline, a 4 MiB limit and NUL-delimited recursive ls-tree output.
+The 10,000 and 50,000 Python paths yielded 760,187 and 3,800,187 bytes
+including the root entries. The counts excluded a symlink named link.js.
+The larger successful scan took 13 ms on this machine. The 100,000
+path case hit the byte limit. Repeated trees keep this synthetic test
+cheap and do not measure a cold checkout with 50,000 distinct blobs.
+The ordinary root listing and README read succeeded in all three cases.
+
+Use separate file count and byte limits. An incomplete scan invalidates
+the language estimate for that revision. It should never turn a partial
+count into a Feed recommendation or hide a repository on an unfiltered
+list. Only disclose incomplete coverage for repositories the viewer can
+still read.

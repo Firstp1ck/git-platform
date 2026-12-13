@@ -129,3 +129,19 @@ Test a concurrent push and a visibility change between reading the tree
 and rendering its README. Check narrow screens, keyboard focus, 200%
 zoom and a long document. Tags and Releases remain separate destinations
 as described in [distribution](distribution.md).
+
+### Language coverage when a scan stops
+
+For the first implementation, test a two-second scan limit, 4 MiB of
+recursive tree output and at most 50,000 regular files. The first limit
+reached stops the scan. Ignore symlinks and submodules. Count a file
+once at each path even when several files have identical contents.
+Discard all partial counts on overflow or timeout.
+
+Keep an unindexed repository in results when no language filter is
+active. When filtering by language, report how many otherwise matching
+repositories lack an estimate. When ranking Feed suggestions, exclude
+unknown signals and candidates. Distinguish missing coverage from a
+complete search that found no shared languages. Recheck visibility
+before counting gaps. Never expose private filenames or repository names
+in a public coverage message.
