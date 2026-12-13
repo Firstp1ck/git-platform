@@ -1,9 +1,9 @@
 # What the GitHub research asks of this host
 
-The baseline at `337c733` hosts private repositories on one Linux machine.
-Members can browse branches, push or fetch according to role, open pull
-requests and discuss a pair of commits from the web or CLI. A reviewer
-who wants to point to one changed line has to type the reference by hand.
+The research baseline was development commit `337c733`. It hosted private
+repositories on one Linux machine. Members could browse branches, push or
+fetch according to role, open pull requests and discuss a pair of commits
+from the web or CLI. Reviewers had to type line references by hand.
 
 Evidence keys refer to the [criticism ledger](github-research/research-evidence.md)
 (C1–C33), [praise ledger](github-research/github-praise-research.md)

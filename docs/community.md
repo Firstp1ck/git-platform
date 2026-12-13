@@ -313,8 +313,8 @@ rules. Teach gp api to recognize it and reject anonymous requests. Keep
 existing PR comment descriptors for the ordinary collaborator route and
 document the narrow author exception. Keep all new writes out of generic gp api.
 All new GETs are JSON and eligible for generic reads, with no mutations.
-Legacy servers giving 404 not_found on /community leave ordinary reviews,
-settings and notices usable. Guests see a sign-in return link on public
+If /community returns 404 not_found, keep reviews, settings and notices
+usable. Guests see a sign-in return link on public
 projects with outside enabled. Preserve existing main → main rejection
 within a single repository.
 
@@ -350,7 +350,7 @@ to "0" for creation. Human preview includes the full disclosure, IDs,
 branches, versions, generation, files and publication flags. Before writing,
 print the disclosure, upstream ID, branch names, pins and UUID to stderr
 even in JSON mode. Keep raw success receipts under --json. Explain
-conflicts, missing older-host support and next commands in human mode.
+conflicts, unavailable features and next commands in human mode.
 Validate all response shapes, cross-field limits, pins and cursors.
 
 Extend gp pr checkout to fetch the exact advertised proposal ref from the
@@ -370,7 +370,8 @@ no source credentials and no checkout when the fork label lacks metadata.
   answer replacement/clear, close/reopen and hide/restore as authorized.
   Show the current audience on create and reply and require renewed review
   on audience changes. Add a Community view from Notifications with links
-  and paging, separate from read/done. Handle older hosts locally.
+  and paging, separate from read/done. Keep other tabs usable if the
+  community route is missing.
 - From the fork offer Propose upstream. From upstream Pull requests offer
   Open from a fork. Use /repos/{id}/pulls/new?fork=1 with a private picker
   and optional navigation state. Carry the selected branch, avoid private

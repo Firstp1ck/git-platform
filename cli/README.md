@@ -60,8 +60,8 @@ Use an account or repository token. The selector matches
 Adding an account verifies the token and username at the explicit
 origin. Each authenticated invocation with a named account rechecks
 the username before accessing repository data. A mismatch stops the
-command. Older hosts can still run existing commands with the original
-environment settings.
+command. If the server lacks the identity endpoint, use the environment
+settings above for commands that don't require a named account.
 
 An explicit `--account` wins over a binding to the current worktree.
 Otherwise gp uses `GIT_PLATFORM_TOKEN` and your configured origin.
@@ -279,9 +279,9 @@ counts for unknown source and candidate estimates even on an empty Feed.
 
 `overview` prints the README before the root tree at the same commit.
 It escapes terminal controls, leaves markup as text and explains skipped
-previews. On older hosts, use `tree 10 --ref main` for files, `repo list`
-for memberships or `starred` for stars. A missing route exits 1. gp
-never silently drops a filter.
+previews. If the server lacks a requested feature, gp exits 1 and keeps
+your filters intact. You can still use `tree 10 --ref main` for files,
+`repo list` for memberships or `starred` for stars.
 
 ## Publish or restrict a repository
 
@@ -425,8 +425,8 @@ gp space access 7 "$SPACE"
 ```
 
 Replace 7 with the returned repository ID. Explicit modes are `private`,
-`hybrid` and `public`. Omitting `--mode` keeps the original private creation
-request on older hosts. An unavailable Hybrid operation stops there.
+`hybrid` and `public`. Without `--mode`, gp creates a private repository.
+If Hybrid is unavailable, a request for `--mode hybrid` fails.
 A new Hybrid repository blocks direct public pushes until its owner sets
 the public scope. Each writer must acknowledge the current destination
 and scope. The owner's scope confirmation counts as their acknowledgment.
@@ -720,8 +720,8 @@ gp discussion reopen 7 3 --version 6
 
 On `community_changed`, `discussion_changed` or `visibility_changed`,
 read the setting, topic or audience again before making a new decision.
-An older host may return `not_found` on these commands. Ordinary PR
-review and notifications still work there.
+If the server lacks the community endpoints, these commands return
+`not_found`. PR review and notifications still work independently.
 
 ## Propose a commit from your fork
 
@@ -871,9 +871,9 @@ python3.13 cli/gp.py project move 8 15 issue 1 none
 Use `none` to remove it. Each board holds up to 1,000 cards. Closing an
 issue leaves its position unchanged. After replaying a move, use
 `project show` for the current board. A PR card can be open, closed or
-merged in any column. If an older server rejects `lifecycle=1` with
-`400 invalid_input`, gp reads the board once without that option. Older
-servers label every PR open, so gp displays `unknown` for those cards.
+merged in any column. If the server rejects `lifecycle=1` with
+`400 invalid_input`, gp reads the board once without that option.
+That response labels every PR open, so gp displays `unknown` for those cards.
 JSON preserves the server's original values.
 
 ## Search across repositories
@@ -1000,7 +1000,7 @@ displays the discussion and each comment's original tips.
 
 ## Review a specific comparison
 
-`pr list` and `pr show` display recorded state, or `unknown` when an older
+`pr list` and `pr show` display the recorded state, or `unknown` if the
 server omits it. A replay of `pr create` still describes the PR at creation.
 Use `pr review` for current blockers, permissions, effective votes and checks.
 The [review API](../docs/landing.md) can show earlier merge evidence even
@@ -1336,8 +1336,8 @@ separated by commas. Only the latest applicable PR run for each name
 counts. A new waiting attempt immediately supersedes an older success.
 Manual reports cannot satisfy a runner requirement. To remove protection,
 first clear the list with `--workflows ''`, then read the updated version
-for `policy remove`. Older servers may return `404 not_found` for automation
-routes. Existing review, policy and token commands work independently.
+for `policy remove`. If the server lacks automation routes, those requests
+return `404 not_found`. Review, policy and token commands work independently.
 
 ### Dispatch from another system
 
@@ -1457,7 +1457,7 @@ python3.13 cli/gp.py --anonymous contribution attribution 8 issue 1
 
 Attribution follows the published subject's visibility. Only this integration
 command supports `--anonymous`. A null tool means nobody declared automation.
-On older hosts, `404 not_found` leaves attribution unknown. Ordinary issue
+If the route returns `404 not_found`, attribution is unknown. Ordinary issue
 and PR commands work independently.
 
 For a lost response, [retry the identical write](#recovery-and-automation)
@@ -1705,7 +1705,7 @@ identify the discussion.
 ## Recovery and automation
 
 Receipt-based writes print their UUID to stderr before sending.
-Legacy `repo create` without `--mode`, local previews and Git pushes have no UUID.
+`repo create` without `--mode`, local previews and Git pushes have no UUID.
 If a receipt is missing, repeat the **identical** command as the same
 account with `--request-id UUID` using the original UUID.
 For workflow dispatch, keep the exact credential. You can also supply

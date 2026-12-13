@@ -43,8 +43,8 @@ mode GET, session for issuance and account for other operations. Only
 mode GET is open to the generic client. Register plan preview with replay
 none, issuance with issuance, binary upload with $bytes and the remaining
 writes with receipt. Keep the new private reads off generic clients even
-if a server offers them. Older hosts may lack mode. Preserve ordinary
-workflows on 404, explain unavailability on explicit new actions and
+if a server offers them. If the mode endpoint returns 404, preserve
+ordinary workflows, explain unavailability on explicit new actions and
 never downgrade a requested Hybrid creation to Public.
 
 ## Creating and switching
@@ -210,18 +210,19 @@ Only published includes a public PR number. A fresh matching baseline
 and confirmation are mandatory after a hold. Reject unrelated routes
 that could introduce history into a Hybrid store without admission.
 
-Fresh installations use Hybrid storage automatically. For an existing
-legacy database, run `manage.py enable_hybrid` offline from `backend/`
-after backup and migration. Use `manage.py reconcile_spaces REPO_ID` to
+Standard setup enables Hybrid storage automatically. Only a
+[development database stored at the top level](../DEVELOPMENT.md#convert-a-development-database)
+needs `manage.py enable_hybrid` offline from `backend/` after backup and
+migration. Use `manage.py reconcile_spaces REPO_ID` to
 finish interrupted work and `manage.py disarm_spaces` offline after
 restoring. All three commands are idempotent. Reconciliation finishes
 authorized disclosures first, recovers public merges, then checks pending
 exports against the resulting public state. It processes up to 100 exports
 per invocation. Repeat if the command reports outstanding work.
-A legacy installation still supports ordinary modes and returns
-409 hybrid_disabled on Hybrid setup. Reserve the old database path on
-fresh setup and conversion. No server flag may change a destination
-or bypass access checks.
+Before conversion, a top-level database supports ordinary modes and
+returns 409 hybrid_disabled on Hybrid setup. Reserve the top-level
+`platform.sqlite3` path as a directory on setup and conversion.
+No server flag may change a destination or bypass access checks.
 
 ## Clients
 
@@ -292,4 +293,4 @@ GET R/space-plans/{name} (name is the opaque plan ID, same preview
 response, actor only). Accept --request-id on writes with receipts,
 requiring the original SHA-256 on upload retry. Surface version changes
 before a retry and never auto-reconfirm. For explicit repository creation
-use the new endpoint. Keep old creation without --mode unchanged.
+use the new endpoint. Keep private creation without --mode unchanged.

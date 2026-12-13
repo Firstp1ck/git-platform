@@ -191,7 +191,7 @@ verified convergence from a confirmed transport acknowledgment.
 Keep a single owner for each data model, enforce SQL state and uniqueness
 constraints, and guard downgrade while records or receipts exist. Back up
 offline with workers stopped. Disarm mirrors after restore before restarting
-the timer. Existing hosts with no configured remotes run no network jobs.
+the timer. Without configured remotes, the timer runs no network jobs.
 
 ## API v1
 
@@ -478,13 +478,14 @@ all branches on Hybrid includes published review branches before merge.
 Use noninteractive bounded stdin for the remote token, stripping a single
 line ending. Never read it from arguments. Default to Preserve, manual,
 no tags and no trigger. Exact and new-destination require each other.
-For an older host, explain 404 not_found without affecting other commands.
+Explain 404 not_found for missing mirror routes without affecting other commands.
 Use static errors for sensitive requests, including malformed responses.
 
 Add the owner-only Mirrors tab at ?tab=mirrors. Preserve other settings
-on older hosts. Provide accessible direction and connection choices,
-branch selection, tag scope, intervals, trigger, review and separate
-destructive consent. Show a link to create a new repository for Exact
+if the mirror routes are missing. Provide accessible direction and
+connection choices, branch selection, tag scope, intervals, trigger,
+review and separate consent for destructive changes.
+Show a link to create a new repository for Exact
 pull and instruct push owners to create an empty remote. Link credentials
 only to the entered URL. Use a masked input, clear it on submission and
 on endpoint or context changes and never retain it in browser storage,

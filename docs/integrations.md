@@ -356,10 +356,10 @@ issue and PR forms. Preview policy, public label, audience and frozen tips
 before submission. Use the exact branch lookup for each tip. No user
 interaction sends anything to a provider. Mark published automated
 issue and PR detail pages with the tool name beside the author.
-On older hosts a missing attribution route means unknown. Never infer
+A missing attribution route means authorship is unknown. Never infer
 human authorship from absence. Support keyboard and 320px layouts.
 Allow both contribution routes in the existing sign-in return validator.
-A missing integration route (404 not_found) on older hosts must leave
+A missing integration route (404 not_found) must leave
 ordinary creation, Settings and CLI actions usable. A 403 automation_declined
 means policy refusal. Retain the draft and renew policy without triggering
 the shared automation access-denial handler.

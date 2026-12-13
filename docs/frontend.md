@@ -18,7 +18,7 @@ on every read. A saved link follows subsequent pushes to that branch.
 Repositories opens after sign-in. Repositories and Stars keep applied
 filters and the page in the URL. Search, chip removal and page links move
 keyboard focus to the results. Tab reaches the first project or a recovery
-link if an older host cannot apply the query. Keep advanced filters open
+link if the server cannot apply the query. Keep advanced filters open
 while someone refines a search.
 
 Feed explains which languages a suggestion shares with the user's public

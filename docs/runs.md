@@ -374,7 +374,7 @@ targets with 400 invalid_input. Match versions before editing. Return
 {ok:true} for a valid unchanged set without a version bump or audit
 entry. For changes return {ok:true}. Bump the shared policy version and
 audit actual changes. Use 409 policy_changed for stale edits. Keep
-requirements across legacy manual edits. Reject removing protection
+requirements when editing manual checks. Reject removing protection
 with outstanding requirements with 409 requirements_present. Explicitly
 clear requirements first. Disabling or changing a required workflow
 leaves an unsatisfied requirement until repaired or removed.
@@ -403,8 +403,8 @@ confirm rerun or cancellation with the attempt number. Keep request IDs
 and submissions through uncertain errors. Clear private data on confirmed
 access loss. Suppress writes while checking permissions. Include
 runner checks and a link to each applicable run alongside manual checks
-on the PR for members. With older servers an absent automation route
-must not break existing workflows. Use the [examples](fixtures/runs.json)
+on the PR for members. If an automation route is missing, keep other
+workflows available. Use the [examples](fixtures/runs.json)
 for request and response shapes.
 
 ### Web navigation and recovery

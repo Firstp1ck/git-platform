@@ -20,7 +20,7 @@ Serve the built website and API on the same origin. A Python CLI calls that
 API over loopback HTTP or an [explicit HTTPS origin](identity.md#operator-checklist).
 Follow the [template assessment](github-research/template-fit.md)
 for controls, API conventions and tests. Leave desktop lifecycle and employee
-accounts out. Use SQLite with short transactions for this local release.
+accounts out. Use short SQLite transactions on the single host.
 Revisit PostgreSQL before sharing the server across hosts or when concurrent
 writes exceed what the local tests establish.
 
@@ -37,11 +37,12 @@ writes exceed what the local tests establish.
 | Discovery | Derive activity from authored issues and reviews. Filter profiles, activity, stars and fork links using the viewer's current access. |
 | Projects | Each board belongs to one repository. Cards point to real issues and pull requests there and retain their column when an issue closes. |
 
-The [collaboration contract](collaboration.md) extends the first release.
-New collaboration writes store an immutable receipt with the actor, request
-ID, target, payload digest and original result. Replaying a close request
-after someone reopens the issue returns the original acknowledgement and
-leaves the issue open. The original pull request and general comment
+The [collaboration contract](collaboration.md) covers issues, line
+threads and notifications. Each write stores an immutable receipt with
+the actor, request ID, target, payload digest and original result.
+Replaying a close request after someone reopens the issue returns the
+original acknowledgement and leaves the issue open.
+The original pull request and general comment
 endpoints retain their existing request IDs and response formats.
 
 The [access rules](identity.md) distinguish the right to read a public

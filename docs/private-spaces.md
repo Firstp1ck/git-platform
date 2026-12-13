@@ -3,15 +3,15 @@
 A Hybrid repository has a public project and separate private spaces.
 See the [sharing guide](hybrid-guide.md) for setup, examples and limits.
 A space contains only material intended for everyone on its list.
-The [client and server contract](space-api.md) specifies the first release.
-Where a broader design option appears below, use the contract for this release.
+The [client and server contract](space-api.md) defines supported behavior
+where this design discusses broader options.
 
 ## Choosing a repository mode
 
 Show the same three choices in **New repository**, **Settings → Access**
 and `gp repo create --mode private|hybrid|public`. Keep Private selected
 by default. Only the project owner can change mode. Keep existing public
-and private repositories in their current modes on upgrade.
+and private repositories in their current modes during migration.
 
 | Mode | What people can see | What happens on push |
 | --- | --- | --- |
@@ -55,8 +55,9 @@ Keep the existing `visibility=private|public` contract describing ordinary
 readability. Add a mode read and a versioned mode record for every project.
 An absent or inconsistent record stops access. Load it with the existing
 project lookup. A normal Private or Public push needs no staging, additional
-Git command or history traversal. Older clients can use the ordinary view.
-Old visibility writes against Hybrid return 409 `mode_transition_required`.
+Git command or history traversal. Clients without mode support can use
+the ordinary view. Visibility writes against Hybrid return
+409 `mode_transition_required`.
 The SQL guard also rejects a direct visibility edit while Hybrid or in
 transition. Record a separate monotonic mode version, including changes
 that keep the same public audience. Do not repurpose visibility versions.
@@ -90,18 +91,22 @@ transaction. Rename the prepared store and sync both directories before
 committing. A retry can reuse a numeric directory left by an interrupted
 creation only if it matches a freshly initialized, empty Git store.
 Clean up an orphan only after proving no live reservation or mode
-references it. Never leave a pending non-fork project that an older
-create request can complete. Unsupported binaries cannot rely on a
-new version marker. Deploy the upgraded database under a new installation
-format and restrict its service account and storage to the upgraded host.
-Create fresh databases directly in `format-2/`. Keep existing legacy databases
-in place until the operator stops services, backs up the installation and
-runs the upgrade command. It checkpoints SQLite and moves the database
-to the versioned subdirectory. In both cases reserve the old database
-filename as a directory so older executables cannot open or create it.
-Block restart on incomplete moves. Verify
-this barrier by launching the previous binary against a disposable
-installation. Only an offline pre-upgrade backup supports rollback.
+references it. Never leave a pending non-fork project that a create
+request without a mode can complete.
+
+Create databases directly in `format-2/`. Restrict the service account
+and storage to the host running this installation. Reserve the top-level
+`platform.sqlite3` path as a directory. A development build without Hybrid
+support cannot read the format marker, but the directory prevents it
+from opening or creating a database at that path. Verify this with a
+disposable installation and a build from before migration 0014.
+
+For a [development database](../DEVELOPMENT.md#convert-a-development-database)
+at the top level, keep it in place until the operator stops services,
+backs up the installation and runs the conversion command. The command
+checkpoints SQLite, moves the database into `format-2/` and reserves
+the top-level path. Block restart on incomplete moves. Rollback requires
+the offline backup taken before conversion.
 Protect administrative credentials and backups separately.
 
 Private → Hybrid requires typing the canonical owner/name and confirming
@@ -322,9 +327,9 @@ under the requested parent and never accept a filesystem path or remote URL.
 A private space must be unrepresentable as an ordinary public fork source.
 Require dedicated space records and storage outside the ordinary repository
 root. A normal repository with a hidden flag risks accidental inclusion in
-old queries, command-line tooling and older server versions. Use private PR tables and share pure review logic with
-explicit storage and authorization inputs. Never duplicate the merge engine just
-to change its source selector.
+queries and tools that lack space support. Use private PR tables and
+share pure review logic with explicit storage and authorization inputs.
+Never duplicate the merge engine just to change its source selector.
 
 - Provision on demand. A one-off upload needs no Git store. For a private
   branch, seed only a chosen readable public revision and its ancestors,
@@ -474,7 +479,7 @@ writes in Hybrid until they use isolated validation and the same policy.
 Preserve ordinary Public and Private functionality. Support normal merge
 checks on managed public PRs by preparing objects outside served storage
 and rechecking the approved tree at admission. Prevent direct writes to
-managed refs, including pushes through aliases and old clients.
+managed refs, including pushes through aliases and clients without mode support.
 
 ### Durable result and recovery
 
@@ -583,7 +588,7 @@ permissions, a journal, crash recovery or PR creation.
 ## Acceptance gates
 
 0. Create each mode and exercise every mode transition with both clients.
-   Test a concurrent push via an alias, an older server, an ordinary
+   Test a concurrent push via an alias, a build without Hybrid, an ordinary
    visibility edit, a queued merge, a lost acknowledgment and a restore
    mid-transition. Keep a pre-Hybrid clone, fetch and pull public changes
    over smart HTTP, and verify the public remote cannot supply any private
@@ -597,7 +602,7 @@ permissions, a journal, crash recovery or PR creation.
 2. Exercise a file-only invitation and a full private PR with a comment,
    concurrent updates and a merge. Verify from independent clones that
    public refs and public object contents remain unchanged. Check public
-   forks, old clients, search, recent order, counts and event queues.
+   forks, clients without mode support, search, recent order, counts and event queues.
 3. Add, revoke and re-add members during reads and writes. Test simultaneous
    direct and team seats, account recovery, stale browser tabs, an idle
    CLI, public → private → public and a renamed project. Prove what is
@@ -605,7 +610,8 @@ permissions, a journal, crash recovery or PR creation.
 4. Interrupt provisioning, a push, a merge and any public export before
    and after each durable boundary. Replay the same request through a
    restart. Compare disk, database, permissions and independently fetched
-   history. Exercise offline restore with withdrawn access and an old host.
+   history. Exercise offline restore with withdrawn access and a build
+   from before migration 0014.
 5. Verify the publication manifest in a fresh public clone, including
    the complete reachable history and event list.
    Check a deleted draft, an unselected file, an unchanged private prefix

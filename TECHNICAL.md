@@ -5,13 +5,13 @@
 Use this guide to run a single Linux installation. For daily work, see
 [repository access](#give-a-reviewer-access), [the merge queue](#run-the-queue),
 [mirrors](#run-a-mirror) and [workflows](#run-checks-on-a-branch-or-pull-request).
-Before changing an existing host, read [Backup](#back-up-the-installation),
-[Upgrade](#upgrade-an-existing-host) and [Restore](#restore-an-offline-copy).
+After setup, plan how you'll [back up the installation](#back-up-the-installation)
+and [restore it offline](#restore-an-offline-copy).
 
 For a persistent host, follow the [Docker Compose and systemd guide](docs/deployment.md).
 It covers [first setup](docs/deployment.md#before-you-start),
 [repository timers](docs/deployment.md#repository-timers) and
-[stopping services for upgrades](docs/deployment.md#upgrade-or-switch-deployments).
+[switching deployment methods](docs/deployment.md#upgrade-or-switch-deployments).
 The foreground commands below assume a native checkout. For Compose, use
 the [container equivalents](docs/deployment.md#docker-compose).
 
@@ -439,8 +439,8 @@ Investigate a mismatch before reopening access.
    for remaining Git processes and verify the repository state.
 2. Copy **all** of `GIT_PLATFORM_DATA` together, including hidden files,
    keys, database, any remaining `-wal` and `-shm` files, Git repositories
-   and pending work. Include `format-2`, `hybrid`, `spaces` and the
-   reserved `platform.sqlite3` directory on Hybrid installations.
+   and pending work. Include `format-2`, the reserved `platform.sqlite3`
+   directory and any `hybrid` and `spaces` stores.
 3. Protect the backup like the live installation. Keep external receiver
    and mirror credentials and the file withdrawal record separate. Verify
    the copy opens with the same release in an isolated offline directory.
@@ -448,31 +448,32 @@ Investigate a mismatch before reopening access.
 
 ## Upgrade an existing host
 
-For Compose or systemd, use the
+When you install a future update with Compose or systemd, use the
 [deployment upgrade steps](docs/deployment.md#upgrade-or-switch-deployments)
 with the checks below.
 
 Start with a verified [offline backup](#back-up-the-installation). Keep
-writers stopped. Check for existing refs under `refs/git-platform`,
-including `refs/git-platform/proposals`, before upgrading older hosts.
-If an upgrade reports a collision, preserve the affected repository and
-inspect the refs offline. If an earlier merge is still publishing or needs
-recovery, use the previous release to [reconcile it](#recover-an-interrupted-merge)
-before retrying.
+writers stopped. If a merge is still publishing or needs recovery,
+[reconcile it](#recover-an-interrupted-merge) with the build that started the
+merge before you change the code. Check for collisions in the reserved
+`refs/git-platform` namespace, including `refs/git-platform/proposals`.
+If a migration reports a collision, preserve the affected repository
+and inspect the refs offline.
 
 Set `GIT_PLATFORM_DATA` to the original directory. For a foreground host,
 check the path before running `./scripts/setup.sh` from the new checkout root.
-Skip the first account creation step when restarting the server. For an installation
-where the top-level `platform.sqlite3` is still a **file**, follow the
-[one-time Hybrid upgrade](docs/hybrid-guide.md#operator-checklist) if you
-want Hybrid support. Fresh installations already have it. Leave the
-reserved directory in place. Verify repository names, access and branch
-tips, then [refresh discovery](#refresh-discovery-after-an-upgrade-or-restore).
+Skip account creation when restarting the server. Leave the reserved
+`platform.sqlite3` directory in place. For a database from a development
+build that used a file at that path, see the
+[storage conversion steps](DEVELOPMENT.md#convert-a-development-database).
+Verify repository names, access and branch tips, then
+[refresh discovery](#refresh-discovery-after-an-upgrade-or-restore).
 
 Use the complete pre-upgrade backup with its matching release for rollback.
-Older releases may give scoped tokens wider access. Reversing an upgrade
-can also lose names, fork submissions, approvals, files, jobs, delivery
-history, pins, advice or receipts. The [migration checks](DEVELOPMENT.md#upgrade-and-rollback-checks)
+Development builds without token scopes may give tokens wider access.
+Reversing a migration can also lose names, fork submissions, approvals,
+files, jobs, delivery history, pins, advice or receipts.
+The [migration checks](DEVELOPMENT.md#upgrade-and-rollback-checks)
 explain when reversal is refused.
 
 ## Restore an offline copy

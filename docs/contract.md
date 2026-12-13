@@ -1,6 +1,8 @@
 # Local hosting contract
 
-This document describes the original hosting and review API. The
+This document describes the base hosting and review API. The
+[identity contract](identity.md#stage-2-interface) takes precedence for
+anonymous access, grant management, HTTPS and repository fields. The
 [collaboration contract](collaboration.md) adds private issue tracking,
 inline threads, search and notifications under the same prefix.
 The [tooling contract](tooling.md#api-access-from-scripts) covers the
@@ -54,7 +56,7 @@ Only Git remotes use owner/name as the lookup key. See [example responses](fixtu
   insufficient role 403. Git challenges missing credentials with Basic.
 - Errors use {code,detail}. Validation uses 400, conflicts 409, size limits
   413 and temporary failures 503. A stale comparison returns 409 with
-  code revision_changed. Use explicit limits for this release. Never present
+  code revision_changed. Enforce the documented limits. Never present
   a truncated list or patch as complete.
 - After checking access, return 409 comparison_unavailable for a missing
   comparison branch or lost common ancestor on an existing PR. Keep the
@@ -127,7 +129,8 @@ Clients retain the key for retry.
 - POST /pulls/{number}/comments with {body,base_oid,head_oid,request_id}
   returns Comment {id,author,body,base_oid,head_oid,created_at}. Reject
   an unseen submission if either displayed tip changed. Show earlier
-  comments with their original revision. No inline anchors in this release.
+  comments with their original revision. For inline anchors, use the
+  [line discussion endpoints](collaboration.md).
 
 Resolve both branch tips once per comparison operation and use the captured
 object IDs for all subsequent Git reads. On an existing PR, missing branches

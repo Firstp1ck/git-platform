@@ -45,9 +45,9 @@ latency, browser rendering and other hosts can change the result.
 
 ## Reproduce the comparison
 
-Prepare both versions with the locked backend environment and the same
-built frontend. Use the [same benchmark script](../tests/perf_bench.py)
-in each checkout, including the older one. Run the first command from the
+Prepare both development commits with the locked backend environment
+and the same built frontend. Use the [same benchmark script](../tests/perf_bench.py)
+in both checkouts. Run the first command from the
 baseline and the second from the version being measured, pointing both at
 the same results file. Repeat with `--scale typical`.
 

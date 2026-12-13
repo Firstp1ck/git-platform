@@ -35,8 +35,8 @@ changes to the repository, independent of the date it was starred.
 - Keep earlier list and star endpoints compatible. Use a separate paged
   read for the new controls. Apply the same filters and ordering in the
   CLI, including JSON output. Never quietly filter just the current page.
-  With an older host keep ordinary lists usable and explain missing
-  filters. Do not label partial matches as complete.
+  If the server lacks filtering, keep ordinary lists usable and explain
+  which filters are unavailable. Do not label partial matches as complete.
 
 ## Public pins
 
@@ -83,9 +83,9 @@ tip. Count regular files by recognized extension, without opening blobs.
 Show the basis of the estimate. Cache by repository ID, visibility
 version and tip. A changed tip or audience invalidates the cached answer.
 A failed or incomplete scan is unknown. Keep ordinary lists and Code
-available even if an estimate stays unknown. Include a way to rebuild the
-index on upgraded installations without changing the reported last
-change. Verify coverage and ranking with disjoint project sets.
+available even if an estimate stays unknown. Rebuilding the index must
+preserve the reported time of the last change. Verify coverage and
+ranking with disjoint project sets.
 
 ## Switch repository
 
@@ -100,9 +100,8 @@ or a new issue, PR, general comment, line discussion or reply. Use the
 server's observation time. Visits, clones, failed pushes, retries,
 cache rebuilds and personal stars never bump a row. A mixed push counts
 if an allowed ref changed. A late recovery must not displace a more
-recent event. Use a deterministic tie-breaker. Preserve unknown times
-for older repositories with no recorded events rather than dating them
-all at upgrade time.
+recent event. Use a deterministic tie-breaker. Leave the time unknown for
+repositories with no recorded events. Never use the migration time.
 
 Compare branch and tag refs under the existing writer lock. Before
 receive-pack record enough information to reconcile an interruption.
@@ -359,9 +358,9 @@ service_unavailable and discard the captured data. A concurrent push
 can leave a coherent earlier commit on screen. Refresh replaces both
 the list and the README together.
 
-For older servers only, 404 not_found on overview falls back once to
-the ordinary root tree. A missing branch, hidden repository, changed
-audience or failed authorization must never trigger that fallback.
+If overview returns 404 not_found, fall back once to the root tree.
+A missing branch, hidden repository, changed audience or failed
+authorization must never trigger that fallback.
 Keep the previous subfolder, file, line and tag routes. A plain README
 or README.txt uses wrapped preformatted text. In Markdown recognize
 at least headings and fenced blocks. Display unsupported markup as
@@ -499,8 +498,9 @@ Invalidate the old estimate before clearing the pending state for a
 changed or uncertain tip.
 
 Provide `manage.py refresh_discovery REPO_ID` and an explicit `--all`
-alternative for an upgrade. Require exactly one of these. Visit ready
-repositories in ID order, one lock at a time. Reconcile pending receives,
+option to rebuild the index after migration or restore. Require exactly
+one of these. Visit ready repositories in ID order, one lock at a time.
+Reconcile pending receives,
 respect unresolved merge recovery and rebuild estimates. Report IDs and
 counts for refreshed, incomplete and failed repositories. Continue
 past a busy repository.
@@ -512,16 +512,16 @@ the first recovery of an actual ref change.
 ### Upgrade and rollback
 
 Migration 0012 follows 0011. Keep the existing tables and triggers
-intact. A legacy merge in publishing or recovery_required lacks a
-reliable publication start time. Before changing the schema, refuse
-the upgrade and identify affected repository IDs. With the old release
-and writers stopped, resolve each with reconcile_merges and rerun the
-upgrade. Backfill the latest known changes from Activity source rows,
+intact. A merge in publishing or recovery_required under schema 0011
+lacks a reliable publication start time. Refuse the migration before
+changing the schema and identify affected repository IDs. Stop writers,
+run reconcile_merges with the build that started the merge, then retry
+the migration. Backfill the latest known changes from Activity source rows,
 releases and the existing verified “Merge pull request” audit events.
 Historical audit times approximate publication and can reflect later
 verification. New merges record the start of publication.
 Leave all other change times unknown. Never read Git from the migration.
-Run the refresh command after upgrade. Include this step on an offline
+Run the refresh command after migration. Include this step on an offline
 restore after checking merge recovery.
 
 Enforce one pin per repository and slot for each user with slots 1–12.
@@ -538,7 +538,7 @@ Keep pin versions nonnegative and monotonic. Bound submitted versions
 to 18 decimal digits and repository IDs to the existing positive ID
 grammar. Reject duplicate IDs and embedded spaces.
 
-A clean reverse and reapply must preserve the older guards. Refuse
+A clean reverse and reapply must preserve the guards from 0011. Refuse
 reversal with any saved pin order or version, pin receipt including a
 no-op, pending receive, unresolved publication time or recorded push
 time that cannot be backfilled. Compare the current latest change
@@ -588,7 +588,7 @@ not imply a failed save. JSON success is always the original
 receipt. On a conflict direct the user to pins show. On 404 not_found
 for an unavailable new route, keep the normal exit 1 and point to the
 existing commands where applicable. Never drop a requested filter to
-produce a successful result on an older host. For gp profile pins USER
+make a request succeed. For gp profile pins USER
 a 404 not_found can also mean the person is hidden or absent. Explain
 both possibilities in human output and suggest gp profile show USER.
 Preserve the original error in JSON mode.
@@ -600,9 +600,9 @@ the general client. Only the two library pages have paging descriptors.
 For /library and /library/stars only, teach gp api to accept the
 ascending page descriptor with response object, max 25 and opt_in false.
 Allow a single GET including --query page=2. Reject --paginate, which
-requires a descending before cursor. An older gp can still consume
-the catalog and use familiar operations. Keep the nine excluded reads
-and 14 permitted general writes unchanged.
+requires a descending before cursor. A gp build without support for page
+cursors must still read the catalog and run supported operations. Keep the
+nine excluded reads and 14 permitted general writes unchanged.
 
 Validate the library envelope in both gp api and the dedicated commands,
 even though the catalog labels it object. Validate a supplied page
@@ -632,7 +632,7 @@ receipt replay, client false and body confirm, ids, request_id, version.
 Keep / for signed-in Repositories and /starred for Stars. Use the
 library query parameters directly in the address, including page.
 Preserve a nonempty query on / through the login redirect. The public
-Explore search keeps its own controls. Accept a legacy before cursor
+Explore search keeps its own controls. Accept the before cursor
 only as the sole parameter on /starred, using the existing positive
 ID grammar. Keep those links on the original list until a new search.
 Provide a link back to the first page. Reject mixed cursors, before on
@@ -646,14 +646,14 @@ user's own profile.
 Show pins above the repository and activity tabs on /people/{user}.
 Fetch the profile and pins independently. A profile with zero owned
 repositories and zero contributions can still have public pins. Keep
-the ability to read a profile when an older host lacks the pins route.
+the profile readable when the server lacks the pins route.
 
 A pins 404 can also mean the person just lost their last public pin.
 Immediately hide the biography, pins and profile lists. Ignore older
 in-flight replies and request the profile again. Only a fresh success
 can redisplay the profile. A 404 on that read means the person is
 unavailable. On success check the public catalog for the pins route
-to distinguish an older host from a transient change. Offer a manual
+to distinguish a missing endpoint from a transient change. Offer a manual
 retry when support is present or uncertain. Avoid automatic retry loops.
 A 404 from any profile tab likewise clears stale profile details.
 
@@ -673,8 +673,8 @@ Never offer a stale destination as the current selection.
 
 On 404 not_found for a new route, isolate the unavailable feature.
 On the home and Stars pages offer an explicit link to an unfiltered
-legacy list whenever any library parameter was supplied, including
-sort or page alone. Only a visit with no query can load the old list
+list whenever any library parameter was supplied, including sort or
+page alone. Only a visit with no query can load that list
 automatically with a notice. Keep existing sign-in and
 repository denial handling for 401, 403 and 404 repository_not_found.
 Do not treat a missing person as a missing host feature.

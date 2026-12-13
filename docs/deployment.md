@@ -5,15 +5,17 @@ Choose [Docker Compose](#docker-compose) for a self-hosted server or
 jobs as user services. Both run one web server on one Linux machine.
 Use native Linux if you plan to execute repository workflows.
 
-**Already have data?** Go to [Upgrade or switch deployments](#upgrade-or-switch-deployments).
-The first-install steps create a new installation.
-
 ## Before you start
 
 Use Bash in the checkout root as a dedicated, unprivileged account.
-Keep the checkout available after installation. Pick a new private directory
-on local storage outside the checkout and any web root. Run this once for
-either method.
+Keep the checkout available after installation. Choose a new directory
+for Git Platform's accounts, repositories and uploads. Use local storage
+outside the checkout and any web root. Use a canonical absolute path with no
+spaces or symlinks.
+
+The default port is `8000`.
+To change it, export `GIT_PLATFORM_PORT` with a value from 1024 to 65535
+before running these commands. Run them once for either method.
 
 ```bash
 export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
@@ -22,10 +24,11 @@ export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
 
 [Configure](../deploy/configure) creates the directory with mode `0700`
 and writes the account's numeric UID and GID, absolute data path and port
-to a private, ignored `.env` in the checkout root. It refuses existing
-destinations. To select another port, export `GIT_PLATFORM_PORT` before
-running it. Use a port from 1024 to 65535 and a canonical path with no
-spaces or symlinks. Keep this shell open for setup.
+to a private, ignored `.env` in the checkout root. If either the directory
+or `.env` already exists, the script stops without replacing it.
+Keep this shell open for the rest of setup. If you later
+[switch between Compose and systemd](#upgrade-or-switch-deployments),
+keep the same configuration.
 
 Use plain `NAME=value` lines in `.env`, with literal absolute paths.
 Keep shell variables consistent with that file. Compose gives exported
@@ -173,9 +176,11 @@ Creating another key changes how the host recognizes approved integrations.
 
 ## Upgrade or switch deployments
 
-Use the same account and data path. Never run both deployments against
-the same installation. Before switching, disable automatic startup of the
-old host and retire its schedules.
+Use these steps when you switch between Compose and systemd or install a
+future update. Keep the same service account and data directory. Never
+run both deployments against the same installation. Before switching,
+disable automatic startup of the service you're replacing and retire its
+schedules.
 
 1. Pause external schedules. On native Linux, record enabled timers and
    stop them with `systemctl --user stop 'git-platform-job@*.timer'`.
@@ -183,10 +188,10 @@ old host and retire its schedules.
    `docker compose down`. For native upgrades spanning a reboot, disable
    automatic startup until verification is complete.
 2. Take and verify a [complete offline backup](../TECHNICAL.md#back-up-the-installation).
-   Keep the matching release, private `.env`, local overrides and worker
+   Keep the matching code, private `.env`, local overrides and worker
    settings. Store the external integration files separately.
-3. Prepare the new checkout. Preserve `.env` and the original absolute
-   data path. For an older checkout without `.env`, set
+3. Prepare the checkout. Preserve `.env` and the original absolute
+   data path. If you ran the server in the foreground without `.env`, set
    `GIT_PLATFORM_DATA`, `GIT_PLATFORM_USER` (numeric UID:GID) and
    `GIT_PLATFORM_PORT` by hand. Check [upgrade prerequisites](../TECHNICAL.md#upgrade-an-existing-host).
    Skip fresh configuration and account creation.

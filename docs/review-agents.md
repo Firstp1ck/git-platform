@@ -23,8 +23,8 @@ the host, repository ID, PR number and versioned inputs. Show where
 charges may apply and what the command reads. Never put credentials,
 diff text or provider responses into a command argument or URL. On a
 phone wrap long names and present the copy action before older results.
-With no enabled routes, explain who can enable them. With an older host,
-preserve the existing review and merge flow.
+With no enabled routes, explain who can enable them. If the server lacks
+review agent support, keep human review and merging available.
 
 The preview runs on the reviewer's machine. Show the exact instructions,
 paths and patch text, every omitted file and reason, destination,
@@ -382,7 +382,7 @@ before computing the digest or sending. Reject unknown preview fields.
 On 404 not_found from advice-policy show a section-level unavailable
 notice. Keep existing subscriptions, contribution policy, delivery
 history and human reviews usable. On this code give human CLI users
-an older-server hint while preserving JSON codes and exit status.
+a hint that the server may lack support. Preserve JSON codes and exit status.
 Do not interpret repository_not_found as a version mismatch. Handle
 403 advice_disabled as an unavailable route, refresh the policy and
 preserve unrelated work. Only a confirmed permission loss should

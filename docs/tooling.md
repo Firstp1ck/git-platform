@@ -202,9 +202,9 @@ what can safely be repeated and when to narrow the request.
 
 The CLI prints JSON for schema and general API calls. A single page
 returns the original JSON. Aggregated reads return {items,next:null} only
-on complete success. Treat a malformed success or unsupported older host
-as an explicit failure. Make credential checks and fallback behavior
-visible. Preserve existing command exit codes and human output.
+on complete success. Report a malformed success response or a missing
+server capability as an explicit failure. Make credential checks and
+fallback behavior visible. Preserve existing command exit codes and human output.
 
 ## Catalog format and script compatibility
 
@@ -283,9 +283,8 @@ An unfamiliar access, replay, response or paging value disables only
 that operation in the generic client. Refuse it before the target
 request. Missing required keys and wrong types still fail the catalog.
 Test an extra attribute and a future descriptor next to a known read.
-Report a missing route on an old server as an unsupported operation.
-Preserve commands that did not
-previously need the catalog. Never treat a path template as a URL.
+Report a missing route as an unsupported operation. Keep commands that
+work without the catalog available. Never treat a path template as a URL.
 
 For every allowed generic POST (replay receipt, pull or comment)
 require --request-id, insert its canonical
@@ -504,8 +503,8 @@ whole operation with exit 3.
 
 The tests use the fixture as an independent expectation. Ship no runtime
 dependency on the checkout's docs directory. For unsupported operations
-and bad command syntax return exit 2 before the target request. If an
-old host has no schema return its ordinary 404 and an upgrade hint.
+and bad command syntax return exit 2 before the target request. If the
+server lacks the schema route, return its 404 and a compatibility hint.
 Catalog reads do not count toward the 100 data pages. Preserve plain
 single-page results up to 8 MiB and terminal-safe JSON even on a TTY.
 If a pull list exceeds that budget, suggest --fields or a smaller page.

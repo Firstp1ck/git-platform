@@ -229,9 +229,9 @@ cancellation must never affect a new repository with the same name.
 Take a stopped-server backup of the complete installation before upgrading.
 Migration 0006 must refuse reversal before dropping any guard, column or
 table when aliases, pending forks or completed fork provenance exist.
-Otherwise the previous release could reassign an old remote or adopt an
-unpublished copy as an ordinary repository. Also protect authored Stage 3
-data such as biographies, stars and project boards from silent deletion.
+Without these guards, a build that lacks fork and alias support could
+reassign an old remote or adopt an unpublished copy as an ordinary
+repository. Protect biographies, stars and project boards from silent deletion.
 Allow a clean reverse with only reconstructible backfilled activity.
 Test that blocked reversal preserves the schema, guards and rows, and
 that a clean reverse and reapplication succeeds. For rollback restore the

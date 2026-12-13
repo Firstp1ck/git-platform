@@ -87,7 +87,7 @@ repository settings and installation recovery.
 Extend the [local API](contract.md) and [collaboration rules](collaboration.md).
 For Stage 2 this contract supersedes their anonymous-access restrictions,
 operator-only grant management, loopback-only client origin and original
-Repo fields. Keep the old commands, membership list and private defaults.
+Repo fields. Preserve the CLI commands, membership list and private defaults.
 Add 403 invalid_password for session password confirmation failures and
 429 rate_limited with Retry-After in whole seconds. Both use {code,detail}.
 
@@ -193,7 +193,7 @@ checking write permission and replay. An inaccessible row still returns
   grants. Readers and writers keep their established permissions.
   Limit direct grants, pending requests, teams and total team memberships
   to 1,000 each per repository. Reject increases beyond a limit with 413.
-  Allow reducing and updating larger sets of pre-upgrade direct grants.
+  Allow edits and removals if a migrated set of direct grants exceeds the limit.
   Page direct grants only, up to 1,000 per response, with optional after
   (an exclusive username). Return the last username as next only when
   more remain, otherwise null. Teams and requests stay complete on every
@@ -243,7 +243,7 @@ inside the mutation. Return 200 on successful account and recovery calls.
 
 - GET /account/tokens lists one's own active tokens newest ID first as
   {id,repo_id,scope,issuance_id}. Use the inbox envelope with optional
-  before and 50 items per page. Legacy tokens have null repo_id and
+  before and 50 items per page. Account tokens have null repo_id and
   issuance_id and scope account. Include a person's active tokens even
   after repository access ends. They can revoke them without membership.
   Account offers Newest and Older. Show an unavailable repository by
@@ -310,12 +310,11 @@ cannot distinguish clients. Never derive identity from forwarding headers.
 
 Apply the [offline restore steps](../README.md#verification-and-recovery)
 before allowing new traffic. A snapshot also restores prior visibility,
-teams, pending requests and recovery codes if that version supported them.
-Reconcile those settings against changes since the backup. Replace each
-affected recovery code with `issue_recovery USER` on versions that have
-the command. Earlier releases have no recovery codes. Reapply token
-revocation and change the password on either version. Test the old
-credentials against the restored copy before reopening it.
+teams, pending requests and any recovery codes it contains. Reconcile
+those settings against changes since the backup. Replace each affected
+recovery code with `issue_recovery USER`. Reapply token revocations and
+change affected passwords. Test the old credentials against the restored
+copy before reopening it.
 
 ### Origin and clients
 
@@ -380,10 +379,9 @@ issue show, pr list, pr show, pr files, pr patch, pr issues and pr threads.
 Reject other combinations locally. Preserve API codes without a token.
 Human repository rows show ID, owner/name, visibility, role and clone URL
 in that order. Distinguish a read-only token from a commenting reader.
-Keep old commands
-requiring a token otherwise. Add these commands
-with the same human and JSON conventions. Use --request-id for receipt
-writes. Secret changes stay with the CSRF-protected account page or the
+Preserve token requirements for commands outside anonymous mode.
+Use the same human and JSON conventions for these commands. Use
+--request-id for receipt writes. Secret changes stay with the CSRF-protected account page or the
 local operator so a bearer token alone cannot create credentials.
 
 - explore [--before ID], repo show R, repo visibility R private|public --confirm OWNER/NAME
@@ -394,11 +392,12 @@ local operator so a bearer token alone cannot create credentials.
 
 ### Verification
 
-Upgrade existing installations with every repo still private. Verify
+Migrate a test database from the private-only development schema and
+verify that every repository stays private. Check
 anonymous discovery, clone and denial after unpublishing, invalid explicit
 credentials, reader and writer intersections, role downgrade and access
 through a second team, operator audit, recovery replay and session loss.
-Check direct links, paged results, current access on replay and old token
+Check direct links, paged results, current access on replay and migrated token
 compatibility. Exercise host validation and HTTPS through a disposable
 proxy. A successful local test never authorizes public deployment.
 

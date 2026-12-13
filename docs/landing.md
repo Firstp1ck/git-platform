@@ -235,17 +235,17 @@ shapes. Add state (open, closed or merged) to each Pull on GET R/pulls
 and GET P. POST R/pulls returns the creation snapshot with state open
 even on replay after a later close or merge. Refresh before displaying
 current state. Use the separate summary for all merge actions.
-Existing board clients accept only open for PRs. New clients request
+To display PR state on boards, clients request
 GET R/projects/{id}?lifecycle=1 and GET R/project-targets?kind=K&lifecycle=1
 for K equal to issue or pull. Accept only the literal 1 when supplied.
 Return 400 invalid_input for other values, repeated or unknown fields.
-With this flag report the actual PR state. Without it preserve the old
-representation. Older board clients will therefore label closed or
-merged PRs as open. Issue state stays independent of PR state and column.
+With this flag report the actual PR state. Without it the response labels
+every PR open, even if closed or merged. Issue state stays independent
+of PR state and column.
 
-For an older server retry each of these two GETs once without lifecycle
-only on 400 invalid_input. Preserve other errors. Accept a legacy Pull
-without state. Treat missing lifecycle as unknown, preserve the original
+Retry either GET once without lifecycle only on 400 invalid_input.
+Preserve other errors. Accept a Pull without state. Treat missing
+lifecycle as unknown, preserve the original
 JSON in CLI output and withhold merge controls until a valid summary
 arrives. Never retry a write against a different contract.
 
@@ -414,8 +414,8 @@ merge. Never display a receipt as success at landing.
   [--checks COMMA_LIST] [--queue-only]
 - policy remove R --branch NAME --version V
 
-Update project show R ID to send lifecycle=1 with the same legacy
-fallback as the website. Accept closed and merged PR cards.
+Update project show R ID to send lifecycle=1 with the same fallback
+as the website. Accept closed and merged PR cards.
 
 Policy set enables protection. Omitted checks mean none. Omitted
 --queue-only means direct publication is allowed. Policy remove sends
@@ -459,7 +459,7 @@ Try a competing writer on restart. Verify session expiry, logout, rotation,
 recovery with an old session row, token replacement and removal of one
 of two writer grants. Race a summary and verification against a private
 interval. Test both directions of client compatibility. Verify
-old data and guard SQL on upgrade and offline restore. Check lifecycle
+migrated data and SQL guards after migration and offline restore. Check lifecycle
 counts after backfill and direct inserts. Include an old PR with a deleted
 branch and a collision in a populated Stage 3 backup. Cover author,
 reviewer, guest, reader, scoped writer and revoked access in both clients.

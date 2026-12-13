@@ -127,7 +127,7 @@ must reconcile pending work before enabling execution or delivery.
 
 ### What counts at merge time
 
-Keep the manual check history and legacy review response shapes. Provide
+Preserve manual check history and the review response format. Provide
 a separate member-only endpoint for runner results. Use the existing
 checks_required blocker once if either kind is incomplete. Do not reveal
 private workflow names, count, logs or triggers through guest responses.

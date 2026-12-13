@@ -19,13 +19,12 @@ server disables repository-supplied hooks.
 
 **Setup runs migrations.** For development, choose a new absolute path
 outside the checkout on a local filesystem. Never point tests or a second
-checkout at a live installation. For an existing host, first follow
-[the offline upgrade procedure](TECHNICAL.md#upgrade-an-existing-host).
+checkout at a live installation. To test migrations, work on an
+[offline copy](TECHNICAL.md#restore-an-offline-copy).
 
-For a **fresh installation**, start at the checkout root in Bash. Choose
-an unused directory for data. This
-example uses the default path. For a separate development copy, choose a
-different path and keep it set for every command.
+Start at the checkout root in Bash. The example uses the default data
+path. If it's already in use, choose a different path and keep it set
+for every command.
 
 ```bash
 export GIT_PLATFORM_DATA="$HOME/.local/share/git-platform"
@@ -100,10 +99,11 @@ comment response, revoke access and exercise recovery on loopback.
 
 With the full Git history available, run
 `./scripts/check-restore.sh --browser`. [The restore script](scripts/check-restore.sh)
-extracts previous releases without changing branches. It checks populated
-upgrades and old clients, including a host without Discussions, an older
-public clone after enabling Hybrid and restored mirrors that must stay
-paused. Omit `--browser` to skip the web compatibility checks.
+extracts development snapshots from Git without changing branches.
+It tests migrations with populated databases and runs clients against
+servers with different features. It also checks that a public clone
+created before enabling Hybrid still sees only public work and that
+restored mirrors stay paused. Omit `--browser` to skip the web checks.
 
 ### Deployment checks
 
@@ -147,18 +147,37 @@ CLI, Git and HTTP workloads and the two installation sizes.
 
 ## Upgrade and rollback checks
 
-Exercise upgrades against populated data and verify refused downgrades
+The migration numbers below identify schema changes during development.
+Test them against populated data and verify refused downgrades
 leave the installation intact. Use the [offline recovery procedure](TECHNICAL.md#restore-an-offline-copy)
 for an actual rollback. The [migrations](backend/hosting/migrations)
 guard more than the current rows visible in the UI.
 
 | Migration | What to check |
 | --- | --- |
-| 0005 and 0006 | An older binary would treat scoped tokens as unrestricted credentials. Preserve aliases, pending and completed forks and authored discovery data. |
+| 0005 and 0006 | Code without token scopes would treat scoped tokens as unrestricted credentials. Preserve aliases, pending and completed forks and authored discovery data. |
 | 0007 | Check for collisions with the reserved `refs/git-platform` namespace before adding merge evidence. Preserve reviews, branch policies and attempts. |
 | 0008 to 0010 | Check retained files and package credentials, workflow history and credentials, delivery records and contribution receipts before reversal. |
 | 0011 | Policy changes, shared advice and even receipts for unchanged policy settings can prevent rollback. |
-| 0012 | Resolve in-flight merge publications with the previous release first. Check pins, receipts and whether backfill would change recorded activity. |
+| 0012 | Resolve in-flight merge publications with the build that started them. Check pins, receipts and whether backfill would change recorded activity. |
 | 0013 | Check `refs/git-platform/proposals` for existing refs. Protect submitted revisions, contributions and receipts. |
-| 0014 | Test both fresh and legacy layouts. Check that earlier binaries cannot reopen an installation upgraded for Hybrid. |
+| 0014 | Test initial setup and conversion from a development database. Check that a build without Hybrid support cannot open the converted installation. |
 | 0015 | Preserve mirror history and receipts, including after removal. Check that restored mirrors require approval again. |
+
+### Convert a development database
+
+Use this procedure only if a development build stored its database in a
+**file** at `$GIT_PLATFORM_DATA/platform.sqlite3` and you need Hybrid.
+Standard setup reserves that path as a **directory**. Leave it in place.
+
+1. Stop the server, scans, workers and timers. Take a
+   [complete offline backup](TECHNICAL.md#back-up-the-installation).
+   Verify that the build that created the database can open the backup
+   in a separate offline location.
+2. With the current checkout and the same private data directory, run
+   `uv run --locked python manage.py migrate --noinput` from `backend/`.
+   Then run `uv run --locked python manage.py enable_hybrid` offline.
+
+Conversion preserves repository modes and blocks builds without Hybrid
+support from opening the installation. Rollback requires the offline
+backup and its matching build.
