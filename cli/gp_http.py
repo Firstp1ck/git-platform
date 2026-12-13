@@ -5,9 +5,7 @@ import json
 import math
 import re
 import signal
-import ssl
 import time
-from dataclasses import dataclass, field
 
 from gp_response import positive, slug, unique_fields
 from gp_transfer import verified_content
@@ -61,6 +59,16 @@ def strict_json(value, *, general=False):
     )
 
 
+def _new_connection(scheme, host, timeout, ssl_context=None):
+    if scheme == "https":
+        if ssl_context is None:
+            import ssl
+
+            ssl_context = ssl.create_default_context()
+        return http.client.HTTPSConnection(host, timeout=timeout, context=ssl_context), ssl_context
+    return http.client.HTTPConnection(host, timeout=timeout), ssl_context
+
+
 def exchange(
     origin,
     token,
@@ -90,21 +98,46 @@ def exchange(
     # Connect directly. No proxy discovery, URL resolution or redirect handling.
     scheme, host = origin.split("://")
     timeout = 60 if transfer else 15
-    if scheme == "https":
-        connection = http.client.HTTPSConnection(
-            host, timeout=timeout, context=ssl.create_default_context()
-        )
-    else:
-        connection = http.client.HTTPConnection(host, timeout=timeout)
+    reusable = client is not None and not transfer and basic is None and client.origin == origin
     # A socket timeout alone allows a peer to keep the CLI waiting byte by byte.
     seconds = 60 if transfer else 30
     if client:
         seconds = min(seconds, remaining(client.end))
     previous = signal.signal(signal.SIGALRM, deadline_expired)
+    connection = None
+    keep_alive = False
     try:
         signal.setitimer(signal.ITIMER_REAL, seconds)
-        connection.request("GET" if body is None else "POST", path, body, headers)
-        with connection.getresponse() as response:
+        method = "GET" if body is None else "POST"
+        for attempt in range(2):
+            reused = False
+            if reusable and client._conn is not None:
+                connection = client._conn
+                client._conn = None
+                connection.timeout = timeout
+                reused = True
+            else:
+                connection, ssl_ctx = _new_connection(
+                    scheme, host, timeout, client._ssl_ctx if client is not None else None
+                )
+                if client is not None and ssl_ctx is not None:
+                    client._ssl_ctx = ssl_ctx
+            try:
+                connection.request(method, path, body, headers)
+                response = connection.getresponse()
+                break
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                ConnectionResetError,
+                BrokenPipeError,
+            ):
+                connection.close()
+                connection = None
+                if reused and body is None and attempt == 0:
+                    continue
+                raise
+        with response:
             status = response.status
             if client:
                 client.retry_after = retry_delay(response.headers)
@@ -122,6 +155,8 @@ def exchange(
             data = response.read(limit + 1)
             if len(data) > limit or response.length:
                 return status, None
+            if reusable and not response.will_close and 200 <= status < 300:
+                keep_alive = True
             if client:
                 client.size = len(data)
                 if status < 300:
@@ -131,13 +166,18 @@ def exchange(
                         or response.headers.get_content_type() != kind
                         or "Content-Encoding" in response.headers
                     ):
+                        keep_alive = False
                         return status, None
                     if basic:
                         return status, data
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
-        connection.close()
+        if connection is not None:
+            if keep_alive and client is not None:
+                client._conn = connection
+            else:
+                connection.close()
     try:
         result = strict_json(data.decode("utf-8"), general=client is not None)
     except (ValueError, RecursionError):
@@ -167,17 +207,60 @@ def api_error(data, token):
     )
 
 
-@dataclass
 class Client:
-    origin: str
-    token: str | None = field(repr=False)
-    name: str | None = None
-    source: str = "environment"
-    expected: str | None = None
-    identity: dict | None = None
-    end: float = field(default_factory=lambda: time.monotonic() + 120)
-    size: int = 0
-    retry_after: int | None = None
+    __slots__ = (
+        "origin",
+        "token",
+        "name",
+        "source",
+        "expected",
+        "identity",
+        "end",
+        "size",
+        "retry_after",
+        "_conn",
+        "_ssl_ctx",
+    )
+
+    def __init__(
+        self,
+        origin,
+        token,
+        name=None,
+        source="environment",
+        expected=None,
+        identity=None,
+        end=None,
+        size=0,
+        retry_after=None,
+    ):
+        self.origin = origin
+        self.token = token
+        self.name = name
+        self.source = source
+        self.expected = expected
+        self.identity = identity
+        self.end = time.monotonic() + 120 if end is None else end
+        self.size = size
+        self.retry_after = retry_after
+        self._conn = None
+        self._ssl_ctx = None
+
+    def close(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            finally:
+                self._conn = None
+
+    def __del__(self):
+        conn = getattr(self, "_conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            self._conn = None
 
     def api(self, path, body=None, *, action=None, limit=MAX_JSON):
         try:

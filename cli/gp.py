@@ -2,23 +2,15 @@
 """Git platform client for loopback HTTP or a trusted HTTPS origin."""
 
 import argparse
-import http.client
+import importlib
 import json
 import os
 import re
-import shlex
 import signal
 import sys
-import uuid
 from urllib.parse import urlencode
 
 import gp_accounts
-import gp_advice
-import gp_api
-import gp_integrations
-import gp_personal
-import gp_runs
-import gp_tools
 from gp_accounts import configured_origin as configured_origin
 from gp_accounts import dispatch_credential, package_credential
 from gp_http import Failure, api_error, exchange, strict_json
@@ -49,6 +41,56 @@ from gp_transfer import (
     publish_file,
     read_upload,
 )
+
+
+_CLI_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+class _Lazy:
+    __slots__ = ("_name", "_module")
+
+    def __init__(self, name):
+        self._name = name
+        self._module = None
+
+    def __getattr__(self, attr):
+        module = self._module
+        if module is None:
+            added = _CLI_DIR not in sys.path
+            if added:
+                sys.path.insert(0, _CLI_DIR)
+            try:
+                module = importlib.import_module(self._name)
+            finally:
+                if added and _CLI_DIR in sys.path:
+                    sys.path.remove(_CLI_DIR)
+            self._module = module
+        return getattr(module, attr)
+
+
+gp_advice = _Lazy("gp_advice")
+gp_api = _Lazy("gp_api")
+gp_integrations = _Lazy("gp_integrations")
+gp_personal = _Lazy("gp_personal")
+gp_runs = _Lazy("gp_runs")
+gp_tools = _Lazy("gp_tools")
+http_client = _Lazy("http.client")
+shlex = _Lazy("shlex")
+uuid = _Lazy("uuid")
+
+PERSONAL_ACTIONS = {"library", "recent", "feed", "profile_pins", "pins_show", "pins_set", "overview"}
+
+
+def is_integration(action):
+    return action.startswith(("hook_", "contribution_"))
+
+
+def is_automation(action):
+    return action.startswith(("workflow_", "run_")) or action in (
+        "runner_checks",
+        "pr_run",
+        "dispatch_tokens",
+    )
 
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
@@ -224,10 +266,14 @@ def canonical_uuid(value):
     return value
 
 
+def _parse_uuid(value):
+    return uuid.UUID(value)
+
+
 def retryable(parser, *, canonical=False):
     parser.option(
         "--request-id",
-        type=canonical_uuid if canonical else uuid.UUID,
+        type=canonical_uuid if canonical else _parse_uuid,
         help="retry an identical submission with its original UUID",
     )
 
@@ -759,6 +805,191 @@ def tooling_commands(commands):
     retryable(api, canonical=True)
 
 
+TOP_LEVEL_COMMANDS = (
+    ("account", "account", None),
+    ("doctor", "doctor", None),
+    ("browse", "browse", None),
+    ("schema", "schema", None),
+    ("api", "api", None),
+    ("explore", "explore", None),
+    ("repo", "repo", None),
+    ("access", "access", None),
+    ("team", "team", None),
+    ("library", "library", None),
+    ("recent", "recent", None),
+    ("feed", "feed", None),
+    ("overview", "overview", None),
+    ("pins", "pins", None),
+    ("starred", "starred", None),
+    ("activity", "activity", None),
+    ("profile", "profile", None),
+    ("project", "project", None),
+    ("code-search", "code-search", None),
+    ("attachment", "distribution", None),
+    ("tag", "distribution", None),
+    ("release", "distribution", None),
+    ("package", "distribution", None),
+    ("workflow", "automation", None),
+    ("run", "automation", None),
+    ("hook", "integration", "Manage repository event delivery"),
+    ("contribution", "integration", "Declare and moderate automated work"),
+    ("advice", "advice", "Preview a review, request it locally or share reviewed text"),
+    ("auth", "auth", None),
+    ("branches", "branches", None),
+    ("tree", "tree", None),
+    ("blob", "blob", None),
+    ("search", "search", None),
+    ("issue", "issue", None),
+    ("notifications", "notifications", None),
+    ("pr", "pr", None),
+    ("merge", "merge", None),
+    ("policy", "policy", None),
+)
+TOP_LEVEL_GROUPS = {name: group for name, group, _ in TOP_LEVEL_COMMANDS}
+
+
+def _selected_command(argv):
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token in ("-h", "--help", "--version", "--"):
+            return None
+        if token in ("--json", "--anonymous"):
+            i += 1
+        elif token == "--account":
+            i += 2
+        elif token.startswith("--account="):
+            i += 1
+        elif token.startswith("-"):
+            return None
+        else:
+            return token if token in TOP_LEVEL_GROUPS else None
+    return None
+
+
+def _build_command(commands, selected):
+    group = TOP_LEVEL_GROUPS[selected]
+    if group in ("account", "doctor", "browse", "schema", "api"):
+        if selected == "schema":
+            commands.add_parser("schema").set_defaults(action="schema")
+        elif selected == "api":
+            api = commands.add_parser("api", allow_abbrev=False)
+            api.set_defaults(action="api")
+            api.add_argument("path")
+            api.option("--method", choices=("GET", "POST"), default="GET")
+            api.add_argument("--query", action="append", default=[], metavar="KEY=VALUE")
+            api.option("--fields")
+            api.option("--paginate", nargs=0, default=False)
+            api.option("--input")
+            retryable(api, canonical=True)
+        else:
+            tooling_commands(commands)
+    elif group == "explore":
+        explore = commands.add_parser("explore", allow_abbrev=False)
+        explore.set_defaults(action="explore")
+        explore.option("--query", type=explore_query, help="literal part of owner/name")
+        explore.option("--kind", choices=("all", "original", "fork"))
+        paged(explore)
+    elif group in ("repo", "access", "team"):
+        repository_commands(commands)
+    elif group == "library":
+        library = commands.add_parser("library").add_subparsers(required=True)
+        for collection in ("repos", "stars"):
+            listing = library.add_parser(collection, allow_abbrev=False)
+            listing.set_defaults(action="library", collection=collection)
+            listing.option("--q", type=explore_query, help="literal part of owner/name")
+            listing.option("--owner", type=identifier)
+            listing.option("--ownership", choices=("all", "mine", "others"))
+            listing.option("--role", choices=("all", "owner", "writer", "reader", "visitor"))
+            listing.option("--visibility", choices=("all", "private", "public"))
+            listing.option("--kind", choices=("all", "original", "fork"))
+            listing.option("--language", choices=gp_personal.LANGUAGES)
+            listing.option("--min-stars", type=version)
+            listing.option("--days", choices=("7", "30", "90"))
+            sorts = ["changed", "name", "stars"]
+            if collection == "stars":
+                sorts.append("starred")
+            listing.option("--sort", choices=sorts)
+            listing.option("--page", type=library_page)
+    elif group == "recent":
+        recent = commands.add_parser("recent", allow_abbrev=False)
+        recent.set_defaults(action="recent")
+        recent.option("--q", type=explore_query, help="search all memberships and stars")
+    elif group == "feed":
+        commands.add_parser("feed", allow_abbrev=False).set_defaults(action="feed")
+    elif group == "overview":
+        overview = command(commands, "overview", "overview")
+        overview.option("--ref", required=True, type=git_branch, help="branch name")
+    elif group == "pins":
+        pins = commands.add_parser("pins").add_subparsers(required=True)
+        pins.add_parser("show", allow_abbrev=False).set_defaults(action="pins_show")
+        save = pins.add_parser("set", allow_abbrev=False)
+        save.set_defaults(action="pins_set")
+        save.option("--version", required=True, type=version)
+        selection = save.add_mutually_exclusive_group(required=True)
+        selection.add_argument(
+            "--ids", type=pin_ids, action=Once, help="ordered, comma-separated IDs"
+        )
+        selection.add_argument("--clear", action=Once, nargs=0, default=False)
+        save.option("--confirm-public", nargs=0, default=False, help=gp_personal.WARNING)
+        retryable(save, canonical=True)
+    elif group in ("starred", "activity"):
+        listing = commands.add_parser(selected, allow_abbrev=False)
+        listing.set_defaults(action=selected)
+        paged(listing)
+    elif group == "code-search":
+        search = commands.add_parser("code-search", allow_abbrev=False)
+        search.set_defaults(action="code_search")
+        search.option("--query", required=True, type=query_text)
+        search.option("--mode", required=True, choices=("literal", "regex", "symbol"))
+        search.option(
+            "--definitions", nargs=0, default=False, help="show only likely symbol definitions"
+        )
+        search.option("--repo", type=positive, metavar="ID")
+        search.option("--ref", help="branch name within --repo")
+        paged(search)
+    elif group in ("profile", "project"):
+        discovery_commands(commands)
+    elif group == "distribution":
+        distribution_commands(commands)
+    elif group == "automation":
+        automation_commands(commands)
+    elif group == "integration":
+        integration_commands(commands)
+    elif group == "advice":
+        advice_commands(commands)
+    elif group == "auth":
+        auth = commands.add_parser("auth").add_subparsers(required=True)
+        auth.add_parser("status").set_defaults(action="status")
+        for name in ("tokens", "package-tokens", "dispatch-tokens"):
+            tokens = auth.add_parser(name, allow_abbrev=False)
+            tokens.set_defaults(action=name.replace("-", "_"))
+            paged(tokens)
+    elif group == "branches":
+        command(commands, "branches", "branches")
+    elif group in ("tree", "blob"):
+        browse = command(commands, selected, selected)
+        browse.add_argument("--ref", required=True, help="branch name")
+        browse.add_argument(
+            "--path",
+            required=selected == "blob",
+            default="",
+            help="repository-relative path (tree defaults to root)",
+        )
+    elif group == "search":
+        search = command(commands, "search", "search")
+        search.option("--ref", required=True, help="branch name")
+        search.option("--query", required=True, type=query_text, help="case-sensitive literal")
+    elif group == "issue":
+        issue_commands(commands)
+    elif group == "notifications":
+        notification_commands(commands)
+    elif group == "pr":
+        pull_commands(commands)
+    elif group in ("merge", "policy"):
+        merge_commands(commands)
+
+
 def arguments(argv):
     for arg in argv:
         arg.encode("utf-8")
@@ -768,38 +999,15 @@ def arguments(argv):
     root.add_argument("--json", action="store_true", help="write API JSON to stdout")
     root.option("--anonymous", nargs=0, default=False, help="omit credentials for public reads")
     commands = root.add_subparsers(required=True)
-    tooling_commands(commands)
-    repository_commands(commands)
-    discovery_commands(commands)
-    distribution_commands(commands)
-    automation_commands(commands)
-    integration_commands(commands)
-    advice_commands(commands)
-    auth = commands.add_parser("auth").add_subparsers(required=True)
-    auth.add_parser("status").set_defaults(action="status")
-    for name in ("tokens", "package-tokens", "dispatch-tokens"):
-        tokens = auth.add_parser(name, allow_abbrev=False)
-        tokens.set_defaults(action=name.replace("-", "_"))
-        paged(tokens)
-
-    command(commands, "branches", "branches")
-    for name in ("tree", "blob"):
-        browse = command(commands, name, name)
-        browse.add_argument("--ref", required=True, help="branch name")
-        browse.add_argument(
-            "--path",
-            required=name == "blob",
-            default="",
-            help="repository-relative path (tree defaults to root)",
-        )
-
-    search = command(commands, "search", "search")
-    search.option("--ref", required=True, help="branch name")
-    search.option("--query", required=True, type=query_text, help="case-sensitive literal")
-    issue_commands(commands)
-    notification_commands(commands)
-    pull_commands(commands)
-    merge_commands(commands)
+    selected = _selected_command(argv)
+    if selected is not None:
+        _build_command(commands, selected)
+    else:
+        for name, _, help_text in TOP_LEVEL_COMMANDS:
+            if help_text is not None:
+                commands.add_parser(name, help=help_text)
+            else:
+                commands.add_parser(name)
     args = root.parse_args(argv)
     if args.anonymous and args.action not in PUBLIC_READS:
         raise UsageError("--anonymous is only available for public reads.")
@@ -1000,7 +1208,7 @@ def endpoint(args):
         if args.action == "advice_share":
             return advice, fields
         return page(advice + "-preview", None, **fields)
-    if gp_integrations.handles(args.action):
+    if is_integration(args.action):
         return integration_endpoint(repo, args)
     if args.action.startswith(("workflow_", "run_")):
         return automation_endpoint(repo + "/automation", args)
@@ -1371,15 +1579,33 @@ def landing_error(args, status, code, detail, uncertain):
     return detail, False
 
 
-def request(args, origin, token, path, body=None, request_id=None, *, upload=None, expected=None):
+def request(
+    args,
+    origin,
+    token,
+    path,
+    body=None,
+    request_id=None,
+    *,
+    upload=None,
+    expected=None,
+    client=None,
+):
     write = body is not None and args.action != "workflow_validate"
-    automation = gp_runs.handles(args.action)
-    integration = gp_integrations.handles(args.action)
+    automation = is_automation(args.action)
+    integration = is_integration(args.action)
     advice = args.action.startswith("advice_")
     digest = getattr(args, "sha256", None)
     try:
         status, data = exchange(
-            origin, token, path, body, args.action, upload=upload, expected=expected
+            origin,
+            token,
+            path,
+            body,
+            args.action,
+            upload=upload,
+            expected=expected,
+            client=client,
         )
         if (
             args.action == "project_show"
@@ -1389,8 +1615,10 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             and data["code"] == "invalid_input"
         ):
             args.legacy_board = True
-            status, data = exchange(origin, token, path.split("?")[0], None, args.action)
-    except (OSError, http.client.HTTPException, KeyboardInterrupt) as error:
+            status, data = exchange(
+                origin, token, path.split("?")[0], None, args.action, client=client
+            )
+    except (OSError, http_client.HTTPException, KeyboardInterrupt) as error:
         report(
             args.json,
             "transport_error",
@@ -1451,7 +1679,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
             detail += gp_integrations.advice(args, status, code)
-        if args.action in gp_personal.ACTIONS and not args.json:
+        if args.action in PERSONAL_ACTIONS and not args.json:
             detail += gp_personal.hint(args, status, code)
         if args.action == "tags" and status == 413:
             detail += f" Look up an exact name with gp {'--anonymous ' if args.anonymous else ''}tag show {args.id} NAME."
@@ -1509,7 +1737,7 @@ def request(args, origin, token, path, body=None, request_id=None, *, upload=Non
             status=status,
         )
         return 3, None
-    if args.action in gp_personal.ACTIONS:
+    if args.action in PERSONAL_ACTIONS:
         valid = status == 200 and gp_personal.validate(args, data, origin)
     elif advice:
         valid = status == 200 and gp_advice.validate(args, data)
@@ -1611,7 +1839,7 @@ def announce_write(args, request_id):
     warning = None
     if args.action == "advice_share":
         warning = f"Share reviewed text with repository members as {args.actor} on {args.origin}."
-    elif gp_integrations.handles(args.action):
+    elif is_integration(args.action):
         warning = gp_integrations.warning(args)
     elif args.action == "workflow_dispatch":
         warning = (
@@ -1741,6 +1969,7 @@ def refresh_receipt(args, data, origin, token):
 
 def main(argv):
     token = None
+    client = None
     machine = "--json" in argv
     try:
         args = arguments(argv)
@@ -1793,7 +2022,7 @@ def main(argv):
                 raise UsageError("JSON request exceeds 1 MiB.")
         if args.account and token and args.action not in DOWNLOADS:
             client.verify()
-        if args.action in gp_personal.ACTIONS:
+        if args.action in PERSONAL_ACTIONS:
             args.identity = client.identity
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
@@ -1804,7 +2033,9 @@ def main(argv):
         else:
             if request_id:
                 announce_write(args, request_id)
-            result, data = request(args, origin, token, path, body, request_id, upload=upload)
+            result, data = request(
+                args, origin, token, path, body, request_id, upload=upload, client=client
+            )
         if not result and args.action.startswith("advice_"):
             return gp_advice.finish(args, origin, data)
     except Failure as error:
@@ -1829,9 +2060,6 @@ def main(argv):
             "Local I/O failed or timed out. Check files and permissions.",
         )
         return 3
-    except gp_advice.AdviceError as error:
-        report(args.json, error.code, str(error), token=token)
-        return error.exit_code
     except (UsageError, UnicodeError) as error:
         report(
             machine,
@@ -1840,6 +2068,15 @@ def main(argv):
             token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
         )
         return 2
+    except Exception as error:
+        advice_mod = sys.modules.get("gp_advice")
+        if advice_mod is not None and isinstance(error, advice_mod.AdviceError):
+            report(args.json, error.code, str(error), token=token)
+            return error.exit_code
+        raise
+    finally:
+        if client is not None:
+            client.close()
 
     if result:
         return result
@@ -1856,11 +2093,11 @@ def main(argv):
     if args.json:
         print(json.dumps(data))
     else:
-        if args.action in gp_personal.ACTIONS:
+        if args.action in PERSONAL_ACTIONS:
             output = gp_personal.human(args, data)
-        elif gp_integrations.handles(args.action):
+        elif is_integration(args.action):
             output = gp_integrations.human(args, data)
-        elif gp_runs.handles(args.action):
+        elif is_automation(args.action):
             output = gp_runs.human(args, data, origin)
         else:
             output = human(args, data)

@@ -1,18 +1,31 @@
 """Local selectors, worktree bindings and ordinary bearer credentials."""
 
-import fcntl
+import importlib
 import json
 import os
 import re
-import secrets
 import stat
+import sys
 import time
 from contextlib import contextmanager
 
-from gp_git import worktree
 from gp_http import Client, strict_json
 from gp_response import dns_host, slug
 from gp_transfer import UsageError
+
+_CLI_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _worktree(*args, **kwargs):
+    added = _CLI_DIR not in sys.path
+    if added:
+        sys.path.insert(0, _CLI_DIR)
+    try:
+        module = importlib.import_module("gp_git")
+    finally:
+        if added and _CLI_DIR in sys.path:
+            sys.path.remove(_CLI_DIR)
+    return module.worktree(*args, **kwargs)
 
 FILE = "accounts.json"
 LIMIT = 256 * 1024
@@ -173,6 +186,9 @@ def load():
 
 
 def save(document, snapshot):
+    import fcntl
+    import secrets
+
     validate(document)
     raw = (json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n").encode()
     if len(raw) > LIMIT:
@@ -241,7 +257,7 @@ def select(args):
     name = args.account
     source = "flag"
     if not name and bindings:
-        name = bindings.get(worktree(bindings))
+        name = bindings.get(_worktree(bindings))
         source = "binding"
     origin = configured_origin()
     user = None
@@ -274,7 +290,7 @@ def administer(args):
             ]
         }
     if args.edit == "unbind":
-        path = args.path if args.path is not None else worktree()
+        path = args.path if args.path is not None else _worktree()
         if not absolute(path):
             raise UsageError("Use the exact absolute worktree root.")
         if bindings.pop(path, None) is None:
@@ -292,7 +308,7 @@ def administer(args):
             raise UsageError("Unbind every worktree before removing this account.")
         del accounts[args.name]
     else:
-        path = worktree()
+        path = _worktree()
         if bindings.get(path) == args.name:
             return {"ok": True}
         if path in bindings and not args.replace:
