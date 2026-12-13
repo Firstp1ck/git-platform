@@ -119,3 +119,14 @@ CLI owns cli/ including its guide, validation and loopback tests. Web
 owns frontend/ including Settings, accessibility, screenshots and browser
 fixtures. Each implementation uses a separate clean worktree based on
 the reviewed contract. Parent owns root tests, integration and review.
+
+Neon (7/10) held dispatch. Accepted all five findings. A Public → Hybrid
+→ Public round trip keeps the visibility counter, so ordinary links also
+check the saved mode version. CLI creation and reconnect use explicit
+reviewed flags. Acceptance retries an original request after operator
+rotation and removal. The ref table now protects independent names first
+selected after a successful sync. A DNS lookup may return several global
+addresses. The worker checks the whole answer and pins one address.
+Discovery refresh must respect unresolved pull attempts even with
+`--accept-gap`. Require backend regressions for both mode transitions,
+independent name collisions, mixed DNS answers and discovery fencing.

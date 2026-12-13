@@ -14,12 +14,36 @@ from mirror_peer import peer
 from tooling import check_catalog, fixture
 
 
+def approved_flags(listing):
+    (remote,) = listing["remotes"]
+    return [
+        "--remote",
+        remote["name"],
+        "--url",
+        remote["url"],
+        "--revision",
+        remote["revision"],
+        "--repository",
+        listing["repository"],
+        "--mode",
+        listing["mode"],
+        "--mode-version",
+        str(listing["mode_version"]),
+        "--visibility-version",
+        str(listing["visibility_version"]),
+    ]
+
+
 def examples():
     data = fixture("mirrors")
     listing = data["list"]
     (remote,) = listing["remotes"]
     (row,) = listing["items"]
     add = data["create"]
+    for key in ("repository", "mode", "mode_version", "visibility_version"):
+        assert str(listing[key]) == add[key] == data["custom"][key]
+    assert data["reconnect"]["url"] == remote["url"]
+    assert data["reconnect"]["revision"] != remote["revision"]
     for key in ("direction", "url", "revision"):
         assert remote[key] == add[key]
     assert remote["name"] == row["remote"] == add["remote"]
@@ -128,8 +152,7 @@ def transfers(folder, env, password, token, owner, project, gp, config):
                 "add",
                 rid,
                 direction,
-                "--remote",
-                "archive",
+                *approved_flags(gp("list", rid)),
                 "--branches",
                 "main,release",
                 "--tags",
@@ -183,8 +206,7 @@ def transfers(folder, env, password, token, owner, project, gp, config):
             "add",
             rid,
             "pull",
-            "--remote",
-            "archive",
+            *approved_flags(gp("list", rid)),
             "--all-branches",
             "--tags",
             "--exact",
@@ -365,8 +387,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
             "add",
             "1",
             "push",
-            "--remote",
-            "archive",
+            *approved_flags(initial),
             "--branches",
             "main,release",
             "--exact",
@@ -400,6 +421,11 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
             "ok": True
         }
         assert owner.api(path)["items"] == []
+        rotated = json.loads(config.read_text())
+        rotated["remotes"][0]["generation"] += 1
+        config.write_text(json.dumps(rotated))
+        (replacement,) = gp("list", "1")["remotes"]
+        assert replacement["revision"] != initial["remotes"][0]["revision"]
         assert gp(*add) == created
         assert owner.api(path)["items"] == []
         if tls:

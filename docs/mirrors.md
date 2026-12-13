@@ -59,6 +59,7 @@ Apply this table from top to bottom. One conflict blocks the entire batch.
 | Explicitly requested branch absent, never synced | Stop with missing_source | Same |
 | Both ends identical, including both absent after manual alignment | Record convergence | Same |
 | Saved entry exists and destination differs from it | Stop for independent changes, even a rollback | Same |
+| Verified baseline exists, no saved entry for this name, destination exists at a different ID | Stop for independent changes, even a fast-forward | Same |
 | Source exists, destination absent | Create | Create |
 | Source absent, destination matches saved | Stop for deletion | Delete subject to safeguards |
 | Branch advances by fast-forward | Advance | Advance |
@@ -87,7 +88,11 @@ The source advances main to B and removes release. Preserve reports a
 conflict and leaves main at A. The Exact mirror with this verified baseline advances
 main to B and deletes release only if the destination still has A and R.
 If someone independently advanced release to S, both policies stop.
-A destination-only branch named notes is unaffected throughout.
+A destination-only branch named notes is unaffected throughout. If a later
+source branch named notes appears under all-branches selection, its ID must
+match the independent branch or the batch stops. Only the first Preserve
+sync may fast-forward an existing branch without a saved entry. Remember
+whether a baseline exists even when its verified selection is empty.
 
 ## Operator remotes
 
@@ -279,10 +284,15 @@ link IDs, states and static results, never URLs, credentials or Git output.
 
 ### Storage and recovery
 
-Bind name and mode version at creation only. A rename keeps the same
-repository ID and owner. Editing direct Hybrid write rules preserves the
-public store. Neither changes an established transfer. Other mode or
-visibility changes invalidate authority, even across a round trip. Block
+Check the repository name at creation. A rename keeps the same ID and owner.
+Persist mode_version on every link. For ordinary modes require that version
+to match whenever checking availability, preview, approval, reconnect,
+admission or recovery. Public → Hybrid → Public changes this counter even
+when visibility_version stays unchanged. For Hybrid check mode_version at
+creation and bind the opaque public store thereafter. Editing direct write
+rules keeps the store, while leaving and returning to Hybrid replaces it.
+Always check mode, store and visibility_version. A mode or visibility
+round trip invalidates prior authority. Block
 entry to Hybrid until all incoming mirrors are removed. Enforce that
 exclusion in SQL and at admission. A stale outgoing link can be removed.
 Keep the latest 20 completed attempts per link and any pending attempt.
@@ -303,7 +313,10 @@ validation may it record an admitted mutation. For pull, also insert
 PendingReceive under the project lock before local publication. Internal
 mode transitions must wait for unresolved admitted local writes.
 Fence other repo writers at the shared merge reconciliation entry while
-an admitted local mutation is unresolved. Recovery holds the writer
+an admitted local mutation is unresolved. Apply the same check inside
+`refresh_discovery` before receive reconciliation, including with
+`--accept-gap`. Report the affected ID and direct the operator to
+`sync_mirrors REPO_ID`. Recovery holds the writer
 lock, repairs the observation, then resolves the attempt. Standard push
 observation, language refresh and later workflow scans apply. Do not
 synthesize other webhook or automation events. A push
@@ -358,10 +371,11 @@ before any worker connection. Use 400 invalid_input for a submitted
 reserved URL. An independent host can expose arbitrary history at another
 address. Only use endpoints you trust to serve the intended repository.
 
-For custom connections
-require a fully qualified name. Resolve in the worker within the deadline,
-reject any non-global, special or ambiguous answer and pin an approved
-address for the operation. Require TLS verification for the original
+For custom connections require a fully qualified name. Resolve in the
+worker within the deadline. Reject failed or empty lookups and the entire
+answer if any address is non-global or special. Accept multiple global
+addresses, including mixed IPv4 and IPv6. Pin one approved address for
+the entire attempt. Require TLS verification for the original
 host. Limit egress to that exact Smart HTTP repository's discovery and
 Git service requests, including when a peer offers other URLs. Never
 follow dumb HTTP fallbacks, alternates or redirects. Limit to SHA-1,
@@ -384,23 +398,27 @@ and ask the owner to reconnect.
 
 Use these commands with the existing global flags, account selection,
 JSON and exit conventions. Every write accepts optional --request-id UUID.
-Read connection settings before create and bind the reviewed repository
-and remote fields. A repeated write must never silently target a replacement.
-List prints current versions and review digests, proposed changes and counts.
+Use list to review connection settings. Print the nonsecret binding flags
+for reuse, current versions, review digests, proposed changes and counts.
+Submit the exact reviewed values on add, reconnect and retries. Never fetch
+replacement values at submission time. Web forms keep the reviewed snapshot
+until a refresh requires fresh confirmation.
 Write output is the API receipt. Print warnings to stderr even in JSON mode.
 
 ```text
 gp mirror list ID
-gp mirror add ID (pull|push) (--remote NAME | --url URL [--username USER --token-stdin])
+gp mirror add ID (pull|push) --repository OWNER/NAME --mode MODE --mode-version N
+    --visibility-version V --url URL [--remote NAME --revision SHA256 | --username USER --token-stdin]
     (--all-branches | --branches LIST) [--tags] [--interval SECONDS] [--on-push]
     [--exact --new-destination] --confirm-preview
-gp mirror reconnect ID LINK --version N --url URL [--username USER --token-stdin] --confirm-preview
+gp mirror reconnect ID LINK --version N --url URL [--revision SHA256 | --username USER --token-stdin] --confirm-preview
 gp mirror approve ID LINK --version N --digest SHA256 (--confirm-sync | --confirm-exact)
 gp mirror (preview|sync|pause|remove) ID LINK --version N
 ```
 
-Offer the same reconnect workflow in Settings. For an operator link
-use the matching revision from GET and refuse a changed URL. Warn that
+Offer the same reconnect workflow in Settings. An operator link requires
+both name and revision on add and the reviewed revision on reconnect.
+Refuse a changed URL. Custom links omit both flags. Warn that
 all branches on Hybrid includes published review branches before merge.
 Use noninteractive bounded stdin for the remote token, stripping a single
 line ending. Never read it from arguments. Default to Preserve, manual,
