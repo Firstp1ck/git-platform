@@ -191,7 +191,9 @@ summary. Recheck access, visibility version, policy, open state, review
 generation and pins before returning a preview or saving advice. Check
 current rights and SQL state even if Git failed before reporting the
 comparison error. A close and reopen invalidates the old generation at
-unchanged tips. Exact share retries require no Git reads. No Git I/O inside SQL.
+unchanged tips. Return an authorized saved receipt without waiting for a
+Git writer. On a miss, repeat authorization and receipt lookup under the
+writer lock before comparing tips. No Git I/O inside SQL.
 Protect immutable entries and ownership in the additive migration. Guard
 reversal after policy or advice writes, including policy receipts with
 no changed row. Preserve all earlier triggers. In 0011 enforce a current

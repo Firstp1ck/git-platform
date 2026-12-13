@@ -426,6 +426,12 @@ command. Check uncertain deliveries with each receiver, review held
 contributions and have owners subscribe again. Migration 0010 refuses
 reversal while integration history exists.
 
+Migration 0011 protects shared advice, repository policy and retry
+receipts. Even saving an unchanged policy creates a receipt. Once any
+of these records exist, rolling back requires the pre-upgrade backup.
+Leave `GIT_PLATFORM_REVIEW_ROUTES` unset while checking a restored copy.
+Members can read earlier advice with all routes disabled.
+
 Migration 0007 reserves `refs/git-platform` for merge evidence. If the
 preflight reports a collision, preserve the old repository and inspect
 the conflicting refs offline before retrying. Reversal is blocked once
