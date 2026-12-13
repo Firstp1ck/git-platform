@@ -168,3 +168,13 @@ settings. Anonymous requests return 401, signed-in outsiders get 404 on
 a private repository, and a writer gets 403 on both reads and writes.
 The live mirror check now covers all three cases and verifies that an
 hourly link does not contact its peer before the interval elapses.
+
+Integrated the web client `5ec1090` at `f98322d`. All nine paths were
+under frontend/. The worker reported 49 unit and 244 Chromium tests
+passing. The integration build passed with the existing Vite warnings.
+Headless Chromium opened Mirrors on the previous host and returned to
+Integrations without losing access. Removed the merged local branch and
+disposable web worktree. The full TLS scenario now uses the web client
+to approve an Exact push requested in the CLI. It checks the reviewed
+digest, both confirmations and the absence of a transfer until the next
+worker run.

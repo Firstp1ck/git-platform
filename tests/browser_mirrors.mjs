@@ -6,7 +6,7 @@ import { join } from "node:path";
 const { chromium, expect } = createRequire(
   new URL("../frontend/package.json", import.meta.url),
 )("@playwright/test");
-const { url, password, screenshots, legacy } = JSON.parse(
+const { url, password, screenshots, legacy, review } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const browser = await chromium.launch({ headless: true });
@@ -41,6 +41,37 @@ try {
     await expect(
       page.getByRole("heading", { name: "Integrations", exact: true }),
     ).toBeVisible();
+  } else if (review) {
+    const card = page.getByRole("article", {
+      name: "Mirror #" + review.id,
+      exact: true,
+    });
+    await expect(card.getByText("Ready for review")).toBeVisible();
+    await expect(
+      card.getByText("main, release", { exact: true }),
+    ).toBeVisible();
+    await expect(card.getByText(review.url, { exact: true })).toBeVisible();
+    for (const change of review.changes) {
+      await expect(card.getByText(change.ref, { exact: true })).toBeVisible();
+    }
+    const approve = card.getByRole("button", { name: "Approve and sync" });
+    await expect(approve).toBeDisabled();
+    await card.getByLabel(/I approve transferring/).check();
+    await expect(approve).toBeDisabled();
+    await card.getByLabel(/I allow Exact rewrites and deletions/).check();
+    const sent = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname ===
+          "/api/v1/repos/1/mirrors/" + review.id + "/approve",
+    );
+    await approve.click();
+    const { digest, version, confirm } = (await sent).postDataJSON();
+    assert.deepEqual(
+      [digest, version, confirm],
+      [review.digest, String(review.version), "exact"],
+    );
+    await expect(card.getByText("Sync queued", { exact: true })).toBeVisible();
   } else {
     const remote = page
       .getByText("https://git.example.org/org/relay.git", { exact: true })

@@ -69,7 +69,9 @@ def examples():
     print("Mirror examples agree on scope, approval and request identity.")
 
 
-def transfers(folder, env, password, token, owner, project, gp, config):
+def transfers(
+    folder, env, password, token, owner, project, gp, config, review_in_browser=None
+):
     actor = dict(
         env,
         GIT_ASKPASS=git_askpass(folder),
@@ -171,9 +173,16 @@ def transfers(folder, env, password, token, owner, project, gp, config):
 
         add("1", "push")
         assert not http.calls
-        assert tick("1")["total"] == 3
+        preview = tick("1")
+        assert preview["state"] == "review" and preview["total"] == 3
         assert refs() == {}
-        approve("1")
+        calls = len(http.calls)
+        if review_in_browser:
+            review_in_browser(preview)
+        else:
+            approve("1")
+        assert row("1")["state"] == "sync_queued"
+        assert len(http.calls) == calls and refs() == {}
         assert tick("1")["state"] == "active"
         expected = {
             "refs/heads/main": first,
@@ -429,7 +438,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
     manage("create_user", "bob", "--password-stdin", stdin=other_password + "\n")
     token = manage("issue_token", "alice")
 
-    def web(origin, *, legacy=False):
+    def web(origin, *, legacy=False, review=None):
         run(
             "node",
             ROOT / "tests/browser_mirrors.mjs",
@@ -439,6 +448,7 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
                     "url": origin,
                     "password": password,
                     "legacy": legacy,
+                    "review": review,
                     "screenshots": str(screenshots) if screenshots else None,
                 }
             ),
@@ -613,7 +623,17 @@ def exercise(folder, *, tls=False, previous=None, browser=False, screenshots=Non
         assert gp(*add) == created
         assert owner.api(path)["items"] == []
         if tls:
-            transfers(folder, env, secret, token, owner, project, gp, config)
+            transfers(
+                folder,
+                env,
+                secret,
+                token,
+                owner,
+                project,
+                gp,
+                config,
+                (lambda preview: web(url, review=preview)) if browser else None,
+            )
         mode_round_trip(owner, gp)
         if previous:
             pending = owner.api(
