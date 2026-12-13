@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from hosting import merges
 from hosting.access import digest
-from hosting.models import Audit, MergeAttempt, Repository, Token
+from hosting.models import Audit, MergeAttempt, Receipt, Repository, Token
 from hosting.publication import Publication, locked
 
 from .base import client_for, git
@@ -41,6 +41,21 @@ class RecoveryTests(LandingCase):
         self.assertEqual(self.show(pk)["status"], "waiting")
         self.operate()
         self.assertTrue(self.show(pk)["result"]["verified"])
+
+    def test_close_after_interrupted_publication_observes_merged_state(self):
+        with patch.object(merges, "resolve", side_effect=Stop), self.assertRaises(Stop):
+            self.submit()
+        request_id = key()
+        result = self.post(
+            self.owner,
+            self.detail + "/state",
+            state="closed",
+            generation="1",
+            request_id=request_id,
+        )
+        self.error(result, 409, "state_changed")
+        self.assertEqual(self.review()["state"], "merged")
+        self.assertFalse(Receipt.objects.filter(request_id=request_id).exists())
 
     def test_before_git_then_after_git_credential_revoked(self):
         with patch.object(Publication, "publish", side_effect=Stop), self.assertRaises(Stop):

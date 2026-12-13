@@ -176,10 +176,15 @@ def search(request):
             raise invalid()
     elif mode != "literal":
         raise invalid()
-    if ref is not None and not is_safe_branch(ref) and (
-        not ref
-        or len(ref.encode()) > 4096
-        or git("check-ref-format", "refs/heads/" + ref, missing_ok=True, deadline=deadline) is None
+    if (
+        ref is not None
+        and not is_safe_branch(ref)
+        and (
+            not ref
+            or len(ref.encode()) > 4096
+            or git("check-ref-format", "refs/heads/" + ref, missing_ok=True, deadline=deadline)
+            is None
+        )
     ):
         raise invalid("Expected a branch name.")
     results = {}
@@ -193,9 +198,7 @@ def search(request):
             failure = error
     else:
         with ThreadPoolExecutor(max_workers=min(len(batch), 4)) as pool:
-            futures = [
-                (repo.pk, pool.submit(scan, repo, ref, q, mode, deadline)) for repo in batch
-            ]
+            futures = [(repo.pk, pool.submit(scan, repo, ref, q, mode, deadline)) for repo in batch]
             for pk, future in futures:
                 try:
                     results[pk] = future.result()

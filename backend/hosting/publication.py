@@ -110,6 +110,10 @@ class Publication:
                 decoded = refname.decode("utf-8", errors="surrogateescape")
                 if decoded in wanted:
                     found[decoded] = oid(value + b"\n")
+        # A broken loose ref can disappear from for-each-ref with only a warning.
+        for name in wanted - found.keys():
+            if (value := self._single_ref(name)) is not None:
+                found[name] = value
         return found
 
     def _single_ref(self, name):
@@ -325,10 +329,7 @@ class Publication:
         result, source = evidence_refs(attempt)
         try:
             found = self.refs_map(result, source, attempt.target_ref)
-            if (
-                found.get(result) != attempt.candidate_oid
-                or found.get(source) != attempt.head_oid
-            ):
+            if found.get(result) != attempt.candidate_oid or found.get(source) != attempt.head_oid:
                 return proof
             self.verify_commit(attempt)
             proof["verified"] = True

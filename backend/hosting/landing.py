@@ -94,7 +94,7 @@ def review(request, repo, number=None, attempt_id=None):
         with read_snapshot():
             snapshot = read_access(actor, repo)
             if number:
-                pull = get_pull(repo, number)
+                pull = get_pull(repo, number, lifecycle=True)
                 attempt = attempts(repo).filter(pull=pull).last()
             else:
                 attempt = find_attempt(repo, attempt_id)

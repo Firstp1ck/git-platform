@@ -168,4 +168,7 @@ def web(request, asset=None):
                 response["Content-Length"] = str(len(compressed))
                 patch_vary_headers(response, ("Accept-Encoding",))
                 return response
-    return FileResponse(file.open("rb"))
+    response = FileResponse(file.open("rb"))
+    if file.suffix in (".js", ".css"):
+        patch_vary_headers(response, ("Accept-Encoding",))
+    return response

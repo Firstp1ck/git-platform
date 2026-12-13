@@ -28,7 +28,9 @@ def readable(actor):
 
 
 def visible_forks(actor):
-    return Fork.objects.filter(source__in=accessible(actor, include_public=True)).values("target_id")
+    return Fork.objects.filter(source__in=accessible(actor, include_public=True)).values(
+        "target_id"
+    )
 
 
 def repo_page(request, rows, before):
@@ -44,8 +46,7 @@ def lean_repo_page(request, actor, rows, before):
     if not page_ids:
         return {"next": None, "items": []}
     by_id = {
-        repo.pk: repo
-        for repo in annotate_access(actor, Repository.objects.filter(pk__in=page_ids))
+        repo.pk: repo for repo in annotate_access(actor, Repository.objects.filter(pk__in=page_ids))
     }
     git_base = request.build_absolute_uri("/git/")
     return {
@@ -248,8 +249,7 @@ def person(request, user, view=None):
         git_base = request.build_absolute_uri("/git/")
         return {
             "items": [
-                repo_data(request, repo, git_base=git_base)
-                for repo in annotate_access(actor, pins)
+                repo_data(request, repo, git_base=git_base) for repo in annotate_access(actor, pins)
             ]
         }
     return {

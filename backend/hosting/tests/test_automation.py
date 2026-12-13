@@ -460,6 +460,17 @@ class WorkflowTests(AutomationCase):
         self.operate("reconcile_automation")
         self.assertEqual(self.data(run)["reason"], "interrupted")
 
+    def test_corrupt_pull_head_does_not_forget_previous_observation(self):
+        self.publish(triggers=["pull"], interval=0)
+        self.assertIn("admitted 1", self.operate("scan_workflows"))
+        ref = self.bare / "refs/heads/fix/http"
+        original = ref.read_bytes()
+        ref.write_bytes(b"invalid\n")
+        self.assertIn("pending 1", self.operate("scan_workflows"))
+        ref.write_bytes(original)
+        self.assertIn("admitted 0", self.operate("scan_workflows"))
+        self.assertEqual(Run.objects.count(), 1)
+
     def test_scan_cursor_advances_after_unavailable_pair(self):
         self.publish("missing", triggers=["branch"], interval=0, branch="gone")
         self.publish("second", triggers=["branch"], interval=0)

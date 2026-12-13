@@ -122,6 +122,8 @@ def read_snapshot():
         with transaction.atomic():
             yield
         return
+    # SQLite initializes transaction_mode when this worker first connects.
+    connection.ensure_connection()
     previous = connection.transaction_mode
     connection.transaction_mode = "DEFERRED"
     try:
@@ -201,7 +203,9 @@ def endpoint(
     return decorate
 
 
-def repo_row_data(actor, git_base, pk, owner_id, owner, name, visibility, direct, team_member, team_writer):
+def repo_row_data(
+    actor, git_base, pk, owner_id, owner, name, visibility, direct, team_member, team_writer
+):
     access = permissions_from_fields(actor, owner_id, direct, team_member, team_writer)
     return {
         "id": pk,
@@ -400,7 +404,7 @@ def pulls(request, repo):
 
 @endpoint("GET")
 def detail(request, repo, number, view=None):
-    pull = reviews.get_pull(repo, number)
+    pull = reviews.get_pull(repo, number, lifecycle=view is None)
     if view == "files":
         revision = reviews.comparison(repo, pull.base, pull.head)
         return {"revision": revision, "files": list(reviews.changes(repo, revision))}

@@ -1,14 +1,16 @@
 import gzip
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from django.db import connection
-from django.test import SimpleTestCase
+from django.test import Client, SimpleTestCase
 
-from hosting import browse, git as git_mod, languages
+from hosting import browse, languages
+from hosting import git as git_mod
 from hosting.api import read_snapshot
 from hosting.models import PendingReceive, Repository
 
-from .base import BackendCase, client_for, git
+from .base import BackendCase, git
 
 
 class SafeBranchAndHttpGzipTests(BackendCase):
@@ -43,7 +45,7 @@ class SafeBranchAndHttpGzipTests(BackendCase):
     def test_static_js_css_gzip_preserves_no_store_and_never_compresses_api(self):
         dist = self.root / "dist"
         (dist / "assets").mkdir(parents=True)
-        payload = (b"export const value = 'git-platform-asset-payload';\n" * 60)
+        payload = b"export const value = 'git-platform-asset-payload';\n" * 60
         (dist / "assets" / "app.js").write_bytes(payload)
 
         # Gzipped GET for JS asset
@@ -64,6 +66,7 @@ class SafeBranchAndHttpGzipTests(BackendCase):
         no_gz = self.client.get("/assets/app.js", HTTP_ACCEPT_ENCODING="gzip;q=0")
         self.assertEqual(no_gz.status_code, 200)
         self.assertNotIn("Content-Encoding", no_gz)
+        self.assertIn("Accept-Encoding", no_gz["Vary"])
         self.assertEqual(b"".join(no_gz.streaming_content), payload)
 
         # Dynamic API responses must never be gzipped (BREACH / CLI contract)
@@ -111,6 +114,19 @@ class SafeBranchAndHttpGzipTests(BackendCase):
 
 class ReadSnapshotTransactionModeTests(SimpleTestCase):
     databases = {"default"}
+
+    def test_first_request_on_worker_is_anonymous(self):
+        def visit():
+            try:
+                self.assertIsNone(connection.connection)
+                response = Client(HTTP_HOST="127.0.0.1:8000").get("/api/v1/explore")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(connection.transaction_mode, "IMMEDIATE")
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(visit).result(timeout=8)
 
     def test_read_snapshot_uses_deferred_and_restores_immediate_on_error(self):
         observed = []

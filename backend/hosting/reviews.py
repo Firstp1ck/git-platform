@@ -114,9 +114,13 @@ def file_patch(repo, revision, path, files, *, deadline=None):
     )
 
 
-def get_pull(repo, number):
+def get_pull(repo, number, *, lifecycle=False):
     try:
-        return Pull.objects.select_related("author", "lifecycle").get(repo=repo, number=number)
+        # A write may reconcile an interrupted merge after looking up its author.
+        rows = Pull.objects.select_related("author")
+        if lifecycle:
+            rows = rows.select_related("lifecycle")
+        return rows.get(repo=repo, number=number)
     except Pull.DoesNotExist:
         raise missing() from None
 

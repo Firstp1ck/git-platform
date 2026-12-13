@@ -42,7 +42,7 @@ CHOICES = {
 QUERY = (*CHOICES, "q", "owner", "min_stars", "page")
 
 
-def estimate_filters(publishing_ids):
+def estimate_filters():
     """Return (known_q, unknown_q) using explicit NULL-safe predicates."""
     known_q = Q(estimate__visibility_version=F("visibility_version"), pendingreceive__isnull=True)
     unknown_q = (
@@ -50,10 +50,8 @@ def estimate_filters(publishing_ids):
         | ~Q(estimate__visibility_version=F("visibility_version"))
         | Q(pendingreceive__isnull=False)
     )
-    if publishing_ids:
-        known_q &= ~Q(pk__in=publishing_ids)
-        unknown_q |= Q(pk__in=publishing_ids)
-    return known_q, unknown_q
+    publishing = Q(pk__in=languages.publishing().values("pull__repo_id"))
+    return known_q & ~publishing, unknown_q | publishing
 
 
 def star_count_subquery():
@@ -70,7 +68,7 @@ def star_count_subquery():
     )
 
 
-def hydrate_and_serialize(request, actor, page_ids, *, publishing_ids, signals=None):
+def hydrate_and_serialize(request, actor, page_ids, *, signals=None):
     """Hydrate metadata, permissions, stars, forks, and languages for the paged rows only."""
     if not page_ids:
         return []
@@ -102,6 +100,11 @@ def hydrate_and_serialize(request, actor, page_ids, *, publishing_ids, signals=N
     fork_ids = set(
         visible_forks(actor).filter(target_id__in=page_ids).values_list("target_id", flat=True)
     )
+    publishing_ids = set(
+        languages.publishing()
+        .filter(pull__repo_id__in=page_ids)
+        .values_list("pull__repo_id", flat=True)
+    )
     estimates = {}
     for row in ordered:
         pk = row[0]
@@ -109,9 +112,11 @@ def hydrate_and_serialize(request, actor, page_ids, *, publishing_ids, signals=N
         if est_vis_ver == vis_ver and pending_id is None and pk not in publishing_ids:
             estimates[pk] = []
     if estimates:
-        for estimate_id, language, count_files in LanguageCount.objects.filter(
-            estimate_id__in=estimates
-        ).order_by("-files", "language").values_list("estimate_id", "language", "files"):
+        for estimate_id, language, count_files in (
+            LanguageCount.objects.filter(estimate_id__in=estimates)
+            .order_by("-files", "language")
+            .values_list("estimate_id", "language", "files")
+        ):
             estimates[estimate_id].append({"language": language, "files": count_files})
 
     git_base = request.build_absolute_uri("/git/")
@@ -145,9 +150,9 @@ def with_role(rows, actor, role):
     writer = Q(
         pk__in=Grant.objects.filter(user=actor.user, role=Grant.Role.WRITER).values("repo_id")
     ) | Q(
-        pk__in=Team.objects.filter(
-            teammember__user=actor.user, role=Grant.Role.WRITER
-        ).values("repo_id")
+        pk__in=Team.objects.filter(teammember__user=actor.user, role=Grant.Role.WRITER).values(
+            "repo_id"
+        )
     )
     member = member_condition(actor.user)
     if actor.scoped:
@@ -204,8 +209,7 @@ def library(request, stars=False):
     sort = data.get("sort", "starred" if stars else "changed")
     if sort == "starred" and not stars:
         raise invalid()
-    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
-    known_q, unknown_q = estimate_filters(publishing_ids)
+    known_q, unknown_q = estimate_filters()
     rows = accessible(actor, include_public=True) if stars else accessible(actor)
     if stars:
         rows = rows.filter(star__user=actor.user)
@@ -225,7 +229,7 @@ def library(request, stars=False):
         else []
     )
     return {
-        "items": hydrate_and_serialize(request, actor, page_ids, publishing_ids=publishing_ids),
+        "items": hydrate_and_serialize(request, actor, page_ids),
         "page": page,
         "next": page + 1 if total > end else None,
         "total": total,
@@ -237,7 +241,6 @@ def library(request, stars=False):
 def recent(request):
     actor = request.principal
     data = optional_fields(request, optional=("q",))
-    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
     rows = followed(actor)
     if "q" in data:
         rows = matching(rows, data["q"])
@@ -245,9 +248,7 @@ def recent(request):
         rows.order_by("-latestchange__at", "-pk").values_list("pk", flat=True)[: RECENT_LIMIT + 1]
     )
     return {
-        "items": hydrate_and_serialize(
-            request, actor, page_ids[:RECENT_LIMIT], publishing_ids=publishing_ids
-        ),
+        "items": hydrate_and_serialize(request, actor, page_ids[:RECENT_LIMIT]),
         "more": len(page_ids) > RECENT_LIMIT,
     }
 
@@ -257,8 +258,7 @@ def feed(request):
     actor = request.principal
     unrestricted(actor)
     fields(request)
-    publishing_ids = set(languages.publishing().values_list("pull__repo_id", flat=True))
-    known_q, unknown_q = estimate_filters(publishing_ids)
+    known_q, unknown_q = estimate_filters()
     public = public_repositories(actor)
     sources = public.filter(owner=actor.user)
     starred_ids = Star.objects.filter(user=actor.user).values("repo_id")
@@ -285,9 +285,7 @@ def feed(request):
         ),
     )
     return {
-        "items": hydrate_and_serialize(
-            request, actor, ranked_ids, publishing_ids=publishing_ids, signals=signals
-        ),
+        "items": hydrate_and_serialize(request, actor, ranked_ids, signals=signals),
         "signals": sorted(signals),
         "unknown_sources": unknowns["unknown_sources"],
         "unknown_candidates": unknowns["unknown_candidates"],

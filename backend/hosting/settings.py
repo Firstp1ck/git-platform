@@ -68,9 +68,7 @@ DATABASES = {
         "OPTIONS": {
             "transaction_mode": "IMMEDIATE",
             "init_command": (
-                "PRAGMA journal_mode=WAL;"
-                "PRAGMA cache_size=-32000;"
-                "PRAGMA temp_store=MEMORY;"
+                "PRAGMA journal_mode=WAL;PRAGMA cache_size=-32000;PRAGMA temp_store=MEMORY;"
             ),
         },
     }
