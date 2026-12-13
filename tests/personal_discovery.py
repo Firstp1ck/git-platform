@@ -75,6 +75,35 @@ def check_fixtures():
     print("Library filters, language overlap, public pins and README examples agree.")
 
 
+def check_discovery_catalog(document):
+    from tooling import check_catalog
+
+    check_catalog(document)
+    operations = {(row["path"], row["method"]): row for row in document["operations"]}
+    filters = "days kind language min_stars owner ownership page q role sort visibility"
+    paging = {"cursor": "page", "order": "ascending", "max": 25, "opt_in": False}
+    for path, access, query in (
+        ("/library", "member", filters),
+        ("/library/stars", "member", filters),
+        ("/recent", "member", "q"),
+        ("/feed", "account", ""),
+        ("/account/pins", "account", ""),
+        ("/people/{user}/pins", "public", ""),
+        ("/repos/{id}/overview", "read", "ref"),
+    ):
+        row = operations[path, "GET"]
+        assert row["client"] and row["access"] == access
+        assert row["query"] == query.split()
+        assert row["paging"] == (paging if query == filters else None)
+        assert row["response"] == (
+            "items" if path == "/people/{user}/pins" else "object"
+        )
+    save = operations["/account/pins", "POST"]
+    assert not save["client"] and save["access"] == "account"
+    assert save["replay"] == "receipt"
+    assert save["body"] == ["confirm", "ids", "request_id", "version"]
+
+
 def exercise_personal(
     folder, url, passwords, cli, git, manage, *, browser_token, screenshots
 ):
@@ -83,6 +112,7 @@ def exercise_personal(
 
     check_fixtures()
     alice, bob, guest = Session(url), Session(url), Session(url)
+    check_discovery_catalog(guest.api("/schema"))
     alice.login("alice", passwords["alice"])
     bob.login("bob", passwords["bob"])
 
@@ -217,6 +247,7 @@ def exercise_personal(
         "contributions": 0,
     }
     public = cli("--anonymous", "profile", "pins", "bob")
+    assert cli("--anonymous", "api", "/people/bob/pins") == public
     assert [r["id"] for r in public["items"]] == all_ids[:12]
 
     def read_token(key):
