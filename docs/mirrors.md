@@ -349,7 +349,16 @@ A malformed operator file must not block valid custom connections.
 
 Accept only canonical https:// plus a lowercase DNS hostname, port 443
 implicit, then a simple absolute repository path as for hooks with at
-least one named segment and no trailing slash. For custom connections
+least one named segment and no trailing slash. Reject a path containing
+the reserved /git/spaces/{id}/{32-hex-name} route with or without .git,
+including under a path prefix, on every host and in either direction.
+Apply this before collecting or submitting credentials in both clients,
+during operator file and request validation (including reconnect), and
+before any worker connection. Use 400 invalid_input for a submitted
+reserved URL. An independent host can expose arbitrary history at another
+address. Only use endpoints you trust to serve the intended repository.
+
+For custom connections
 require a fully qualified name. Resolve in the worker within the deadline,
 reject any non-global, special or ambiguous answer and pin an approved
 address for the operation. Require TLS verification for the original

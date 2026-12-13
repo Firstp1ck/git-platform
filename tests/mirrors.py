@@ -8,8 +8,9 @@ import tempfile
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from acceptance import BACKEND, MANAGE, PYTHON, ROOT, run, server
+from acceptance import BACKEND, MANAGE, PYTHON, ROOT, git_askpass, run, server
 from identity import Session
+from mirror_peer import peer
 from tooling import check_catalog, fixture
 
 
@@ -43,7 +44,169 @@ def examples():
     print("Mirror examples agree on scope, approval and request identity.")
 
 
-def exercise(folder):
+def transfers(folder, env, password, token, owner, project, gp, config):
+    actor = dict(
+        env,
+        GIT_ASKPASS=git_askpass(folder),
+        TEST_ACTOR="alice",
+        GIT_PLATFORM_TOKEN=token,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    work = folder / "author"
+    run("git", "init", "-b", "main", work, env=actor)
+
+    def git(*args):
+        return run(
+            "git",
+            "-c",
+            "user.name=Demo",
+            "-c",
+            "user.email=test@example.invalid",
+            *args,
+            cwd=work,
+            env=actor,
+        )
+
+    def commit(text):
+        (work / "guide").write_text(text)
+        git("add", "guide")
+        git("commit", "-m", text)
+        return git("rev-parse", "HEAD")
+
+    first = commit("original")
+    git("branch", "release")
+    git("tag", "-a", "v1", "-m", "annotated")
+    tag = git("rev-parse", "v1")
+    git("switch", "-c", "unselected")
+    hidden = commit("out of scope")
+    git("switch", "main")
+    git("push", project["clone_url"], "main", "release", "unselected", "refs/tags/v1")
+
+    def row(rid):
+        (item,) = gp("list", rid)["items"]
+        return item
+
+    def control(action, rid, *args):
+        item = row(rid)
+        assert gp(
+            action, rid, str(item["id"]), "--version", str(item["version"]), *args
+        ) == {"ok": True}
+
+    def approve(rid):
+        item = row(rid)
+        assert item["state"] == "review", item
+        control("approve", rid, "--digest", item["digest"], "--confirm-exact")
+
+    with peer(folder, env, password) as (http, remote):
+
+        def tick(rid):
+            result = run(
+                PYTHON,
+                "-B",
+                ROOT / "tests/mirror_peer.py",
+                str(http.server_port),
+                rid,
+                cwd=BACKEND,
+                env=dict(env, SSL_CERT_FILE=str(folder / "test.pem")),
+            )
+            assert password not in result and "git.example.org" not in result
+            return row(rid)
+
+        def refs():
+            return dict(
+                line.split()
+                for line in git(
+                    "--git-dir=" + str(remote),
+                    "for-each-ref",
+                    "--format=%(refname) %(objectname)",
+                ).splitlines()
+            )
+
+        def add(rid, direction):
+            gp(
+                "add",
+                rid,
+                direction,
+                "--remote",
+                "archive",
+                "--branches",
+                "main,release",
+                "--tags",
+                "--exact",
+                "--new-destination",
+                "--confirm-preview",
+                *(["--on-push"] if direction == "push" else []),
+            )
+
+        add("1", "push")
+        assert not http.calls
+        assert tick("1")["total"] == 3
+        assert refs() == {}
+        approve("1")
+        assert tick("1")["state"] == "active"
+        expected = {
+            "refs/heads/main": first,
+            "refs/heads/release": first,
+            "refs/tags/v1": tag,
+        }
+        assert refs() == expected
+        assert (
+            hidden
+            not in git(
+                "--git-dir=" + str(remote),
+                "cat-file",
+                "--batch-all-objects",
+                "--batch-check=%(objectname)",
+            ).splitlines()
+        )
+        calls = len(http.calls)
+        tick("1")
+        assert len(http.calls) == calls
+        second = commit("advance")
+        git("push", project["clone_url"], "main", ":refs/heads/release")
+        assert tick("1")["result"] == "synced"
+        expected["refs/heads/main"] = second
+        del expected["refs/heads/release"]
+        assert refs() == expected
+        control("remove", "1")
+        add("1", "push")
+        assert tick("1")["result"] == "not_empty"
+        assert refs() == expected
+
+        copy = owner.api("/repos", {"name": "copy"})
+        rid = str(copy["id"])
+        data = json.loads(config.read_text())
+        data["remotes"][0].update(repo_id=copy["id"], direction="pull")
+        config.write_text(json.dumps(data))
+        gp(
+            "add",
+            rid,
+            "pull",
+            "--remote",
+            "archive",
+            "--all-branches",
+            "--tags",
+            "--exact",
+            "--new-destination",
+            "--confirm-preview",
+        )
+        assert tick(rid)["total"] == 2
+        assert git("ls-remote", "--refs", copy["clone_url"]) == ""
+        approve(rid)
+        assert tick(rid)["state"] == "active"
+        actual = {
+            line.split()[1]: line.split()[0]
+            for line in git("ls-remote", "--refs", copy["clone_url"]).splitlines()
+        }
+        assert actual == expected == refs()
+    print(
+        "TLS push, preview, on-push, Exact refusal and pull preserved the expected Git IDs."
+    )
+
+
+def exercise(folder, *, tls=False):
+    secret = secrets.token_urlsafe()
     vault = folder / "vault"
     vault.mkdir(mode=0o700)
     config = folder / "remotes.json"
@@ -61,7 +224,7 @@ def exercise(folder):
                         "address": "1.1.1.1",
                         "path": "/org/relay.git",
                         "username": "example",
-                        "token": secrets.token_urlsafe(),
+                        "token": secret,
                     }
                 ]
             }
@@ -97,6 +260,18 @@ def exercise(folder):
         assert initial["repository"] == "alice/relay" and initial["mode"] == "private"
         assert initial["items"] == [] and len(initial["remotes"]) == 1
         Session(url).api(path, expected=404, error="repository_not_found")
+
+        for direction in ("pull", "push"):
+            reserved = dict(
+                fixture("mirrors")["custom"],
+                request_id=str(uuid4()),
+                direction=direction,
+                mode_version=str(initial["mode_version"]),
+                visibility_version=str(initial["visibility_version"]),
+                url="https://git.example.org/git/spaces/1/" + "a" * 32 + ".git",
+            )
+            owner.api(path, reserved, expected=400, error="invalid_input")
+        assert owner.api(path)["items"] == []
 
         def gp(*args):
             return json.loads(
@@ -149,6 +324,8 @@ def exercise(folder):
         assert owner.api(path)["items"] == []
         assert gp(*add) == created
         assert owner.api(path)["items"] == []
+        if tls:
+            transfers(folder, env, secret, token, owner, project, gp, config)
     print(
         "Owner setup, pause, stale removal and exact replay passed without external sync."
     )
@@ -157,8 +334,9 @@ def exercise(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--examples", action="store_true")
+    parser.add_argument("--tls", action="store_true")
     options = parser.parse_args()
     examples()
     if not options.examples:
         with tempfile.TemporaryDirectory(prefix="gp-mirrors-") as root:
-            exercise(Path(root))
+            exercise(Path(root), tls=options.tls)
