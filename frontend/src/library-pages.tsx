@@ -19,6 +19,8 @@ import { pageLink } from "./routes";
 import { RepoList, role } from "./repo-list";
 import { Loading, Pages, Privacy, Problem, Timestamp } from "./ui";
 
+const listFormat = new Intl.ListFormat("en");
+
 function Destinations() {
   const { pathname } = useLocation();
   const { user } = useContext(Access);
@@ -444,7 +446,7 @@ export function Feed() {
                   item={item}
                   reason={
                     "You use " +
-                    new Intl.ListFormat("en").format(item.overlap.map((key) => languages[key])) +
+                    listFormat.format(item.overlap.map((key) => languages[key])) +
                     " in your public projects."
                   }
                 />
