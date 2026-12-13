@@ -80,7 +80,7 @@ def with_role(rows, actor, role):
         return rows if role == "reader" else rows.none()
     owner = Q(owner=actor.user)
     writer = (Q(direct__isnull=False) & Q(direct="writer")) | Q(team_writer=True)
-    member = Q(direct__isnull=False) | Q(team_member=True)
+    member = owner | Q(direct__isnull=False) | Q(team_member=True)
     if actor.scoped:
         writer |= owner
         owner = Q(pk__in=[])
@@ -89,7 +89,7 @@ def with_role(rows, actor, role):
             "owner": owner,
             "writer": ~owner & writer,
             "reader": ~owner & ~writer & member,
-            "visitor": ~owner & ~member,
+            "visitor": ~member,
         }[role]
     )
 

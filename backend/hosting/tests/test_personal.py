@@ -127,6 +127,7 @@ class LibraryTests(DiscoveryCase):
             self.assertEqual(ids(page), [1])
             self.assertEqual(page["items"][0]["repo"]["role"], role)
             self.assertEqual(client.get(LIBRARY + "?role=owner").json()["total"], 0)
+            self.assertEqual(client.get(LIBRARY + "?role=visitor").json()["total"], 0)
         query = LIBRARY + "?owner=lab&ownership=others&visibility=public&role="
         self.assertEqual(ids(self.member.get(query + "reader").json()), [1])
         call_command("revoke", "lab/relay", "alex")
