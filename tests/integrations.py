@@ -84,7 +84,7 @@ def check_fixtures():
     print("Signed body, delivery transitions and confirmed audiences agree.")
 
 
-def configure_destination(folder, env):
+def configure_destination(folder, env, *, extensions=False):
     # Only queue inspection runs here. The delivery command and network stay off.
     assert "GIT_PLATFORM_DELIVERY" not in env
     target = {
@@ -96,16 +96,21 @@ def configure_destination(folder, env):
         "path": "/events",
         "key": secrets.token_hex(32),
     }
-    notifier = dict(
-        target,
-        name="releases",
-        host="notifier.invalid",
-        key=secrets.token_hex(32),
-        manifest=json.loads(EXAMPLES.with_name("extensions.json").read_bytes()),
-    )
+    # Upgrade tests start with an older server that only accepts plain destinations.
+    destinations = [target]
+    if extensions:
+        destinations.append(
+            dict(
+                target,
+                name="releases",
+                host="notifier.invalid",
+                key=secrets.token_hex(32),
+                manifest=json.loads(EXAMPLES.with_name("extensions.json").read_bytes()),
+            )
+        )
     config = folder / "destinations.json"
     config.touch(mode=0o600, exist_ok=False)
-    config.write_text(json.dumps({"destinations": [target, notifier]}))
+    config.write_text(json.dumps({"destinations": destinations}))
     env["GIT_PLATFORM_DESTINATIONS"] = str(config)
 
 
