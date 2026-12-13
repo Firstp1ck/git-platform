@@ -67,6 +67,21 @@ class ProcessOutcome(unittest.TestCase):
 
 
 class ClaimScope(unittest.TestCase):
+    def test_withheld_permit_keeps_its_verdict_after_unissued_frames(self):
+        sequence = [obs(1, "launch"), obs(2, "teardown_verified")]
+        later = [obs(1, "job_result", 2), obs(2, "cancel_requested", 2), obs(3, "teardown_verified", 2)]
+        got = judge(sequence + later)
+        self.assertEqual(got["frames"][2:], [["reject", "unissued_claim"]] * 3)
+        self.assertEqual(got["terminal_job_state"], "recovery_required")
+        self.assertTrue(got["reusable"])
+
+    def test_early_report_cannot_reserve_a_later_permit_sequence(self):
+        got = judge([obs(1, "job_result", 2), obs(1, "permit_issued", 1)] + run(2)
+                    + [obs(4, "teardown_verified", 2)])
+        self.assertEqual(got["frames"][0], ["reject", "unissued_claim"])
+        self.assertEqual(got["frames"][2], ["accept", None])
+        self.assertEqual(got["terminal_job_state"], "success")
+
     def test_clean_new_claim_after_teardown_starts_fresh(self):
         got = judge(run(1) + [obs(4, "teardown_verified", 1)] + run(2) + [obs(4, "teardown_verified", 2)])
         self.assertEqual(got["frames"], [["accept", None]] * 8)

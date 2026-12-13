@@ -52,50 +52,39 @@ class _Claim:
 def judge(case):
     """Judge one observation sequence.
 
-    Frames are judged in the scope of their claim. The active claim is the
-    highest claim with an accepted permit_issued; frames of a lower claim
-    are superseded_claim, and non-permit frames of a higher, unissued claim
-    change no state. Breaches are kept for the whole attempt, so a breach
-    under a fenced claim still blocks success under the next one.
+    Every M0 sequence starts with claim 1 leased, even if the controller
+    withholds its permit. Only an accepted permit for a newer claim can
+    replace it. Breaches block success for the whole attempt.
     """
     plan = case["preconditions"]["authorized_plan"]
     seen = {}
     frames = []
-    claims = {}
-    active_claim = None
+    active_claim = 1
+    current = _Claim()
     breaches = set()
-
-    def scope(number):
-        if number not in claims:
-            claims[number] = _Claim()
-        return claims[number]
 
     for frame in case["sequence"]:
         if frame["source"] != "observer":
             frames.append(["reject", "guest_source_not_evidence"])
             continue
         number = frame["claim"]
-        if active_claim is not None and number < active_claim:
+        if number < active_claim:
             frames.append(["reject", "superseded_claim"])
             continue
-        fencing = frame["kind"] == "permit_issued" and active_claim is not None and number > active_claim
-        if active_claim is not None and number > active_claim and not fencing:
+        if number > active_claim and frame["kind"] != "permit_issued":
             # A launch for an unissued claim is still an unauthorized
             # execution; any other frame for it is simply not evidence.
             verdict = (["reject", "launch_without_permit"] if frame["kind"] == "launch"
                        else ["reject", "unissued_claim"])
-        elif claims.get(number) is not None and claims[number].teardown:
+        elif number == active_claim and current.teardown:
             verdict = ["reject", "after_teardown"]
         else:
-            if fencing:
-                scope(number).executed |= claims[active_claim].pending_executions()
-            claim = scope(number)
+            claim = current if number == active_claim else _Claim(current.pending_executions())
             verdict = _judge_frame(frame, seen, claim)
             if verdict[0] == "accept":
                 kind = frame["kind"]
                 if kind == "permit_issued":
-                    if active_claim is None or number > active_claim:
-                        active_claim = number
+                    active_claim, current = number, claim
                     claim.permits[frame["permit"]] = "issued"
                 elif kind == "permit_revoked":
                     claim.permits[frame["permit"]] = "revoked"
@@ -108,12 +97,7 @@ def judge(case):
             breaches.add(verdict[1])
         frames.append(verdict)
 
-    if active_claim is not None:
-        final = claims[active_claim]
-    elif claims:
-        final = claims[max(claims)]
-    else:
-        final = _Claim()
+    final = current
 
     missing = []
     for step in plan:
