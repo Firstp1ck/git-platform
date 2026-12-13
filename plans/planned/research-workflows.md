@@ -1498,3 +1498,32 @@ and time, mark the current project in place and return focus on Escape.
 Keep the expanded README below the branch tip, before the files, with a
 keyboard shortcut link to the tree. Preserve direct paths and pinned tag
 browsing. Check keyboard navigation, 320px, 200% zoom and history.
+
+### Stage 6a live acceptance and independent review
+
+Integrated backend d1651b4 and frontend 9723952 at 0280b10. The CLI made
+a real PR dispatch, read private logs as a reader and received distinct
+runs for the same UUID under two dispatch tokens. Real isolated jobs
+passed containment, cancellation and mid-run access loss checks. A newer
+cancelled run and a failed replacement each stopped a queued merge.
+A fresh success resulted in the exact verified remote tip. Chromium
+published a workflow, lost the response to dispatch and recovered the
+same ID before cancelling it. CLI readback saw only one run. The five
+restore baselines passed, including 0009 reversal refusal and replay of
+a cancelled waiting job. Context7 was still quota limited. Checked the
+cookie interface against the installed Playwright declarations and
+the live browser.
+
+Accepted the API review findings. Under full queue pressure an early
+source could repeatedly displace the scan cursor. Preserve the next
+position and revisit missed pins after wrapping. Match run filters to
+the existing 4,096-byte PR head limit. Protect the unreleased 0009
+schema against incomplete definitions and successful runs with skipped
+steps or pending launch state. All three new tests reproduced failures
+before the fixes. The focused 36 Django tests passed with execution on.
+
+Accepted the execution review's five findings. The isolated Astra repair
+covers crash recovery during directory creation, failed exec reporting,
+truncation despite cancellation, never-started steps and the cleanup
+deadline. Preserve refusal to delete an unverified workspace. Recheck
+the integrated changes with the new success guard.

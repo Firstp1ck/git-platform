@@ -68,7 +68,29 @@ def guards():
         OR (NOT NEW.enabled AND NOT EXISTS(SELECT 1 FROM hosting_workflow WHERE repo_id=NEW.repo_id AND name=NEW.name
                 AND version=NEW.version-1 AND enabled AND definition=NEW.definition AND expanded=NEW.expanded))
         OR json_type(NEW.definition)!='object' OR json_type(NEW.expanded)!='array'
+        OR json_type(NEW.definition,'$.branch') IS NOT 'text'
+        OR json_type(NEW.definition,'$.interval') IS NOT 'integer'
+        OR json_type(NEW.definition,'$.triggers') IS NOT 'array'
+        OR CASE WHEN EXISTS(SELECT 1 FROM json_each(NEW.definition,'$.triggers') WHERE value='schedule')
+                THEN json_extract(NEW.definition,'$.interval') NOT BETWEEN 5 AND 10080
+                ELSE json_extract(NEW.definition,'$.interval')!=0 END
+        OR json_type(NEW.definition,'$.steps') IS NOT 'array'
+        OR json_array_length(NEW.definition,'$.steps') NOT BETWEEN 1 AND 8
         OR json_array_length(NEW.expanded) NOT BETWEEN 1 AND 8
+        OR EXISTS(SELECT 1 FROM json_each(NEW.definition,'$.steps') s
+                  WHERE s.type!='object' OR (json_type(s.value,'$.uses') IS NOT NULL
+                        AND json_type(s.value,'$.uses') IS NOT 'integer'))
+        OR EXISTS(SELECT 1 FROM (
+            SELECT value,type FROM json_each(NEW.expanded)
+            UNION ALL
+            SELECT value,type FROM json_each(NEW.definition,'$.steps')
+                WHERE json_type(value,'$.uses') IS NULL
+        ) c WHERE c.type!='object' OR json_type(c.value,'$.name') IS NOT 'text'
+            OR json_type(c.value,'$.seconds') IS NOT 'integer'
+            OR json_extract(c.value,'$.seconds') NOT BETWEEN 1 AND 60
+            OR json_type(c.value,'$.argv') IS NOT 'array'
+            OR json_array_length(c.value,'$.argv') NOT BETWEEN 1 AND 32
+            OR EXISTS(SELECT 1 FROM json_each(c.value,'$.argv') a WHERE a.type!='text'))
         OR EXISTS(SELECT 1 FROM json_each(NEW.definition,'$.steps') s
             WHERE json_type(s.value,'$.uses') IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM hosting_workflow w WHERE w.id=json_extract(s.value,'$.uses')
@@ -175,7 +197,13 @@ def guards():
         OR (NEW.status IN ('running','cancelling') AND NEW.reason IS NOT NULL)
         OR (NEW.status='cancelling' AND NOT NEW.cancel_requested)
         OR (NEW.status='running' AND NEW.cancel_requested)
-        OR (NEW.status='success' AND (OLD.status!='running' OR NEW.cancel_requested OR NEW.reason IS NOT NULL))
+        OR (NEW.status='success' AND (OLD.status!='running' OR NEW.cancel_requested OR NEW.reason IS NOT NULL
+            OR NEW.launch IS NOT NULL OR json_type(NEW.steps)!='array'
+            OR json_array_length(NEW.steps)!=(SELECT json_array_length(expanded) FROM hosting_workflow WHERE id=NEW.workflow_id)
+            OR EXISTS(SELECT 1 FROM json_each(NEW.steps) s JOIN hosting_workflow w ON w.id=NEW.workflow_id
+                WHERE s.type!='object' OR json_extract(s.value,'$.status') IS NOT 'success'
+                OR json_extract(s.value,'$.name') IS NOT json_extract(w.expanded,'$['||s.key||'].name')
+                OR json_type(s.value,'$.exit_code') IS NOT 'integer' OR json_extract(s.value,'$.exit_code')!=0)))
         OR (OLD.status='waiting' AND NEW.status NOT IN ('running','blocked','stale','cancelled'))
         OR (OLD.status='recovery_required' AND NEW.status NOT IN ('failed','cancelled','recovery_required'))
         OR (OLD.status='cancelling' AND NEW.status NOT IN ('cancelled','recovery_required'))

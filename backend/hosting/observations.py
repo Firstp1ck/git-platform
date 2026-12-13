@@ -80,7 +80,6 @@ def scan(repo):
         position = ScanCursor.objects.filter(repo=repo).first() or ScanCursor(
             repo=repo, workflow_id=0, source=0
         )
-        restart = None
         for flow, source, pull in pairs(repo, position):
             if examined >= MAX_PAIRS or time.monotonic() >= deadline:
                 pending += 1
@@ -100,18 +99,13 @@ def scan(repo):
                         try:
                             admitted += record(flow, source, pin, inputs)
                         except Limit:
-                            # Resume at the first missed admission when capacity returns,
-                            # while still recording absences for the rest of this pass.
-                            if restart is None:
-                                restart = (position.workflow_id, position.source)
+                            # The unchanged pin remains eligible when the cursor wraps.
                             pending += 1
                     else:
                         pending += 1
             position.workflow_id, position.source = flow.pk, source
         else:
             position.workflow_id = position.source = 0
-        if restart:
-            position.workflow_id, position.source = restart
         if examined or position.workflow_id or ScanCursor.objects.filter(repo=repo).exists():
             position.save()
     return examined, admitted, pending

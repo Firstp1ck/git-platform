@@ -88,6 +88,17 @@ class WorkflowTests(AutomationCase):
         retry = self.write(f"{self.runs}/{run}/rerun")["id"]
         self.assertEqual(self.data(retry)["retry_of"], run)
 
+    def test_filter_by_long_pull_head(self):
+        head = "feature/" + "a" * 180 + "/" + "b" * 90
+        git(self.bare, "update-ref", "refs/heads/" + head, self.head)
+        self.request.update(head=head, request_id=key())
+        self.detail = self.pulls + "/" + str(self.create()["number"])
+        run = self.pr(self.publish())
+        response = self.member.get(self.runs, {"ref": head})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([r["id"] for r in response.json()["items"]], [run])
+        self.assertEqual(self.member.get(self.runs, {"ref": "a" * 4097}).status_code, 400)
+
     def test_reuse_disable_is_permanent_for_existing_callers(self):
         first = self.publish("lib", triggers=[], interval=0)
         nested = self.publish("inner", triggers=[], interval=0, steps=[{"uses": first}])
@@ -338,6 +349,28 @@ class WorkflowTests(AutomationCase):
         self.operate("reconcile_automation", cancel_waiting=True)
         self.assertFalse(Run.objects.filter(status="waiting").exists())
 
+    def test_full_queue_preserves_forward_scan_and_unadmitted_tips(self):
+        self.publish("first", triggers=["branch"], branch="other", interval=0)
+        second = self.publish("second", triggers=["branch"], interval=0)
+        with patch("hosting.observations.MAX_PAIRS", 1), patch.object(admission, "QUEUE_LIMIT", 1):
+
+            def scan():
+                return self.operate("scan_workflows")
+
+            scan()
+            self.assertIn("admitted 1", scan())
+            git(self.bare, "update-ref", "refs/heads/other", self.head)
+            git(self.bare, "update-ref", "-d", "refs/heads/main")
+            scan()
+            scan()
+            git(self.bare, "update-ref", "refs/heads/main", self.base)
+            self.operate("reconcile_automation", cancel_waiting=True)
+            self.assertIn("admitted 1", scan())
+            self.assertEqual(Run.objects.last().ref, "other")
+            self.operate("reconcile_automation", cancel_waiting=True)
+            self.assertIn("admitted 1", scan())
+            self.assertEqual(Run.objects.filter(workflow_id=second).count(), 2)
+
     def test_requirements_share_policy_and_newest_admission_wins(self):
         pk = self.publish()
         self.write(self.policy_url, **(self.rule | dict(approvals="0", checks="")))
@@ -368,17 +401,23 @@ class WorkflowTests(AutomationCase):
             409,
             "merge_blocked",
         )
+
+        def passed(run):
+            for result in run.steps:
+                result.update(status="success", duration_ms=1, exit_code=0)
+            runner.finish(run, "success", None)
+
         first = self.pr(pk)
         row = runner.claim(self.repo_row)
         self.assertEqual(row.pk, first)
         second = self.pr(pk)
-        runner.finish(row, "success", None)
+        passed(row)
         self.assertEqual(self.review()["blockers"], ["checks_required"])
         self.assertEqual(
             self.owner.get(self.detail + "/runner-checks").json()["items"],
             [dict(name="tests", workflow_id=pk, enabled=True, run_id=second, status="waiting")],
         )
-        runner.finish(runner.claim(self.repo_row), "success", None)
+        passed(runner.claim(self.repo_row))
         self.assertEqual(self.review()["blockers"], [])
         attempt = self.submit("queue")
         self.pr(pk)
@@ -503,6 +542,30 @@ class WorkflowTests(AutomationCase):
         self.write(f"{self.runs}/{run}/cancel")
         with self.assertRaises(IntegrityError), transaction.atomic():
             Run.objects.update(status="waiting", finished_at=None)
+
+    def test_incomplete_workflows_and_skipped_success_are_rejected(self):
+        for definition, commands in (
+            ({}, [{}]),
+            (self.definition, [{}]),
+            (dict(self.definition, steps=[]), self.definition["steps"]),
+        ):
+            with (
+                self.subTest(definition=definition),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
+                Workflow.objects.create(
+                    repo=self.repo_row,
+                    author=self.repo_row.owner,
+                    name="broken",
+                    definition=definition,
+                    expanded=commands,
+                    version=1,
+                )
+        self.pr(self.publish())
+        row = runner.claim(self.repo_row)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            runner.finish(row, "success", None)
 
 
 def step(code, name="one", seconds=5):

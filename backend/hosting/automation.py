@@ -345,7 +345,7 @@ def runs(request, repo):
         and filters["status"] not in (*UNFINISHED, *FINISHED)
     ):
         raise invalid()
-    if "ref" in filters and not 0 < len(filters["ref"].encode()) <= 255:
+    if "ref" in filters and not 0 < len(filters["ref"].encode()) <= 4096:
         raise invalid()
     rows = Run.objects.filter(repo=repo, **filters).select_related("workflow", "actor", "pull")
     return newest(rows, before, run_data)
