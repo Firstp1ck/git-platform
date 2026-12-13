@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Reproducible end-to-end performance benchmark for Git Platform.
 
 Creates a disposable GIT_PLATFORM_DATA directory under TMPDIR, seeds
@@ -9,6 +8,7 @@ timings, records server peak RSS, and validates exact response fingerprints.
 
 import argparse
 import concurrent.futures
+import gzip
 import hashlib
 import json
 import os
@@ -29,6 +29,15 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 PYTHON = BACKEND / ".venv" / "bin" / "python"
 CLI = ROOT / "cli" / "gp.py"
+
+
+def isolated_env(data_dir):
+    return {
+        "PATH": os.environ["PATH"],
+        "HOME": str(data_dir.parent),
+        "TMPDIR": str(data_dir.parent),
+        "GIT_PLATFORM_DATA": str(data_dir),
+    }
 
 
 def free_port():
@@ -62,13 +71,14 @@ def canonical_digest(payload, *, volatile_keys=()) -> str:
 
 
 def seed_dataset(data_dir: Path, scale: str) -> dict:
-    env = {**os.environ, "GIT_PLATFORM_DATA": str(data_dir)}
+    env = isolated_env(data_dir)
     subprocess.run(
         [str(PYTHON), "manage.py", "migrate", "--no-input"],
         cwd=BACKEND,
         env=env,
         check=True,
         stdout=subprocess.DEVNULL,
+        timeout=90,
     )
     seed_script = f"""
 import json, random, time, uuid
@@ -380,10 +390,12 @@ print(json.dumps({{
 """
     proc = subprocess.run(
         [str(PYTHON), "-c", seed_script],
+        check=False,
         cwd=BACKEND,
         env={**env, "DJANGO_SETTINGS_MODULE": "hosting.settings"},
         capture_output=True,
         text=True,
+        timeout=120,
     )
     if proc.returncode != 0:
         print("SEED FAILED:\n", proc.stderr, file=sys.stderr)
@@ -393,8 +405,7 @@ print(json.dumps({{
 
 def bench_languages_rebuild(data_dir: Path, main_repo_id: int, samples: int) -> dict:
     env = {
-        **os.environ,
-        "GIT_PLATFORM_DATA": str(data_dir),
+        **isolated_env(data_dir),
         "DJANGO_SETTINGS_MODULE": "hosting.settings",
     }
     code = f"""
@@ -416,7 +427,13 @@ counts = dict(LanguageCount.objects.filter(estimate_id=repo.pk).values_list("lan
 print(json.dumps({{"times": times, "counts": counts}}))
 """
     proc = subprocess.run(
-        [str(PYTHON), "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True, check=True
+        [str(PYTHON), "-c", code],
+        cwd=BACKEND,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
     )
     data = json.loads(proc.stdout.strip().splitlines()[-1])
     times = data["times"]
@@ -442,7 +459,8 @@ def run_benchmark(scale: str, samples: int) -> dict:
 
         port = free_port()
         origin = f"http://127.0.0.1:{port}"
-        srv_env = {**os.environ, "GIT_PLATFORM_DATA": str(data_dir)}
+        srv_env = isolated_env(data_dir)
+        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         server = subprocess.Popen(
             [str(PYTHON), "manage.py", "serve", "--port", str(port)],
             cwd=BACKEND,
@@ -454,10 +472,10 @@ def run_benchmark(scale: str, samples: int) -> dict:
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:
-                    with urllib.request.urlopen(origin + "/api/v1/schema", timeout=1) as r:
+                    with client.open(origin + "/api/v1/schema", timeout=1) as r:
                         if r.status == 200:
                             break
-                except Exception:
+                except OSError:
                     time.sleep(0.05)
             else:
                 raise RuntimeError("Server did not start")
@@ -471,7 +489,7 @@ def run_benchmark(scale: str, samples: int) -> dict:
                 hdrs = {**auth_headers, **(extra_headers or {})}
                 req = urllib.request.Request(origin + path, headers=hdrs)
                 t0 = time.perf_counter()
-                with urllib.request.urlopen(req, timeout=20) as r:
+                with client.open(req, timeout=20) as r:
                     raw = r.read()
                     ms = (time.perf_counter() - t0) * 1000
                     return r.status, raw, dict(r.headers), ms
@@ -485,7 +503,7 @@ def run_benchmark(scale: str, samples: int) -> dict:
                     method="POST",
                 )
                 t0 = time.perf_counter()
-                with urllib.request.urlopen(req, timeout=20) as r:
+                with client.open(req, timeout=20) as r:
                     raw = r.read()
                     ms = (time.perf_counter() - t0) * 1000
                     return r.status, raw, ms
@@ -618,11 +636,16 @@ def run_benchmark(scale: str, samples: int) -> dict:
             if js_files:
                 asset_path = "/assets/" + js_files[0].name
                 asset_times = []
+                expected_js = js_files[0].read_bytes()
                 wire_bytes = 0
                 for _ in range(samples):
                     st, raw, hdrs, ms = http_get(asset_path, {"Accept-Encoding": "gzip"})
                     assert st == 200
                     assert "no-store" in hdrs.get("Cache-Control", "")
+                    decoded = (
+                        gzip.decompress(raw) if hdrs.get("Content-Encoding") == "gzip" else raw
+                    )
+                    assert decoded == expected_js
                     wire_bytes = len(raw)
                     asset_times.append(ms)
                 metrics["http_static_main_js"] = {
@@ -634,7 +657,7 @@ def run_benchmark(scale: str, samples: int) -> dict:
 
             # Live CLI timings
             cli_env = {
-                **os.environ,
+                **isolated_env(data_dir),
                 "GIT_PLATFORM_URL": origin,
                 "GIT_PLATFORM_TOKEN": meta["token"],
             }
@@ -683,12 +706,24 @@ def run_benchmark(scale: str, samples: int) -> dict:
                 digest = None
                 for _ in range(max(4, samples - 1)):
                     t0 = time.perf_counter()
-                    proc = subprocess.run(cmd, env=cli_env, capture_output=True, text=True)
+                    proc = subprocess.run(
+                        cmd,
+                        check=False,
+                        cwd=tmp_root,
+                        env=cli_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=45,
+                    )
                     ms = (time.perf_counter() - t0) * 1000
                     assert proc.returncode == 0, f"{name} failed: {proc.stderr[:200]}"
-                    if is_json and digest is None:
+                    if is_json:
                         lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-                        digest = canonical_digest(lines, volatile_keys=("clone_url", "created_at"))
+                        observed = canonical_digest(
+                            lines, volatile_keys=("clone_url", "created_at")
+                        )
+                        assert digest in (None, observed), f"{name} non-deterministic output"
+                        digest = observed
                     times.append(ms)
                 entry = {
                     "cold_ms": round(times[0], 2),
@@ -725,7 +760,7 @@ def run_benchmark(scale: str, samples: int) -> dict:
                 server.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 server.kill()
-                server.wait()
+                server.wait(timeout=10)
 
         db_bytes = (data_dir / "platform.sqlite3").stat().st_size
         return {
@@ -764,8 +799,8 @@ def print_report(result: dict, baseline: dict | None = None):
             if not base:
                 continue
             sp = base["warm_med_ms"] / curr["warm_med_ms"] if curr["warm_med_ms"] > 0 else 0
-            match = "ok"
-            if "digest" in base and "digest" in curr and base["digest"] != curr["digest"]:
+            match = "ok" if "digest" in curr else "—"
+            if base.get("digest") != curr.get("digest"):
                 match = "DIFF!"
                 mismatches.append(name)
             print(
