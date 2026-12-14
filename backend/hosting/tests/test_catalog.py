@@ -81,6 +81,7 @@ def expected_access(view, method, params):
             return "member"
         groups = {
             "public": {
+                "actions.views.capabilities",
                 "appearance.themes",
                 "catalog.schema",
                 "discovery.explore",
@@ -100,6 +101,8 @@ def expected_access(view, method, params):
             },
             "bearer": {"accounts.identity"},
             "member": {
+                "actions.views.collection",
+                "actions.views.detail",
                 "api.repos",
                 "advice.policy",
                 "advice.entries",
@@ -172,6 +175,9 @@ def expected_access(view, method, params):
                 "projects.change",
             },
             "owner": {
+                "actions.views.validate",
+                "actions.views.approve",
+                "actions.views.disable",
                 "community.settings",
                 "advice.policy",
                 "automation.definitions",
@@ -207,6 +213,7 @@ def expected_replay(view, method):
         "accounts.recover",
         "accounts.recovery",
         "api.repos",
+        "actions.views.validate",
         "automation.validate",
     }:
         return "none"

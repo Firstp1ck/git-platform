@@ -27,6 +27,7 @@ from . import (
     transport,
 )
 from .access import SLUG
+from .actions import views as actions
 from .collaboration import ID
 from .mirrors import views as mirrors
 from .spaces import files as space_files
@@ -55,6 +56,8 @@ DELIVERY = INTEGRATIONS + rf"/deliveries/(?P<delivery_id>{ID})"
 AUTO = REPO + "/automation"
 FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
+ACTIONS = REPO + "/actions"
+ACTION_POLICY = ACTIONS + rf"/(?P<policy_id>{ID})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
@@ -132,6 +135,12 @@ urlpatterns = [
     re_path(RUN + r"/cancel\Z", automation.cancel),
     re_path(PULL + r"/runs\Z", automation.pull_run),
     re_path(PULL + r"/runner-checks\Z", automation.checks),
+    path("api/v1/actions/manifest", actions.capabilities),
+    re_path(ACTIONS + r"\Z", actions.collection),
+    re_path(ACTIONS + r"/validate\Z", actions.validate),
+    re_path(ACTIONS + r"/approve\Z", actions.approve),
+    re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),
+    re_path(ACTION_POLICY + r"/disable\Z", actions.disable),
     re_path(ATTACHMENTS + r"\Z", distribution.attachments),
     re_path(ATTACHMENTS + FILE, distribution.file_detail),
     re_path(REPO + r"/branch\Z", distribution.branch),

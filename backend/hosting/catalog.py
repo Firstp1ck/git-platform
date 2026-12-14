@@ -22,6 +22,8 @@ RELEASE = REPO + "/releases/{release_id}"
 AUTO = REPO + "/automation"
 FLOW = AUTO + "/workflows/{workflow_id}"
 RUN = AUTO + "/runs/{run_id}"
+ACTIONS = REPO + "/actions"
+ACTION_POLICY = ACTIONS + "/{policy_id}"
 INTEGRATIONS = REPO + "/integrations"
 CONTRIBUTION = INTEGRATIONS + "/contributions/{contribution_id}"
 DELIVERY = INTEGRATIONS + "/deliveries/{delivery_id}"
@@ -328,6 +330,14 @@ def operations():
     yield post(RUN + "/cancel", "push")
     yield post(PULL + "/runs", "push", "workflow_id", *landing.PIN)
     yield get(PULL + "/runner-checks", "member", response="items")
+
+    yield get("/actions/manifest", "public")
+    yield get(ACTIONS, "member", response="items")
+    yield post(ACTIONS + "/validate", "owner", "path", "ref", replay="none")
+    yield post(ACTIONS + "/approve", "owner", "path", "ref", "version")
+    yield get(ACTION_POLICY, "member")
+    yield page(ACTION_POLICY + "/history", "member")
+    yield post(ACTION_POLICY + "/disable", "owner")
 
     path = REPO + "/mirrors"
     yield get(path, "owner")

@@ -1514,3 +1514,164 @@ class MirrorAttempt(models.Model):
                 name="valid_mirror_attempt",
             ),
         ]
+
+
+ACTION_PIN_KINDS = ("local_action", "local_workflow", "remote_action")
+ACTION_PIN_AUTHORITIES = ("repository", "reviewed_pin")
+ACTION_ATTEMPT_STATUSES = ("pending", "rejected", "invalidated")
+ACTION_TRIGGER_KINDS = ("automatic", "manual")
+
+
+class ActionDefinition(models.Model):
+    """Immutable validated snapshot of one `.github/workflows/*.yml|.yaml` root and dependency closure."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+    source_commit = models.CharField(max_length=40)
+    root_bytes = models.BinaryField()
+    root_sha256 = models.CharField(max_length=64)
+    graph_sha256 = models.CharField(max_length=64)
+    approval_fingerprint = models.CharField(max_length=64, db_index=True)
+    files = models.JSONField()
+    triggers = models.JSONField()
+    runner_pools = models.JSONField()
+    max_permissions = models.JSONField()
+    limits = models.JSONField()
+    engine_revision = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "path", "source_commit", "graph_sha256"],
+                name="action_definition_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "path", "approval_fingerprint"]),
+        ]
+
+
+class ActionPin(models.Model):
+    """Immutable dependency pin captured for an ActionDefinition."""
+
+    definition = models.ForeignKey(ActionDefinition, on_delete=models.PROTECT, related_name="pins")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    call_path = models.CharField(max_length=255)
+    kind = models.CharField(max_length=20)
+    requested_ref = models.CharField(max_length=255)
+    resolved_ref = models.CharField(max_length=255)
+    content_sha256 = models.CharField(max_length=64, default="")
+    source_authority = models.CharField(max_length=20)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["definition", "call_path", "requested_ref"],
+                name="action_pin_unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=ACTION_PIN_KINDS)
+                & Q(source_authority__in=ACTION_PIN_AUTHORITIES),
+                name="valid_action_pin",
+            ),
+        ]
+
+
+class ActionPolicy(models.Model):
+    """Append-only owner approval policy version for a workflow path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+    version = models.PositiveBigIntegerField()
+    enabled = models.BooleanField(default=True)
+    definition = models.ForeignKey(ActionDefinition, on_delete=models.PROTECT)
+    approval_fingerprint = models.CharField(max_length=64)
+    triggers = models.JSONField()
+    runner_pools = models.JSONField()
+    max_permissions = models.JSONField()
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "path", "version"],
+                name="action_policy_version",
+            ),
+            models.CheckConstraint(condition=Q(version__gt=0), name="action_policy_positive_version"),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "path", "id"]),
+        ]
+
+
+class ActionRun(models.Model):
+    """Immutable run identity unique per repository event and workflow path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    number = models.PositiveBigIntegerField()
+    event_key = models.CharField(max_length=128)
+    event_name = models.CharField(max_length=64)
+    path = models.CharField(max_length=255)
+    source_commit = models.CharField(max_length=40)
+    definition = models.ForeignKey(ActionDefinition, null=True, on_delete=models.PROTECT)
+    policy = models.ForeignKey(ActionPolicy, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "number"], name="action_run_number"),
+            models.UniqueConstraint(
+                fields=["repo", "event_key", "path"], name="action_run_event_workflow"
+            ),
+            models.CheckConstraint(condition=Q(number__gt=0), name="action_run_positive_number"),
+        ]
+
+
+class ActionAttempt(models.Model):
+    """Append-only admission attempt for an ActionRun. Execution remains disabled in M1."""
+
+    run = models.ForeignKey(ActionRun, on_delete=models.PROTECT, related_name="attempts")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    attempt_number = models.PositiveBigIntegerField()
+    admission_id = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="action_attempts")
+    original_owner = models.ForeignKey(
+        User, on_delete=models.PROTECT, related_name="owned_action_attempts"
+    )
+    trigger_kind = models.CharField(max_length=16)
+    session_digest = models.CharField(max_length=64, null=True)
+    token_id = models.PositiveBigIntegerField(null=True)
+    token_digest = models.CharField(max_length=64, null=True)
+    token_scope = models.CharField(max_length=7, null=True)
+    token_repo_id = models.PositiveBigIntegerField(null=True)
+    policy = models.ForeignKey(ActionPolicy, null=True, on_delete=models.PROTECT)
+    policy_version = models.PositiveBigIntegerField(null=True)
+    engine_revision = models.CharField(max_length=64)
+    inputs = models.JSONField()
+    graph_digest = models.CharField(max_length=64, default="")
+    status = models.CharField(max_length=16)
+    reason = models.CharField(max_length=64)
+    diagnostics = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "attempt_number"], name="action_attempt_number"
+            ),
+            models.UniqueConstraint(
+                fields=["repo", "admission_id"], name="action_attempt_admission"
+            ),
+            models.CheckConstraint(
+                condition=Q(attempt_number__gt=0)
+                & Q(admission_id__gt=0)
+                & Q(status__in=ACTION_ATTEMPT_STATUSES)
+                & Q(trigger_kind__in=ACTION_TRIGGER_KINDS),
+                name="valid_action_attempt",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "status", "admission_id"]),
+        ]

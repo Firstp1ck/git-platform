@@ -1,0 +1,166 @@
+"""Canonical versioned capability manifest for GitHub Actions compatibility.
+
+Every runtime execution capability starts explicitly unsupported in M1.
+Static validation and M0 spike evidence are reported separately without
+claiming that workflow execution or third-party redistribution is enabled.
+"""
+
+SCHEMA = "git-platform/actions-compatibility"
+SCHEMA_VERSION = 1
+MANIFEST_VERSION = "m1-1"
+ENGINE_REVISION = "m1-rust-worker-v1"
+PARSER_PACKAGES = {
+    "@actions/workflow-parser": "0.3.62",
+    "@actions/expressions": "0.3.62",
+    "yaml": "2.9.1",
+}
+
+REVIEWED_ACTION_PINS = (
+    {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "repository": "actions/checkout",
+        "tag": "v4.4.0",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1.",
+    },
+    {
+        "ref": "actions/upload-artifact@v4",
+        "repository": "actions/upload-artifact",
+        "tag": "v4.6.2",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1.",
+    },
+    {
+        "ref": "actions/download-artifact@v5",
+        "repository": "actions/download-artifact",
+        "tag": "v5.0.0",
+        "commit": "634f93cb2916e3fdff6788551b99b062d0335ce0",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1.",
+    },
+    {
+        "ref": "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830",
+        "repository": "actions/cache",
+        "tag": "v4.3.0",
+        "commit": "0057852bfaa89a56745cba8c7296529d2fc39830",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1.",
+    },
+)
+
+CAPABILITIES = (
+    {
+        "id": "validation.static_profile",
+        "area": "workflow_syntax",
+        "status": "limited",
+        "conditions": (
+            "Static YAML, expression, and local dependency-graph validation under bounded "
+            "file/byte/depth/alias limits. Executable is always false."
+        ),
+        "evidence": "tests/actions/validation (200 offline tests) and M1 API suite",
+        "target_milestone": "M1",
+    },
+    {
+        "id": "policy.owner_approval",
+        "area": "definitions_and_policy",
+        "status": "limited",
+        "conditions": (
+            "Unrestricted repository owners can validate, preview, approve, list, inspect "
+            "history, and disable workflow policies bound by content fingerprint."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m1.py",
+        "target_milestone": "M1",
+    },
+    {
+        "id": "execution.linux_shell",
+        "area": "runners_and_execution",
+        "status": "unsupported",
+        "conditions": "M0 Rust Worker (gp-worker) verified 12/12 in confined KVM; production dispatch starts in M2.",
+        "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
+        "target_milestone": "M2",
+    },
+    {
+        "id": "events.git_and_lifecycle",
+        "area": "events",
+        "status": "unsupported",
+        "conditions": "Durable pre/post-receive and SQL event capture starts in M3.",
+        "evidence": None,
+        "target_milestone": "M3",
+    },
+    {
+        "id": "actions.js_and_composite_runtime",
+        "area": "actions_and_apis",
+        "status": "unsupported",
+        "conditions": "Scoped Git/REST/GraphQL APIs and pinned action execution start in M4.",
+        "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
+        "target_milestone": "M4",
+    },
+    {
+        "id": "execution.containers_and_services",
+        "area": "graph_and_containers",
+        "status": "unsupported",
+        "conditions": "Deferred from M0 to M2/M5 admission work per owner decision.",
+        "evidence": None,
+        "target_milestone": "M5",
+    },
+    {
+        "id": "transfers.artifacts_and_cache",
+        "area": "artifacts_and_cache",
+        "status": "unsupported",
+        "conditions": "Protocol v4/v5 artifacts and v2 cache verified against local double in M0; production store starts in M6.",
+        "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
+        "target_milestone": "M6",
+    },
+    {
+        "id": "security.secrets_environments_oidc",
+        "area": "secrets_and_deployments",
+        "status": "unsupported",
+        "conditions": "Encrypted secrets, protected environments, and local OIDC start in M7.",
+        "evidence": None,
+        "target_milestone": "M7",
+    },
+    {
+        "id": "checks.required_and_forks",
+        "area": "checks",
+        "status": "unsupported",
+        "conditions": "Required Actions checks, fork isolation, and merge_group start in M8.",
+        "evidence": None,
+        "target_milestone": "M8",
+    },
+    {
+        "id": "runners.windows_and_macos",
+        "area": "platforms",
+        "status": "unsupported",
+        "conditions": "No native Windows or macOS pools are enrolled.",
+        "evidence": None,
+        "target_milestone": "M9",
+    },
+)
+
+
+def document():
+    """Return the versioned public capability manifest (no installation or caller data)."""
+    return {
+        "schema": SCHEMA,
+        "schema_version": SCHEMA_VERSION,
+        "manifest_version": MANIFEST_VERSION,
+        "engine_revision": ENGINE_REVISION,
+        "execution_enabled": False,
+        "redistribution_enabled": False,
+        "license_baseline": "MIT",
+        "worker_runtime": {
+            "language": "rust",
+            "name": "gp-worker",
+            "license": "MIT",
+            "status": "m0_verified_disabled_in_m1",
+        },
+        "parser_packages": dict(PARSER_PACKAGES),
+        "reviewed_action_pins": list(REVIEWED_ACTION_PINS),
+        "capabilities": list(CAPABILITIES),
+    }

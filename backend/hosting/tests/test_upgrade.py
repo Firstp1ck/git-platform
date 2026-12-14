@@ -638,3 +638,90 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Restore the offline backup to remove repository mirrors", result.stderr)
             self.assertEqual(before, list(db.iterdump()))
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_actions_m1_populated_upgrade_preserves_legacy_hybrid_and_guards(self):
+        self.migrate("hosting", "0017")
+        git(self.database.parent, "init", "--bare", "--initial-branch=main", "repos/2.git")
+        space_id = "d" * 32
+        sha = "a" * 64
+        oid = "b" * 40
+        claim = "c" * 32
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(f"""
+                PRAGMA foreign_keys=ON;
+                INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                VALUES(1,1,'legacy',1,'private',7),(2,1,'hybrid-repo',1,'private',3);
+                UPDATE hosting_repositorymode SET mode='hybrid', store='{"e" * 32}', version=2 WHERE repo_id=2;
+                INSERT INTO hosting_space(id,repo_id,name,version,sealed,provisioned)
+                VALUES('{space_id}',2,'private-space',1,0,1);
+                INSERT INTO hosting_workflow(id,repo_id,author_id,name,version,enabled,created_at,definition,expanded)
+                VALUES(1,2,1,'native-art',1,1,CURRENT_TIMESTAMP,
+                  '{{"branch":"main","triggers":["branch"],"interval":0,"steps":[{{"name":"pack","argv":["/usr/bin/true"],"seconds":1,"artifact":{{"filename":"out.txt","space":"{space_id}","version":1}}}}]}}',
+                  '[{{"name":"pack","argv":["/usr/bin/true"],"seconds":1,"artifact":{{"filename":"out.txt","space":"{space_id}","version":1}}}}]');
+                INSERT INTO hosting_run(id,repo_id,workflow_id,"trigger",ref,oid,actor_id,authority,created_at,status,steps,cancel_requested)
+                VALUES(1,2,1,'branch','main','{oid}',1,'automatic',CURRENT_TIMESTAMP,'waiting','[]',0);
+                UPDATE hosting_run SET status='running',claim='{claim}',started_at=CURRENT_TIMESTAMP WHERE id=1;
+                INSERT INTO hosting_runartifact(run_id,step,filename,sha256,size,expires_at,purged,space_id)
+                VALUES(1,'pack','out.txt','{sha}',12,'2040-01-01 00:00:00',0,'{space_id}');
+            """)
+
+            def triggers():
+                return set(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+
+            before_schema = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+            before_triggers = triggers()
+            before_native = (
+                db.execute("SELECT * FROM hosting_repository ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_repositorymode ORDER BY repo_id").fetchall(),
+                db.execute("SELECT * FROM hosting_space ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_workflow ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_run ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_runartifact ORDER BY id").fetchall(),
+            )
+
+            self.migrate("hosting", "0018")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertLess(before_triggers, triggers())
+            after_native = (
+                db.execute("SELECT * FROM hosting_repository ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_repositorymode ORDER BY repo_id").fetchall(),
+                db.execute("SELECT * FROM hosting_space ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_workflow ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_run ORDER BY id").fetchall(),
+                db.execute("SELECT * FROM hosting_runartifact ORDER BY id").fetchall(),
+            )
+            self.assertEqual(after_native, before_native)
+
+            # Native SQLite triggers still reject invalid mutations after 0018.
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE hosting_run SET status='waiting' WHERE id=1")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    f"""INSERT INTO hosting_runartifact(run_id,step,filename,sha256,size,expires_at,purged,space_id)
+                        VALUES(1,'pack','bad.txt','{sha}',12,'2040-01-01 00:00:00',1,'{space_id}')"""
+                )
+            db.rollback()
+
+            # Empty Actions tables allow clean round-trip back to 0017.
+            self.migrate("hosting", "0017")
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), before_schema)
+            self.migrate("hosting", "0018")
+
+            # Populated ActionDefinition blocks downgrade without data loss.
+            db.execute(
+                f"""INSERT INTO hosting_actiondefinition
+                    (repo_id,path,source_commit,root_sha256,graph_sha256,approval_fingerprint,
+                     root_bytes,files,triggers,runner_pools,max_permissions,limits,engine_revision,created_at)
+                    VALUES(1,'.github/workflows/ci.yml','{oid}','{sha}','{sha}','{sha}',
+                           X'6f6e3a20707573680a','[]','["push"]','["ubuntu-latest"]','{{}}','{{}}','m1',CURRENT_TIMESTAMP)"""
+            )
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0017", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Removing Actions tables would discard", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models import Prefetch
 
 from . import languages
+from .actions import invalidation as actions_admission
 from .access import SLUG
 from .api import endpoint, fields, newest
 from .collaboration import cursor, record, submission
@@ -63,6 +64,7 @@ def grant(repo, actor, user, role):
     member = account(user, removing=role == "none")
     check_member(repo, member)
     if set_role(repo.grant_set, role, user=member):
+        actions_admission.invalidate_pending(repo, reason="grant_changed")
         log(repo, actor, "Revoke grant" if role == "none" else f"Grant {role}", user)
     return {"ok": True}
 
@@ -76,6 +78,7 @@ def publish(repo, actor, visibility, confirm):
     if visibility != repo.visibility:
         repo.visibility = visibility
         repo.save(update_fields=["visibility"])
+        actions_admission.invalidate_pending(repo, reason="visibility_changed")
         log(repo, actor, f"Make {visibility}", confirm)
         transaction.on_commit(lambda: languages.refresh(repo))
     return {"ok": True}
@@ -83,6 +86,7 @@ def publish(repo, actor, visibility, confirm):
 
 def set_team(repo, actor, name, role):
     if set_role(repo.team_set, role, name=slug(name)):
+        actions_admission.invalidate_pending(repo, reason="grant_changed")
         log(repo, actor, "Remove team" if role == "none" else f"Set team {role}", name)
     return {"ok": True}
 
@@ -100,8 +104,10 @@ def team_member(repo, actor, name, user, action):
     if action == "add" and not membership.exists():
         ensure_space(TeamMember.objects.filter(team__repo=repo))
         team.teammember_set.create(user=member)
+        actions_admission.invalidate_pending(repo, reason="grant_changed")
         log(repo, actor, "Add team member", f"{name} / {user}")
     elif action == "remove" and membership.delete()[0]:
+        actions_admission.invalidate_pending(repo, reason="grant_changed")
         log(repo, actor, "Remove team member", f"{name} / {user}")
     return {"ok": True}
 
