@@ -11,6 +11,7 @@ child. The admission compile tests run the read-only runner-job.mjs compiler
 with the pinned parser and skip when that cache is absent.
 """
 
+import atexit
 import base64
 import hashlib
 import json
@@ -1372,12 +1373,17 @@ class ValidatorTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+WENTER_DIRS = []
+atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in WENTER_DIRS])
+
+
 @unittest.skipUnless(wjail.abi_version() >= 1, "Landlock not available on this kernel")
 def build_wenter():
-    """Compile gp-wenter into scratch; None when no C compiler is available."""
+    """Compile gp-wenter into scratch, removed at exit; None when no C compiler is available."""
     if not shutil.which("gcc"):
         return None
-    out = scratch() + "/gp-wenter"
+    WENTER_DIRS.append(scratch())
+    out = WENTER_DIRS[-1] + "/gp-wenter"
     source = os.path.join(HERE, "gp-wenter.c")
     for extra in (["-static"], []):
         done = subprocess.run(["gcc", *extra, "-O2", "-Wall", "-Wextra", "-Werror", "-o", out, source],
