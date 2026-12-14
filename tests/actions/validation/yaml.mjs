@@ -93,7 +93,9 @@ function byteLocation(bytes, offset) {
 /**
  * Decode and structurally check one document.
  *
- * Returns { text, doc, lineCounter, index, diagnostics, safe }. diagnostics
+ * Returns { text, parserText, doc, lineCounter, index, diagnostics, safe }.
+ * text preserves the decoded source. parserText is available only on safe
+ * documents and keeps the original positions for the parser. Diagnostics
  * are partial (no file field) with line, column, path, kind, code, reason
  * and capability. safe is true when the AST can be walked with alias
  * resolution (no syntax error, unresolved alias, cycle or exceeded limit);
@@ -102,7 +104,7 @@ function byteLocation(bytes, offset) {
  */
 export function guardDocument(bytes) {
   const diagnostics = [];
-  const result = { text: undefined, doc: undefined, lineCounter: undefined, index: [], diagnostics, safe: false };
+  const result = { text: undefined, parserText: undefined, doc: undefined, lineCounter: undefined, index: [], diagnostics, safe: false };
   const add = (loc, kind, code, reason, capability, path = "$") =>
     diagnostics.push({ line: loc.line, column: loc.column, path, kind, code, reason, capability });
 
@@ -297,8 +299,27 @@ export function guardDocument(bytes) {
     add({ line: 1, column: 1 }, "invalid", "expanded-scalar-limit", `alias expansion produces more than ${LIMITS.expandedScalarBytes} bytes of UTF-8 scalar text`, "limits.expanded-scalars");
     return result;
   }
+  result.parserText = parserText(result.text, targets);
   result.safe = true;
   return result;
+}
+
+// The GitHub reader attributes an alias's schema errors to its anchor.
+// Null and empty string literals fit in every alias token. Spell them out
+// only for that reader, keeping the original line offsets, AST and bytes.
+function parserText(text, targets) {
+  const parts = [];
+  let offset = 0;
+  for (const [alias, { target }] of targets) {
+    if (!isScalar(target) || (target.value !== null && target.value !== "")) continue;
+    const [start, end] = alias.range;
+    const literal = target.value === null ? "~" : "''";
+    parts.push(text.slice(offset, start), literal.padEnd(end - start));
+    offset = end;
+  }
+  if (!parts.length) return text;
+  parts.push(text.slice(offset));
+  return parts.join("");
 }
 
 /** Resolve an alias node to its anchored node; other nodes return unchanged. */

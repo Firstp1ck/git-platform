@@ -97,7 +97,7 @@ async function runParser(file, guard, kind) {
   };
   try {
     const trace = new wp.NoOperationTraceWriter();
-    const input = { name: file, content: guard.text };
+    const input = { name: file, content: guard.parserText };
     const parsed = kind === "workflow" ? wp.parseWorkflow(input, trace) : actions.parseAction(input, trace);
     const parsedCount = parsed.context.errors.count;
     if (parsed.value !== undefined) {

@@ -387,6 +387,26 @@ test("run commands must not be blank", async () => {
   assert.equal(brief(await check(action(""), "action", "a/action.yml")).length, 1);
 });
 
+test("an empty YAML value is not a command in ordinary or composite steps", async () => {
+  for (const value of ["", "null", "~"]) {
+    const r = await check(workflow(`    steps:\n      - run: ${value}\n`));
+    assert.deepEqual(brief(r), ["invalid:empty-run@7:jobs.a.steps[0].run"]);
+    const action = `name: local\ndescription: d\nruns:\n  using: composite\n  steps:\n    - run: ${value}\n      shell: bash\n`;
+    assert.deepEqual(brief(await check(action, "action", "action.yml")), ["invalid:empty-run@6:runs.steps[0].run"]);
+  }
+});
+
+test("empty and null scalar references point to each alias site and preserve later columns", async () => {
+  for (const value of ["null", "''"]) {
+    const src = `on: push\nenv:\n  V: &empty ${value}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    needs: [*empty, absent]\n    steps:\n      - uses: *empty\n`;
+    const { diagnostics } = await check(src);
+    assert.deepEqual([...new Set(diagnostics.map((d) => `${d.path}@${d.line}:${d.column}`))], [
+      "jobs.a.needs[0]@7:13", "jobs.a.needs[1]@7:21", "jobs.a.steps[0].uses@9:15",
+    ]);
+    assert.ok(diagnostics.every((d) => d.kind === "invalid"));
+  }
+});
+
 test("call inputs carry names, key locations and literal types but no values", async () => {
   const decl = await check("on:\n  workflow_call:\n    inputs:\n      a:\n        type: boolean\n        required: true\n      b:\n        type: number\n      c:\n        type: string\n        required: false\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
   assert.deepEqual(decl.inputs, [

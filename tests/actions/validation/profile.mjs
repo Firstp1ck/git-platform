@@ -141,7 +141,7 @@ export function checkProfile(guard, kind, file) {
       if (keys.has("uses")) literalUses(keys.get("uses"), "action");
       if (keys.has("shell")) gateShell(keys.get("shell"));
       const run = keys.get("run");
-      if (run && str(run.value)?.trim() === "")
+      if (run && (run.value?.value === null || str(run.value)?.trim() === ""))
         report(run.node, run.path, "invalid", "empty-run", "run must contain a command", `${kind}.schema`);
     }
   };

@@ -54,6 +54,19 @@ const callee = "on:\n  workflow_call:\n    inputs:\n      Flag:\n        type: b
 const caller = (jobs) => `on: push\njobs:\n${jobs}`;
 const call = (id, withBody, extra = "") => `  ${id}:\n${extra}    uses: ./${CALLEE}\n${withBody === undefined ? "" : `    with:\n${withBody}`}`;
 
+test("null and omitted values cannot satisfy boolean or number inputs on a repeated call", async () => {
+  const r = await validate({
+    [ROOT]: caller(call("ok", "      flag: false\n      count: 0\n") +
+      call("blank", "      flag:\n      count:\n") + call("nil", "      flag: ~\n      count: null\n")),
+    [CALLEE]: callee,
+  });
+  assert.equal(r.status, "invalid");
+  assert.deepEqual(r.diagnostics.map((d) => [d.path, d.code]), [
+    ["jobs.blank.with.flag", "input_type"], ["jobs.blank.with.count", "input_type"],
+    ["jobs.nil.with.flag", "input_type"], ["jobs.nil.with.count", "input_type"],
+  ]);
+});
+
 test("local calls that supply declared inputs are valid, matching names case-insensitively", async () => {
   const r = await validate({
     [ROOT]: caller(call("a", "      flag: false\n      COUNT: 3\n      label: ${{ github.ref }}\n") + call("b", "      Flag: ${{ github.event_name == 'push' }}\n      count: ${{ 1 }}\n")),

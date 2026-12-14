@@ -29,7 +29,6 @@ const DIAGNOSTIC_FIELDS = ["file", "line", "column", "path", "key", "kind", "cod
 const REFERENCE_FIELDS = ["kind", "ref", "file", "path", "line", "column"];
 const KINDS = new Set(["invalid", "unsupported"]);
 const REFERENCE_KINDS = new Set(["workflow", "action"]);
-const INPUT_TYPES = new Set(["string", "boolean", "number"]);
 const SUPPLIED_TYPES = new Set(["string", "boolean", "number", "expression", "other"]);
 const INPUT_NAME = /^[A-Za-z0-9_-]{1,100}$/;
 const CALL_INPUTS = "workflows.call-inputs";
@@ -184,8 +183,8 @@ class Graph {
       const at = { file: ref.file, line: w.line, column: w.column, path: w.path };
       const input = declared.get(w.name.toLowerCase());
       if (!input) this.add(at, "invalid", "input_unknown", `${file} does not declare input ${inputName(w.name)}`, CALL_INPUTS);
-      else if ((input.type === "boolean" || input.type === "number") && INPUT_TYPES.has(w.type) && w.type !== input.type)
-        this.add(at, "invalid", "input_type", `input ${inputName(w.name)} of ${file} expects a ${input.type}, not a ${w.type} literal`, CALL_INPUTS);
+      else if ((input.type === "boolean" || input.type === "number") && w.type !== "expression" && w.type !== input.type)
+        this.add(at, "invalid", "input_type", `input ${inputName(w.name)} of ${file} requires a ${input.type} value`, CALL_INPUTS);
     }
   }
 
