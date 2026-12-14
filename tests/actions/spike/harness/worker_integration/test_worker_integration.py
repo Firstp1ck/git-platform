@@ -3593,5 +3593,127 @@ class TrialCheckoutTests(unittest.TestCase):
         self.assertTrue(all(e["mode"] == "100644" and len(e["git_blob"]) == 40 for e in index.values()))
 
 
+
+# ---------------------------------------------------------------------------
+LIFECYCLE_ACTION = os.path.join(wcompile.SPIKE, "repos", "lifecycle", ".github", "actions", "post-recorder")
+
+
+class TrialW03LocalEntryTests(unittest.TestCase):
+    """W03: the stock Worker passes a local action's entry as WORKSPACE/./.github/actions/<name>/<file>."""
+
+    def setUp(self):
+        self.t = Tree()
+        self.backing = self.t.root + "/backing"
+        os.makedirs(self.backing + "/.github/actions/post-recorder")
+        self.layout = wiproto.Layout(self.t.runner, self.t.work, self.t.temp, self.t.workspace, self.t.shim,
+                                     workspace_backing=self.backing)
+        self.pins = wseed.node_pins(CASES["cases"]["W03"])
+        self.want = {}
+        for launch in CASES["cases"]["W03"]["expected"]["launches"]:
+            if launch.get("action") == "local:.github/actions/post-recorder":
+                self.want[launch["entry"]] = launch
+                shutil.copyfile(os.path.join(LIFECYCLE_ACTION, launch["entry"]),
+                                f"{self.backing}/.github/actions/post-recorder/{launch['entry']}")
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def dotted(self, name):
+        return f"{self.t.workspace}/./.github/actions/post-recorder/{name}"
+
+    def test_fixture_bytes_match_the_frozen_pins(self):
+        self.assertEqual(sorted(self.want), ["main.js", "post.js"])
+        for name, launch in self.want.items():
+            with open(os.path.join(LIFECYCLE_ACTION, name), "rb") as handle:
+                self.assertEqual(hashlib.sha256(handle.read()).hexdigest(), launch["entry_sha256"])
+            self.assertIn(launch["entry_sha256"], self.pins)
+
+    def test_recorded_refusal_spelling_is_admitted_with_the_worker_argv(self):
+        roots = set()
+        for name in ("main.js", "post.js"):
+            with self.subTest(name=name):
+                argv = [self.layout.node, self.dotted(name)]
+                request = self.t.request(argv, mode="node")
+                sent = json.loads(json.dumps(request))
+                plan = wiproto.decide(request, self.layout, self.pins)
+                self.assertEqual(request, sent)
+                clean = f"{self.t.workspace}/.github/actions/post-recorder/{name}"
+                self.assertEqual(plan["entry_path"], argv[1])
+                self.assertEqual(plan["entry_resolved"], clean)
+                self.assertEqual(self.layout.read_path(plan["entry_resolved"]),
+                                 f"{self.backing}/.github/actions/post-recorder/{name}")
+                self.assertEqual(plan["worker_argv"], argv)
+                self.assertEqual(plan["workload_argv"], argv)
+                self.assertEqual(plan["entry_sha256"], self.want[name]["entry_sha256"])
+                self.assertEqual(plan["entry_label"], "local:.github/actions/post-recorder:" + name)
+                self.assertEqual((plan["request_id"], plan["digest"]),
+                                 (request["request_id"], wiproto.request_digest(sent)))
+                # The validator's argument rule: the workload runs exactly the entry the Worker named.
+                self.assertTrue(plan["workload_argv"][1] == plan["entry_path"] and
+                                plan["worker_argv"][1:] == plan["workload_argv"][1:])
+                self.assertTrue(plan["entry_path"].endswith("/" + self.want[name]["entry"]))
+                roots.add(wiproto.action_root(plan["entry_path"], self.layout))
+        self.assertEqual(roots, {self.t.workspace + "/.github/actions/post-recorder"})
+
+    def test_clean_local_entries_still_work_and_group_with_the_dotted_form(self):
+        for name in ("main.js", "post.js"):
+            clean = f"{self.t.workspace}/.github/actions/post-recorder/{name}"
+            plan = wiproto.decide(self.t.request([self.layout.node, clean], mode="node"), self.layout, self.pins)
+            self.assertEqual((plan["entry_path"], plan["entry_resolved"], plan["workload_argv"][1]),
+                             (clean, clean, clean))
+            self.assertEqual(plan["entry_sha256"], self.want[name]["entry_sha256"])
+            self.assertEqual(wiproto.action_root(clean, self.layout), wiproto.action_root(self.dotted(name),
+                                                                                           self.layout))
+        entry, digest = self.t.entry("actions/x/v1/dist/index.js", "console.log(1)\n")
+        plan = wiproto.decide(self.t.request([self.layout.node, entry], mode="node"), self.layout, {digest: "x"})
+        self.assertEqual((plan["entry_path"], plan["entry_resolved"]), (entry, entry))
+
+    def test_other_dotted_and_unclean_forms_stay_refused(self):
+        ws, actions = self.t.workspace, self.layout.actions
+        rest = ".github/actions/post-recorder/main.js"
+        for path in (f"{ws}/././{rest}", f"{ws}/./../repo/{rest}", f"{ws}/.//{rest}", f"{ws}/./", f"{ws}/.",
+                     f"{ws}/./.github/./actions/post-recorder/main.js", f"{ws}/.github/./actions/post-recorder/main.js",
+                     f"{ws}/./.github/actions/post-recorder/../post-recorder/main.js", f"{ws}/./{rest}/",
+                     f"{ws}-other/./{rest}", f"{actions}/./actions/x/v1/dist/index.js", f"/./{ws[1:]}/{rest}",
+                     f"{ws}//{rest}", f"{ws}/../repo/{rest}", "./" + rest):
+            with self.subTest(path=path):
+                with self.assertRaises(Refused) as caught:
+                    wiproto.decide(self.t.request([self.layout.node, path], mode="node"), self.layout, self.pins)
+                self.assertEqual(caught.exception.reason, "entry_path_invalid")
+        self.assertIsNone(wiproto.local_dot_entry(f"{ws}/./", self.layout))
+        script, _ = self.t.script("true\n")
+        dotted_script = self.t.temp + "/./" + os.path.basename(script)
+        for request, reason in ((self.t.request([self.t.shim, "-e", dotted_script]), "script_path_invalid"),
+                                (self.t.request([self.layout.node, self.dotted("main.js")], mode="node",
+                                                cwd=ws + "/."), "cwd_invalid")):
+            with self.subTest(reason=reason):
+                with self.assertRaises(Refused) as caught:
+                    wiproto.decide(request, self.layout, self.pins)
+                self.assertEqual(caught.exception.reason, reason)
+
+    def test_dotted_entries_keep_the_file_and_pin_checks(self):
+        base = self.backing + "/.github/actions/post-recorder"
+        with open(base + "/other.js", "w") as handle:
+            handle.write("console.log('unpinned')\n")
+        os.symlink(base + "/main.js", base + "/link.js")
+        os.mkfifo(base + "/fifo.js")
+        os.makedirs(self.backing + "/.github/real")
+        shutil.copyfile(base + "/main.js", self.backing + "/.github/real/main.js")
+        os.symlink(self.backing + "/.github/real", self.backing + "/.github/linked")
+        cases = [(self.dotted("other.js"), "entry_not_pinned"), (self.dotted("link.js"), "file_unreadable"),
+                 (self.dotted("fifo.js"), "file_not_regular"), (self.dotted("absent.js"), "file_unreadable"),
+                 (f"{self.t.workspace}/./.github/linked/main.js", "file_unreadable")]
+        for path, reason in cases:
+            with self.subTest(path=path):
+                with self.assertRaises(Refused) as caught:
+                    wiproto.decide(self.t.request([self.layout.node, path], mode="node"), self.layout, self.pins)
+                self.assertEqual(caught.exception.reason, reason)
+        # Pins are per case: W02 pins no local entry, so the same bytes are refused there.
+        with self.assertRaises(Refused) as caught:
+            wiproto.decide(self.t.request([self.layout.node, self.dotted("main.js")], mode="node"), self.layout,
+                           wseed.node_pins(CASES["cases"]["W02"]))
+        self.assertEqual(caught.exception.reason, "entry_not_pinned")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
