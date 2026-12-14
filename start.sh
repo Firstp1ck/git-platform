@@ -53,6 +53,12 @@ cp backend/{manage.py,pyproject.toml,uv.lock} "$app/backend/"
 cp frontend/{package.json,bun.lock,index.html,tsconfig.json} "$app/frontend/"
 rsync -a --delete --exclude=__pycache__ --exclude=tests backend/hosting/ "$app/backend/hosting/"
 rsync -a --delete frontend/src/ "$app/frontend/src/"
+if [[ -f tests/actions/validation/preview.mjs ]]; then
+    mkdir -p -- "$app/tests/actions/validation" "$app/tests/actions/spike/harness"
+    cp tests/actions/validation/{package.json,package-lock.json,preview.mjs,validate.mjs,graph.mjs,document.mjs,yaml.mjs} \
+        "$app/tests/actions/validation/"
+    cp tests/actions/spike/harness/admission.mjs "$app/tests/actions/spike/harness/"
+fi
 echo "Preparing the local demo in $demo"
 timeout 300 bash "$app/scripts/setup.sh"
 

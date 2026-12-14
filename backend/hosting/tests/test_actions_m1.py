@@ -82,6 +82,48 @@ runs:
       run: echo "hi ${{ inputs.who }}" > out.txt
 """
 
+NODE_WORKFLOW = """name: Node CI
+on:
+  push:
+jobs:
+  run-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./local
+"""
+
+NODE_ACTION_YML = """name: Local Node
+description: Run local node script
+runs:
+  using: node20
+  main: index.js
+"""
+
+NODE_ACTION_ESCAPING = """name: Escaping Node
+description: Escape local action directory
+runs:
+  using: node20
+  main: ../outside.js
+"""
+
+CALLER_WORKFLOW = """name: Caller
+on:
+  push:
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+"""
+
+CALLEE_WORKFLOW = """name: Callee
+on:
+  workflow_call:
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo from callee
+"""
+
 UNSUPPORTED_SKIPPED_WORKFLOW = """name: Unsupported skipped
 on:
   workflow_dispatch:
@@ -553,6 +595,219 @@ class ActionsM1Tests(ActionsM1Case):
                     (attempt.pk,),
                 )
 
+        # Cross-workflow policy binding on ActionAttempt is rejected by action_attempt_append
+        other_run = ActionRun.objects.create(
+            repo=self.repo_row,
+            number=2,
+            event_key="evt:other:1",
+            event_name="push",
+            path=".github/workflows/other.yml",
+            source_commit=c1,
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic(), connection.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO hosting_actionattempt
+                       (run_id, repo_id, attempt_number, admission_id, actor_id, original_owner_id,
+                        trigger_kind, policy_id, policy_version, visibility_version, mode_version,
+                        engine_revision, inputs, graph_digest, status, reason, diagnostics, created_at)
+                       VALUES (?, ?, 1, 2, ?, ?, 'automatic', ?, 1, ?, ?, 'm1', '{}', '', 'pending',
+                               'execution_disabled_m1', '[]', CURRENT_TIMESTAMP)""",
+                    (
+                        other_run.pk,
+                        self.repo_row.pk,
+                        self.owner_user.pk,
+                        self.owner_user.pk,
+                        pol["id"],
+                        self.repo_row.visibility_version,
+                        self.repo_row.mode_record.version,
+                    ),
+                )
+
+    def test_local_node_action_code_change_symlink_and_entry_escape(self):
+        c1 = self.commit_files(
+            {
+                ".github/workflows/node.yml": NODE_WORKFLOW,
+                "local/action.yml": NODE_ACTION_YML,
+                "local/index.js": "console.log('v1');\n",
+            },
+            "add local node action",
+        )
+        pol1 = self.approve_req(".github/workflows/node.yml", c1, 0)
+        self.assertEqual(pol1.status_code, 200, pol1.content)
+        fp1 = pol1.json()["approval_fingerprint"]
+
+        # Unrelated file change preserves approval
+        c2 = self.commit_files({"README.md": "docs\n"}, "unrelated readme")
+        p2 = self.validate_req(".github/workflows/node.yml", c2).json()
+        self.assertEqual(p2["approval_fingerprint"], fp1)
+        self.assertTrue(p2["current_policy"]["matches_active_approval"])
+
+        # Changing ONLY local/index.js invalidates the approval fingerprint and rejects admission
+        c3 = self.commit_files({"local/index.js": "console.log('v2');\n"}, "modify node code")
+        p3 = self.validate_req(".github/workflows/node.yml", c3).json()
+        self.assertEqual(p3["status"], "valid")
+        self.assertNotEqual(p3["approval_fingerprint"], fp1)
+        self.assertFalse(p3["current_policy"]["matches_active_approval"])
+        self.assertEqual(p3["changed_pins"]["files_modified"], ["local/action.yml"])
+
+        with locked(self.repo_row) as work:
+            val_c3 = actions_validator.validate_at_commit(work, c3, ".github/workflows/node.yml")
+        with transaction.atomic():
+            rej = actions_admission.admit(
+                self.repo_row,
+                Principal(self.owner_user),
+                event_key="evt:node:c3",
+                event_name="push",
+                path=".github/workflows/node.yml",
+                source_commit=c3,
+                validated=val_c3,
+                trigger_kind="automatic",
+            )
+        self.assertEqual(rej.status, "rejected")
+        self.assertEqual(rej.reason, "approval_fingerprint_mismatch")
+
+        # Symlink inside local action directory is refused as invalid
+        c4 = self.commit_files({"local/escape.js": ("symlink", "../README.md")}, "symlink in action")
+        p4 = self.validate_req(".github/workflows/node.yml", c4).json()
+        self.assertEqual(p4["status"], "invalid")
+        self.assertTrue(any(d["code"] == "action_tree_symlink" for d in p4["diagnostics"]))
+
+        # Entry point escaping local action directory is refused as invalid
+        c5 = self.commit_files(
+            {
+                "local/escape.js": None,
+                "local/action.yml": NODE_ACTION_ESCAPING,
+            },
+            "escape main entry",
+        )
+        p5 = self.validate_req(".github/workflows/node.yml", c5).json()
+        self.assertEqual(p5["status"], "invalid")
+        self.assertTrue(any(d["code"] == "action_entry_escape" for d in p5["diagnostics"]))
+
+    def test_reusable_workflow_aggregates_runner_pools_and_ignores_unrelated_github_files(self):
+        # Include 140 unrelated .github files and 140 unrelated symlinks alongside a reusable workflow
+        files = {
+            ".github/workflows/caller.yml": CALLER_WORKFLOW,
+            ".github/workflows/callee.yml": CALLEE_WORKFLOW,
+        }
+        for i in range(140):
+            files[f".github/ISSUE_TEMPLATE/item_{i:03d}.md"] = f"# Template {i}\n"
+            files[f".github/links/link_{i:03d}"] = ("symlink", "../README.md")
+        c1 = self.commit_files(files, "add caller, callee, and unrelated .github clutter")
+
+        prev = self.validate_req(".github/workflows/caller.yml", c1)
+        self.assertEqual(prev.status_code, 200, prev.content)
+        pdata = prev.json()
+        self.assertEqual(pdata["status"], "valid")
+        self.assertEqual(pdata["runner_pools"], ["ubuntu-latest"])
+        self.assertEqual(
+            [(j["file"], j["id"], j["runs_on"]) for j in pdata["jobs"]],
+            [
+                (".github/workflows/callee.yml", "work", "ubuntu-latest"),
+                (".github/workflows/caller.yml", "call", None),
+            ],
+        )
+        pol = self.approve_req(".github/workflows/caller.yml", c1, 0)
+        self.assertEqual(pol.status_code, 200, pol.content)
+        self.assertEqual(pol.json()["runner_pools"], ["ubuntu-latest"])
+
+    def test_revalidation_reloads_stale_objects_and_mode_visibility_invalidates(self):
+        c1 = self.commit_files(
+            {
+                ".github/workflows/ci.yml": VALID_WORKFLOW,
+                ".github/actions/greet/action.yml": LOCAL_ACTION_V1,
+            },
+            "add workflow",
+        )
+        self.approve_req(".github/workflows/ci.yml", c1, 0)
+        with locked(self.repo_row) as work:
+            val_ok = actions_validator.validate_at_commit(work, c1, ".github/workflows/ci.yml")
+
+        # 1. Stale in-memory attempt invalidated by superseding policy (same fingerprint) must return False
+        with transaction.atomic():
+            stale_a = actions_admission.admit(
+                self.repo_row,
+                Principal(self.owner_user),
+                event_key="evt:stale:1",
+                event_name="push",
+                path=".github/workflows/ci.yml",
+                source_commit=c1,
+                validated=val_ok,
+                trigger_kind="automatic",
+            )
+        self.assertEqual(stale_a.status, "pending")
+        pol2 = self.approve_req(".github/workflows/ci.yml", c1, 1)
+        self.assertEqual(pol2.status_code, 200)
+        # stale_a in memory still says status="pending", but DB already invalidated it as policy_superseded
+        self.assertEqual(stale_a.status, "pending")
+        self.assertFalse(actions_admission.revalidate_attempt(stale_a))
+        self.assertEqual(stale_a.status, "invalidated")
+        self.assertEqual(stale_a.reason, "policy_superseded")
+
+        # 2. Visibility/mode change via RepositoryMode/Repository SQLite triggers invalidates pending attempt
+        with transaction.atomic():
+            vis_a = actions_admission.admit(
+                self.repo_row,
+                Principal(self.owner_user),
+                event_key="evt:vis:1",
+                event_name="push",
+                path=".github/workflows/ci.yml",
+                source_commit=c1,
+                validated=val_ok,
+                trigger_kind="automatic",
+            )
+        self.assertEqual(vis_a.status, "pending")
+        with transaction.atomic():
+            self.repo_row.visibility = Repository.Visibility.PUBLIC
+            self.repo_row.save(update_fields=["visibility"])
+        self.assertFalse(actions_admission.revalidate_attempt(vis_a))
+        vis_a.refresh_from_db()
+        self.assertEqual(vis_a.status, "invalidated")
+        self.assertEqual(vis_a.reason, "visibility_changed")
+
+        # 3. Mode-only update (bumping RepositoryMode.version) invalidates pending attempt
+        self.repo_row.refresh_from_db()
+        with transaction.atomic():
+            mode_a = actions_admission.admit(
+                self.repo_row,
+                Principal(self.owner_user),
+                event_key="evt:mode:1",
+                event_name="push",
+                path=".github/workflows/ci.yml",
+                source_commit=c1,
+                validated=val_ok,
+                trigger_kind="automatic",
+            )
+        with transaction.atomic():
+            mode = self.repo_row.mode_record
+            mode.version += 1
+            mode.save(update_fields=["version"])
+        self.assertFalse(actions_admission.revalidate_attempt(mode_a))
+        mode_a.refresh_from_db()
+        self.assertEqual(mode_a.status, "invalidated")
+        self.assertEqual(mode_a.reason, "mode_changed")
+
+        # 4. Owner deactivation detected even when attempt/repo/owner are stale in memory
+        self.repo_row.refresh_from_db()
+        with transaction.atomic():
+            owner_a = actions_admission.admit(
+                self.repo_row,
+                Principal(self.owner_user),
+                event_key="evt:owner:1",
+                event_name="push",
+                path=".github/workflows/ci.yml",
+                source_commit=c1,
+                validated=val_ok,
+                trigger_kind="automatic",
+            )
+        User.objects.filter(pk=self.owner_user.pk).update(is_active=False)
+        self.assertFalse(actions_admission.revalidate_attempt(owner_a))
+        owner_a.refresh_from_db()
+        self.assertEqual(owner_a.status, "invalidated")
+        self.assertEqual(owner_a.reason, "owner_inactive")
+        User.objects.filter(pk=self.owner_user.pk).update(is_active=True)
+
     def test_visibility_change_between_snapshots_aborts_approval(self):
         c1 = self.commit_files(
             {
@@ -725,3 +980,44 @@ class ActionsSQLiteRaceTests(unittest.TestCase):
         code, hist2 = self._get(f"{self.actions_url}/{results[0][1]['id']}/history")
         self.assertEqual(code, 200)
         self.assertEqual([h["version"] for h in hist2["items"]], [2, 1])
+
+    def test_concurrent_visibility_change_and_approval_race(self):
+        barrier = threading.Barrier(2)
+        outcomes = {}
+
+        def approve_worker():
+            barrier.wait(timeout=5)
+            outcomes["approve"] = self._post(
+                self.actions_url + "/approve",
+                {
+                    "path": ".github/workflows/ci.yml",
+                    "ref": "main",
+                    "version": "0",
+                    "request_id": key(),
+                },
+            )
+
+        def visibility_worker():
+            barrier.wait(timeout=5)
+            outcomes["visibility"] = self._post(
+                f"/api/v1/repos/{self.repo_id}/visibility",
+                {
+                    "visibility": "public",
+                    "confirm": "raceowner/race-repo",
+                    "request_id": key(),
+                },
+            )
+
+        t1 = threading.Thread(target=approve_worker)
+        t2 = threading.Thread(target=visibility_worker)
+        t1.start()
+        t2.start()
+        t1.join(30)
+        t2.join(30)
+
+        self.assertEqual(outcomes["visibility"][0], 200, outcomes)
+        self.assertIn(outcomes["approve"][0], (200, 503), outcomes)
+        code, listed = self._get(self.actions_url)
+        self.assertEqual(code, 200)
+        expected_count = 1 if outcomes["approve"][0] == 200 else 0
+        self.assertEqual(len(listed["items"]), expected_count, (outcomes, listed))

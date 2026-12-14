@@ -100,7 +100,7 @@ def _pin_specs(validated):
                 "kind": dep["kind"],
                 "requested_ref": f"./{dep['file']}",
                 "resolved_ref": dep["file"],
-                "content_sha256": dep["sha256"],
+                "content_sha256": dep.get("tree_sha256") or dep["sha256"],
                 "source_authority": "repository",
             }
         )
@@ -130,8 +130,14 @@ def _changed_pins(existing_policy, validated):
             "pins_removed": [],
             "pins_modified": [],
         }
-    prev_files = {f["file"]: f["sha256"] for f in existing_policy.definition.files}
-    curr_files = {f["file"]: f["sha256"] for f in validated["files"]}
+    prev_files = {
+        f["file"]: (f["sha256"], f.get("tree_sha256", ""))
+        for f in existing_policy.definition.files
+    }
+    curr_files = {
+        f["file"]: (f["sha256"], f.get("tree_sha256", ""))
+        for f in validated["files"]
+    }
     prev_pins = {
         p.requested_ref: p.resolved_ref
         for p in existing_policy.definition.pins.filter(kind="remote_action")

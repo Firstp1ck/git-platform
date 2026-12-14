@@ -1648,6 +1648,8 @@ class ActionAttempt(models.Model):
     token_repo_id = models.PositiveBigIntegerField(null=True)
     policy = models.ForeignKey(ActionPolicy, null=True, on_delete=models.PROTECT)
     policy_version = models.PositiveBigIntegerField(null=True)
+    visibility_version = models.PositiveBigIntegerField(default=0)
+    mode_version = models.PositiveBigIntegerField(default=1)
     engine_revision = models.CharField(max_length=64)
     inputs = models.JSONField()
     graph_digest = models.CharField(max_length=64, default="")

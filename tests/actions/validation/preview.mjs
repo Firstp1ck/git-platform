@@ -3,93 +3,208 @@
 //   node tests/actions/validation/preview.mjs REPOSITORY .github/workflows/ci.yml
 //
 // Reuses validate.mjs / graph.mjs / document.mjs / yaml.mjs unchanged and appends
-// a deterministic `preview` summary (triggers, runner pools, jobs, local dependency
-// files, limits, default permissions ceiling) for Django M1 validation/approval.
+// a deterministic `preview` summary (triggers, aggregated runner pools and jobs
+// across the validated workflow graph, local dependency files, local references,
+// limits, default permissions ceiling) for Django M1 validation/approval.
 // Nothing is executed, fetched, or approved; `executable` is always false.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { posix as posixPath } from "node:path";
 import { isMap, isScalar, isSeq } from "yaml";
 
 import { LIMITS, ValidationSetupError, checkRootSpelling, resolveRepository, validateRepository } from "./graph.mjs";
 import { loadChecker } from "./validate.mjs";
 import { LIMITS as YAML_LIMITS, deref, guardDocument } from "./yaml.mjs";
 
-function extractRootPreview(rootPath, bytes, report) {
-  const triggers = new Set();
-  const runnerPools = new Set();
-  const jobs = [];
-  const guard = guardDocument(bytes, rootPath);
-  if (guard.doc && isMap(deref(guard.doc, guard.doc.contents))) {
-    const doc = guard.doc;
-    const root = deref(doc, doc.contents);
-    for (const pair of root.items) {
-      const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
-      const val = deref(doc, pair.value);
-      if (key === "on") {
-        if (isScalar(val) && typeof val.value === "string" && val.value) {
-          triggers.add(val.value);
-        } else if (isSeq(val)) {
-          for (const item of val.items) {
-            const v = deref(doc, item);
-            if (isScalar(v) && typeof v.value === "string" && v.value) triggers.add(v.value);
-          }
-        } else if (isMap(val)) {
-          for (const ev of val.items) {
-            if (isScalar(ev.key) && typeof ev.key.value === "string" && ev.key.value) {
-              triggers.add(ev.key.value);
-            }
+function nodeLocation(lineCounter, node) {
+  const offset = Array.isArray(node?.range) ? node.range[0] : 0;
+  if (lineCounter && typeof lineCounter.linePos === "function") {
+    const pos = lineCounter.linePos(offset);
+    return { line: pos.line || 1, column: pos.col || 1 };
+  }
+  return { line: 1, column: 1 };
+}
+
+function isEscapingEntry(entry) {
+  if (typeof entry !== "string" || entry.length === 0) return true;
+  if (entry.startsWith("/") || entry.includes("\\") || entry.includes("\0")) return true;
+  const normalized = posixPath.normalize(entry);
+  return normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/");
+}
+
+function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs) {
+  const guard = guardDocument(bytes, file);
+  if (!guard.doc || !isMap(deref(guard.doc, guard.doc.contents))) return;
+  const doc = guard.doc;
+  const root = deref(doc, doc.contents);
+  for (const pair of root.items) {
+    const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    const val = deref(doc, pair.value);
+    if (isRoot && key === "on") {
+      if (isScalar(val) && typeof val.value === "string" && val.value) {
+        triggers.add(val.value);
+      } else if (isSeq(val)) {
+        for (const item of val.items) {
+          const v = deref(doc, item);
+          if (isScalar(v) && typeof v.value === "string" && v.value) triggers.add(v.value);
+        }
+      } else if (isMap(val)) {
+        for (const ev of val.items) {
+          if (isScalar(ev.key) && typeof ev.key.value === "string" && ev.key.value) {
+            triggers.add(ev.key.value);
           }
         }
-      } else if (key === "jobs" && isMap(val)) {
-        for (const jobPair of val.items) {
-          const jobId = isScalar(jobPair.key) ? String(jobPair.key.value ?? "") : "";
-          const jobMap = deref(doc, jobPair.value);
-          if (!jobId || !isMap(jobMap)) continue;
-          let runsOn = null;
-          let uses = null;
-          for (const field of jobMap.items) {
-            const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
-            const fv = deref(doc, field.value);
-            if (fk === "runs-on" && isScalar(fv) && typeof fv.value === "string" && fv.value) {
+      }
+    } else if (key === "jobs" && isMap(val)) {
+      for (const jobPair of val.items) {
+        const jobId = isScalar(jobPair.key) ? String(jobPair.key.value ?? "") : "";
+        const jobMap = deref(doc, jobPair.value);
+        if (!jobId || !isMap(jobMap)) continue;
+        let runsOn = null;
+        let uses = null;
+        for (const field of jobMap.items) {
+          const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
+          const fv = deref(doc, field.value);
+          if (fk === "runs-on") {
+            if (isScalar(fv) && typeof fv.value === "string" && fv.value) {
               runsOn = fv.value;
               runnerPools.add(fv.value);
-            } else if (fk === "uses" && isScalar(fv) && typeof fv.value === "string" && fv.value) {
-              uses = fv.value;
+            } else if (isSeq(fv)) {
+              const labels = [];
+              for (const item of fv.items) {
+                const lv = deref(doc, item);
+                if (isScalar(lv) && typeof lv.value === "string" && lv.value) {
+                  labels.push(lv.value);
+                  runnerPools.add(lv.value);
+                }
+              }
+              if (labels.length > 0) runsOn = labels;
             }
+          } else if (fk === "uses" && isScalar(fv) && typeof fv.value === "string" && fv.value) {
+            uses = fv.value;
           }
-          jobs.push({ id: jobId, runs_on: runsOn, uses });
+        }
+        jobs.push({ file, id: jobId, runs_on: runsOn, uses });
+      }
+    }
+  }
+}
+
+function inspectLocalAction(file, bytes, extraDiagnostics) {
+  const guard = guardDocument(bytes, file);
+  let using = null;
+  if (!guard.doc || !isMap(deref(guard.doc, guard.doc.contents))) {
+    return { using };
+  }
+  const doc = guard.doc;
+  const root = deref(doc, doc.contents);
+  for (const pair of root.items) {
+    const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    if (key !== "runs") continue;
+    const runs = deref(doc, pair.value);
+    if (!isMap(runs)) continue;
+    for (const field of runs.items) {
+      const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
+      const fv = deref(doc, field.value);
+      if (fk === "using" && isScalar(fv) && typeof fv.value === "string") {
+        using = fv.value;
+      } else if ((fk === "main" || fk === "pre" || fk === "post") && isScalar(fv) && typeof fv.value === "string") {
+        if (isEscapingEntry(fv.value)) {
+          const loc = nodeLocation(guard.lineCounter, field.value ?? field.key);
+          extraDiagnostics.push({
+            file,
+            line: loc.line,
+            column: loc.column,
+            path: `runs.${fk}`,
+            key: fk,
+            kind: "invalid",
+            code: "action_entry_escape",
+            reason: `runs.${fk} must stay inside the local action directory`,
+            capability: "actions.local-reference",
+          });
         }
       }
     }
   }
-  jobs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const localDependencies = report.files
-    .filter((f) => f.file !== rootPath)
-    .map((f) => ({
-      file: f.file,
-      sha256: f.sha256,
-      bytes: f.bytes,
-      kind: f.file.startsWith(".github/workflows/") ? "local_workflow" : "local_action",
-    }));
+  return { using };
+}
+
+async function buildPreview(repoDir, rootPath, report, checkDocument) {
+  const triggers = new Set();
+  const runnerPools = new Set();
+  const jobs = [];
+  const localRefMap = new Map();
+  const localDeps = [];
+  const extraDiagnostics = [];
+
+  for (const entry of report.files) {
+    const isWorkflow = entry.file.startsWith(".github/workflows/");
+    const kind = isWorkflow ? "workflow" : "action";
+    const bytes = await readFile(join(repoDir, ...entry.file.split("/")));
+
+    try {
+      const checked = await checkDocument(entry.file, bytes, kind);
+      for (const ref of checked.references || []) {
+        if (typeof ref.ref === "string" && ref.ref.startsWith("./")) {
+          const dedupeKey = `${ref.kind}\0${ref.ref}`;
+          if (!localRefMap.has(dedupeKey)) {
+            localRefMap.set(dedupeKey, { kind: ref.kind, ref: ref.ref });
+          }
+        }
+      }
+    } catch {
+      // graph.mjs already validated every loaded document.
+    }
+
+    if (isWorkflow) {
+      parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs);
+      if (entry.file !== rootPath) {
+        localDeps.push({
+          file: entry.file,
+          sha256: entry.sha256,
+          bytes: entry.bytes,
+          kind: "local_workflow",
+        });
+      }
+    } else {
+      const meta = inspectLocalAction(entry.file, bytes, extraDiagnostics);
+      localDeps.push({
+        file: entry.file,
+        sha256: entry.sha256,
+        bytes: entry.bytes,
+        kind: "local_action",
+        using: meta.using,
+      });
+    }
+  }
+
+  jobs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const localReferences = [...localRefMap.values()].sort((a, b) =>
+    a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0,
+  );
 
   return {
-    triggers: [...triggers].sort(),
-    runner_pools: [...runnerPools].sort(),
-    max_permissions: { contents: "read" },
-    jobs,
-    local_dependencies: localDependencies,
-    limits: {
-      depth: LIMITS.depth,
-      references: LIMITS.references,
-      files: LIMITS.files,
-      file_bytes: LIMITS.fileBytes,
-      total_bytes: LIMITS.totalBytes,
-      diagnostics: LIMITS.diagnostics,
-      yaml_nesting: YAML_LIMITS.depth,
-      yaml_source_nodes: YAML_LIMITS.nodes,
-      yaml_aliases: YAML_LIMITS.aliases,
-      yaml_expanded_nodes: YAML_LIMITS.expandedNodes,
-      yaml_expanded_bytes: YAML_LIMITS.expandedBytes,
+    extraDiagnostics,
+    preview: {
+      triggers: [...triggers].sort(),
+      runner_pools: [...runnerPools].sort(),
+      max_permissions: { contents: "read" },
+      jobs,
+      local_dependencies: localDeps,
+      local_references: localReferences,
+      limits: {
+        depth: LIMITS.depth,
+        references: LIMITS.references,
+        files: LIMITS.files,
+        file_bytes: LIMITS.fileBytes,
+        total_bytes: LIMITS.totalBytes,
+        diagnostics: LIMITS.diagnostics,
+        yaml_nesting: YAML_LIMITS.depth,
+        yaml_source_nodes: YAML_LIMITS.nodes,
+        yaml_aliases: YAML_LIMITS.aliases,
+        yaml_expanded_nodes: YAML_LIMITS.expandedNodes,
+        yaml_expanded_bytes: YAML_LIMITS.expandedBytes,
+      },
     },
   };
 }
@@ -113,12 +228,16 @@ async function run(argv) {
     if (isMissingRoot) {
       throw new ValidationSetupError("root_not_found", `${root} does not exist in the repository`);
     }
-    let rootBytes = Buffer.alloc(0);
-    if (report.files.some((f) => f.file === root)) {
-      rootBytes = await readFile(join(repoDir, ...root.split("/")));
-    }
-    const preview = extractRootPreview(root, rootBytes, report);
-    return { code: report.status === "valid" ? 0 : 1, report: { ...report, preview } };
+    const { preview, extraDiagnostics } = await buildPreview(repoDir, root, report, checkDocument);
+    const diagnostics = extraDiagnostics.length > 0 ? [...report.diagnostics, ...extraDiagnostics] : report.diagnostics;
+    const status =
+      extraDiagnostics.length > 0 && report.status !== "invalid"
+        ? "invalid"
+        : report.status;
+    return {
+      code: status === "valid" ? 0 : 1,
+      report: { ...report, status, diagnostics, preview },
+    };
   } catch (e) {
     const known = e instanceof ValidationSetupError;
     const error = known

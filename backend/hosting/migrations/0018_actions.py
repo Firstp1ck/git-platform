@@ -186,13 +186,35 @@ def guards():
         OR (NEW.graph_digest != '' AND {bad_hex('graph_digest', 64)})
         OR json_type(NEW.inputs) != 'object'
         OR json_type(NEW.diagnostics) != 'array'
+        OR (NEW.policy_id IS NOT NULL AND NOT EXISTS(
+            SELECT 1 FROM hosting_actionpolicy p
+            JOIN hosting_actionrun r ON r.id=NEW.run_id
+            WHERE p.id=NEW.policy_id
+              AND p.repo_id=NEW.repo_id
+              AND p.path=r.path
+              AND p.version=NEW.policy_version
+        ))
         OR (NEW.status = 'pending' AND (
             NEW.policy_id IS NULL OR NOT EXISTS(
                 SELECT 1 FROM hosting_actionpolicy p
-                WHERE p.id=NEW.policy_id AND p.repo_id=NEW.repo_id AND p.enabled
+                JOIN hosting_actionrun r ON r.id=NEW.run_id
+                WHERE p.id=NEW.policy_id
+                  AND p.repo_id=NEW.repo_id
+                  AND p.path=r.path
+                  AND p.enabled
                   AND p.version=NEW.policy_version
+                  AND p.version=(
+                      SELECT max(p2.version) FROM hosting_actionpolicy p2
+                      WHERE p2.repo_id=NEW.repo_id AND p2.path=r.path
+                  )
             )
         ))
+        OR NEW.visibility_version != (
+            SELECT visibility_version FROM hosting_repository WHERE id=NEW.repo_id
+        )
+        OR NEW.mode_version != (
+            SELECT version FROM hosting_repositorymode WHERE repo_id=NEW.repo_id
+        )
         OR (NEW.trigger_kind = 'automatic' AND (
             NEW.actor_id != NEW.original_owner_id
             OR NEW.session_digest IS NOT NULL
@@ -219,9 +241,43 @@ def guards():
         changed(
             "id run_id repo_id attempt_number admission_id actor_id original_owner_id"
             " trigger_kind session_digest token_id token_digest token_scope token_repo_id"
-            " policy_id policy_version engine_revision inputs graph_digest diagnostics created_at"
+            " policy_id policy_version visibility_version mode_version engine_revision"
+            " inputs graph_digest diagnostics created_at"
         )
         + " OR OLD.status != 'pending' OR NEW.status != 'invalidated' OR length(NEW.reason) < 1",
+    )
+
+    yield migrations.RunSQL(
+        """
+        CREATE TRIGGER actions_invalidate_visibility
+        AFTER UPDATE OF visibility_version ON hosting_repository
+        WHEN NEW.visibility_version != OLD.visibility_version
+        BEGIN
+            UPDATE hosting_actionattempt
+               SET status='invalidated', reason='visibility_changed'
+             WHERE repo_id=NEW.id AND status='pending';
+        END
+        """,
+        reverse_sql="DROP TRIGGER actions_invalidate_visibility",
+    )
+
+    yield migrations.RunSQL(
+        """
+        CREATE TRIGGER actions_invalidate_mode
+        AFTER UPDATE OF mode, version ON hosting_repositorymode
+        WHEN NEW.mode != OLD.mode OR NEW.version != OLD.version
+        BEGIN
+            UPDATE hosting_actionattempt
+               SET status='invalidated',
+                   reason=CASE
+                       WHEN NEW.mode != OLD.mode AND (OLD.mode='private' OR NEW.mode='private')
+                       THEN 'visibility_changed'
+                       ELSE 'mode_changed'
+                   END
+             WHERE repo_id=NEW.repo_id AND status='pending';
+        END
+        """,
+        reverse_sql="DROP TRIGGER actions_invalidate_mode",
     )
 
 
@@ -444,6 +500,8 @@ class Migration(migrations.Migration):
                 ("token_scope", models.CharField(max_length=7, null=True)),
                 ("token_repo_id", models.PositiveBigIntegerField(null=True)),
                 ("policy_version", models.PositiveBigIntegerField(null=True)),
+                ("visibility_version", models.PositiveBigIntegerField(default=0)),
+                ("mode_version", models.PositiveBigIntegerField(default=1)),
                 ("engine_revision", models.CharField(max_length=64)),
                 ("inputs", models.JSONField()),
                 ("graph_digest", models.CharField(default="", max_length=64)),
