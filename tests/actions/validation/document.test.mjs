@@ -362,3 +362,27 @@ test("aliased uses and needs are located at the alias, not the anchor", async ()
   assert.deepEqual(brief(list), ["invalid:missing-needs@8:jobs.a.needs[0]"]);
   assert.equal(list.diagnostics[0].column, 13);
 });
+
+test("a workflow needs at least one event and runnable jobs need steps", async () => {
+  const body = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+  assert.deepEqual(brief(await check(`on: {}\n${body}`)), ["invalid:no-events@1:on"]);
+  assert.deepEqual(brief(await check(`on: []\n${body}`)), ["invalid:no-events@1:on"]);
+  assert.deepEqual(brief(await check(`on: [push]\n${body}`)), []);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n")), ["invalid:missing-key@3:jobs.a"]);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n")), ["invalid:no-steps@5:jobs.a.steps"]);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    if: false\n    runs-on: ubuntu-latest\n    steps: []\n")), ["invalid:no-steps@6:jobs.a.steps"]);
+  // A reusable call has no steps of its own.
+  assert.deepEqual(brief(await check("on: push\njobs:\n  call:\n    uses: org/repo/.github/workflows/w.yml@v1\n")), []);
+  // A non-sequence keeps the parser's existing diagnosis only.
+  assert.ok(!brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: x\n")).some((s) => s.includes("no-steps") || s.includes("missing-key")));
+});
+
+test("run commands must not be blank", async () => {
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: ''\n"))), ["invalid:empty-run@7:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: |\n          \n      - run: echo\n"))), ["invalid:empty-run@7:jobs.a.steps[0].run"]);
+  const action = (steps) => `name: a\ndescription: d\nruns:\n  using: composite\n${steps}`;
+  assert.deepEqual(brief(await check(action("  steps:\n    - run: '  '\n      shell: bash\n"), "action", "a/action.yml")), ["invalid:empty-run@6:runs.steps[0].run"]);
+  assert.deepEqual(brief(await check(action("  steps: []\n"), "action", "a/action.yml")), ["invalid:no-steps@5:runs.steps"]);
+  // Missing composite steps already has the parser's diagnosis.
+  assert.equal(brief(await check(action(""), "action", "a/action.yml")).length, 1);
+});

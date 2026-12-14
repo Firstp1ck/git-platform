@@ -100,11 +100,19 @@ export function checkProfile(guard, kind, file) {
     if (shell === undefined || !SHELLS.has(shell))
       report(e.value, e.path, "unsupported", "shell", "only bash and sh shells are in the local profile", "step.shell");
   };
-  const gateSteps = (steps, path, rules, area) => {
-    for (const s of items(steps, path)) {
+  // The schema accepts an empty sequence and an empty command, but neither
+  // can run; a missing or non-sequence `steps` is left to the parser where
+  // it already reports one.
+  const gateSteps = (entry, rules, area) => {
+    if (isSeq(entry.value) && entry.value.items.length === 0)
+      report(entry.node, entry.path, "invalid", "no-steps", "steps must contain at least one step", `${kind}.schema`);
+    for (const s of items(entry.value, entry.path)) {
       const keys = gateKeys(s.value, s.path, rules, "step-key", area);
       if (keys.has("uses")) literalUses(keys.get("uses"), "action");
       if (keys.has("shell")) gateShell(keys.get("shell"));
+      const run = keys.get("run");
+      if (run && str(run.value)?.trim() === "")
+        report(run.node, run.path, "invalid", "empty-run", "run must contain a command", `${kind}.schema`);
     }
   };
 
@@ -132,6 +140,8 @@ export function checkProfile(guard, kind, file) {
     if (!EVENTS.has(name)) report(node, path, "unsupported", "event", "event is outside the local static profile", `event.${name}`);
   };
   const gateOn = (e) => {
+    if ((isSeq(e.value) || isMap(e.value)) && e.value.items.length === 0)
+      report(e.node, e.path, "invalid", "no-events", "workflow defines no triggering events", "workflow.on");
     const name = str(e.value);
     if (name !== undefined) gateEvent(name, e.value, e.path);
     else if (isSeq(e.value)) {
@@ -166,7 +176,8 @@ export function checkProfile(guard, kind, file) {
           report(dim.keyNode, dim.path, "unsupported", "matrix-key", "matrix include and exclude are outside the local static profile", `matrix.${dim.name}`);
       }
     }
-    if (keys.has("steps")) gateSteps(keys.get("steps").value, keys.get("steps").path, STEP, "step");
+    if (keys.has("steps")) gateSteps(keys.get("steps"), STEP, "step");
+    else if (!isCall && isMap(job.value)) report(job.keyNode, job.path, "invalid", "missing-key", "required key steps is missing", `${kind}.schema`);
   };
 
   const gateNeeds = (jobs, jobsEntry) => {
@@ -266,7 +277,7 @@ export function checkProfile(guard, kind, file) {
       const runtime = using && str(using.value);
       if (runtime === "composite") {
         const rk = gateKeys(runs.value, runs.path, RUNS_COMPOSITE, "runs-key", "runs");
-        if (rk.has("steps")) gateSteps(rk.get("steps").value, rk.get("steps").path, COMPOSITE_STEP, "composite-step");
+        if (rk.has("steps")) gateSteps(rk.get("steps"), COMPOSITE_STEP, "composite-step");
       } else if (runtime !== undefined && NODE_RUNTIMES.has(runtime)) {
         gateKeys(runs.value, runs.path, RUNS_NODE, "runs-key", "runs");
       } else if (using) {
