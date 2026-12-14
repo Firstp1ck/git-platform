@@ -320,3 +320,45 @@ test("contract misuse fails loudly", async () => {
   await assert.rejects(checkDocument("", Buffer.from("x: 1\n"), "workflow"), TypeError);
   await assert.rejects(checkDocument(W, "x: 1\n", "workflow"), TypeError);
 });
+
+test("non-string or blank uses is invalid at its value and never becomes a reference", async () => {
+  const step = (v) => workflow(`    steps:\n      - uses: ${v}\n`);
+  for (const v of ["false", "123", "''", "'  '"]) {
+    const r = await check(step(v));
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@7:jobs.a.steps[0].uses"], v);
+  }
+  for (const v of ["false", "123", "''", "' '"]) {
+    const r = await check(`name: t\non: push\njobs:\n  call:\n    uses: ${v}\n`);
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@5:jobs.call.uses"], v);
+  }
+  const action = (v) => `name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - uses: ${v}\n`;
+  for (const v of ["false", "123", "''", "' '"]) {
+    const r = await check(action(v), "action", "a/action.yml");
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@6:runs.steps[0].uses"], v);
+  }
+});
+
+test("non-string needs entries stay visible at their location", async () => {
+  const jobs = (needs) => `name: t\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  a:\n    runs-on: ubuntu-latest\n    needs: ${needs}\n    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(jobs("false"))), ["invalid:invalid-type@10:jobs.a.needs"]);
+  assert.deepEqual(brief(await check(jobs("123"))), ["invalid:invalid-type@10:jobs.a.needs"]);
+  assert.deepEqual(brief(await check(jobs("[b, false, 123]"))), ["invalid:invalid-type@10:jobs.a.needs[1]", "invalid:invalid-type@10:jobs.a.needs[2]"]);
+  assert.deepEqual(brief(await check(jobs("[b]"))), []);
+  // A typed false stays valid where the schema allows it.
+  assert.deepEqual(brief(await check(workflow("    if: false\n    steps:\n      - run: echo\n        if: false\n        continue-on-error: false\n"))), []);
+});
+
+test("aliased uses and needs are located at the alias, not the anchor", async () => {
+  const r = await check("name: t\non: push\nenv:\n  R: &r ./.github/workflows/b.yml\n  N: &n zz\n  S: &s ./local\njobs:\n  call:\n    uses: *r\n  a:\n    runs-on: ubuntu-latest\n    needs: *n\n    steps:\n      - uses: *s\n");
+  assert.deepEqual(r.references.map((x) => `${x.ref}@${x.line}:${x.column}:${x.path}`), [
+    "./.github/workflows/b.yml@9:11:jobs.call.uses",
+    "./local@14:15:jobs.a.steps[0].uses",
+  ]);
+  assert.deepEqual(brief(r), ["invalid:missing-needs@12:jobs.a.needs"]);
+  const list = await check("name: t\non: push\nenv:\n  N: &n zz\njobs:\n  a:\n    runs-on: ubuntu-latest\n    needs: [*n]\n    steps:\n      - run: echo\n");
+  assert.deepEqual(brief(list), ["invalid:missing-needs@8:jobs.a.needs[0]"]);
+  assert.equal(list.diagnostics[0].column, 13);
+});

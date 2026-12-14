@@ -55,13 +55,15 @@ export function checkProfile(guard, kind, file) {
   const report = (node, path, kind_, code, reason, capability, known = true) =>
     diagnostics.push({ ...at(node), path, kind: kind_, code, reason, capability, known });
   const str = (node) => (isScalar(node) && typeof node.value === "string" ? node.value : undefined);
+  // The parser already reports null where a string is required.
+  const typedScalar = (node) => isScalar(node) && node.value !== null && typeof node.value !== "string";
   const entries = (map, path) => {
     if (!isMap(map)) return [];
     const out = [];
     for (const pair of map.items) {
       const name = str(pair.key);
       if (name === undefined || name === "") continue;
-      out.push({ name, keyNode: pair.key, value: deref(doc, pair.value), path: joinPath(path, name) });
+      out.push({ name, keyNode: pair.key, node: pair.value, value: deref(doc, pair.value), path: joinPath(path, name) });
     }
     return out;
   };
@@ -75,14 +77,23 @@ export function checkProfile(guard, kind, file) {
     }
     return out;
   };
+  // The pinned parser drops a non-string scalar where it expects a string,
+  // so the type is checked here. Locations use the original node, which is
+  // the alias rather than its anchor when the value is aliased.
+  const wrongType = (e) => report(e.node, e.path, "invalid", "invalid-type", "value has the wrong YAML type for this position", `${kind}.schema`);
   const literalUses = (e, refKind) => {
+    if (typedScalar(e.value)) return wrongType(e);
     const ref = str(e.value);
     if (ref === undefined) return;
-    if (ref.includes("${{")) {
-      report(e.value, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
+    if (ref.trim() === "") {
+      report(e.node, e.path, "invalid", "invalid-value", "uses must name a reference", `${kind}.schema`);
       return;
     }
-    references.push({ kind: refKind, ref, file, path: e.path, ...at(e.value) });
+    if (ref.includes("${{")) {
+      report(e.node, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
+      return;
+    }
+    references.push({ kind: refKind, ref, file, path: e.path, ...at(e.node) });
   };
   const gateShell = (e) => {
     const shell = str(e.value);
@@ -165,8 +176,12 @@ export function checkProfile(guard, kind, file) {
       const list = [];
       const needs = entries(job.value, job.path).find((x) => x.name === "needs");
       if (needs) {
-        const targets = isSeq(needs.value) ? items(needs.value, needs.path) : [{ value: needs.value, node: needs.value, path: needs.path }];
+        const targets = isSeq(needs.value) ? items(needs.value, needs.path) : [{ value: needs.value, node: needs.node, path: needs.path }];
         for (const t of targets) {
+          if (typedScalar(t.value)) {
+            wrongType(t);
+            continue;
+          }
           const name = str(t.value);
           if (name === undefined) continue;
           if (!ids.has(name)) report(t.node, t.path, "invalid", "missing-needs", "needs names a job that is not defined in this workflow", "job.needs");
