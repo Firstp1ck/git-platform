@@ -547,6 +547,17 @@ def run_case(case_id, cases, root, actions_dir, state_exports):
     diag_text = open(diag_path).read()
     errors = []
 
+    # 0. Secret redaction: neither the runtime token, its Git Basic auth encoding, nor ::add-mask::
+    # payloads may ever appear in worker-diag.log.
+    raw_token = ep["authorization"]["parameters"]["AccessToken"]
+    basic_cred = base64.b64encode(f"x-access-token:{raw_token}".encode()).decode()
+    if raw_token in diag_text:
+        errors.append("secret_leak: raw runtime token found in worker-diag.log")
+    if basic_cred in diag_text:
+        errors.append("secret_leak: base64 git basic credential found in worker-diag.log")
+    if "::add-mask::" in diag_text:
+        errors.append("secret_leak: unsuppressed ::add-mask:: line found in worker-diag.log")
+
     # 1. Worker exit code and completejob claim
     want_job_res = exp["job_result"]
     got_exit = wait_res.get("exit")

@@ -148,9 +148,9 @@ def check_launcher(problems):
             problems.append(f"launcher_dependency_missing:{name}")
     trial = wtrial.active()
     if trial.get("worker") == "rust":
-        cargo = "/usr/bin/cargo"
-        if not os.path.isfile(cargo) or not os.access(cargo, os.X_OK):
-            problems.append("launcher_dependency_missing:cargo")
+        for tool, path in (("cargo", "/usr/bin/cargo"), ("rustc", "/usr/bin/rustc")):
+            if not os.path.isfile(path) or not os.access(path, os.X_OK):
+                problems.append(f"launcher_dependency_missing:{tool}")
         manifest = os.path.join(SPIKE, "rust_worker", "Cargo.toml")
         if not os.path.isfile(manifest):
             problems.append("launcher_dependency_missing:rust_worker")

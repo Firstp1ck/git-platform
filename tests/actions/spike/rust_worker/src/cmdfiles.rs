@@ -131,6 +131,39 @@ impl TrimCr for str {
 }
 
 #[derive(Debug, Default)]
+pub struct SecretMasker {
+    secrets: Vec<String>,
+}
+
+impl SecretMasker {
+    pub fn add(&mut self, raw: &str) {
+        for part in raw.split(['\r', '\n']) {
+            if part.is_empty() {
+                continue;
+            }
+            if !self.secrets.iter().any(|s| s == part) {
+                self.secrets.push(part.to_string());
+                // Match longest secrets first so overlapping substrings cannot leak a tail.
+                self.secrets.sort_by(|a, b| b.len().cmp(&a.len()));
+            }
+        }
+    }
+
+    pub fn mask(&self, line: &str) -> String {
+        if self.secrets.is_empty() || line.is_empty() {
+            return line.to_string();
+        }
+        let mut out = line.to_string();
+        for secret in &self.secrets {
+            if out.contains(secret.as_str()) {
+                out = out.replace(secret.as_str(), "***");
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct WorkflowCommandState {
     pub stop_token: Option<String>,
     pub outputs: Vec<(String, String)>,
@@ -142,14 +175,15 @@ pub struct WorkflowCommandState {
 
 impl WorkflowCommandState {
     /// Process one line of step stdout for GitHub Actions `::command ...::value` syntax.
-    pub fn process_line(&mut self, raw_line: &str) {
+    /// Returns `true` when the line should be suppressed from logs (such as `::add-mask::`).
+    pub fn process_line(&mut self, raw_line: &str) -> bool {
         let line = raw_line.trim_start();
         if !line.starts_with("::") {
-            return;
+            return false;
         }
         let rest = &line[2..];
         let Some(sep) = rest.find("::") else {
-            return;
+            return false;
         };
         let header = &rest[..sep];
         let value = unescape_data(&rest[sep + 2..]);
@@ -157,8 +191,9 @@ impl WorkflowCommandState {
         if let Some(ref stop) = self.stop_token {
             if header.trim() == stop.as_str() && value.is_empty() {
                 self.stop_token = None;
+                return true;
             }
-            return;
+            return false;
         }
 
         let (cmd, props_str) = match header.find(' ') {
@@ -183,29 +218,37 @@ impl WorkflowCommandState {
         match cmd.to_ascii_lowercase().as_str() {
             "stop-commands" if !value.is_empty() => {
                 self.stop_token = Some(value);
+                true
             }
             "set-output" => {
                 if let Some(name) = prop("name") {
                     self.outputs.push((name, value));
                 }
+                true
             }
             "save-state" => {
                 if let Some(name) = prop("name") {
                     self.states.push((name, value));
                 }
+                true
             }
             "set-env" => {
                 if let Some(name) = prop("name") {
                     self.envs.push((name, value));
                 }
+                true
             }
             "add-path" if !value.is_empty() => {
                 self.paths.push(value);
+                true
             }
-            "add-mask" if !value.is_empty() => {
-                self.masks.push(value);
+            "add-mask" => {
+                if !value.is_empty() {
+                    self.masks.push(value);
+                }
+                true
             }
-            _ => {}
+            _ => false,
         }
     }
 }
@@ -251,12 +294,24 @@ mod tests {
     #[test]
     fn processes_stdout_commands_and_stop_token() {
         let mut st = WorkflowCommandState::default();
-        st.process_line("::save-state name=isPost::true");
-        st.process_line("::stop-commands::endtok");
-        st.process_line("::set-output name=ignored::nope");
-        st.process_line("::endtok::");
-        st.process_line("::set-output name=val::a%0Ab%25c");
+        assert!(st.process_line("::save-state name=isPost::true"));
+        assert!(st.process_line("::add-mask::super-secret-token"));
+        assert!(st.process_line("::stop-commands::endtok"));
+        assert!(!st.process_line("::set-output name=ignored::nope"));
+        assert!(st.process_line("::endtok::"));
+        assert!(st.process_line("::set-output name=val::a%0Ab%25c"));
+        assert!(!st.process_line("ordinary log line"));
         assert_eq!(st.states, vec![("isPost".into(), "true".into())]);
+        assert_eq!(st.masks, vec!["super-secret-token".to_string()]);
         assert_eq!(st.outputs, vec![("val".into(), "a\nb%c".into())]);
+    }
+
+    #[test]
+    fn masks_registered_secrets_longest_first() {
+        let mut masker = SecretMasker::default();
+        masker.add("abc");
+        masker.add("abcdef");
+        masker.add("line1\nline2");
+        assert_eq!(masker.mask("tok=abcdef x=abc y=line2"), "tok=*** x=*** y=***");
     }
 }

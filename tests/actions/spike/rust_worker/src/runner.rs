@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use crate::action::{self, ActionMetadata, ActionRuns};
-use crate::cmdfiles::{self, StepCommandFiles, WorkflowCommandState};
+use crate::cmdfiles::{self, SecretMasker, StepCommandFiles, WorkflowCommandState};
 use crate::expr::{self, EvalContext, JobStatus, Value};
 use crate::http;
 use crate::posix;
@@ -18,7 +18,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -107,6 +107,8 @@ pub struct JobRequest {
     pub environment_variables: Vec<JsonValue>,
     #[serde(default)]
     pub job_outputs: Option<JsonValue>,
+    #[serde(default)]
+    pub mask: Vec<JsonValue>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,6 +147,8 @@ pub struct EndpointAuth {
 pub struct VariableValue {
     #[serde(default)]
     pub value: String,
+    #[serde(default)]
+    pub is_secret: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +252,7 @@ struct JobExecutor {
     prepend_paths: Vec<String>,
     step_results: BTreeMap<String, StepResultRecord>,
     post_stack: Vec<PostHook>,
+    masker: Arc<Mutex<SecretMasker>>,
 }
 
 /// Run a complete job request and report completion to the gateway.
@@ -475,6 +480,24 @@ impl JobExecutor {
             .join("bin")
             .join("node");
 
+        let mut initial_masker = SecretMasker::default();
+        if !runtime.runtime_token.is_empty() {
+            initial_masker.add(&runtime.runtime_token);
+        }
+        for var in job.variables.values() {
+            if var.is_secret && !var.value.is_empty() {
+                initial_masker.add(&var.value);
+            }
+        }
+        for hint in &job.mask {
+            if let Some(s) = hint.as_str() {
+                initial_masker.add(s);
+            } else if let Some(s) = hint.get("value").and_then(JsonValue::as_str) {
+                initial_masker.add(s);
+            }
+        }
+        let masker = Arc::new(Mutex::new(initial_masker));
+
         let mut exec = Self {
             temp_dir,
             actions_dir,
@@ -494,6 +517,7 @@ impl JobExecutor {
             prepend_paths: Vec::new(),
             step_results: BTreeMap::new(),
             post_stack: Vec::new(),
+            masker,
         };
 
         // Evaluate workflow-level and job-level environment variables in order.
@@ -1333,6 +1357,7 @@ impl JobExecutor {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
+        let out_masker = self.masker.clone();
         let out_thread = thread::spawn(move || {
             let mut wf_state = WorkflowCommandState::default();
             if let Some(pipe) = stdout {
@@ -1340,8 +1365,22 @@ impl JobExecutor {
                 for line_res in reader.lines() {
                     match line_res {
                         Ok(line) => {
-                            wf_state.process_line(&line);
-                            println!("{line}");
+                            let prev_masks = wf_state.masks.len();
+                            let suppressed = wf_state.process_line(&line);
+                            if wf_state.masks.len() > prev_masks {
+                                if let Ok(mut m) = out_masker.lock() {
+                                    for secret in &wf_state.masks[prev_masks..] {
+                                        m.add(secret);
+                                    }
+                                }
+                            }
+                            if !suppressed {
+                                let safe = out_masker
+                                    .lock()
+                                    .map(|m| m.mask(&line))
+                                    .unwrap_or_else(|_| String::new());
+                                println!("{safe}");
+                            }
                         }
                         Err(_) => break,
                     }
@@ -1350,12 +1389,19 @@ impl JobExecutor {
             wf_state
         });
 
+        let err_masker = self.masker.clone();
         let err_thread = thread::spawn(move || {
             if let Some(pipe) = stderr {
                 let reader = BufReader::new(pipe);
                 for line_res in reader.lines() {
                     match line_res {
-                        Ok(line) => eprintln!("{line}"),
+                        Ok(line) => {
+                            let safe = err_masker
+                                .lock()
+                                .map(|m| m.mask(&line))
+                                .unwrap_or_else(|_| String::new());
+                            eprintln!("{safe}");
+                        }
                         Err(_) => break,
                     }
                 }
