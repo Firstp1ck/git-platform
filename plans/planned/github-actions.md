@@ -377,7 +377,7 @@ On 13 December 2026 the integration owner checked the [original engine archives]
 - Each of the [nine additional guest packages](../../tests/actions/spike/evidence/engine-pins/arch-additions.jsonl) matched its recorded archive SHA-256. Names, versions, architectures and license strings came from each archive's `.PKGINFO`. None of the names occurred in the base inventory. The experiment unpacked files from these archives without registering them in the live package database.
 - For the separate confined prototype the integration owner verified Arch's x86_64 Docker Buildx 0.39.1-1 package against the repository digest `e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388`. The detached signature validated against the Arch keyring with fingerprint `F00B96D15228013FFC9C9D0393B11DAA4C197E3D`. No package was installed on the host.
 
-The .NET and Go dependency hashes above come from upstream metadata. Their individual archives, notices, image files outside the package database and the contents of distributed action bundles still need review. Check 6 stays open.
+The [Worker build check](../../tests/actions/spike/evidence/engine-pins/worker-build-2026-12-14.md) verified the 148 NuGet packages used in the Worker dependency graph and the Linux runtime pack. Other runner packages, Go archives, notices, image files outside the package database and the contents of distributed action bundles still need review. Check 6 stays open.
 
 ### M0 fixture review
 
