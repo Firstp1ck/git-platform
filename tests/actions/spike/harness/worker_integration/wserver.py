@@ -68,6 +68,8 @@ class LaunchServer:
         self.action_roots = set()
         self.started_at = {}
         self.exec_at = {}
+        # time.monotonic() of the job deadline; set by the supervisor when the job phase begins.
+        self.job_deadline = None
         # env_overlay(plan) -> {name: value}; values never reach a record, only the names.
         self.env_overlay = lambda plan: {}
 
@@ -103,6 +105,15 @@ class LaunchServer:
         """The supervisor's clock reading at the executor's proved-exec record for launch index."""
         with self.lock:
             self.exec_at.setdefault(index, when)
+
+    def stop_accepting(self):
+        """Refuse new connections and launches; active launches keep running until killed."""
+        self.stopping.set()
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
 
     def stop(self, timeout=5.0):
         """Stop accepting, then wait for connection threads within timeout. Returns joined-all."""
@@ -180,6 +191,13 @@ class LaunchServer:
                     self.emit("launch_busy", request_id=rid, active=self.table.active)
                     link.send({"type": "refused", "reason": "launch_busy"})
                     return
+                if self.stopping.is_set() or (self.job_deadline is not None and
+                                              time.monotonic() >= self.job_deadline):
+                    self.table.record_refusal(rid, digest, "job_deadline")
+                    self.emit("launch_refused", request_id=rid, digest=digest, mode=request["mode"],
+                              reason="job_deadline", detail="")
+                    link.send({"type": "refused", "reason": "job_deadline"})
+                    return
                 halted = getattr(self.executor, "halted", None)
                 if halted:
                     # A launch whose cleanup or effects failed leaves the job in an unknown state.
@@ -226,6 +244,8 @@ class LaunchServer:
             plan = dict(plan, index=entry["index"])
             handle = self.executor.start(plan, lambda data, fd=1: self.relay(entry, data, fd))
             deadline = started + self.step_seconds
+            if self.job_deadline is not None:
+                deadline = min(deadline, self.job_deadline)
             reader = threading.Thread(target=self.read_control, args=(entry, link, handle), daemon=True)
             reader.start()
             self.threads.append(reader)  # stop() joins it within its bound and reports it if still alive

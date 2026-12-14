@@ -33,7 +33,7 @@ This revision contains the whole launch path: host launcher, seed, guest supervi
 Run these from the repository root. Each is bounded by `timeout`.
 
 ```sh
-# All offline tests (125, 0 skipped with the dependency cache present). They use
+# All offline tests (146, 0 skipped with the dependency cache present). They use
 # scripted and stub layers, a real Unix socket, real gp-wenter dry runs, a stub
 # QEMU that speaks HMP, synthetic ledgers and a synthetic local Git repository
 # in temporary directories.
@@ -42,6 +42,9 @@ t3-build timeout 600s python3 -IB -W error::ResourceWarning \
 
 # The reused confined suite, unchanged by this work (115 tests).
 t3-build timeout 600s python3 -IB tests/actions/spike/harness/confined/test_confined.py
+
+# Recheck a saved run from its files. Exit 0 as expected, 1 not, 2 bad input.
+python3 -IB tests/actions/spike/harness/worker_integration/wvalidate.py W02 <run-dir>
 
 # Compile and admit one frozen case. out-dir must not exist.
 t3-build timeout 90s python3 -IB tests/actions/spike/harness/worker_integration/compile.py \

@@ -329,6 +329,18 @@ class ConfinedExecutor:
         # Set after a cleanup or command-file copy error: no further launch may run (wserver refuses it).
         self.halted = None
 
+    def net_is_job(self, pid):
+        """Whether the stopped tracee is in the job network namespace handed to gp-wenter; None without one."""
+        import wdomain
+        fd = self.pass_fds.get(wdomain.NETNS_FD)
+        if fd is None:
+            return None
+        try:
+            want = f"net:[{os.fstat(fd).st_ino}]"
+            return os.readlink(f"{self.proc}/{pid}/ns/net") == want
+        except OSError:
+            return False
+
     def stage(self, plan):
         if plan["kind"] == "shell" and self.wtree:
             content = wiproto.read_regular(plan["script_path"], wiproto.MAX_SCRIPT)
@@ -436,7 +448,7 @@ class Launch:
     def _trace(self, enter, expected):
         """Follow the child to the workload exec; True, or a failure label after killing it."""
         def on_stop(pid):
-            self.facts = stop_facts(pid, self.ex.proc)
+            self.facts = dict(stop_facts(pid, self.ex.proc), net_is_job=self.ex.net_is_job(pid))
         label, argv = trace_exec(self.pid, enter, expected, time.monotonic() + EXEC_DEADLINE, on_stop)
         if label == "exited_before_exec":
             self._emit_exec(False, None)
@@ -498,6 +510,10 @@ class Launch:
         if withheld is None:
             try:
                 copied = cmdfiles.copy_back(self.ex.wtree, "", self.plan["command_files"])
+                failed = sorted(k for k, v in copied.items() if not isinstance(v, dict) or "error" in v)
+                if failed:
+                    # The Worker would read an empty or stale file as the step's output: never an effect.
+                    raise RuntimeError(f"command file {failed[0]}: {copied[failed[0]].get('error')}")
                 effects = dict(self.ex.workspace_digest(), command_files_copied=copied)
                 checked = self.ex.after_effects(self.index)
                 if checked is not None:

@@ -1056,7 +1056,12 @@ def ideal_reservation(case):
     return {"case": case["id"], "seq": CASES["order"].index(case["id"]), "revision": "rev"}
 
 
-IDEAL_BLOB = {"bytes": 4321, "sha256": "b" * 64}
+# Transfer shapes and digests from the curated runner-sm-produce-green-a2 and runner-cache-1..3 double logs:
+# @actions/artifact sends one Put Block and one Put Block List; actions/cache one plain Put Blob per entry.
+ARTIFACT_BLOCK = {"bytes": 132, "sha256": "a4663ac5344990cae0cf5d83809f48eb9d240e1e14a78ad21b35b4f75577dc73"}
+ARTIFACT_BLOCKLIST = {"bytes": 159, "sha256": "b5b13eab5c3ac20ebc58c0cbd8dd050c09a6f8995e5a6558d468b871d76fb356"}
+CACHE_BLOBS = [{"bytes": 252, "sha256": "15c34244c9d047ea2b104017105880300cf69b13cd8420f91a4bce8520c946e8"},
+               {"bytes": 269, "sha256": "1d721bdd8996ff47173c50829739e1c24377b7b37d8cb1a5b3eda92d74c3ef08"}]
 IDEAL_VERSION = "9" * 64
 IDEAL_IMPORT = "a" * 64
 IDEAL_EXPORT = b"synthetic-export"
@@ -1076,7 +1081,7 @@ def ideal_host(case):
                                                           "vm_state_location", "qemu_paused")}}
     host["checks"].update(
         host_cgroup={"values": dict(wvalidate.HOST_ACTUAL), "in_t3build_slice": True, "pass": True},
-        host_parent_io={"limits": {"rbps": str(100 * 1024 * 1024), "wbps": str(50 * 1024 * 1024)}, "pass": True},
+        host_parent_io={"limits": {"rbps": "100000000", "wbps": "50000000"}, "pass": True},
         serial_before_permit={"console": 0, "channel": 0})
     if case.get("imports_service_state"):
         host["service_import_sha256"] = IDEAL_IMPORT
@@ -1096,21 +1101,32 @@ def ideal_host(case):
 
 def ideal_decisions(case):
     """Gateway decisions a correct run would record, with the sanitised transfer facts in protocol order."""
-    blob = dict(IDEAL_BLOB)
-    final_hash = f"sha256:{blob['sha256']}"
+    required = case["expected"].get("gateway", {}).get("required", [])
+    artifact = any(label.startswith("artifact:") for label in required)
+    # W08 restores cache-1 and uploads its new entry as cache-2.
+    put_blob = CACHE_BLOBS[1] if "blob:get" in required else CACHE_BLOBS[0]
+    put_name = "cache-2" if "blob:get" in required else "cache-1"
     out = []
-    for label in case["expected"].get("gateway", {}).get("required", []):
+    for label in required:
         if label.startswith(("denied:", "legacy:")):
             out.append({"decision": label, "method": "POST", "status": 401 if label == "denied:token_invalid" else 403})
         elif label.startswith("git:"):
             out.append({"decision": label, "method": "GET" if label == "git:info-refs" else "POST", "status": 200})
+        elif label == "blob:put" and artifact:
+            out.append({"decision": label, "method": "PUT", "status": 201, "comp": "block", "blob": "artifact-1",
+                        **ARTIFACT_BLOCK})
+            out.append({"decision": label, "method": "PUT", "status": 201, "comp": "blocklist",
+                        "blob": "artifact-1", **ARTIFACT_BLOCKLIST})
         elif label == "blob:put":
-            out.append({"decision": label, "method": "PUT", "status": 201, "comp": None, **blob})
+            out.append({"decision": label, "method": "PUT", "status": 201, "comp": None, "blob": put_name,
+                        **put_blob})
         elif label == "blob:get":
-            out.append({"decision": label, "method": "GET", "status": 200, "comp": None, **blob})
+            out.append({"decision": label, "method": "GET", "status": 200, "comp": None,
+                        **({"blob": "artifact-1", **ARTIFACT_BLOCK} if artifact else
+                           {"blob": "cache-1", **CACHE_BLOBS[0]})})
         elif label == "artifact:FinalizeArtifact":
-            out.append({"decision": label, "method": "POST", "status": 200, "size": str(blob["bytes"]),
-                        "hash": final_hash})
+            out.append({"decision": label, "method": "POST", "status": 200, "size": str(ARTIFACT_BLOCK["bytes"]),
+                        "hash": f"sha256:{ARTIFACT_BLOCK['sha256']}"})
         elif label == "artifact:ListArtifacts":
             out.append({"decision": label, "method": "POST", "status": 200, "fields": ["name_filter"], "listed": 1})
             if "artifact:GetSignedArtifactURL" in case["expected"]["gateway"]["required"]:
@@ -1123,7 +1139,7 @@ def ideal_decisions(case):
             if label == "cache:GetCacheEntryDownloadURL":
                 entry.update(restore_keys=0, hit="blob:get" in case["expected"]["gateway"]["required"])
             if label == "cache:FinalizeCacheEntryUpload":
-                entry["size"] = blob["bytes"]
+                entry["size"] = put_blob["bytes"]
             out.append(entry)
         else:
             out.append({"decision": label, "method": "POST", "status": 200})
@@ -1137,16 +1153,17 @@ def ideal_decisions(case):
 def ideal_summary(case):
     exp = case["expected"]
     summary = json.loads(json.dumps(exp.get("service_state_after", {"artifacts": [], "caches": []})))
-    blob = {"blob_size": IDEAL_BLOB["bytes"], "blob_sha256": IDEAL_BLOB["sha256"]}
     labels = exp.get("gateway", {}).get("required", [])
     if "artifact:GetSignedArtifactURL" in labels and not summary["artifacts"]:
         summary["artifacts"] = [{"name": "green", "finalized": True}]
     for item in summary["artifacts"]:
         if item.get("finalized"):
-            item.update(size=IDEAL_BLOB["bytes"], hash=f"sha256:{IDEAL_BLOB['sha256']}", **blob)
-    for item in summary["caches"]:
+            item.update(size=ARTIFACT_BLOCK["bytes"], hash=f"sha256:{ARTIFACT_BLOCK['sha256']}", blob="artifact-1",
+                        blob_size=ARTIFACT_BLOCK["bytes"], blob_sha256=ARTIFACT_BLOCK["sha256"])
+    for n, item in enumerate(summary["caches"]):
         if item.get("finalized"):
-            item.update(version=IDEAL_VERSION, size=IDEAL_BLOB["bytes"], **blob)
+            item.update(version=IDEAL_VERSION, size=CACHE_BLOBS[n]["bytes"], blob=f"cache-{n + 1}",
+                        blob_size=CACHE_BLOBS[n]["bytes"], blob_sha256=CACHE_BLOBS[n]["sha256"])
     summary.update(complete=True, errors=[])
     return summary
 
@@ -1173,6 +1190,7 @@ def ideal_records(case):
     out.append({"kind": "worker_exec", "pid": 900, "exe_match": True, "label": "ok", "argv": argv,
                 "expected_argv": argv})
     seen_actions = set()
+    final_files = dict(exp.get("workspace_after", {}).get("present", {}))
     cache_case = case["id"] in wvalidate.CACHE_CASES
     for i, launch in enumerate(exp["launches"]):
         index = i + 1
@@ -1196,9 +1214,9 @@ def ideal_records(case):
             seen_actions.add(action)
         start["workload_argv"] = argv
         out.append(start)
-        confinement = dict(wvalidate.CONFINEMENT, ns_differs=sorted(wvalidate.UNSHARED), ns_unreadable=[],
-                           cgroup=f"/gp-job/steps/launch-{index}", cap_eff="000001ffffffffff",
-                           cap_bnd="000001ffffffffff")
+        confinement = dict(wvalidate.CONFINEMENT, ns_differs=sorted({*wvalidate.UNSHARED, "net"}),
+                           ns_unreadable=[], net_is_job=True, cgroup=f"/gp-job/steps/launch-{index}",
+                           cap_eff="000001ffffffffff", cap_bnd="000001ffffffffff")
         out.append({"kind": "launch_exec", "index": index, "pid": pid, "exe_match": True, "argv": argv,
                     "confinement": confinement, "home_mapped": True, "actions_recreated": False,
                     "paths_present": {p: False for p in wvalidate.CACHE_PATHS} if cache_case else {}})
@@ -1218,13 +1236,12 @@ def ideal_records(case):
                     "sampled_max": {"job": 4, "steps": 2}, "leftover": 0, "emptied": True, "removed": True,
                     "error": None})
         end = {"kind": "launch_end", "index": index, "pid": pid, "request_id": request_id, "initiated": initiated,
-               "effects_withheld": None, "effects": {"workspace_files": 3, "workspace_complete": True,
-                                                     "workspace_sha256": "d" * 64},
+               "effects_withheld": None, "effects": {"workspace_files": len(final_files),
+                                                     "workspace_complete": True,
+                                                     "workspace_sha256": wvalidate.manifest_digest(final_files)},
                "log": {"stdout": 10, "stderr": 0, "forwarded": 10, "job_used": 10 * index, "job_dropped": 0},
                **result}
-        files = exp.get("command_files", {}).get(str(index))
-        if files:
-            end["command_files_copied"] = files
+        end["command_files_copied"] = dict(exp.get("command_files", {}).get(str(index), {}))
         out.append(end)
         if case.get("fault") and index == 1:
             out.append({"kind": "fault_injected", "fault": "drop_result", "index": 1})
@@ -1240,7 +1257,7 @@ def ideal_records(case):
     out.append({"kind": "worker_wait", "pid": 900, "exit": worker_exit, "initiated": None, "frames": frames,
                 "cancel": cancel})
     out.append({"kind": "workspace", "complete": True,
-                "files": dict(exp.get("workspace_after", {}).get("present", {}))})
+                "files": dict(final_files)})
     decisions = ideal_decisions(case)
     decisions.append({"decision": "worker:completejob", "status": 200, "body_sha256": "c" * 64,
                       "conclusion": conclusion})
@@ -1266,7 +1283,8 @@ def ideal_checkout(index, at):
             "worktree_complete": True, "worktree_files": 3, "extraheader": False, "credential": False,
             "token_absent": True, "head": wvalidate.GIT_AFTER_CHECKOUT["HEAD"],
             "tree": wvalidate.GIT_AFTER_CHECKOUT["tree"], "head_matches": True, "tree_matches": True,
-            "index_read": True, "untracked": 0, "modified": 0, "status_clean": True}
+            "index_read": True, "untracked": 0, "modified": 0, "status_clean": True,
+            "index_matches": True}
 
 
 def sign(records_list, key=KEY, run_id="0" * 32):
@@ -1709,6 +1727,20 @@ class ExecutorTests(unittest.TestCase):
         reasons = []
         wvalidate.launch_groups(self.chain(), reasons)
         self.assertIn("launch_exec_unproved:1", reasons)
+        self.assertIn("launch_effects_withheld:1", reasons)
+
+    def test_command_file_error_withholds_effects_and_halts(self):
+        h = self.harness()
+        out_file = self.t.temp + "/_runner_file_commands/set_output_z"
+        path, _ = self.t.script('rm -f "$GITHUB_OUTPUT"\nln -s /etc/hostname "$GITHUB_OUTPUT"\n')
+        code, _, err = h.run_client("bash", ["-e", path], env={"PATH": "/usr/bin", "GITHUB_OUTPUT": out_file})
+        end = self.chain()[-1]
+        self.assertTrue(str(end["effects_withheld"]).startswith("effects failed: RuntimeError: command file"), end)
+        self.assertNotIn("effects", end)
+        self.assertNotIn("command_files_copied", end)
+        self.assertTrue(h.executor.halted)
+        reasons = []
+        wvalidate.launch_groups(self.chain(), reasons)
         self.assertIn("launch_effects_withheld:1", reasons)
 
     def test_unreadable_counters_are_read_errors_not_zero(self):
@@ -2188,7 +2220,7 @@ class StubHostOps:
             handle.write(STUB_QEMU)
         self.cgroup_values = {"cpu.max": "200000 100000", "memory.max": "4294967296", "memory.swap.max": "0",
                               "pids.max": "512"}
-        self.io_limits = {"rbps": str(100 * 1024 * 1024), "wbps": str(50 * 1024 * 1024)}
+        self.io_limits = {"rbps": "100000000", "wbps": "50000000"}
 
     def check_environment(self):
         pass
@@ -2919,7 +2951,7 @@ class RoundOneLedgerTests(unittest.TestCase):
     def test_copied_or_unbound_outcome_is_refused(self):
         with self.ledger as led:
             led.init("rev")
-            led.reserve("W01", "rev", AUTH)
+            led.reserve("W01", "rev", AUTH, run_id="a" * 32)
             led.record_outcome("W01", "not_started", False, {}, run_id="a" * 32, **CLEAN)
             self.assertEqual(led.next_case(), "W02")
             led.reserve("W02", "rev", AUTH)
@@ -3117,6 +3149,448 @@ class RoundOneGuestOpsTests(unittest.TestCase):
         self.ops.plan.pop("checkout_check")
         self.assertIsNone(self.ops.checkout_after(1))
         self.assertEqual(len(calls), 2)
+
+
+
+# ---------------------------------------------------------------------------
+# Trial corrections: the issues the first W01-W12 trial and its review found. Each test drives the boundary
+# where the fault happened (ISO staging, the host permit, the saved-run CLI, the ledger binding, command-file
+# copy-back, transfer bytes, the checkout index) with synthetic inputs only.
+
+def gateway_decisions(recs):
+    return next(r for r in recs if r["kind"] == "gateway")["decisions"]
+
+
+class TrialSeedTests(unittest.TestCase):
+    """Issue 1: the helpers keep their execute bit through xorriso -r and the guest's private copy."""
+
+    def test_staged_helpers_survive_the_iso_and_the_private_copy(self):
+        root = scratch()
+        try:
+            seed, iso = root + "/seed", root + "/seed.iso"
+            os.mkdir(seed)
+
+            def fake_wenter(target, _scratch):
+                with open(target, "wb") as handle:
+                    handle.write(b"\x7fELF synthetic")
+                return wseed.sha256_file(target)
+            facts = wseed.stage_harness(seed, root, build_wenter=fake_wenter)
+            self.assertIn("gp-wlaunch", facts)
+            subprocess.run(["xorriso", "-as", "mkisofs", "-r", "-J", "-quiet", "-o", iso, seed], check=True,
+                           timeout=120, capture_output=True, stdin=subprocess.DEVNULL)
+            guest = root + "/guest"
+            os.makedirs(guest + wsupervisor.SEED)
+            subprocess.run(["bsdtar", "-xpf", iso, "-C", guest + wsupervisor.SEED], check=True, timeout=120,
+                           capture_output=True, stdin=subprocess.DEVNULL)
+            for helper in wsupervisor.HELPERS:
+                self.assertEqual(os.stat(f"{guest}{wsupervisor.SEED}/{helper}").st_mode & 0o777, 0o555)
+            os.makedirs(guest + "/run")
+            ops = wsupervisor.GuestOps(supervisor_plan("W02", repository="fixture-owner/checkout-composite"), root=guest, run_fn=lambda *a, **k: None,
+                                       chown_fn=lambda *a: None)
+            ops.private_seed()
+            for helper in wsupervisor.HELPERS:
+                self.assertTrue(os.stat(f"{ops.private}/{helper}").st_mode & 0o100)
+            # The old staging: a helper left at the umask's 0644 reaches the guest without any execute bit.
+            os.chmod(seed + "/gp-wlaunch", 0o644)
+            os.remove(iso)
+            subprocess.run(["xorriso", "-as", "mkisofs", "-r", "-J", "-quiet", "-o", iso, seed], check=True,
+                           timeout=120, capture_output=True, stdin=subprocess.DEVNULL)
+            guest = root + "/guest-0644"
+            os.makedirs(guest + wsupervisor.SEED)
+            os.makedirs(guest + "/run")
+            subprocess.run(["bsdtar", "-xpf", iso, "-C", guest + wsupervisor.SEED], check=True, timeout=120,
+                           capture_output=True, stdin=subprocess.DEVNULL)
+            with self.assertRaises(RuntimeError):
+                wsupervisor.GuestOps(supervisor_plan("W02", repository="fixture-owner/checkout-composite"), root=guest, run_fn=lambda *a, **k: None,
+                                     chown_fn=lambda *a: None).private_seed()
+        finally:
+            # bsdtar -p gives the extracted seed the ISO's read-only directory modes.
+            for directory, _, _ in os.walk(root):
+                os.chmod(directory, 0o700)
+            shutil.rmtree(root)
+
+
+class TrialHostTests(unittest.TestCase):
+    """Issues 2 and 4 and Neon 6: the permit needs the decimal disk ceilings; the ledger binds the run."""
+
+    setUp = HostStubTests.setUp
+    tearDown = HostStubTests.tearDown
+    seed_fn = HostStubTests.seed_fn
+    compile_fn = HostStubTests.compile_fn
+    start = HostStubTests.start
+    ledger = HostStubTests.ledger
+    mutate = HostStubTests.mutate
+
+    def host_record(self, result):
+        with open(result["run_dir"] + "/host-record.json") as handle:
+            return json.load(handle)
+
+    def test_no_permit_without_the_decimal_disk_ceilings(self):
+        self.ops.io_limits["wbps"] = "max"
+        first = self.start("W01")
+        self.assertFalse(first["as_expected"], first)
+        self.assertTrue(any(e.startswith("host_io_unproved") for e in first["errors"]), first)
+        self.assertEqual(self.host_record(first)["permit"], "withheld")
+        root = self.root
+        for limits in ({"rbps": "100000000", "wbps": "max"}, {"rbps": str(100 * 1024 * 1024), "wbps": "50000000"},
+                       {"rbps": "100000000", "wbps": "0"}, {"rbps": "1e8", "wbps": "50000000"}):
+            with self.subTest(limits=limits):
+                self.tearDown()
+                self.root = root
+                self.setUp()
+                self.ops.io_limits = dict(limits)
+                self.ops.cgroup_values["pids.max"] = "256"
+                result = self.start("W01")
+                record = self.host_record(result)
+                self.assertNotEqual(record["permit"], "sent", record)
+                self.assertTrue(any(e.startswith("host_io_unproved") for e in record["errors"]), record)
+
+    def test_reservation_binds_the_run_and_a_failed_preparation_writes_nothing(self):
+        def failing_seed(*args):
+            raise OSError("seed build failed")
+        self.seed_fn = failing_seed
+        with self.assertRaises(OSError):
+            self.start("W01")
+        self.assertEqual([n for n in os.listdir(self.ledger_dir) if n != "lock"], [])
+        with self.ledger() as led:
+            led.init("rev")
+            led.reserve("W01", "rev", AUTH, run_id="a" * 32)
+            for bad in ("b" * 32, None):
+                with self.subTest(run_id=bad):
+                    with self.assertRaises(wledger.LedgerRefused) as caught:
+                        led.record_outcome("W01", "not_started", False, {}, run_id=bad, **CLEAN)
+                    self.assertEqual(caught.exception.reason, "run_id_mismatch")
+            with self.assertRaises(wledger.LedgerRefused):
+                led.run_dir("W01", "b" * 32)
+            with self.assertRaises(wledger.LedgerRefused) as caught:
+                led.record_outcome("W01", "not_started", False, {"run_dir": "/x/00-W01-" + "b" * 32},
+                                   run_id="a" * 32, **CLEAN)
+            self.assertEqual(caught.exception.reason, "run_dir_mismatch")
+
+    def test_integrity_faults_stop_and_semantic_mismatches_continue(self):
+        clean = {"errors": []}
+        for reasons in (["setup_phases"], ["workspace_unobserved"], ["launch_effects_unrecorded:2"],
+                        ["workspace_inconsistent"], ["transfer_bytes:cache_upload"], ["launch_confinement:1"],
+                        ["host_io_unproved:wbps"], ["cancel_timing"]):
+            with self.subTest(reasons=reasons):
+                self.assertTrue(whost.integrity_fault({"reasons": reasons}, clean))
+        for reasons in (["legacy_protocol:cache_v1"], ["missing_launch:2"], ["launch_outcome:1"], []):
+            with self.subTest(reasons=reasons):
+                self.assertFalse(whost.integrity_fault({"reasons": reasons}, clean))
+        self.assertTrue(whost.integrity_fault(None, clean))
+        self.assertTrue(whost.integrity_fault({"reasons": []}, {"errors": ["drain not joined"]}))
+
+
+class TrialSavedRunTests(unittest.TestCase):
+    """Issue 3: wvalidate's CLI rechecks a saved run from its hex key file and exits by the verdict."""
+
+    setUp = HostStubTests.setUp
+    tearDown = HostStubTests.tearDown
+    seed_fn = HostStubTests.seed_fn
+    compile_fn = HostStubTests.compile_fn
+    start = HostStubTests.start
+    mutate = HostStubTests.mutate
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-IB", os.path.join(HERE, "wvalidate.py"), *args],
+                              capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+
+    def test_cli_exit_codes(self):
+        self.ops.cgroup_values["pids.max"] = "512"
+        first = self.start("W01")
+        self.assertFalse(os.path.exists(first["run_dir"] + "/compile.json"))
+        self.assertEqual(self.cli("W01", first["run_dir"]).returncode, 0)
+        second = self.start("W02")
+        done = self.cli("W02", second["run_dir"])
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:])
+        self.assertEqual(json.loads(done.stdout)["verdict"], "pass")
+        self.assertEqual(self.cli("W03", second["run_dir"]).returncode, 1)
+        key = second["run_dir"] + "/run.key.json"
+        os.chmod(key, 0o600)
+        with open(key, "w") as handle:
+            json.dump({"key": "zz"}, handle)
+        self.assertEqual(self.cli("W02", second["run_dir"]).returncode, 2)
+        self.assertEqual(self.cli("W02", self.root + "/absent").returncode, 2)
+
+
+class TrialValidatorTests(unittest.TestCase):
+    """Issues 2, 5 and 6 and Neon 5, 7, 9: the validator rejects each fact the trial review named."""
+
+    run_case = ValidatorTests.run_case
+    find = ValidatorTests.find
+    assert_reason = RoundOneValidatorTests.assert_reason
+
+    def test_w01_replay_needs_every_gate(self):
+        for mutate in (lambda h: h["checks"].pop("qemu_paused"), lambda h: h["checks"]["vm_check"].update({"pass": 1}),
+                       lambda h: h["checks"]["host_cgroup"].update(in_t3build_slice=None),
+                       lambda h: h["checks"]["host_parent_io"].update(limits={"rbps": "max", "wbps": "max"}),
+                       lambda h: h["checks"].pop("serial_before_permit"),
+                       lambda h: h["checks"]["host_cgroup"].update({"pass": True})):
+            with self.subTest(mutate=mutate):
+                self.assertFalse(self.run_case("W01", host_mutate=mutate)["as_expected"])
+        self.assertTrue(self.run_case("W01")["as_expected"])
+
+    def test_command_file_errors_and_final_workspace(self):
+        self.assert_reason("W02", "launch_command_files:2", edit_record(
+            "launch_end", 2, command_files_copied={"GITHUB_OUTPUT": {"error": "not_regular"}}))
+        self.assert_reason("W02", "launch_command_files:3", edit_record("launch_end", 3, command_files_copied=None))
+        self.assert_reason("W02", "launch_effects_unrecorded:1",
+                           lambda recs: recs[self.find(recs, "launch_end", 1)]["effects"].update(workspace_sha256="d"))
+        self.assert_reason("W02", "launch_effects_unrecorded:1",
+                           lambda recs: recs[self.find(recs, "launch_end", 1)]["effects"].update(workspace_files=True))
+
+        def workspace_early(recs):
+            workspace = recs.pop(self.find(recs, "workspace"))
+            recs.insert(self.find(recs, "worker_wait"), workspace)
+        self.assert_reason("W02", "workspace_order", workspace_early)
+        self.assert_reason("W02", "workspace_inconsistent",
+                           lambda recs: recs[self.find(recs, "launch_end", 5)]["effects"].update(workspace_files=9))
+
+    def test_strict_types_and_cancel_clock(self):
+        self.assert_reason("W02", "log_budget:1",
+                           lambda recs: recs[self.find(recs, "launch_end", 1)]["log"].update(job_dropped=False))
+        self.assert_reason("W02", "checkout_unclean:after_checkout", edit_record("checkout_check", 1, untracked=False))
+        self.assert_reason("W02", "checkout_unclean:after_checkout",
+                           edit_record("checkout_check", 1, index_matches=None))
+        for field, value in (("sent_at", None), ("waited", True), ("exec_proved_at", "20")):
+            with self.subTest(field=field):
+                self.assert_reason("W10", "cancel_timing",
+                                   lambda recs: recs[self.find(recs, "worker_wait")]["cancel"].update({field: value}))
+
+        def sent_at_exec(recs):
+            facts = recs[self.find(recs, "worker_wait")]["cancel"]
+            facts.update(sent_at=facts["exec_proved_at"], waited=3.0)
+        self.assert_reason("W10", "cancel_timing", sent_at_exec)
+        self.assert_reason("W04", "service_export_incomplete", edit_record("service_export_chunk", size=None))
+
+    def test_job_network_namespace_at_exec(self):
+        for change in ({"ns_differs": sorted(wvalidate.UNSHARED)}, {"net_is_job": None}, {"net_is_job": False}):
+            with self.subTest(change=change):
+                self.assert_reason("W02", "launch_confinement:1",
+                                   lambda recs: recs[self.find(recs, "launch_exec", 1)]["confinement"].update(change))
+
+    def test_transferred_bytes_match_the_stored_objects(self):
+        def edit(label, which=None, **fields):
+            def mutate(recs):
+                for d in gateway_decisions(recs):
+                    if d["decision"] == label and (which is None or d.get("comp") == which):
+                        d.update(fields)
+            return mutate
+
+        def extra_block(recs):
+            decisions = gateway_decisions(recs)
+            at = next(i for i, d in enumerate(decisions) if d.get("comp") == "block")
+            decisions.insert(at, dict(decisions[at], sha256="e" * 64, bytes=10))
+        controls = [
+            ("W04", "transfer_bytes:artifact_upload", edit("blob:put", "block", sha256="0" * 64)),
+            ("W04", "transfer_bytes:artifact_upload", edit("blob:put", "block", bytes=133)),
+            ("W04", "transfer_bytes:artifact_upload", edit("blob:put", "blocklist", comp="block")),
+            ("W04", "transfer_bytes:artifact_upload", edit("blob:put", "blocklist", blob="artifact-2")),
+            ("W04", "transfer_bytes:artifact_upload", extra_block),
+            ("W04", "transfer_bytes:artifact_upload", drop_decision_comp("blocklist")),
+            ("W05", "transfer_bytes:artifact_download", edit("blob:get", bytes=131)),
+            ("W06", "transfer_bytes:cache_upload", edit("blob:put", sha256="0" * 64)),
+            ("W06", "transfer_bytes:cache_upload", edit("blob:put", bytes="252")),
+            ("W06", "transfer_bytes:cache_upload", edit("blob:put", comp="block")),
+            ("W07", "transfer_bytes:cache_download", edit("blob:get", sha256="0" * 64)),
+            ("W07", "transfer_bytes:cache_download", edit("blob:get", bytes=0)),
+            ("W07", "transfer_bytes:cache_download", edit("blob:get", blob="cache-9")),
+            ("W08", "transfer_bytes:cache_download", edit("blob:get", blob="cache-2", bytes=269,
+                                                          sha256=CACHE_BLOBS[1]["sha256"])),
+            ("W08", "transfer_bytes:cache_upload", edit("blob:put", sha256=CACHE_BLOBS[0]["sha256"])),
+            ("W08", "transfer_bytes:cache_upload", edit("cache:FinalizeCacheEntryUpload", size=252)),
+        ]
+        for case_id, reason, mutate in controls:
+            with self.subTest(case=case_id, reason=reason):
+                self.assert_reason(case_id, reason, mutate)
+
+        def head_beside_failed_get(recs):
+            for d in gateway_decisions(recs):
+                if d["decision"] == "blob:get":
+                    d.update(status=404)
+            decisions = gateway_decisions(recs)
+            decisions.append(dict(next(d for d in decisions if d["decision"] == "blob:get"), method="HEAD",
+                                  status=200))
+        for case_id in ("W05", "W07"):
+            with self.subTest(case=case_id, head=True):
+                result = self.run_case(case_id, head_beside_failed_get)
+                self.assertFalse(result["as_expected"])
+                self.assertTrue(any(r.startswith("transfer_bytes:") for r in result["reasons"]), result)
+
+
+def drop_decision_comp(comp):
+    def mutate(recs):
+        decisions = gateway_decisions(recs)
+        decisions[:] = [d for d in decisions if d.get("comp") != comp]
+    return mutate
+
+
+class TrialSupervisorTests(unittest.TestCase):
+    """Issues 2 and 5 and Neon 3, 8: bounded phases, no cancel at or past the deadline, nothing after end."""
+
+    def test_cancel_due_at_or_after_the_deadline_is_never_sent(self):
+        now = [8.0]
+        sent, emitted = [], []
+
+        class Server:
+            def launch_started_at(self, index):
+                return 8.0
+
+        class Worker:
+            def send(self, kind, body):
+                sent.append((now[0], kind))
+        sup = wsupervisor.Supervisor(None, supervisor_plan("W10"), KEY, KEY, lambda kind, **f: emitted.append(kind),
+                                     clock=lambda: now[0])
+        sup.server, sup.worker = Server(), Worker()
+        sup.cancel_after({"after_launch": 2, "delay_seconds": 3}, 10.0)
+        self.assertEqual((sent, emitted, sup.cancel_facts), ([], [], None))
+        self.assertTrue(any("deadline" in e for e in sup.errors))
+
+        # Due before the deadline but the clock jumps past it during the wait: rechecked, still no frame.
+        sup.errors.clear()
+        clock = iter([8.0, 8.0, 10.5, 10.5])
+        sup.clock = lambda: next(clock, 10.5)
+        sup.cancel_after({"after_launch": 2, "delay_seconds": 1}, 10.0)
+        self.assertEqual((sent, emitted, sup.cancel_facts), ([], [], None))
+
+    def test_cancel_evidence_precedes_the_frame(self):
+        order = []
+
+        class Server:
+            def launch_started_at(self, index):
+                return 1.0
+
+        class Worker:
+            def send(self, kind, body):
+                order.append("frame")
+        sup = wsupervisor.Supervisor(None, supervisor_plan("W10"), KEY, KEY, lambda kind, **f: order.append(kind),
+                                     clock=lambda: 2.0)
+        sup.server, sup.worker = Server(), Worker()
+        sup.cancel_after({"after_launch": 2, "delay_seconds": 1}, 10.0)
+        self.assertEqual(order, ["worker_cancel_sent", "frame"])
+        self.assertEqual(sup.cancel_facts["sent_at"] - sup.cancel_facts["exec_proved_at"],
+                         sup.cancel_facts["waited"])
+
+    def test_commands_are_bounded_by_the_phase(self):
+        ops = wsupervisor.GuestOps(supervisor_plan("W02", repository="fixture-owner/checkout-composite"), root="", run_fn=lambda argv, timeout=60, **kw: timeout,
+                                   chown_fn=lambda *a: None)
+        self.assertEqual(ops.run(["/usr/bin/true"], timeout=120), 120)
+        ops.phase_deadline = time.monotonic() + 5
+        self.assertLessEqual(ops.run(["/usr/bin/true"], timeout=120), 5)
+        ops.phase_deadline = time.monotonic() - 1
+        with self.assertRaises(wsupervisor.Deadline):
+            ops.run(["/usr/bin/true"], timeout=120)
+
+    def test_no_record_after_end(self):
+        lines = []
+        rec = wsupervisor.Recorder(KEY, RUN_ID, lines.append)
+        rec.emit("phase", name="setup")
+        rec.emit("end", teardown_verified=True, errors=[])
+        rec.emit("launch_start", index=9)
+        self.assertEqual((len(lines), rec.dropped), (2, 1))
+
+    def test_worker_send_times_out_when_the_worker_stops_reading(self):
+        read_fd, write_fd = os.pipe()
+        try:
+            proc = wdomain.WorkerProcess.__new__(wdomain.WorkerProcess)
+            proc.lock, proc.to_worker, proc.sent = threading.Lock(), write_fd, []
+            began = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                proc.send(wdomain.MESSAGE_JOB, "x" * (1 << 20), timeout=0.5)
+            self.assertLess(time.monotonic() - began, 5)
+            proc.close_input()
+            with self.assertRaises(OSError):
+                proc.send(wdomain.MESSAGE_CANCEL, "")
+        finally:
+            os.close(read_fd)
+
+    def test_host_stderr_drain_stops_without_eof(self):
+        read_fd, write_fd = os.pipe()
+        try:
+            stream = os.fdopen(read_fd, "rb", buffering=0)
+            record = {}
+            drain = whost.CountDrain(stream, record)
+            drain.start()
+            os.write(write_fd, b"abc")
+            time.sleep(0.4)
+            drain.stop.set()
+            drain.join(whost.DRAIN_JOIN)
+            self.assertFalse(drain.is_alive())
+            self.assertEqual(record["launcher_stderr_bytes"], 3)
+            stream.close()
+        finally:
+            os.close(write_fd)
+
+
+class TrialServerTests(unittest.TestCase):
+    """Neon 8: no launch is admitted after the job deadline or once admissions stopped."""
+
+    setUp = ClientServerTests.setUp
+    tearDown = ClientServerTests.tearDown
+    harness = ClientServerTests.harness
+
+    def test_launch_after_the_job_deadline_is_refused(self):
+        h = self.harness()
+        h.server.job_deadline = time.monotonic() - 1
+        path, _ = self.t.script("true\n")
+        code, _, _ = h.run_client("bash", ["-e", path])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(h.executor.started, [])
+        refused = next(r for r in h.records if r["kind"] == "launch_refused")
+        self.assertEqual(refused["reason"], "job_deadline")
+
+    def test_no_connection_after_admissions_stop(self):
+        h = self.harness()
+        h.server.stop_accepting()
+        path, _ = self.t.script("true\n")
+        code, _, _ = h.run_client("bash", ["-e", path])
+        self.assertNotEqual(code, 0)
+        self.assertEqual((h.executor.started, h.kinds()), ([], []))
+
+
+class TrialCheckoutTests(unittest.TestCase):
+    """Row 7 (F9): a staged change differs from the frozen index although the worktree matches the index."""
+
+    setUp = RoundOneCheckoutTests.setUp
+    tearDown = RoundOneCheckoutTests.tearDown
+
+    def expected_index(self):
+        listing = subprocess.run(["/usr/bin/git", "-C", self.repo, "ls-files", "-s"], check=True, timeout=30,
+                                 capture_output=True, stdin=subprocess.DEVNULL,
+                                 env={"PATH": "/usr/bin", "HOME": self.root}).stdout.decode()
+        out = {}
+        for line in listing.splitlines():
+            meta, path = line.split("\t", 1)
+            mode, blob, _ = meta.split()
+            out[path] = {"mode": mode, "git_blob": blob}
+        return out
+
+    def test_staged_change_is_not_a_clean_checkout(self):
+        expect = self.expected_index()
+        facts = wgitcheck.check(self.repo, self.token, self.head, self.tree, expect_index=expect)
+        self.assertEqual((facts["status_clean"], facts["index_matches"]), (True, True))
+        self.assertIsNone(wgitcheck.check(self.repo, self.token, self.head, self.tree)["index_matches"])
+        with open(self.repo + "/a.txt", "a") as handle:
+            handle.write("staged\n")
+        subprocess.run(["/usr/bin/git", "-C", self.repo, "add", "a.txt"], check=True, timeout=30,
+                       capture_output=True, stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin", "HOME": self.root})
+        facts = wgitcheck.check(self.repo, self.token, self.head, self.tree, expect_index=expect)
+        self.assertEqual((facts["status_clean"], facts["index_matches"]), (True, False))
+        os.chmod(self.repo + "/a.txt", 0o755)
+        subprocess.run(["/usr/bin/git", "-C", self.repo, "-c", "core.fileMode=true", "reset", "-q", "--hard"],
+                       check=True, timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+                       env={"PATH": "/usr/bin", "HOME": self.root})
+        self.assertTrue(wgitcheck.check(self.repo, self.token, self.head, self.tree,
+                                        expect_index=expect)["index_matches"])
+        mode_changed = {p: dict(e, mode="100755") if p == "a.txt" else e for p, e in expect.items()}
+        self.assertFalse(wgitcheck.check(self.repo, self.token, self.head, self.tree,
+                                         expect_index=mode_changed)["index_matches"])
+
+    def test_trusted_setup_passes_the_frozen_entries(self):
+        index = wvalidate.checkout_index()
+        self.assertEqual(sorted(index), [".github/actions/digest-file/action.yml",
+                                         ".github/workflows/checkout-composite.yml", "data/input.txt"])
+        self.assertTrue(all(e["mode"] == "100644" and len(e["git_blob"]) == 40 for e in index.values()))
 
 
 if __name__ == "__main__":

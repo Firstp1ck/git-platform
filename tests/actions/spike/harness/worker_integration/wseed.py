@@ -54,6 +54,10 @@ GIT_PACKAGES = ("git-2.56.1-1-x86_64.pkg.tar.zst", "perl-error-0.17031-1-any.pkg
 WORKER_ORIGIN = "http://127.0.0.1:8081/"
 WORKLOAD_ORIGIN = "http://actions.localhost:8080/"
 GIT_SECONDS = 120
+# wsupervisor.HELPERS: the files the supervisor executes from its private copy of the seed.
+HELPERS = ("gp-wenter", "gp-wlaunch")
+HELPER_MODE = 0o755
+DATA_MODE = 0o644
 
 
 class SeedError(RuntimeError):
@@ -111,7 +115,7 @@ def checkout_check(case):
     if case["id"] not in wvalidate.CHECKOUT_CASES:
         return None
     return {"after_launches": list(wvalidate.CHECKOUT_AFTER), "head": wvalidate.GIT_AFTER_CHECKOUT["HEAD"],
-            "tree": wvalidate.GIT_AFTER_CHECKOUT["tree"]}
+            "tree": wvalidate.GIT_AFTER_CHECKOUT["tree"], "index": wvalidate.checkout_index()}
 
 
 def plan_document(case, cases, run_id, revision, compiled, budget, service_import_sha256=None):
@@ -139,6 +143,30 @@ def build_gp_wenter(target, scratch):
                     os.path.join(HERE, "gp-wenter.c")], check=True, capture_output=True, timeout=120,
                    env={"PATH": "/usr/bin", "TMPDIR": scratch})
     return sha256_file(target)
+
+
+def stage_harness(seed, scratch, build_wenter=build_gp_wenter):
+    """Copy the supervisor and guest modules, compile gp-wenter, and set the helpers' modes.
+
+    copyfile creates files with the umask's mode (0644), and xorriso's -r
+    then keeps execute only where some execute bit is set, so a helper that
+    is not made executable here reaches the guest as 0444 and private_seed
+    refuses it. Returns {seed name: sha256}.
+    """
+    facts = {"gp-wenter": build_wenter(os.path.join(seed, "gp-wenter"), scratch)}
+    copy_checked(os.path.join(HERE, "wsupervisor.py"), os.path.join(seed, "supervisor.py"))
+    facts["supervisor.py"] = sha256_file(os.path.join(seed, "supervisor.py"))
+    for name in MODULES:
+        facts[name] = copy_checked(os.path.join(HERE, name), os.path.join(seed, name))
+    for name in os.listdir(seed):
+        path = os.path.join(seed, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            os.chmod(path, HELPER_MODE if name in HELPERS else DATA_MODE)
+    for helper in HELPERS:
+        mode = os.lstat(os.path.join(seed, helper)).st_mode & 0o7777
+        if mode != HELPER_MODE:
+            raise SeedError(f"{helper} has mode {mode:o}, not {HELPER_MODE:o}")
+    return facts
 
 
 def action_archives(seed, manifest, cache=CACHE):
@@ -177,11 +205,7 @@ def build(case_id, seed, scratch, run_id, revision, run_key, gateway_key, compil
     worker = pins["worker"]["distribution"]
     facts["inputs"]["runner.tar.gz"] = copy_checked(worker["location"], os.path.join(seed, "runner.tar.gz"),
                                                     worker["sha256"])
-    facts["inputs"]["gp-wenter"] = build_gp_wenter(os.path.join(seed, "gp-wenter"), scratch)
-    copy_checked(os.path.join(HERE, "wsupervisor.py"), os.path.join(seed, "supervisor.py"))
-    facts["inputs"]["supervisor.py"] = sha256_file(os.path.join(seed, "supervisor.py"))
-    for name in MODULES:
-        facts["inputs"][name] = copy_checked(os.path.join(HERE, name), os.path.join(seed, name))
+    facts["inputs"].update(stage_harness(seed, scratch))
     reused = pins["reused_read_only"]
     facts["inputs"]["records.py"] = copy_checked(os.path.join(HARNESS, "confined", "records.py"),
                                                  os.path.join(seed, "records.py"),

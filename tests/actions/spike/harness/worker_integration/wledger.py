@@ -30,6 +30,7 @@ launchers cannot interleave.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,19 @@ ALLOWED_AT_INIT = {"approval.json"}
 RUNS = "runs"
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 HEADER_KEYS = {"authorization", "order", "cap", "retries", "revision", "created"}
+
+
+def synthetic_run_id(case):
+    """The run ID a synthetic ledger assigns when a test reserves without one; never accepted live."""
+    return hashlib.sha256(f"synthetic-run:{case}".encode()).hexdigest()[:32]
+
+
+def valid_run_id(value):
+    return isinstance(value, str) and RUN_ID.fullmatch(value) is not None
+
+
+def run_dir_name(seq, case, run_id):
+    return f"{seq:02d}-{case}-{run_id}"
 
 
 class LedgerRefused(Exception):
@@ -175,10 +189,13 @@ class Ledger:
                 # An outcome binds the authorization, revision and reservation it closes; one copied from
                 # another ledger, revision or start does not count.
                 run_id = entry.get("run_id")
+                run_dir = (entry.get("detail") or {}).get("run_dir") if isinstance(entry.get("detail"), dict) \
+                    else None
                 if entry.get("revision") != header["revision"] or entry.get("authorization") != self.authorization \
                         or entry.get("start") != reserved[case].get("start") or \
                         entry.get("reserved_at") != reserved[case].get("at") or \
-                        not (run_id is None or (isinstance(run_id, str) and RUN_ID.fullmatch(run_id))):
+                        not valid_run_id(run_id) or run_id != reserved[case].get("run_id") or \
+                        (run_dir is not None and run_dir != run_dir_name(seq, case, run_id)):
                     raise LedgerRefused("ledger_outcome_unbound", case)
                 outcomes[case] = entry
                 continue
@@ -191,7 +208,8 @@ class Ledger:
                 if earlier in reserved and self._blocking(earlier, outcomes):
                     raise LedgerRefused("ledger_entry_after_stop", case)
             if kind == "reserve":
-                if entry.get("revision") != header["revision"] or entry.get("authorization") != self.authorization:
+                if entry.get("revision") != header["revision"] or entry.get("authorization") != self.authorization \
+                        or not valid_run_id(entry.get("run_id")):
                     raise LedgerRefused("ledger_reservation_mismatch", case)
                 if entry.get("start") != len(reserved) + 1 or len(reserved) >= self.cap:
                     raise LedgerRefused("ledger_start_count", case)
@@ -228,9 +246,18 @@ class Ledger:
                 return case
         return None
 
-    def reserve(self, case, revision, authorization):
-        """Reserve the next start, or record a dependency skip. Returns "reserved" or "skipped"."""
+    def reserve(self, case, revision, authorization, run_id=None):
+        """Reserve the next start for run_id, or record a dependency skip. Returns "reserved" or "skipped".
+
+        The reservation binds run_id: the evidence directory and the outcome
+        must name the same one. The live ledger requires it; a synthetic
+        ledger assigns synthetic_run_id(case) when a test leaves it out.
+        """
         self._locked()
+        if run_id is None and self.synthetic:
+            run_id = synthetic_run_id(case)
+        if not valid_run_id(run_id):
+            raise LedgerRefused("run_id_invalid")
         header, reserved, outcomes, skipped = self.state()
         if revision != header["revision"]:
             raise LedgerRefused("revision_mismatch")
@@ -253,7 +280,7 @@ class Ledger:
             raise LedgerRefused("start_cap_reached", str(self.cap))
         _write_exclusive(self.directory, f"{seq:02d}-{case}-reserve.json",
                          {"case": case, "seq": seq, "start": len(reserved) + 1, "revision": revision,
-                          "authorization": authorization,
+                          "authorization": authorization, "run_id": run_id,
                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         return "reserved"
 
@@ -263,9 +290,11 @@ class Ledger:
         _, reserved, _, _ = self.state()
         if case not in reserved:
             raise LedgerRefused("not_reserved", case)
+        if run_id != reserved[case]["run_id"]:
+            raise LedgerRefused("run_id_mismatch", case)
         runs = os.path.join(self.directory, RUNS)
         os.makedirs(runs, mode=0o700, exist_ok=True)
-        path = os.path.join(runs, f"{reserved[case]['seq']:02d}-{case}-{run_id}")
+        path = os.path.join(runs, run_dir_name(reserved[case]["seq"], case, run_id))
         os.mkdir(path, 0o700)
         return path
 
@@ -283,6 +312,8 @@ class Ledger:
         stop=True, host_cleanup=False or teardown_verified=False each end the
         sequence; the stop flag is stored as given and the gate is applied by
         next_case(), so a contradictory record can never let the next case run.
+        run_id must be the reservation's (a synthetic ledger defaults it to
+        synthetic_run_id(case)), and a run_dir in detail must be its directory.
         """
         self._locked()
         _, reserved, outcomes, _ = self.state()
@@ -293,10 +324,17 @@ class Ledger:
         for flag in (stop, host_cleanup, teardown_verified):
             if not isinstance(flag, bool):
                 raise LedgerRefused("outcome_flag_not_bool")
-        if run_id is not None and not (isinstance(run_id, str) and RUN_ID.fullmatch(run_id)):
+        if run_id is None and self.synthetic:
+            run_id = synthetic_run_id(case)
+        if not valid_run_id(run_id):
             raise LedgerRefused("outcome_run_id_invalid")
-        header = self.state()[0]
         seq = reserved[case]["seq"]
+        if run_id != reserved[case]["run_id"]:
+            raise LedgerRefused("run_id_mismatch", case)
+        run_dir = detail.get("run_dir") if isinstance(detail, dict) else None
+        if run_dir is not None and run_dir != run_dir_name(seq, case, run_id):
+            raise LedgerRefused("run_dir_mismatch", case)
+        header = self.state()[0]
         _write_exclusive(self.directory, f"{seq:02d}-{case}-outcome.json",
                          {"case": case, "seq": seq, "verdict": verdict, "stop": stop, "host_cleanup": host_cleanup,
                           "teardown_verified": teardown_verified, "detail": detail,
