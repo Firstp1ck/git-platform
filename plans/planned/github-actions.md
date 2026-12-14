@@ -686,7 +686,7 @@ Start with push, manual dispatch and local workflow calls, the literal `ubuntu-l
 
 **Baseline and review scope.** The integration owner passed 16 of the new inputs to the frozen admission helper before implementation. It refused all five valid examples. GitHub's parser alone reported no root errors for the missing action, invalid nested metadata or workflow cycle. All 11 original admission tests still passed. Offline installation from the original npm lock succeeded with no network route. Both parsers loaded the three files in the nested positive example.
 
-This is a complex change because several modules share the diagnostic format, file limits and dependency rules. Three isolated Opus workers started at `539345d` after the fixture freeze. They own document checks, repository traversal and command tests respectively. The integration owner checks their combined result before Sol, Astra and Neon review it.
+This is a complex change because several modules share the diagnostic format, file limits and dependency rules. Three isolated Opus workers started at `539345d` after the fixture freeze. They implemented document checks, repository traversal and command tests respectively.
 
 | Neon plan finding | Decision |
 | --- | --- |
@@ -700,7 +700,18 @@ This is a complex change because several modules share the diagnostic format, fi
 
 **Command acceptance tests.** The test worker delivered `e2281da`, integrated at `ff3dd77`. Before the command existed, the integration owner confirmed 48 failures and no skips in a network namespace with no external route. The [command checks](../../tests/actions/validation/compatibility.test.mjs) preserve each written reference in the pin list and compare YAML bytes against the original companion digests. A missing input workflow is a command setup error. A missing action named by a workflow is an error in that workflow. Both invalid syntax and unsupported features must remain visible when they occur together.
 
-**Repository traversal.** Opus delivered `d3d8950`, integrated at `39f9d42`. All 73 graph tests passed offline with a substitute document checker. Two integration checks exposed gaps. The command returned 1 for a missing root file. For eight 200 KiB action files, the graph reported 1,024,210 bytes but the process read 1,639,438 bytes including measurement overhead. Check the remaining byte budget before reading the next file.
+**Repository traversal.** Opus delivered `d3d8950`, integrated at `39f9d42`. All 73 graph tests passed offline with a substitute document checker. Two integration checks exposed gaps. The command returned 1 for a missing root file. For eight 200 KiB action files, the graph reported 1,024,210 bytes but the process read 1,639,438 bytes including measurement overhead. Commits `3cd341d` and `78b7ceb` corrected the exit code and checked the remaining budget before reading. The same measurement then showed 1,024,990 bytes, including 780 bytes of overhead. All 77 graph tests passed.
+
+**First integrated check.** The [document checker](../../tests/actions/validation/document.mjs) landed at `a106667`. The offline install used the same versions, URLs and integrity hashes as the [engine lock](../../tests/actions/spike/evidence/engine-pins/package-lock.json). All 168 tests passed with networking disabled. The shared matrix resolved the two expected artifact pins, and the skipped job reported `jobs.never.services` at line 14, column 5. The command accepted 256 references to one composite action and refused the 257th. Each run reported two files. See the [usage notes](../../tests/actions/validation/README.md) for the commands and result format.
+
+**First review.** Independent checks exposed the following gaps despite the passing tests.
+
+| Finding | Decision |
+| --- | --- |
+| Sol and Astra found that callers could omit required inputs or pass unknown names to a local reusable workflow. | Accepted. Compare each caller with the cached declarations, including skipped and nested calls. Keep expression values deferred. |
+| Astra found that numeric and boolean references vanished and empty `uses` caused a setup error. | Accepted. Reject malformed `uses` and `needs` in the source document and preserve the caller's location for aliases. |
+| Empty trigger collections passed. Additional checks reproduced ordinary jobs with missing or empty steps and blank commands. | Accepted. Require a trigger and a nonempty step list for ordinary jobs and composite actions. Check reusable job calls separately. |
+| The expansion check counted UTF-16 units. A repeated scalar containing 2,440,000 UTF-8 bytes passed. An incomplete first character pointed to column 2. | Accepted. Count UTF-8 bytes for each expanded scalar and report the start of malformed sequences. |
 
 ### Decisions and evidence
 

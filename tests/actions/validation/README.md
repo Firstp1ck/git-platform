@@ -31,22 +31,25 @@ The checker cannot approve, schedule or run a job.
 | 1 | `unsupported` | A feature or reference falls outside the offline profile. |
 | 2 | Command or setup error | Check the arguments, Node version and installed dependencies. |
 
-If the workflow named on the command line is missing, the command exits 2.
-If the workflow exists but refers to a missing local action, it exits 1 and
-points to the offending `uses` line.
+Setup errors have an `error` object with a `code` and `reason`. A missing
+workflow on the command line gives `root_not_found` and exit 2. A missing
+local action in an existing workflow gives exit 1 and a diagnostic at the
+offending `uses` line.
 
 For a refusal, look at `diagnostics`. Each entry names the source file,
-one-based line and column, logical path, key, reason and capability. Invalid
-input takes precedence when both kinds of issue occur. To see a refusal in a
-job whose condition is false, run this example.
+one-based line and column, logical path, key, reason and capability. Columns
+count UTF-16 code units for decoded YAML and bytes for encoding errors.
+Invalid input takes precedence when both kinds of issue occur. To see a
+refusal in a job whose condition is false, run this example.
 
 ```sh
 node tests/actions/validation/validate.mjs tests/actions/spike/repos/negative \
   .github/workflows/unsupported-on-skipped-branch.yml
 ```
 
-Expect exit 1 and a diagnostic for `jobs.never.services` on line 14. Changing
-the condition cannot make a service available.
+Expect exit 1 and a diagnostic for `jobs.never.services` at line 14, column 5.
+The missing capability is `job.services`. Changing the condition cannot make
+a service available.
 
 ## What the result covers
 
@@ -56,12 +59,18 @@ from the repository root, including reusable workflows and composite action
 steps. Each local action directory needs exactly one of `action.yml` and
 `action.yaml`. Node action metadata can be checked without loading its scripts.
 
-The profile includes push, manual dispatch and local workflow calls with the
-literal `ubuntu-latest` label for ordinary jobs. Permissions, concurrency,
-job timeouts, environments, services and other runner pools are outside
-this profile. The `files` array records byte counts and SHA-256 digests of
-the YAML sources. The `pins` array records the reviewed external action
-references and commits. The checker never downloads those actions.
+The profile covers unfiltered `push`, `workflow_dispatch` and local
+`workflow_call`. Ordinary jobs use the literal `ubuntu-latest` label.
+The checker recognizes `bash` and `sh` steps, composite actions and
+`node20` or `node24` metadata. Permissions, concurrency, job timeouts,
+environments, services and other runner pools fall outside this profile.
+
+The `files` array records byte counts and SHA-256 digests of the YAML sources.
+It excludes scripts and other runtime files. The `pins` array records exact
+matches in the [reviewed action list](../spike/harness/admission.mjs).
+For example, the shared matrix resolves `actions/upload-artifact@v4` and
+`actions/download-artifact@v5`. A different tag needs its own entry. The
+checker never downloads actions or checks what their code does.
 
 The [offline plan](../../../plans/planned/github-actions.md#offline-workflow-validation)
 lists the file, graph and expansion limits. A successful check leaves the
