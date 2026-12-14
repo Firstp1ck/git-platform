@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "source": "plans/planned/github-actions.md, Compatibility contract and Implementation checklist M1 item 13 (offline YAML validation split)",
+  "cases": [
+    {
+      "id": "valid-push-yml",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo build\n"
+      },
+      "status": "valid",
+      "expect": []
+    },
+    {
+      "id": "valid-event-list-yaml",
+      "root": ".github/workflows/ci.yaml",
+      "files": {
+        ".github/workflows/ci.yaml": "name: Build\non: [push, workflow_dispatch]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n"
+      },
+      "status": "valid",
+      "expect": []
+    },
+    {
+      "id": "valid-boolean-input-false",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Manual\non:\n  workflow_dispatch:\n    inputs:\n      verbose:\n        description: Print more detail\n        type: boolean\n        default: false\n        required: false\njobs:\n  show:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ inputs.verbose }}\"\n"
+      },
+      "status": "valid",
+      "expect": []
+    },
+    {
+      "id": "valid-anchor-alias",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Anchors\non: push\njobs:\n  first:\n    runs-on: ubuntu-latest\n    env: &shared\n      LEVEL: info\n    steps:\n      - run: echo first\n  second:\n    runs-on: ubuntu-latest\n    env: *shared\n    steps:\n      - run: echo second\n"
+      },
+      "status": "valid",
+      "expect": []
+    },
+    {
+      "id": "valid-local-reusable-composite",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Caller\non: push\njobs:\n  call:\n    uses: ./.github/workflows/reuse.yml\n",
+        ".github/workflows/reuse.yml": "name: Reusable\non: workflow_call\njobs:\n  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/greet\n        with:\n          who: world\n",
+        ".github/actions/greet/action.yml": "name: Greet\ndescription: Print a greeting\ninputs:\n  who:\n    description: Name to greet\n    required: true\nruns:\n  using: composite\n  steps:\n    - run: echo \"Hello ${{ inputs.who }}\"\n      shell: bash\n"
+      },
+      "status": "valid",
+      "expect": []
+    },
+    {
+      "id": "invalid-duplicate-key",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Dup\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo dup\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 6,
+          "key": "runs-on"
+        }
+      ]
+    },
+    {
+      "id": "invalid-unsafe-tag",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Tagged\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: !!python/tuple [echo, tagged]\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 7,
+          "key": "run"
+        }
+      ]
+    },
+    {
+      "id": "invalid-undefined-alias",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Alias\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env: *missing\n    steps:\n      - run: echo alias\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 6,
+          "key": "env"
+        }
+      ]
+    },
+    {
+      "id": "invalid-alias-cycle",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Cycle\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env: &loop\n      SELF: *loop\n    steps:\n      - run: echo cycle\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml"
+        }
+      ]
+    },
+    {
+      "id": "invalid-malformed-yaml",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Broken\non: [push, workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo broken\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml"
+        }
+      ]
+    },
+    {
+      "id": "invalid-malformed-expression",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Expr\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    if: ${{ github.ref == 'refs/heads/main' && }}\n    steps:\n      - run: echo expr\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 6,
+          "key": "if"
+        }
+      ]
+    },
+    {
+      "id": "invalid-missing-needs-target",
+      "root": ".github/workflows/ci.yaml",
+      "files": {
+        ".github/workflows/ci.yaml": "name: Needs\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    needs: build\n    steps:\n      - run: echo deploy\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yaml",
+          "line": 6,
+          "key": "needs"
+        }
+      ]
+    },
+    {
+      "id": "invalid-unknown-key-in-skipped-job",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Skipped\non: push\njobs:\n  never:\n    if: false\n    runs-on: ubuntu-latest\n    retry-count: 3\n    steps:\n      - run: echo never\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 7,
+          "key": "retry-count"
+        }
+      ]
+    },
+    {
+      "id": "invalid-nested-composite-metadata",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Composite\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/setup\n",
+        ".github/actions/setup/action.yml": "name: Setup\ndescription: Prepare the workspace\nruns:\n  using: composite\n  steps:\n    - run: echo setup\n      shell: bash\n      retries: 2\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/actions/setup/action.yml",
+          "line": 8,
+          "key": "retries"
+        }
+      ]
+    },
+    {
+      "id": "invalid-local-workflow-cycle",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Loop\non: push\njobs:\n  start:\n    uses: ./.github/workflows/one.yml\n",
+        ".github/workflows/one.yml": "name: One\non: workflow_call\njobs:\n  next:\n    uses: ./.github/workflows/two.yml\n",
+        ".github/workflows/two.yml": "name: Two\non: workflow_call\njobs:\n  back:\n    uses: ./.github/workflows/one.yml\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/two.yml",
+          "line": 5,
+          "key": "uses"
+        }
+      ]
+    },
+    {
+      "id": "invalid-missing-local-action",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Missing\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/absent\n"
+      },
+      "status": "invalid",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 7,
+          "key": "uses"
+        }
+      ]
+    },
+    {
+      "id": "unsupported-schedule-event",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Nightly\non:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nightly\n"
+      },
+      "status": "unsupported",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 3,
+          "key": "schedule"
+        }
+      ]
+    },
+    {
+      "id": "unsupported-runner-label",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Mac\non: push\njobs:\n  build:\n    runs-on: macos-latest\n    steps:\n      - run: echo mac\n"
+      },
+      "status": "unsupported",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 5,
+          "key": "runs-on"
+        }
+      ]
+    },
+    {
+      "id": "unsupported-services-in-skipped-job",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Services\non: push\njobs:\n  db:\n    if: false\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres:16\n    steps:\n      - run: echo db\n"
+      },
+      "status": "unsupported",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 7,
+          "key": "services"
+        }
+      ]
+    },
+    {
+      "id": "unsupported-unreviewed-remote-action",
+      "root": ".github/workflows/ci.yml",
+      "files": {
+        ".github/workflows/ci.yml": "name: Remote\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: example-org/lint-action@v1\n"
+      },
+      "status": "unsupported",
+      "expect": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 7,
+          "key": "uses"
+        }
+      ]
+    }
+  ]
+}
