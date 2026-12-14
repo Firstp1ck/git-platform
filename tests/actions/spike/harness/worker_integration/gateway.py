@@ -148,10 +148,9 @@ class StateLookup:
 def origin_base(origin):
     """An origin without its trailing slash, the form every slash-prefixed route is appended to.
 
-    The seed names its origins with a final slash (wseed.WORKLOAD_ORIGIN), as ACTIONS_RESULTS_URL takes
-    them; appending "/blob/..." to that form gave "//blob/...", whose empty first component the pinned
-    Azure blob client rejects as a container name. Only a bare scheme://host[:port] with an optional
-    single trailing slash is accepted, so nothing else is silently trimmed.
+    The seed supplies trusted hosts and ports. Appending "/blob/..." to wseed.WORKLOAD_ORIGIN
+    produced "//blob/...", leaving the blob client an empty container name. Remove a single
+    trailing slash and reject paths, queries and fragments. This does not validate the authority.
     """
     base = origin[:-1] if isinstance(origin, str) and origin.endswith("/") else origin
     parts = urlsplit(base) if isinstance(base, str) else None

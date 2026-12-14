@@ -4,6 +4,8 @@ This harness adapts the stock GitHub `Runner.Worker` 2.339.0 so that every step 
 
 The [first KVM trial](../../evidence/worker_integration/trial-2026-12-14.md) at `55c8f1b` passed permit refusal and checkout with a composite action. The supervisor refused both local Node entries in W03. The ledger stopped at W04 after the artifact upload failed. The eight remaining cases did not run. Use the saved-run command below to replay the evidence. The original ledger is closed.
 
+The [offline review](../../../../../plans/planned/github-actions.md#offline-worker-corrections-after-w04) verified the Worker's local action paths and the gateway's artifact, cache and archive URLs. Neither repaired case has run in a guest. The original upload exception was unavailable.
+
 ## Components
 
 | File | Domain | Role |
@@ -33,7 +35,7 @@ The [first KVM trial](../../evidence/worker_integration/trial-2026-12-14.md) at 
 Run these from the repository root. Each is bounded by `timeout`.
 
 ```sh
-# All offline tests (146, 0 skipped with the dependency cache present). They use
+# All offline tests (157, 0 skipped with the dependency cache present). They use
 # scripted and stub layers, a real Unix socket, real gp-wenter dry runs, a stub
 # QEMU that speaks HMP, synthetic ledgers and a synthetic local Git repository
 # in temporary directories.

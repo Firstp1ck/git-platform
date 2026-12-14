@@ -26,6 +26,7 @@ import threading
 import time
 import unittest
 import uuid
+from itertools import product
 from urllib import parse as urllib_parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -3602,6 +3603,8 @@ LIFECYCLE_ACTION = os.path.join(wcompile.SPIKE, "repos", "lifecycle", ".github",
 class TrialW03LocalEntryTests(unittest.TestCase):
     """W03: the stock Worker passes a local action's entry as WORKSPACE/./.github/actions/<name>/<file>."""
 
+    run_case = ValidatorTests.run_case
+
     def setUp(self):
         self.t = Tree()
         self.backing = self.t.root + "/backing"
@@ -3655,6 +3658,37 @@ class TrialW03LocalEntryTests(unittest.TestCase):
                 self.assertTrue(plan["entry_path"].endswith("/" + self.want[name]["entry"]))
                 roots.add(wiproto.action_root(plan["entry_path"], self.layout))
         self.assertEqual(roots, {self.t.workspace + "/.github/actions/post-recorder"})
+
+    def test_local_main_and_post_launch_records_pass_the_validator(self):
+        self.t.layout = self.layout
+        harness = ServerHarness(self.t, pins=self.pins)
+        try:
+            self.layout.node = harness.client_dir + "/node"
+            for name in ("main.js", "post.js"):
+                code, _, err = harness.run_client("node", [self.dotted(name)])
+                self.assertEqual(code, 0, err)
+        finally:
+            harness.stop()
+            self.assertTrue(harness.assert_stopped)
+
+        starts = [r for r in harness.records if r["kind"] == "launch_start"]
+        self.assertEqual([r["stage"] for r in starts], ["main", "post"])
+        action = f"{self.t.workspace}/.github/actions/post-recorder"
+        self.assertEqual([r["entry_resolved"] for r in starts], [action + "/main.js", action + "/post.js"])
+
+        def insert_launches(records):
+            # Only the two local launches came through the socket. Keep their positions in the full W03 job.
+            launches = CASES["cases"]["W03"]["expected"]["launches"]
+            indices = [i for i, step in enumerate(launches, 1)
+                       if step.get("action") == "local:.github/actions/post-recorder"]
+            for index, start, plan in zip(indices, starts, harness.executor.started, strict=True):
+                group = {r["kind"]: r for r in records if r.get("index") == index}
+                group["launch_start"].update({**start, "index": index})
+                group["launch_exec"]["argv"] = plan["workload_argv"]
+                group["launch_end"]["request_id"] = plan["request_id"]
+
+        result = self.run_case("W03", mutate=insert_launches)
+        self.assertTrue(result["as_expected"], result)
 
     def test_clean_local_entries_still_work_and_group_with_the_dotted_form(self):
         for name in ("main.js", "post.js"):
@@ -3803,9 +3837,11 @@ class TrialW04OriginTests(unittest.TestCase):
         self.assertEqual(len({json.dumps(s) for s in seen}), 1)
 
     def test_action_archive_resolves_to_the_worker_listener(self):
-        for worker in (wseed.WORKER_ORIGIN, wseed.WORKER_ORIGIN.rstrip("/")):
-            with self.subTest(worker=worker):
-                gw = self.gateway(worker=worker)
+        origin = wsupervisor.double_origin(self.PORT)
+        workers = (wseed.WORKER_ORIGIN, wseed.WORKER_ORIGIN.rstrip("/"))
+        for worker, upstream in product(workers, (origin, origin + "/")):
+            with self.subTest(worker=worker, upstream=upstream):
+                gw = self.gateway(worker=worker, upstream_origin=upstream)
                 status, _, out = gw.handle("worker", "POST", "/actions/build/s/jobs/j/runnerresolve/actions", {},
                                            b"{}")
                 self.assertEqual(status, 200)
