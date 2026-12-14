@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   sourceNodes: 10_000,
   aliases: 128,
   expandedNodes: 20_000,
-  expandedScalarChars: 2 * 1024 * 1024,
+  expandedScalarBytes: 2 * 1024 * 1024,
 });
 
 // Explicit core-schema tags are valid YAML 1.2 that the GitHub schema does
@@ -65,8 +65,9 @@ function firstInvalidUtf8(bytes) {
   }
   const failing = Math.min(lo, bytes.length - 1);
   // Report the start of the bad sequence: the last character boundary at
-  // or before the failing byte.
-  for (let start = failing; start > Math.max(0, failing - 4); start--) {
+  // or before the failing byte. A sequence starts at most three bytes
+  // earlier, and offset zero is always a boundary.
+  for (let start = failing; start >= Math.max(0, failing - 3); start--) {
     try {
       decoder().decode(bytes.subarray(0, start));
       return start;
@@ -247,30 +248,31 @@ export function guardDocument(bytes) {
   if (unresolved) return result;
 
   // Expanded walk with memoised totals; a node met again while still open
-  // is an alias cycle.
+  // is an alias cycle. Scalar text, keys included, is measured in UTF-8
+  // bytes because UTF-16 length undercounts non-ASCII text up to threefold.
   const memo = new Map();
   const open = new Set();
   let cycle = false;
   const expand = (node) => {
-    if (node == null || cycle) return { nodes: 0, chars: 0, depth: 0 };
+    if (node == null || cycle) return { nodes: 0, bytes: 0, depth: 0 };
     if (isAlias(node)) {
       const { target, path } = targets.get(node);
       if (open.has(target)) {
         cycle = true;
         add(loc(node.range?.[0]), "invalid", "alias-cycle", "alias refers to a collection that contains it", "yaml.aliases", path);
-        return { nodes: 0, chars: 0, depth: 0 };
+        return { nodes: 0, bytes: 0, depth: 0 };
       }
       return expand(target);
     }
     if (memo.has(node)) return memo.get(node);
     open.add(node);
-    let total = { nodes: 1, chars: 0, depth: 0 };
+    let total = { nodes: 1, bytes: 0, depth: 0 };
     const addChild = (c) => {
       total.nodes += c.nodes;
-      total.chars += c.chars;
+      total.bytes += c.bytes;
       total.depth = Math.max(total.depth, c.depth);
     };
-    if (isScalar(node)) total.chars = typeof node.value === "string" ? node.value.length : String(node.source ?? "").length;
+    if (isScalar(node)) total.bytes = Buffer.byteLength(typeof node.value === "string" ? node.value : String(node.source ?? ""), "utf8");
     else if (isSeq(node)) for (const item of node.items) addChild(expand(item));
     else if (isMap(node)) for (const pair of node.items) {
       addChild(expand(pair.key));
@@ -291,8 +293,8 @@ export function guardDocument(bytes) {
     add({ line: 1, column: 1 }, "invalid", "expanded-node-limit", `alias expansion produces more than ${LIMITS.expandedNodes} nodes`, "limits.expanded-nodes");
     return result;
   }
-  if (total.chars > LIMITS.expandedScalarChars) {
-    add({ line: 1, column: 1 }, "invalid", "expanded-scalar-limit", `alias expansion produces more than ${LIMITS.expandedScalarChars} characters of scalar text`, "limits.expanded-scalars");
+  if (total.bytes > LIMITS.expandedScalarBytes) {
+    add({ line: 1, column: 1 }, "invalid", "expanded-scalar-limit", `alias expansion produces more than ${LIMITS.expandedScalarBytes} bytes of UTF-8 scalar text`, "limits.expanded-scalars");
     return result;
   }
   result.safe = true;
