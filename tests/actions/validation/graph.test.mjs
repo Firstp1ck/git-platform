@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -464,6 +465,17 @@ describe("graph limits", () => {
     assert.deepEqual(over.diagnostics.map((d) => [d.line, d.code]), [[9, "total_bytes_limit"]]);
   });
 
+  test("refuses every file past the total budget and lists only the accepted ones", async () => {
+    const refs = Array.from({ length: 8 }, (_, i) => `./b${i}`);
+    const files = { [ROOT]: stepUses(refs) };
+    for (let i = 0; i < 8; i++) files[`b${i}/action.yml`] = padded(200 * 1024);
+    const report = await check(await makeRepo(files));
+    // Root plus five 200 KiB files fit in 1 MiB; the sixth would not.
+    assert.deepEqual(report.files.map((f) => f.file), [ROOT, "b0/action.yml", "b1/action.yml", "b2/action.yml", "b3/action.yml", "b4/action.yml"]);
+    assert.equal(report.files.reduce((n, f) => n + f.bytes, 0), Buffer.byteLength(files[ROOT]) + 5 * 200 * 1024);
+    assert.deepEqual(report.diagnostics.map((d) => [d.line, d.code]), [[11, "total_bytes_limit"], [12, "total_bytes_limit"], [13, "total_bytes_limit"]]);
+  });
+
   test(`keeps ${LIMITS.diagnostics} diagnostics including a visible overflow`, async () => {
     assert.equal(LIMITS.diagnostics, 100);
     const exact = await check(await makeRepo({ [ROOT]: "#invalid 100\n" }));
@@ -594,5 +606,35 @@ describe("validate.mjs command", () => {
     assert.deepEqual(missing.report, { version: 1, executable: false, error: { code: "checker_missing", reason: "document.mjs is not available" } });
     const failing = await main([dir, ROOT], { loadChecker: async () => async () => { throw new Error("x"); } });
     assert.deepEqual([failing.code, failing.report.error.code], [2, "checker_failed"]);
+  });
+});
+
+// Linux-only: /proc/self/io rchar counts every byte this process read, so it
+// shows whether refused files were read before the budget check. Kept apart
+// from the portable tests above and skipped where the counter is missing.
+describe("read budget measured by the kernel", () => {
+  const rchar = () => {
+    try {
+      return Number(/^rchar: (\d+)$/m.exec(readFileSync("/proc/self/io", "utf8"))[1]);
+    } catch {
+      return null;
+    }
+  };
+
+  test("files past the total budget are refused without reading them", async (t) => {
+    if (rchar() === null) return t.skip("/proc/self/io unavailable");
+    const refs = Array.from({ length: 8 }, (_, i) => `./b${i}`);
+    const files = { [ROOT]: stepUses(refs) };
+    for (let i = 0; i < 8; i++) files[`b${i}/action.yml`] = composite + "#".repeat(200 * 1024 - Buffer.byteLength(composite) - 1) + "\n";
+    const dir = await makeRepo(files);
+    const before = rchar();
+    const report = await check(dir);
+    const read = rchar() - before;
+    const accepted = report.files.reduce((n, f) => n + f.bytes, 0);
+    assert.equal(report.files.length, 6);
+    assert.ok(read >= accepted, `read ${read} bytes, accepted ${accepted}`);
+    // The slack covers reading /proc/self/io itself; one more refused 200 KiB
+    // file read in full would exceed it many times over.
+    assert.ok(read <= LIMITS.totalBytes + 16 * 1024, `read ${read} bytes for a ${LIMITS.totalBytes} byte budget`);
   });
 });

@@ -197,13 +197,13 @@ class Graph {
         this.add(at, "invalid", "file_limit", `reading ${file} would exceed ${LIMITS.files} files`, "validation.limits");
         return null;
       }
-      const read = await readRegular(join(this.repo, ...file.split("/")), LIMITS.fileBytes);
-      if (read.state !== "file") {
-        this.addFileState(at, read.state, file, capability);
+      const read = await readRegular(join(this.repo, ...file.split("/")), LIMITS.fileBytes, LIMITS.totalBytes - this.totalBytes);
+      if (read.state === "over_budget") {
+        this.add(at, "invalid", "total_bytes_limit", `reading ${file} would exceed ${LIMITS.totalBytes} bytes in total`, "validation.limits");
         return null;
       }
-      if (this.totalBytes + read.data.length > LIMITS.totalBytes) {
-        this.add(at, "invalid", "total_bytes_limit", `reading ${file} would exceed ${LIMITS.totalBytes} bytes in total`, "validation.limits");
+      if (read.state !== "file") {
+        this.addFileState(at, read.state, file, capability);
         return null;
       }
       bytes = read.data;
@@ -335,10 +335,14 @@ async function inspect(repo, segments) {
 }
 
 /**
- * Read at most `limit` bytes from a regular file. O_NOFOLLOW and O_NONBLOCK
- * keep a swapped-in link or FIFO from being followed or blocking the read.
+ * Read a regular file whose size is at most `limit` bytes and at most the
+ * `remaining` total budget. Both limits are checked against the open file's
+ * size before anything is allocated or read, so a refused file costs one
+ * stat. Returns { state: "file", data } or a refusal state; too_large wins
+ * over over_budget. O_NOFOLLOW and O_NONBLOCK keep a swapped-in link or FIFO
+ * from being followed or blocking the read.
  */
-async function readRegular(path, limit) {
+async function readRegular(path, limit, remaining) {
   let handle;
   try {
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -351,14 +355,18 @@ async function readRegular(path, limit) {
     const st = await handle.stat();
     if (!st.isFile()) return { state: "nonregular" };
     if (st.size > limit) return { state: "too_large" };
-    const buffer = Buffer.alloc(limit + 1);
+    if (st.size > remaining) return { state: "over_budget" };
+    // One spare byte detects a file that grew after the stat without reading
+    // more than that byte. A size mismatch either way is refused rather than
+    // accepting partial or unchecked bytes; the snapshot must be stationary.
+    const buffer = Buffer.alloc(st.size + 1);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length > limit) return { state: "too_large" };
+    if (length !== st.size) return { state: "unreadable" };
     return { state: "file", data: buffer.subarray(0, length) };
   } catch {
     return { state: "unreadable" };
