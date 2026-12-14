@@ -6,7 +6,9 @@ The [first KVM trial](../../evidence/worker_integration/trial-2026-12-14.md) at 
 
 The [offline review](../../../../../plans/planned/github-actions.md#offline-worker-corrections-after-w04) verified the Worker's local action paths and the gateway's artifact, cache and archive URLs. The original upload exception was unavailable.
 
-On 14 December the owner authorized a [second trial](../../../../../plans/planned/github-actions.md#second-worker-trial) of the same 12 frozen cases in a fresh ledger. `trial.json` names that ledger and its authorization. The frozen files are unchanged and the first ledger cannot be opened again. The [second trial](../../evidence/worker_integration/trial2-2026-12-14.md) at `9b25e00` used all 12 starts and every case matched its frozen expectation, including W03 and W04. That ledger is complete and admits no further start.
+On 14 December the owner authorized a [second trial](../../../../../plans/planned/github-actions.md#second-worker-trial) of the same 12 frozen cases in a fresh ledger. The [second trial](../../evidence/worker_integration/trial2-2026-12-14.md) at `9b25e00` used all 12 starts and every case matched its frozen expectation, including W03 and W04. That ledger is complete and admits no further start.
+
+On 14 December the owner settled the runner language on a Rust replacement (`tests/actions/spike/rust_worker/`, MIT-licensed, zero .NET files) and authorized a [third trial](../../../../../plans/planned/github-actions.md#third-worker-trial-rust-replacement). `trial.json` names the `trial3-rust` ledger and selects `"worker": "rust"` over the unchanged frozen files while keeping both earlier ledgers closed. The [third trial](../../evidence/worker_integration/trial3-rust-2026-12-14.md) at `ce7958e` used all 12 starts and every case matched its frozen expectation. That ledger is complete and admits no further start.
 
 ## Components
 
