@@ -645,6 +645,14 @@ The integration owner reproduced the original review cases with synthetic record
 
 The [trial](../../tests/actions/spike/evidence/worker_integration/trial-2026-12-14.md) used four starts on one revision. W01 and W02 matched. W03 refused both local Node entries and missed the intentional failures. W04 created the green artifact record but never transferred the bytes. The ledger returned `sequence_stopped: W04`. The [ordered results](../../tests/actions/spike/evidence/worker_integration/trial-20261214.json) cover all four starts, 102 authenticated records and ten launches with verified waits and cleanup. Eight cases remain unattempted. Keep the ledger closed and obtain a new decision before further work on the adapter.
 
+#### Offline Worker corrections after W04
+
+On 14 December the owner authorized one additional engineering day for fixes and offline review. No guest starts, retries, new ledger, external services or M1 work. Preserve the original four outcomes, all frozen inputs and the stock Worker. The two adapter changes share launch and protocol tests, so one Opus worker owns the patch. This is a complex change because it affects the execution and transfer contracts. Sol, Astra and Neon review the integrated result independently.
+
+1. [ ] W03 refused both local Node entries because the Worker kept the leading `./` from the workflow. Admit that spelling for verified local entries, preserve the argument evidence and keep the existing file and digest checks.
+2. [ ] W04 produced a blob URL with an empty first path component. Join the origin and path with one slash. Test the actual seed origins, artifact and cache uploads and downloads, and the action archive route. Keep the signing and access rules unchanged.
+3. [ ] Reproduce each mismatch offline, verify the integrated fixes and record review findings and remaining gaps. The upload exception was not captured. Offline checks cannot establish that W03 or W04 now passes in a guest.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
