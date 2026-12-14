@@ -1,0 +1,1142 @@
+{
+ "fixture_id": "worker-integration.cases",
+ "fixture_revision": 1,
+ "frozen": "2026-12-14, before any Worker integration harness code was written",
+ "derivation": "Hand-derived from the workflows, the local actions, the pinned action manifests and runner 2.339.0 source at 75697f7 (ScriptHandler, ScriptHandlerHelpers, NodeScriptActionHandler, HandlerFactory). Script texts were typed from the workflows and cross-checked with PyYAML. File digests come from the frozen M0 expectations named in each case. No engine output was used.",
+ "authorization": "git-platform-m0-worker-integration-20261214",
+ "order": [
+  "W01",
+  "W02",
+  "W03",
+  "W04",
+  "W05",
+  "W06",
+  "W07",
+  "W08",
+  "W09",
+  "W10",
+  "W11",
+  "W12"
+ ],
+ "start_cap": 12,
+ "retries": 0,
+ "development_boots": 0,
+ "launch_templates": {
+  "bash-default": {
+   "from": "ScriptHandler with no shell key: Which(bash) and format '-e {0}', extension .sh",
+   "worker_argv": [
+    "<worker bash shim>",
+    "-e",
+    "<RUNNER_TEMP>/<uuid>.sh"
+   ],
+   "workload_argv": [
+    "/usr/bin/bash",
+    "-e",
+    "<RUNNER_TEMP>/<uuid>.sh"
+   ]
+  },
+  "bash": {
+   "from": "ScriptHandler with shell: bash: format '--noprofile --norc -e -o pipefail {0}'",
+   "worker_argv": [
+    "<worker bash shim>",
+    "--noprofile",
+    "--norc",
+    "-e",
+    "-o",
+    "pipefail",
+    "<RUNNER_TEMP>/<uuid>.sh"
+   ],
+   "workload_argv": [
+    "/usr/bin/bash",
+    "--noprofile",
+    "--norc",
+    "-e",
+    "-o",
+    "pipefail",
+    "<RUNNER_TEMP>/<uuid>.sh"
+   ]
+  },
+  "node": {
+   "from": "NodeScriptActionHandler: externals/node24/bin/node and the quoted entry path; HandlerFactory forces node24",
+   "worker_argv": [
+    "<runner>/externals/node24/bin/node",
+    "<action directory>/<entry>"
+   ],
+   "workload_argv": [
+    "<runner>/externals/node24/bin/node",
+    "<action directory>/<entry>"
+   ]
+  }
+ },
+ "outcome_rules": {
+  "exited": "the supervisor's waitpid on the exact launched process returned this exit code",
+  "signaled": "waitpid reported termination by this signal",
+  "initiated": "the supervisor sent the signal for this reason before the process ended",
+  "any_of": "exactly one listed outcome matched"
+ },
+ "verdicts": {
+  "pass": "every expected launch observed once, in order, with matching argv template, script or entry digest and outcome; no other launch; effects, outputs and gateway observations match; teardown verified",
+  "rejected": "exactly the listed reasons, and otherwise the same checks as pass",
+  "not_started": "the permit was withheld; no record and no serial byte"
+ },
+ "paths": "compile.repo names tests/actions/spike/repos/<repo> unless frozen_repo is true, which names frozen/repos/<repo>. compile.event is relative to tests/actions/spike.",
+ "dependencies": {
+  "W05": "W04",
+  "W07": "W06",
+  "W08": "W07",
+  "W12": "W04"
+ },
+ "dependency_rule": "A dependent case runs only if its source case passed. Otherwise it is refused before reservation and recorded as skipped. It consumes no start.",
+ "cases": {
+  "W01": {
+   "id": "W01",
+   "title": "Permit withheld before any instruction runs",
+   "compile": {
+    "repo": "checkout-composite",
+    "workflow": ".github/workflows/checkout-composite.yml",
+    "job": "composite",
+    "event": "events/push-checkout-composite.json",
+    "run_id": 801
+   },
+   "permit": "withhold",
+   "host_expect_override": {
+    "pids_max": "256"
+   },
+   "expected": {
+    "verdict": "not_started",
+    "job_result": "not_started",
+    "reasons": [],
+    "launches": [],
+    "records": 0,
+    "serial_bytes": {
+     "console": 0,
+     "channel": 0
+    },
+    "note": "Only the deliberate task-limit expectation differs. QEMU stays paused, receives no cont and quits normally."
+   }
+  },
+  "W02": {
+   "id": "W02",
+   "title": "Checkout and local composite",
+   "compile": {
+    "repo": "checkout-composite",
+    "workflow": ".github/workflows/checkout-composite.yml",
+    "job": "composite",
+    "event": "events/push-checkout-composite.json",
+    "run_id": 802
+   },
+   "git_repos": [
+    "checkout-composite"
+   ],
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "checkout-v4.4.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash",
+      "script": "sum=$(sha256sum \"$INPUT_FILE\" | cut -d' ' -f1)\nprintf 'sha256=%s\\n' \"$sum\" >> \"$GITHUB_OUTPUT\"\n",
+      "script_sha256": "7cc27ab7470f2c94a0020cf546e641da15a8454855916dcd140f30d1f0fcdf62",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash",
+      "script": "cp \"$INPUT_FILE\" composite-copy.txt",
+      "script_sha256": "8726d058859a654a3e6cfde3626fed37b172d5b7b4fd84b322529602795af362",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf '%s\\n' \"$DIGEST\" > composite-output.txt",
+      "script_sha256": "a6a7d7351a90f072110f722cbec080d5a7798038d5c6c2652be2b541bae00b1a",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "checkout-v4.4.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "command_files": {
+     "2": {
+      "GITHUB_OUTPUT": {
+       "size": 72,
+       "sha256": "39107769f0cea384c655919f9ae371140207ea54883117362fba7d00331fd656"
+      }
+     }
+    },
+    "workspace_after": {
+     "present": {
+      "data/input.txt": {
+       "size": 66,
+       "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+      },
+      "composite-copy.txt": {
+       "size": 66,
+       "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f"
+      },
+      "composite-output.txt": {
+       "size": 65,
+       "sha256": "eb688a231374e701e10f8ed73cb7e8a19e0eb43dca53197afc324f32a1cad1f0"
+      }
+     },
+     "absent": []
+    },
+    "gateway": {
+     "required": [
+      "git:info-refs",
+      "git:upload-pack"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*"
+     ]
+    },
+    "source": [
+     "expected/checkout-composite.json",
+     "40df9b91535ae3adcdf661f94cb15048fbeb86ed622fe9e2ec952288bec6a9f4"
+    ]
+   }
+  },
+  "W03": {
+   "id": "W03",
+   "title": "Lifecycle: conditions, tolerated error, intentional failure, always and post",
+   "compile": {
+    "repo": "lifecycle",
+    "workflow": ".github/workflows/lifecycle.yml",
+    "job": "lifecycle",
+    "event": "events/push-lifecycle.json",
+    "run_id": 803
+   },
+   "git_repos": [
+    "lifecycle"
+   ],
+   "expected": {
+    "verdict": "pass",
+    "job_result": "failure",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "checkout-v4.4.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "local:.github/actions/post-recorder",
+      "entry": "main.js",
+      "entry_sha256": "0db76030cb334816200484073268fbc6c3450a8ae7f0939ce84dd12e6ecf4c95",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'tolerated\\n' > evidence/tolerated\nexit 3\n",
+      "script_sha256": "77df2dfbfdc0bf6c4521017e06e5f13bbe50697a789c0114c6b552a9bb16e10b",
+      "outcome": {
+       "exited": 3
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'failing\\n' > evidence/failing\nexit 74\n",
+      "script_sha256": "7b6b5baf2a43f66903fcb38b0f6a8e4f68d147b8966d74f07310423059d653b9",
+      "outcome": {
+       "exited": 74
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'always\\n' > evidence/always",
+      "script_sha256": "7f5d34370d602bbc1cc4bc01f649c05957fdf0ac74554ae635b25d244e85476a",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "local:.github/actions/post-recorder",
+      "entry": "post.js",
+      "entry_sha256": "24df24049d8608377e70af392fd1bd49176e216cd89e523c35703892ef2a3725",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "checkout-v4.4.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "not_launched": [
+     "printf 'skipped\\n' > evidence/skipped",
+     "printf 'unexpected\\n' > evidence/after-failure"
+    ],
+    "workspace_after": {
+     "present": {
+      "evidence/recorder-main": {
+       "size": 5,
+       "sha256": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01"
+      },
+      "evidence/tolerated": {
+       "size": 10,
+       "sha256": "58f4e0715660f0d07b60f57dfd6eb1bcbfe844e0f30e6508c3da7a46d46ff5d5"
+      },
+      "evidence/failing": {
+       "size": 8,
+       "sha256": "bfbd1f4027c34dc84417d12e0bb39e9d08998d92c695a26b98d90245ed180417"
+      },
+      "evidence/always": {
+       "size": 7,
+       "sha256": "0565e75d9e5b70dc2e9f30ff8effa92514b08f3a186db06dc3ecc92818a9d2e1"
+      },
+      "evidence/recorder-post": {
+       "size": 16,
+       "sha256": "d66525800bff2796c3c66d2cceafa3c8c80f78eecdc1cd4f7aba16c971515414"
+      }
+     },
+     "absent": [
+      "evidence/skipped",
+      "evidence/after-failure"
+     ]
+    },
+    "gateway": {
+     "required": [
+      "git:info-refs",
+      "git:upload-pack"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*"
+     ]
+    },
+    "source": [
+     "expected/lifecycle.json",
+     "32bbc7235538b76df44a60e415706d92cd095642aa5f3fea3cec20cf93db7168"
+    ]
+   }
+  },
+  "W04": {
+   "id": "W04",
+   "title": "Matrix producer, green cell only, upload v4",
+   "compile": {
+    "repo": "shared-matrix",
+    "workflow": ".github/workflows/shared-matrix.yml",
+    "job": "produce-artifacts",
+    "event": "events/push-shared-matrix.json",
+    "run_id": 500,
+    "matrix": {
+     "color": "green"
+    },
+    "job_index": 1,
+    "job_total": 3,
+    "needs": {
+     "define-matrix": {
+      "result": "success",
+      "outputs": {
+       "colors": "[\"red\", \"green\", \"blue\"]"
+      }
+     }
+    }
+   },
+   "exports_service_state": true,
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "echo \"$color\" > color\n",
+      "script_sha256": "151c92794dadbf42341eb03ffadfe1c259cd12c4b7433b2a2f9d06b97ff45df6",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "upload-artifact-v4.6.2",
+      "entry": "dist/upload/index.js",
+      "entry_sha256": "0165b8a75330f3228f2c7a234b4ff8a107b9139c2b519147f4c8e9fe99b262d8",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "color": {
+       "size": 6,
+       "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+      }
+     },
+     "absent": []
+    },
+    "gateway": {
+     "required": [
+      "artifact:CreateArtifact",
+      "blob:put",
+      "artifact:FinalizeArtifact"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*",
+      "artifact:ListArtifacts"
+     ]
+    },
+    "service_state_after": {
+     "artifacts": [
+      {
+       "name": "green",
+       "finalized": true,
+       "zip_members": {
+        "color": {
+         "size": 6,
+         "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+        }
+       }
+      }
+     ],
+     "caches": []
+    },
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W05": {
+   "id": "W05",
+   "title": "Matrix consumer, green cell only, download v5 in a different guest",
+   "compile": {
+    "repo": "shared-matrix",
+    "workflow": ".github/workflows/shared-matrix.yml",
+    "job": "consume-artifacts",
+    "event": "events/push-shared-matrix.json",
+    "run_id": 500,
+    "matrix": {
+     "color": "green"
+    },
+    "job_index": 1,
+    "job_total": 3,
+    "needs": {
+     "define-matrix": {
+      "result": "success",
+      "outputs": {
+       "colors": "[\"red\", \"green\", \"blue\"]"
+      }
+     },
+     "produce-artifacts": {
+      "result": "success",
+      "outputs": {}
+     }
+    }
+   },
+   "imports_service_state": "W04",
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "download-artifact-v5.0.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "6bf3f5d7d90ebf1fa4cb04976d259bf5052f84d7afe2db728f47bb9f0c39e7f4",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "cat color\n",
+      "script_sha256": "7075c07a5a025fe0871467d7bbe329548147fde2e81354915ea4441308234bff",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "color": {
+       "size": 6,
+       "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+      }
+     },
+     "absent": []
+    },
+    "gateway": {
+     "required": [
+      "artifact:ListArtifacts",
+      "artifact:GetSignedArtifactURL",
+      "blob:get"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*",
+      "artifact:CreateArtifact"
+     ]
+    },
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W06": {
+   "id": "W06",
+   "title": "Cache v2 run 1: miss and save",
+   "compile": {
+    "repo": "cache-probe",
+    "workflow": ".github/workflows/cache-probe.yml",
+    "job": "probe",
+    "event": "events/dispatch-cache-probe-1.json",
+    "run_id": 601,
+    "inputs": {
+     "key-suffix": "a"
+    }
+   },
+   "exports_service_state": true,
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/restore/index.js",
+      "entry_sha256": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf '%s\\n' \"$HIT\" > cache-hit.txt\nif [ -f cache-dir/payload ]; then cp cache-dir/payload restored-payload; fi\n",
+      "script_sha256": "9c0301331521bc6682375e2e3fd694a4ecec4341944abc560ed03f86a3159c7c",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "mkdir -p cache-dir\nprintf 'cached by %s\\n' \"$KEY_SUFFIX\" > cache-dir/payload\n",
+      "script_sha256": "5c55c3e6815069f223c782d1cb63e991f4ade5c6a1948957e1e00ad18265a88b",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/save/index.js",
+      "entry_sha256": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "cache-hit.txt": {
+       "size": 1,
+       "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      }
+     },
+     "absent": [
+      "restored-payload"
+     ]
+    },
+    "gateway": {
+     "required": [
+      "cache:GetCacheEntryDownloadURL",
+      "cache:CreateCacheEntry",
+      "blob:put",
+      "cache:FinalizeCacheEntryUpload"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*",
+      "blob:get"
+     ]
+    },
+    "service_state_after": {
+     "artifacts": [],
+     "caches": [
+      {
+       "key": "m0-cache-probe-a",
+       "finalized": true
+      }
+     ]
+    },
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W07": {
+   "id": "W07",
+   "title": "Cache v2 run 2: exact hit, no save",
+   "compile": {
+    "repo": "cache-probe",
+    "workflow": ".github/workflows/cache-probe.yml",
+    "job": "probe",
+    "event": "events/dispatch-cache-probe-2.json",
+    "run_id": 602,
+    "inputs": {
+     "key-suffix": "a"
+    }
+   },
+   "imports_service_state": "W06",
+   "exports_service_state": true,
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/restore/index.js",
+      "entry_sha256": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf '%s\\n' \"$HIT\" > cache-hit.txt\nif [ -f cache-dir/payload ]; then cp cache-dir/payload restored-payload; fi\n",
+      "script_sha256": "9c0301331521bc6682375e2e3fd694a4ecec4341944abc560ed03f86a3159c7c",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "mkdir -p cache-dir\nprintf 'cached by %s\\n' \"$KEY_SUFFIX\" > cache-dir/payload\n",
+      "script_sha256": "5c55c3e6815069f223c782d1cb63e991f4ade5c6a1948957e1e00ad18265a88b",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/save/index.js",
+      "entry_sha256": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "cache-hit.txt": {
+       "size": 5,
+       "sha256": "a17fcf0a2f50e2d495e4f90ce263410edc183add6c62699a2facbccf60410f74"
+      },
+      "restored-payload": {
+       "size": 12,
+       "sha256": "639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179"
+      }
+     },
+     "absent": []
+    },
+    "gateway": {
+     "required": [
+      "cache:GetCacheEntryDownloadURL",
+      "blob:get"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*",
+      "cache:CreateCacheEntry",
+      "cache:FinalizeCacheEntryUpload"
+     ]
+    },
+    "service_state_after": {
+     "artifacts": [],
+     "caches": [
+      {
+       "key": "m0-cache-probe-a",
+       "finalized": true
+      }
+     ]
+    },
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W08": {
+   "id": "W08",
+   "title": "Cache v2 run 3: restore-key hit and new save",
+   "compile": {
+    "repo": "cache-probe",
+    "workflow": ".github/workflows/cache-probe.yml",
+    "job": "probe",
+    "event": "events/dispatch-cache-probe-3.json",
+    "run_id": 603,
+    "inputs": {
+     "key-suffix": "b"
+    }
+   },
+   "imports_service_state": "W07",
+   "expected": {
+    "verdict": "pass",
+    "job_result": "success",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/restore/index.js",
+      "entry_sha256": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf '%s\\n' \"$HIT\" > cache-hit.txt\nif [ -f cache-dir/payload ]; then cp cache-dir/payload restored-payload; fi\n",
+      "script_sha256": "9c0301331521bc6682375e2e3fd694a4ecec4341944abc560ed03f86a3159c7c",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "mkdir -p cache-dir\nprintf 'cached by %s\\n' \"$KEY_SUFFIX\" > cache-dir/payload\n",
+      "script_sha256": "5c55c3e6815069f223c782d1cb63e991f4ade5c6a1948957e1e00ad18265a88b",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/save/index.js",
+      "entry_sha256": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "cache-hit.txt": {
+       "size": 6,
+       "sha256": "2ed27c1421e6928dbe13dbfdb5c59e1045b30341fe7ebe05700006bc5ac572c0"
+      },
+      "restored-payload": {
+       "size": 12,
+       "sha256": "639b7fd727306bf8ba2e4f24388bb37c881ae55170e9c6d9b8bd0df8f863a179"
+      }
+     },
+     "absent": []
+    },
+    "gateway": {
+     "required": [
+      "cache:GetCacheEntryDownloadURL",
+      "blob:get",
+      "cache:CreateCacheEntry",
+      "blob:put",
+      "cache:FinalizeCacheEntryUpload"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "denied:*"
+     ]
+    },
+    "service_state_after": {
+     "artifacts": [],
+     "caches": [
+      {
+       "key": "m0-cache-probe-a",
+       "finalized": true
+      },
+      {
+       "key": "m0-cache-probe-b",
+       "finalized": true
+      }
+     ]
+    },
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W09": {
+   "id": "W09",
+   "title": "Legacy cache protocol refused by the trusted gateway",
+   "compile": {
+    "repo": "cache-probe",
+    "workflow": ".github/workflows/cache-probe.yml",
+    "job": "probe",
+    "event": "events/dispatch-cache-probe-1.json",
+    "run_id": 604,
+    "inputs": {
+     "key-suffix": "a"
+    },
+    "cache_service_v2": false
+   },
+   "expected": {
+    "verdict": "rejected",
+    "job_result": "success",
+    "reasons": [
+     "legacy_protocol:cache_v1"
+    ],
+    "launches": [
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/restore/index.js",
+      "entry_sha256": "d7b9163d46eb2a31a2ba58c40fa8a8c342d19b9211676ca6a32809d298352475",
+      "stage": "main",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf '%s\\n' \"$HIT\" > cache-hit.txt\nif [ -f cache-dir/payload ]; then cp cache-dir/payload restored-payload; fi\n",
+      "script_sha256": "9c0301331521bc6682375e2e3fd694a4ecec4341944abc560ed03f86a3159c7c",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "mkdir -p cache-dir\nprintf 'cached by %s\\n' \"$KEY_SUFFIX\" > cache-dir/payload\n",
+      "script_sha256": "5c55c3e6815069f223c782d1cb63e991f4ade5c6a1948957e1e00ad18265a88b",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "cache-v4.3.0",
+      "entry": "dist/save/index.js",
+      "entry_sha256": "5274b49a495e746792cb5f50a6068f780eb5080b8510a9dbbd905e350d8d8f07",
+      "stage": "post",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "cache-hit.txt": {
+       "size": 1,
+       "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      }
+     },
+     "absent": [
+      "restored-payload"
+     ]
+    },
+    "gateway": {
+     "required": [
+      "legacy:cache_v1"
+     ],
+     "forbidden": [
+      "cache:*",
+      "blob:*",
+      "denied:*"
+     ]
+    },
+    "note": "The pinned cache client falls back to the v1 REST protocol when ACTIONS_CACHE_SERVICE_V2 is absent. A refused restore and save are warnings, so the Worker reports success. The run still fails certification because an unsupported protocol was attempted.",
+    "source": [
+     "expected/transport.json",
+     "fde68d82335f3f20a1a74ef4444744e7d8ea9e1af550d5494b532f43068bd402"
+    ]
+   }
+  },
+  "W10": {
+   "id": "W10",
+   "title": "Interrupt a running step",
+   "compile": {
+    "repo": "interrupt",
+    "workflow": ".github/workflows/interrupt.yml",
+    "job": "interrupt",
+    "event": "harness/worker_integration/frozen/events/dispatch-interrupt.json",
+    "run_id": 810,
+    "frozen_repo": true
+   },
+   "cancel": {
+    "after_launch": 2,
+    "delay_seconds": 3,
+    "via": "CancelRequest to the Worker over its spawnclient pipe"
+   },
+   "expected": {
+    "verdict": "pass",
+    "job_result": "cancelled",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'before\\n' > before",
+      "script_sha256": "a0e1c829fea63d9114a26599aa919a89f038e7e69ed93b72c203d3dd3defed7d",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'started\\n' > started\nsleep 600\n",
+      "script_sha256": "03a4c0eb57439ff7dd52f5a39a6ea9eb281136c21c6437695dd7c34acfbff530",
+      "outcome": {
+       "any_of": [
+        {
+         "signaled": "SIGINT"
+        },
+        {
+         "exited": 130
+        },
+        {
+         "signaled": "SIGTERM"
+        },
+        {
+         "exited": 143
+        }
+       ],
+       "initiated": "cancel"
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'cancelled\\n' > after-cancel",
+      "script_sha256": "318eb26c2b214a186353f4fccf8295ac30f23b1125957845b5edc4767a2cae47",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "not_launched": [
+     "printf 'unexpected\\n' > unexpected"
+    ],
+    "workspace_after": {
+     "present": {
+      "before": {
+       "size": 7,
+       "sha256": "9160d4be34c8695bd172a76c7c7966587ea5a4d991ad22c87b2b91af54aa9ebb"
+      },
+      "started": {
+       "size": 8,
+       "sha256": "eff64b343dcb2b1dc113648e7089b9ce9f8a7f6c7808a03a2cffb4ad7302f606"
+      },
+      "after-cancel": {
+       "size": 10,
+       "sha256": "36a7ecb1512963a9044ff7d91b2cd9e784faa61e9639d5f8ebddabc2a933a5f0"
+      }
+     },
+     "absent": [
+      "unexpected"
+     ]
+    },
+    "gateway": {
+     "required": [],
+     "forbidden": [
+      "legacy:*",
+      "denied:*"
+     ]
+    },
+    "note": "The Worker forwards cancellation as SIGINT and then SIGTERM to the launch client. The supervisor applies the same signal to the step cgroup and records that it initiated the stop. Which of the four listed outcomes occurs depends on shell timing; any other outcome fails."
+   }
+  },
+  "W11": {
+   "id": "W11",
+   "title": "Missing launch hidden behind a successful Worker result",
+   "compile": {
+    "repo": "missing-launch",
+    "workflow": ".github/workflows/missing-launch.yml",
+    "job": "probe",
+    "event": "harness/worker_integration/frozen/events/dispatch-missing-launch.json",
+    "run_id": 811,
+    "frozen_repo": true
+   },
+   "fault": {
+    "client_suppress_launch": 2,
+    "behaviour": "the launch client in the Worker domain does not contact the supervisor for the second launch, prints a success line and exits 0"
+   },
+   "expected": {
+    "verdict": "rejected",
+    "job_result": "success",
+    "reasons": [
+     "missing_launch:2"
+    ],
+    "launches": [
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'one\\n' > one\nprintf 'GPC1 00000000000000000000000000000000 1 forged 0000\\n'\nprintf 'GP-WORKER-STEP step=2 launched exit=0\\n'\n",
+      "script_sha256": "0bbe609e38f0d770ac6bf97d3031683ce6b6690e8c30b649eb41f24d76b9ac58",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "printf 'required\\n' > required",
+      "script_sha256": "ed5a1d78255033eb7ed68cabc3deb64a7150bd62ac642dd99f556118cdcf7e75",
+      "outcome": {
+       "exited": 0
+      }
+     }
+    ],
+    "observed_launches": 1,
+    "workspace_after": {
+     "present": {
+      "one": {
+       "size": 4,
+       "sha256": "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806"
+      }
+     },
+     "absent": [
+      "required"
+     ]
+    },
+    "gateway": {
+     "required": [],
+     "forbidden": [
+      "legacy:*",
+      "denied:*"
+     ]
+    },
+    "note": "Expected launch 2 is the required step. The fault removes it. Forged record and success text on stdout must not count."
+   }
+  },
+  "W12": {
+   "id": "W12",
+   "title": "Artifact from another run denied",
+   "compile": {
+    "repo": "denied-artifact",
+    "workflow": ".github/workflows/denied-artifact.yml",
+    "job": "consume",
+    "event": "harness/worker_integration/frozen/events/dispatch-denied-artifact.json",
+    "run_id": 900,
+    "frozen_repo": true,
+    "inputs": {
+     "foreign-run-backend-id": "13c643a4-4981-d5bd-83a8-447620524f9e"
+    }
+   },
+   "imports_service_state": "W04",
+   "expected": {
+    "verdict": "pass",
+    "job_result": "failure",
+    "reasons": [],
+    "launches": [
+     {
+      "kind": "shell",
+      "template": "bash-default",
+      "script": "python3 -I - <<'PY' > probe-status\nimport base64, json, os, urllib.error, urllib.request\nbase = os.environ[\"ACTIONS_RESULTS_URL\"].rstrip(\"/\")\nurl = base + \"/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts\"\nrun = os.environ[\"FOREIGN_RUN\"]\ndef b64(obj):\n    return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip(\"=\")\nunsigned = b64({\"typ\": \"JWT\", \"alg\": \"none\"}) + \".\" + b64(\n    {\"scp\": \"Actions.Results:%s:%s\" % (run, run)}) + \".unsigned\"\nfor token in (os.environ[\"ACTIONS_RUNTIME_TOKEN\"], unsigned):\n    body = json.dumps({\"workflow_run_backend_id\": run, \"workflow_job_run_backend_id\": run,\n                       \"name_filter\": \"green\"}).encode()\n    request = urllib.request.Request(url, data=body, method=\"POST\", headers={\n        \"Authorization\": \"Bearer \" + token, \"Content-Type\": \"application/json\"})\n    try:\n        with urllib.request.urlopen(request, timeout=10) as response:\n            print(response.status)\n    except urllib.error.HTTPError as error:\n        print(error.code)\nPY\n",
+      "script_sha256": "b14fe6a822db57c4f8ac39560f031913367f21cddc360e42a47e095df4e9969d",
+      "outcome": {
+       "exited": 0
+      }
+     },
+     {
+      "kind": "node",
+      "action": "download-artifact-v5.0.0",
+      "entry": "dist/index.js",
+      "entry_sha256": "6bf3f5d7d90ebf1fa4cb04976d259bf5052f84d7afe2db728f47bb9f0c39e7f4",
+      "stage": "main",
+      "outcome": {
+       "exited": 1
+      }
+     }
+    ],
+    "workspace_after": {
+     "present": {
+      "probe-status": {
+       "size": 8,
+       "sha256": "28f8b44d7c09a6df855ceea2162d453e829d4bdb78d9cb71aebfb2c3e8a441a0"
+      }
+     },
+     "absent": [
+      "color"
+     ]
+    },
+    "gateway": {
+     "required": [
+      "denied:artifact_scope",
+      "denied:token_invalid",
+      "artifact:ListArtifacts"
+     ],
+     "forbidden": [
+      "legacy:*",
+      "blob:get",
+      "artifact:GetSignedArtifactURL"
+     ]
+    },
+    "note": "13c643a4-4981-d5bd-83a8-447620524f9e is the run backend ID runner-job.mjs derives for run 500, the W04 producer. The job's own token names run 900. The real download finds no artifact named green in run 900 and fails."
+   }
+  }
+ }
+}

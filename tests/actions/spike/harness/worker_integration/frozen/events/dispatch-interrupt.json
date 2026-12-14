@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "b3194fbaf339488114294e62174019888182f1fe",
+  "note": "No companion Git commit exists for this repository. The job checks nothing out; the SHA only fills github.sha.",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/interrupt.yml",
+    "inputs": {},
+    "repository": {
+      "full_name": "fixture-owner/interrupt",
+      "name": "interrupt",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

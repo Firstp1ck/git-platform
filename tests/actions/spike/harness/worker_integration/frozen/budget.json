@@ -1,0 +1,80 @@
+{
+ "fixture_id": "worker-integration.budget",
+ "fixture_revision": 1,
+ "frozen": "2026-12-14, before any Worker integration harness code was written",
+ "engineering": {
+  "total_days": 5,
+  "scope": "the whole experiment: feasibility, offline implementation, reviews, the starts and the record",
+  "offline_implementation_cap_days": 2.5,
+  "stop_rule": "Stop and return a decision if preserving upstream behaviour needs a rewritten scheduler, more than one handler stack or hosted-service emulation beyond the local doubles."
+ },
+ "starts": {
+  "cap": 12,
+  "retries": 0,
+  "development_boots": 0,
+  "order": [
+   "W01",
+   "W02",
+   "W03",
+   "W04",
+   "W05",
+   "W06",
+   "W07",
+   "W08",
+   "W09",
+   "W10",
+   "W11",
+   "W12"
+  ],
+  "counting": "Every reservation counts, including a withheld permit, a failed start and an interruption. A dependent case whose source did not pass is skipped before reservation and consumes nothing.",
+  "stop": "Stop the sequence on uncertain teardown, a host error, a missing outcome or an unreadable ledger. A verdict that differs from the expectation is recorded and the sequence continues.",
+  "ledger_dir": "/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-worker-integration-20261214",
+  "authorization": "git-platform-m0-worker-integration-20261214",
+  "approval": "approval.json in the ledger directory, written by the parent after the offline review, naming the reviewed revision. Preflight refuses without it or when HEAD differs."
+ },
+ "host_limits": {
+  "source": "harness/confined/fixture/profile.json host_checks, unchanged",
+  "cpu_quota": "200%",
+  "memory_max": "4 GiB",
+  "swap_max": 0,
+  "pids_max": 512,
+  "disk_read": "100 MB/s",
+  "disk_write": "50 MB/s",
+  "network": "none"
+ },
+ "guest": {
+  "ram_mib": 3584,
+  "vcpus": 2,
+  "job_disk_gib": 8,
+  "seed": "read-only",
+  "job_cgroup": {
+   "memory_max_mib": 2560,
+   "swap_max": 0,
+   "pids_max": 512,
+   "change": "memory lowered from 3072 MiB in the confined profile to leave room for the Worker domain"
+  },
+  "worker_cgroup": {
+   "memory_max_mib": 640,
+   "swap_max": 0,
+   "pids_max": 128
+  }
+ },
+ "time_seconds": {
+  "setup": 180,
+  "job_wall": 900,
+  "cleanup": 60,
+  "boot_margin": 180,
+  "step_default": 300,
+  "cancel_grace": 10,
+  "watchdog": "setup + job_wall + cleanup + boot_margin = 1320",
+  "change": "setup raised from 120 s for the Worker files; job wall lowered from 1800 s because the longest case sleeps at most 10 s before cancellation"
+ },
+ "bytes": {
+  "step_logs_total": 4194304,
+  "channel": 4194304,
+  "record_payload_chars": 65536,
+  "command_file_max": 1048576,
+  "service_state_export": 49152,
+  "relay_frame": 65536
+ }
+}
