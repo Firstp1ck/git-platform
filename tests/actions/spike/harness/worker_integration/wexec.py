@@ -29,6 +29,7 @@ gp-wenter step mode.
 """
 
 import hashlib
+import json
 import os
 import select
 import signal
@@ -86,14 +87,16 @@ def read_cmdline(pid):
     return [part.decode(errors="replace") for part in data[:-1].split(b"\0")]
 
 
-def trace_exec(pid, enter, expected, deadline):
+def trace_exec(pid, enter, expected, deadline, on_stop=None):
     """Follow a child spawned as gp-wenter --traceme to its final exec.
 
     Returns (label, argv): ("ok", argv) when the exec stop shows the expected
     executable (device and inode) and the child is detached and running;
     ("exec_unverified", argv) when another executable was exec'd, the child
     still stopped; other labels when the child never got there. The caller
-    kills the child on any label but "ok".
+    kills the child on any label but "ok". on_stop(pid) runs at the final
+    exec stop, after the executable matched and before the detach, while no
+    instruction of the new program has run (the confinement facts).
     """
     stage = "traceme"
     while True:
@@ -118,9 +121,71 @@ def trace_exec(pid, enter, expected, deadline):
             argv = read_cmdline(pid)
             if (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino):
                 return "exec_unverified", argv
+            if on_stop is not None:
+                on_stop(pid)
             ptrace(PTRACE_DETACH, pid, 0)
             return "ok", argv
         ptrace(PTRACE_CONT, pid, 0 if sig == signal.SIGTRAP else sig)
+
+
+def _read_text(path, limit=65536):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(limit).decode(errors="replace")
+    except OSError:
+        return None
+
+
+def stop_facts(pid, proc="/proc"):
+    """Confinement of a stopped tracee as the supervisor reads it (confined/supervisor.py confinement()).
+
+    Read during the exec stop, so the facts describe the workload before it
+    runs. A field that cannot be read is None, never a default.
+    """
+    base = f"{proc}/{pid}"
+    status_text = _read_text(base + "/status") or ""
+    status = dict(line.split(":\t", 1) for line in status_text.splitlines() if ":\t" in line)
+    namespaces = ("user", "mnt", "uts", "ipc", "cgroup", "net", "pid")
+
+    def link(path):
+        try:
+            return os.readlink(path)
+        except OSError:
+            return None
+    own = {ns: link(f"{proc}/self/ns/{ns}") for ns in namespaces}
+    theirs = {ns: link(f"{base}/ns/{ns}") for ns in namespaces}
+    cgroup = next((line[3:] for line in (_read_text(base + "/cgroup") or "").splitlines()
+                   if line.startswith("0::")), None)
+    uid = status.get("Uid", "").split()
+    nnp = status.get("NoNewPrivs", "").strip()
+
+    def idmap(name):
+        text = _read_text(f"{base}/{name}")
+        return " ".join(text.split()) if text is not None else None
+    return {"uid_map": idmap("uid_map"), "gid_map": idmap("gid_map"),
+            "ns_differs": sorted(ns for ns in namespaces if own[ns] and theirs[ns] and own[ns] != theirs[ns]),
+            "ns_unreadable": sorted(ns for ns in namespaces if not own[ns] or not theirs[ns]),
+            "cgroup": cgroup, "no_new_privs": int(nnp) if nnp.isdigit() else None,
+            "outer_uid": int(uid[0]) if uid and uid[0].isdigit() else None,
+            "cap_eff": status.get("CapEff", "").strip() or None, "cap_bnd": status.get("CapBnd", "").strip() or None}
+
+
+class LogBudget:
+    """One stdout+stderr byte budget shared by every launch of the job (budget bytes.step_logs_total)."""
+
+    def __init__(self, total):
+        self.total = total
+        self.used = 0
+        self.dropped = 0
+        self.lock = threading.Lock()
+
+    def take(self, size):
+        """How many of size bytes may still be forwarded; the rest is counted as dropped."""
+        with self.lock:
+            room = max(0, min(size, self.total - self.used))
+            self.used += room
+            self.dropped += size - room
+            return room
 
 
 class KernelCgroups:
@@ -207,6 +272,7 @@ class Relay(threading.Thread):
         super().__init__(daemon=True)
         self.fd, self.number, self.sink, self.budget = fd, number, sink, budget
         self.received = 0
+        self.forwarded = 0
         self.error = None
 
     def run(self):
@@ -215,9 +281,10 @@ class Relay(threading.Thread):
                 chunk = os.read(self.fd, 65536)
                 if not chunk:
                     break
-                room = self.budget - self.received
                 self.received += len(chunk)
+                room = self.budget.take(len(chunk))
                 if room > 0:
+                    self.forwarded += room
                     self.sink(chunk[:room], self.number)
         except OSError as error:
             self.error = f"{type(error).__name__}: {error}"[:200]
@@ -229,10 +296,18 @@ class ConfinedExecutor:
     """wserver Executor. emit(kind, **fields) writes signed records."""
 
     def __init__(self, layout, job_dir, emit, cgroups, enter_argv, expected_exe, uid=UID_BASE, gid=UID_BASE,
-                 cancel_grace=10, log_budget=4 * 1024 * 1024, env_base=None, wtree=None, pass_fds=None):
+                 cancel_grace=10, log_budget=4 * 1024 * 1024, env_base=None, wtree=None, pass_fds=None,
+                 home_map=None, before_launch=None, proc="/proc", after_effects=None, probe_paths=()):
         """wtree: the workload's copy of the Worker paths (JOB/wtree). The empty string is a test seam
         meaning the workload sees the Worker's own files, as an unprivileged test without mounts does.
-        pass_fds: {target fd: source fd} handed to gp-wenter, e.g. the job network namespace."""
+        pass_fds: {target fd: source fd} handed to gp-wenter, e.g. the job network namespace.
+        log_budget: bytes of stdout and stderr together that all launches of the job may forward.
+        home_map: {inherited HOME: workload HOME}; the Worker's own HOME is not a path in the workload,
+        an explicitly set HOME is kept. before_launch(): runs before each launch is staged and returns
+        whether it had to recreate the action directory. after_effects(index): runs after a launch's
+        effects were copied and before its result returns, so the next launch cannot have started; a
+        dict it returns becomes a checkout_check record (F9). probe_paths: workspace-relative paths
+        whose presence is recorded before each launch runs (cache absence before restore)."""
         self.layout = layout
         self.job = job_dir
         self.wtree = job_dir + "/wtree" if wtree is None else wtree
@@ -242,10 +317,17 @@ class ConfinedExecutor:
         self.expected_exe = expected_exe
         self.uid, self.gid = uid, gid
         self.cancel_grace = cancel_grace
-        self.log_budget = log_budget
+        self.logs = LogBudget(log_budget)
         self.env_base = env_base or {}
         self.pass_fds = dict(pass_fds or {})
+        self.home_map = dict(home_map or {})
+        self.before_launch = before_launch or (lambda: False)
+        self.after_effects = after_effects or (lambda index: None)
+        self.probe_paths = tuple(probe_paths)
+        self.proc = proc
         self.count = 0
+        # Set after a cleanup or command-file copy error: no further launch may run (wserver refuses it).
+        self.halted = None
 
     def stage(self, plan):
         if plan["kind"] == "shell" and self.wtree:
@@ -265,6 +347,23 @@ class ConfinedExecutor:
         self.count += 1
         return Launch(self, plan.get("index", self.count), plan, sink)
 
+    def launch_env(self, plan):
+        """The step environment and whether HOME was mapped from the Worker's own HOME."""
+        env = {**self.env_base, **plan["env"]}
+        home = env.get("HOME")
+        if home in self.home_map:
+            env["HOME"] = self.home_map[home]
+            return env, True
+        return env, False
+
+    def workspace_digest(self):
+        """Digest of the workspace manifest the supervisor reads after a launch (backing directory)."""
+        import wdomain
+        files, complete = wdomain.workspace_manifest(self.layout.workspace_backing)
+        text = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+        return {"workspace_files": len(files), "workspace_complete": complete,
+                "workspace_sha256": hashlib.sha256(text).hexdigest()}
+
 
 class Launch:
     """One launch from fork to cleanup. wait() returns the result the LaunchServer records in launch_end."""
@@ -282,7 +381,16 @@ class Launch:
         self.relays = []
         self.failed = None
         self.done = threading.Event()
+        self.facts = None
+        self.home_mapped = False
+        self.actions_recreated = None
+        self.paths_present = {}
         try:
+            if executor.halted:
+                raise RuntimeError(f"executor halted: {executor.halted}")
+            self.actions_recreated = executor.before_launch()
+            backing = getattr(executor.layout, "workspace_backing", executor.layout.workspace)
+            self.paths_present = {p: os.path.lexists(os.path.join(backing, p)) for p in executor.probe_paths}
             executor.stage(plan)
             self.cg = executor.cgroups.create(f"launch-{index}")
             self._spawn(sink)
@@ -300,7 +408,7 @@ class Launch:
         expected = os.stat(ex.expected_exe(plan))
         argv = ex.enter_argv(plan, self.cg)
         enter = os.stat(argv[0])
-        env = {**ex.env_base, **plan["env"]}
+        env, self.home_mapped = ex.launch_env(plan)
         out_r, out_w = os.pipe2(os.O_CLOEXEC)
         err_r, err_w = os.pipe2(os.O_CLOEXEC)
         null = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
@@ -318,7 +426,7 @@ class Launch:
         self.pid = pid
         ex.cgroups.attach(self.cg, pid)
         for fd, number in ((out_r, 1), (err_r, 2)):
-            relay = Relay(fd, number, sink, ex.log_budget)
+            relay = Relay(fd, number, sink, ex.logs)
             relay.start()
             self.relays.append(relay)
         proved = self._trace(enter, expected)
@@ -327,7 +435,9 @@ class Launch:
 
     def _trace(self, enter, expected):
         """Follow the child to the workload exec; True, or a failure label after killing it."""
-        label, argv = trace_exec(self.pid, enter, expected, time.monotonic() + EXEC_DEADLINE)
+        def on_stop(pid):
+            self.facts = stop_facts(pid, self.ex.proc)
+        label, argv = trace_exec(self.pid, enter, expected, time.monotonic() + EXEC_DEADLINE, on_stop)
         if label == "exited_before_exec":
             self._emit_exec(False, None)
             return label
@@ -338,7 +448,9 @@ class Launch:
 
     def _emit_exec(self, match, argv):
         self.exec_emitted = True
-        self.ex.emit("launch_exec", index=self.index, pid=self.pid, exe_match=match, argv=argv)
+        self.ex.emit("launch_exec", index=self.index, pid=self.pid, exe_match=match, argv=argv,
+                     confinement=self.facts if match else None, home_mapped=self.home_mapped,
+                     actions_recreated=self.actions_recreated, paths_present=dict(self.paths_present))
 
     def _abort(self, label, emitted=False):
         if not emitted:
@@ -368,25 +480,50 @@ class Launch:
         self.ex.emit("launch_cleanup", index=self.index, **cleanup)
         for relay in self.relays:
             relay.join(RELAY_JOIN)
+        result["log"] = {"stdout": self._relayed(1, "received"), "stderr": self._relayed(2, "received"),
+                         "forwarded": sum(r.forwarded for r in self.relays), "job_used": self.ex.logs.used,
+                         "job_dropped": self.ex.logs.dropped}
+        if self.ex.logs.dropped:
+            self.ex.emit("log_overflow", index=self.index, job_dropped=self.ex.logs.dropped,
+                         budget=self.ex.logs.total)
         withheld = None
         if not cleanup["verified"]:
             withheld = "step cleanup not verified"
+            self.ex.halted = f"launch {self.index}: {withheld}"
         elif any(r.is_alive() for r in self.relays):
             withheld = "output relay did not finish"
+            self.ex.halted = f"launch {self.index}: {withheld}"
         elif self.failed:
             withheld = self.failed
-        result["effects_withheld"] = withheld
         if withheld is None:
-            result["command_files_copied"] = cmdfiles.copy_back(self.ex.wtree, "", self.plan["command_files"])
+            try:
+                copied = cmdfiles.copy_back(self.ex.wtree, "", self.plan["command_files"])
+                effects = dict(self.ex.workspace_digest(), command_files_copied=copied)
+                checked = self.ex.after_effects(self.index)
+                if checked is not None:
+                    self.ex.emit("checkout_check", index=self.index, at="launch", **checked)
+            except Exception as error:  # a failed copy is never partial success
+                withheld = f"effects failed: {type(error).__name__}: {error}"[:300]
+                self.ex.halted = f"launch {self.index}: {withheld}"
+            else:
+                result["command_files_copied"] = copied
+                result["effects"] = effects
+        result["effects_withheld"] = withheld
         return result
+
+    def _relayed(self, number, field):
+        return sum(getattr(r, field) for r in self.relays if r.number == number)
 
     def _wait(self, deadline, poll):
         if self.pid is None or self.failed:
             if self.pid is not None:
                 try:
-                    waitpid_deadline(self.pid, WALL, time.monotonic() + KILL_WAIT)
+                    got, _ = waitpid_deadline(self.pid, WALL, time.monotonic() + KILL_WAIT)
                 except ChildProcessError:
-                    pass
+                    got = self.pid
+                if got == 0:
+                    self.ex.halted = f"launch {self.index}: aborted process not reaped"
+                    return {"outcome": "unreaped", "error": self.failed}
             return {"outcome": "launch_failed", "error": self.failed}
         pidfd = os.pidfd_open(self.pid)
         killed = False
@@ -407,6 +544,7 @@ class Launch:
             os.close(pidfd)
         got, status = waitpid_deadline(self.pid, 0, time.monotonic() + KILL_WAIT)
         if got == 0:
+            self.ex.halted = f"launch {self.index}: workload not reaped"
             return {"outcome": "unreaped"}
         if os.WIFEXITED(status):
             return {"outcome": "exited", "code": os.WEXITSTATUS(status)}
@@ -433,6 +571,8 @@ class Launch:
                     facts["removed"] = self.ex.cgroups.remove(self.cg)
             except OSError as error:
                 facts["error"] = f"{type(error).__name__}: {error}"[:200]
+        if self.sampler.is_alive() and facts["error"] is None:
+            facts["error"] = "sampler did not stop"
         facts["verified"] = facts["emptied"] and facts["removed"] and facts["leftover"] is not None \
             and facts["error"] is None
         with self.window.lock:

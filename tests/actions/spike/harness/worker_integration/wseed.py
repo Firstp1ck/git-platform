@@ -10,6 +10,7 @@ pin before it is copied, and the copy is checked again:
   *.py, gp-wlaunch    the guest modules of this harness and confined/records.py
   double.mjs          guest/double.mjs (read-only, reused unchanged)
   job.json            the compiled, bound job message (compile.py), by digest
+  packages/           the five pinned Git packages (evidence/pins.json guest_packages)
   actions/            pinned action archives from the parent's mirrors; the
                       mirror commit and tree must match the action manifest
   git/                the case's companion repositories, rebuilt and verified
@@ -40,10 +41,16 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, HARNESS)
 import gateway  # noqa: E402
 import wbudget  # noqa: E402
+import wvalidate  # noqa: E402  (the F9 and F10 case tables)
 
 CACHE = "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions"
 MODULES = ("wdomain.py", "wexec.py", "wiproto.py", "wserver.py", "cmdfiles.py", "gateway.py", "wjail.py",
-           "gp-wlaunch")
+           "gp-wlaunch", "wgitcheck.py")
+# The guest ISO has no Git; these pinned packages (evidence/pins.json guest_packages) provide git for the
+# checkout steps and git-http-backend for the double. wsupervisor verifies and unpacks them.
+GIT_PACKAGES = ("git-2.56.1-1-x86_64.pkg.tar.zst", "perl-error-0.17031-1-any.pkg.tar.zst",
+                "perl-mailtools-2.22-3-any.pkg.tar.zst", "perl-timedate-2.36-1-any.pkg.tar.zst",
+                "zlib-ng-2.3.3-1-x86_64.pkg.tar.zst")
 WORKER_ORIGIN = "http://127.0.0.1:8081/"
 WORKLOAD_ORIGIN = "http://actions.localhost:8080/"
 GIT_SECONDS = 120
@@ -93,6 +100,20 @@ def fixture_env(case):
     return {"script_sha256": probe[-1]["script_sha256"]}
 
 
+def git_packages():
+    """{package file: sha256} for the Git packages, from the evidence pins."""
+    pinned = load(os.path.join(SPIKE, "evidence", "pins.json"))["guest_packages"]["files"]
+    return {name: pinned[name] for name in GIT_PACKAGES}
+
+
+def checkout_check(case):
+    """W02 (F9): when the supervisor reads the checkout, and the commit and tree it must find."""
+    if case["id"] not in wvalidate.CHECKOUT_CASES:
+        return None
+    return {"after_launches": list(wvalidate.CHECKOUT_AFTER), "head": wvalidate.GIT_AFTER_CHECKOUT["HEAD"],
+            "tree": wvalidate.GIT_AFTER_CHECKOUT["tree"]}
+
+
 def plan_document(case, cases, run_id, revision, compiled, budget, service_import_sha256=None):
     comp = case["compile"]
     plan = {"format": "worker-integration.plan.v1", "case": case["id"], "run_id": run_id,
@@ -105,7 +126,11 @@ def plan_document(case, cases, run_id, revision, compiled, budget, service_impor
             "export_service_state": bool(case.get("exports_service_state")),
             "service_import": service_import_sha256, "cancel": case.get("cancel"),
             "shim_fault": (case.get("fault") or {}).get("client_suppress_launch"),
-            "fixture_env": fixture_env(case)}
+            "fixture_env": fixture_env(case), "git_packages": git_packages(),
+            # W11: the first launch's result is withheld once, so the client must replay it.
+            "drop_result": 1 if (case.get("fault") or {}).get("client_suppress_launch") else None,
+            "checkout_check": checkout_check(case),
+            "cache_absent_paths": list(wvalidate.CACHE_PATHS) if case["id"] in wvalidate.CACHE_CASES else []}
     return plan
 
 
@@ -166,6 +191,10 @@ def build(case_id, seed, scratch, run_id, revision, run_key, gateway_key, compil
                                                  reused.get("harness/guest/double.mjs"))
     facts["inputs"]["job.json"] = copy_checked(os.path.join(compile_dir, "job.json"),
                                                os.path.join(seed, "job.json"), compiled["job_sha256"])
+    os.makedirs(os.path.join(seed, "packages"))
+    for name, digest in git_packages().items():
+        facts["inputs"][f"packages/{name}"] = copy_checked(os.path.join(CACHE, "packages", name),
+                                                           os.path.join(seed, "packages", name), digest)
     manifest_path = os.path.join(ACTIONS_DIR, "compatibility", "manifest.json")
     if sha256_file(manifest_path) != pins["actions"]["manifest_sha256"]:
         raise SeedError("action manifest digest differs from the pins")

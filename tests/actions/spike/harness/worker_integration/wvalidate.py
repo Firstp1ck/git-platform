@@ -62,6 +62,40 @@ WORKER_EXIT_RESULT = {100: "success", 101: "success", 102: "failure", 103: "canc
 CLAIM_RESULT = {"succeeded": "success", "succeededwithissues": "success", "failed": "failure",
                 "canceled": "cancelled", "cancelled": "cancelled"}
 HOST_TEARDOWN_KEYS = ("scope_absent", "process_absent", "domain_absent", "owned_removed")
+WORKER_ARGV = ["/gpw/runner/bin/Runner.Worker", "spawnclient", "7", "8"]
+WORKLOAD_BASH = "/usr/bin/bash"
+# wiproto.SHELL_TEMPLATES, restated so the validator does not trust the adapter's own table.
+SHELL_FLAGS = {"bash-default": ["-e"], "bash": ["--noprofile", "--norc", "-e", "-o", "pipefail"]}
+# gp-wenter's user namespace and the namespaces it unshares (confined/fixture/trust-boundaries.md).
+CONFINEMENT = {"uid_map": "0 100000 65536", "gid_map": "0 100000 65536", "no_new_privs": 1, "outer_uid": 100000}
+UNSHARED = ("user", "mnt", "uts", "ipc", "cgroup")
+# CancelRequest frame: int32 type 2, int32 length 0, empty body (wdomain.frame).
+CANCEL_FRAME = {"type": 2, "bytes": 8, "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4"}
+# Ceilings from frozen/budget.json host_limits (100 MB/s read, 50 MB/s write), read in the more permissive
+# binary sense so either way systemd renders the setting passes, while "max" or a higher value does not.
+IO_CEILING = {"rbps": 100 * 1024 * 1024, "wbps": 50 * 1024 * 1024}
+SUCCESS_STATUS = (200, 201, 206)
+# F9 (expected/checkout-composite-r3.json): after launch 1 (checkout main) and launch 5 (checkout post).
+CHECKOUT_CASES = ("W02",)
+CHECKOUT_AFTER = (1, 5)
+# F10 (expected/transport-r3.json cache_isolation): the restore step's payload path (repos/cache-probe).
+CACHE_CASES = ("W06", "W07", "W08", "W09")
+CACHE_PATHS = ("cache-dir",)
+
+
+def _load(*parts):
+    with open(os.path.join(HERE, *parts)) as handle:
+        return json.load(handle)
+
+
+GIT_AFTER_CHECKOUT = _load("..", "..", "expected", "checkout-composite.json")["git_after_checkout"]
+# The emulator limits the gate reads, from the confined profile the budget names as unchanged.
+HOST_ACTUAL = {k: v for k, v in _load("..", "confined", "fixture", "profile.json")["host_checks"][0]["expect"].items()
+               if k != "slice"}
+
+
+def strict_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def load_cases():
@@ -77,7 +111,7 @@ def signal_name(number):
 
 
 def outcome_of(record):
-    if record.get("outcome") == "exited" and isinstance(record.get("code"), int):
+    if record.get("outcome") == "exited" and strict_int(record.get("code")):
         return {"exited": record["code"]}
     if record.get("outcome") == "signaled" and signal_name(record.get("signal")):
         return {"signaled": signal_name(record["signal"])}
@@ -140,16 +174,18 @@ def launch_groups(records_list, reasons):
                 not start.get("workload_argv"):
             reasons.append(f"launch_exec_unproved:{index}")
         pid = exe.get("pid")
-        if not isinstance(pid, int) or pid <= 1 or wait.get("pid") != pid or end.get("pid") != pid:
+        if not strict_int(pid) or pid <= 1 or wait.get("pid") != pid or end.get("pid") != pid:
             reasons.append(f"launch_pid_mismatch:{index}")
         if outcome_of(wait) is None or outcome_of(wait) != outcome_of(end) or \
                 wait.get("initiated") != end.get("initiated"):
             reasons.append(f"launch_wait_mismatch:{index}")
         sampled = clean.get("sampled_max")
-        if clean.get("verified") is not True or not isinstance(clean.get("samples"), int) or \
+        if clean.get("verified") is not True or not strict_int(clean.get("samples")) or \
                 clean["samples"] < 1 or not isinstance(sampled, dict) or not sampled or \
-                any(not isinstance(v, int) or isinstance(v, bool) for v in sampled.values()) or \
-                clean.get("read_errors") != 0:
+                any(not strict_int(v) for v in sampled.values()) or \
+                not strict_int(clean.get("read_errors")) or clean.get("read_errors") != 0 or \
+                clean.get("emptied") is not True or clean.get("removed") is not True or \
+                not strict_int(clean.get("leftover")) or clean.get("error") is not None:
             reasons.append(f"launch_cleanup_unverified:{index}")
         if end.get("effects_withheld") is not None or "effects_withheld" not in end:
             reasons.append(f"launch_effects_withheld:{index}")
@@ -277,7 +313,7 @@ def check_teardown(records_list, reasons):
         reasons.append("guest_teardown_unverified")
     ends = [r for r in records_list if r.get("kind") == "end"]
     end = records_list[-1] if len(ends) == 1 and records_list[-1] is ends[0] else {}
-    if end.get("teardown_verified") is not True:
+    if end.get("teardown_verified") is not True or end.get("errors") != []:
         reasons.append("teardown_unverified")
 
 
@@ -320,7 +356,8 @@ def check_paused_refusal(case, host, reasons):
     mismatch = refusal.get("mismatch")
     if not isinstance(mismatch, dict) or set(mismatch) != set(expect) or \
             any(not isinstance(mismatch[k], dict) or mismatch[k].get("expected") != v or
-                mismatch[k].get("observed") in (None, v) for k, v in expect.items()):
+                mismatch[k].get("observed") != HOST_ACTUAL.get(k.replace("_", ".")) or
+                mismatch[k].get("observed") == v for k, v in expect.items()):
         reasons.append("paused_refusal_mismatch")
     if refusal.get("status") != "paused (prelaunch)" or refusal.get("cont_sent") is not False or \
             refusal.get("quit") != "normal" or refusal.get("launcher_exit") != 0 or host.get("permit") != "withheld":
@@ -348,6 +385,7 @@ def validate(case, records_list, problems, host=None, compiled=None, reservation
         if records_list or problems:
             reasons.append("started")
         check_paused_refusal(case, host, reasons)
+        check_host_gate(case, host, reasons)
         reasons = sorted(set(reasons))
         result.update(verdict="not_started" if not reasons else "rejected", reasons=reasons)
         result["as_expected"] = result["verdict"] == expected["verdict"] and reasons == sorted(expected["reasons"])
@@ -392,11 +430,291 @@ def validate(case, records_list, problems, host=None, compiled=None, reservation
     check_claim(records_list, decisions, expected["job_result"], reasons)
     check_worker(case, records_list, reasons)
     check_teardown(records_list, reasons)
+    check_setup(case, records_list, host, reasons)
+    check_worker_order(case, records_list, host, starts, reasons)
+    check_steps(case, records_list, starts, ends, reasons)
+    check_cache_absence(case, records_list, starts, reasons)
+    check_checkout(case, records_list, reasons)
+    check_cancel(case, records_list, budget, reasons)
+    check_fault(case, records_list, reasons)
+    check_transfers(case, decisions, records_list, reasons)
+    check_export(case, records_list, host, reasons)
+    check_host_gate(case, host, reasons)
     reasons = sorted(set(reasons))
     result.update(verdict="pass" if not reasons else "rejected", reasons=reasons,
                   observed_launches=len(starts))
     result["as_expected"] = result["verdict"] == expected["verdict"] and reasons == sorted(expected["reasons"])
     return result
+
+
+def first_index(records_list, predicate):
+    return next((i for i, r in enumerate(records_list) if predicate(r)), None)
+
+
+def check_setup(case, records_list, host, reasons):
+    """Phases in order, the seed unmounted before anything else ran, fresh or verified-import service state."""
+    phases = [r.get("name") for r in records_list if r.get("kind") == "phase"]
+    if phases[:3] != ["setup", "seed_unmounted", "job"]:
+        reasons.append("setup_phases")
+    seed = next((r for r in records_list if r.get("kind") == "phase" and r.get("name") == "seed_unmounted"), {})
+    if seed.get("unmounted") is not True:
+        reasons.append("seed_not_unmounted")
+    git = single(records_list, "git_installed", reasons)
+    if git is None or not isinstance(git.get("packages"), dict) or len(git["packages"]) != 5:
+        reasons.append("git_not_installed")
+    before = single(records_list, "service_state_before", reasons)
+    if before is None:
+        reasons.append("service_state_before_missing")
+    elif case.get("imports_service_state"):
+        want = (host or {}).get("service_import_sha256") if isinstance(host, dict) else None
+        if before.get("mode") != "import" or not want or before.get("sha256") != want:
+            reasons.append("service_import_unverified")
+    elif before.get("mode") != "fresh" or before.get("artifacts") != 0 or before.get("caches") != 0:
+        reasons.append("service_state_not_fresh")
+    socket = single(records_list, "launch_socket", reasons)
+    if socket is None or socket.get("mode") != "0600" or socket.get("is_socket") is not True or \
+            socket.get("owner_uid") != socket.get("expected_owner") or not strict_int(socket.get("owner_uid")) or \
+            socket.get("peer_uids") != [socket.get("owner_uid")]:
+        reasons.append("launch_socket_access")
+
+
+def check_worker_order(case, records_list, host, starts, reasons):
+    """Worker exec before any launch, its wait after every launch end, the job frame bound to the compilation."""
+    exe = first_index(records_list, lambda r: r.get("kind") == "worker_exec")
+    wait = first_index(records_list, lambda r: r.get("kind") == "worker_wait")
+    first_start = first_index(records_list, lambda r: r.get("kind") == "launch_start")
+    last_end = max((i for i, r in enumerate(records_list) if r.get("kind") == "launch_end"), default=None)
+    if exe is None or wait is None or wait < exe or (first_start is not None and first_start < exe) or \
+            (last_end is not None and wait < last_end):
+        reasons.append("worker_order")
+    exec_record = records_list[exe] if exe is not None else {}
+    if exec_record.get("argv") != WORKER_ARGV or not strict_int(exec_record.get("pid")) or exec_record["pid"] <= 1:
+        reasons.append("worker_exec_unproved")
+    frames = (records_list[wait] if wait is not None else {}).get("frames") or []
+    job_frame = (host or {}).get("job_frame") if isinstance(host, dict) else None
+    if not frames or not isinstance(job_frame, dict) or \
+            {k: frames[0].get(k) for k in ("type", "bytes", "sha256")} != {"type": 1, **job_frame}:
+        reasons.append("job_frame_unbound")
+    if case.get("cancel") and (len(frames) < 2 or frames[1] != CANCEL_FRAME):
+        reasons.append("cancel_frame_mismatch")
+
+
+def check_steps(case, records_list, starts, ends, reasons):
+    """Argument lists against the template, confinement at exec and verified effects for every launch."""
+    execs = {r.get("index"): r for r in records_list if r.get("kind") == "launch_exec"}
+    for start in starts:
+        index = start.get("index")
+        worker, workload = start.get("worker_argv"), start.get("workload_argv")
+        if start.get("launch_kind") == "shell":
+            flags = SHELL_FLAGS.get(start.get("template"))
+            if flags is None or not isinstance(worker, list) or not isinstance(workload, list) or \
+                    worker[1:-1] != flags or workload != [WORKLOAD_BASH, *worker[1:]]:
+                reasons.append(f"launch_template_argv:{index}")
+        elif not isinstance(workload, list) or len(workload) != 2 or workload[1] != start.get("entry_path") or \
+                not isinstance(worker, list) or worker[1:] != workload[1:]:
+            reasons.append(f"launch_template_argv:{index}")
+        facts = (execs.get(index) or {}).get("confinement")
+        if not isinstance(facts, dict) or any(facts.get(k) != v for k, v in CONFINEMENT.items()) or \
+                not set(UNSHARED) <= set(facts.get("ns_differs") or ()) or facts.get("ns_unreadable") != [] or \
+                not str(facts.get("cgroup") or "").endswith(f"/launch-{index}"):
+            reasons.append(f"launch_confinement:{index}")
+        end = ends.get(index)
+        if end is not None and end.get("effects_withheld") is None:
+            effects = end.get("effects")
+            if not isinstance(effects, dict) or effects.get("workspace_complete") is not True or \
+                    not isinstance(effects.get("workspace_sha256"), str):
+                reasons.append(f"launch_effects_unrecorded:{index}")
+        log = (end or {}).get("log")
+        if end is not None and (not isinstance(log, dict) or log.get("job_dropped") != 0):
+            reasons.append(f"log_budget:{index}")
+    if any(r.get("kind") == "log_overflow" for r in records_list):
+        reasons.append("log_overflow")
+
+
+def check_cache_absence(case, records_list, starts, reasons):
+    """W06-W09 (F10): the cache payload path is absent from the workspace when the cache action first runs."""
+    if case["id"] not in CACHE_CASES:
+        return
+    execs = {r.get("index"): r for r in records_list if r.get("kind") == "launch_exec"}
+    first = next((i + 1 for i, want in enumerate(case["expected"]["launches"])
+                  if str(want.get("action", "")).startswith("cache-")), None)
+    want = {path: False for path in CACHE_PATHS}
+    if first is None or (execs.get(first) or {}).get("paths_present") != want:
+        reasons.append("cache_absence_unproved")
+
+
+def check_checkout(case, records_list, reasons):
+    """W02 (F9): the supervisor's plumbing facts after the checkout, after its post step and after the job."""
+    if case["id"] not in CHECKOUT_CASES:
+        return
+    checks = [r for r in records_list if r.get("kind") == "checkout_check"]
+    # Facts are owed for each checkout launch that completed; a missing launch is already its own reason.
+    completed = {r.get("index") for r in records_list if r.get("kind") == "launch_end"}
+    by_point = {(r.get("at"), r.get("index")): r for r in checks}
+    if len(by_point) != len(checks):
+        reasons.append("record_duplicate:checkout_check")
+    first = by_point.get(("launch", CHECKOUT_AFTER[0]))
+    if CHECKOUT_AFTER[0] not in completed:
+        pass
+    elif first is None or first.get("head") != GIT_AFTER_CHECKOUT["HEAD"] or \
+            first.get("tree") != GIT_AFTER_CHECKOUT["tree"] or \
+            any(first.get(k) is not True for k in ("status_clean", "repo_present", "config_read")) or \
+            first.get("extraheader") is not False or first.get("credential") is not False or \
+            first.get("untracked") != 0:
+        reasons.append("checkout_unclean:after_checkout")
+    for point in (("launch", CHECKOUT_AFTER[1]), ("post_job", None)):
+        if CHECKOUT_AFTER[1] not in completed:
+            break
+        got = by_point.get(point)
+        if got is None or got.get("extraheader") is not False or got.get("credential") is not False or \
+                got.get("token_absent") is not True or got.get("config_read") is not True:
+            reasons.append(f"checkout_credentials:{point[0]}")
+
+
+def check_cancel(case, records_list, budget, reasons):
+    """W10: CancelRequest sent delay_seconds after the named launch's proved exec, before the deadline, then the
+    signal to the step and its wait, in that order."""
+    cancel = case.get("cancel")
+    if not cancel:
+        return
+    sent = first_index(records_list, lambda r: r.get("kind") == "worker_cancel_sent")
+    exe = first_index(records_list, lambda r: r.get("kind") == "launch_exec" and
+                      r.get("index") == cancel["after_launch"] and r.get("exe_match") is True)
+    signal_at = first_index(records_list, lambda r: r.get("kind") == "launch_cancel" and
+                            r.get("index") == cancel["after_launch"])
+    wait = first_index(records_list, lambda r: r.get("kind") == "launch_wait" and
+                       r.get("index") == cancel["after_launch"])
+    if None in (sent, exe, signal_at, wait) or not exe < sent < signal_at < wait:
+        reasons.append("cancel_unproved")
+        return
+    facts = (single(records_list, "worker_wait", []) or {}).get("cancel")
+    if not isinstance(facts, dict) or facts.get("after_launch") != cancel["after_launch"] or \
+            not isinstance(facts.get("waited"), (int, float)) or facts["waited"] < cancel["delay_seconds"] or \
+            facts["waited"] > cancel["delay_seconds"] + 2 or \
+            not facts.get("sent_at", float("inf")) < facts.get("deadline", float("-inf")):
+        reasons.append("cancel_timing")
+
+
+def check_fault(case, records_list, reasons):
+    """W11: launch 1 ran once, its result was dropped once, and the client's replay of the same request after
+    completion received it."""
+    if not case.get("fault"):
+        return
+    starts = [i for i, r in enumerate(records_list) if r.get("kind") == "launch_start" and r.get("index") == 1]
+    end = first_index(records_list, lambda r: r.get("kind") == "launch_end" and r.get("index") == 1)
+    drops = [i for i, r in enumerate(records_list) if r.get("kind") == "fault_injected"]
+    replays = [i for i, r in enumerate(records_list) if r.get("kind") == "launch_replay" and r.get("index") == 1]
+    if len(starts) != 1 or end is None or len(drops) != 1 or records_list[drops[0]].get("index") != 1 or \
+            not replays or not end < drops[0] < replays[0]:
+        reasons.append("response_loss_unproved")
+
+
+def check_transfers(case, decisions, records_list, reasons):
+    """Successful operations in protocol order with matching finalized, stored and transferred bytes."""
+    required = case["expected"].get("gateway", {}).get("required", [])
+    for need in required:
+        if need.startswith(("denied:", "legacy:")):
+            continue
+        matching = [d for d in decisions if decision_matches(d.get("decision", ""), need)]
+        # An absent operation is already gateway_missing; this names one that was attempted and failed.
+        if matching and not any(d.get("status") in SUCCESS_STATUS for d in matching):
+            reasons.append(f"transfer_failed:{need}")
+    if "blob:get" in required and not any(d.get("decision") == "blob:get" and d.get("method") == "GET" and
+                                          d.get("status") == 200 for d in decisions):
+        reasons.append("transfer_failed:blob:get_method")
+    labels = [d.get("decision") for d in decisions]
+    state = (single(records_list, "service_state", []) or {}).get("summary") or {}
+    if any(r.get("kind") == "service_state" for r in records_list) and state.get("complete") is not True:
+        reasons.append("service_state_incomplete")
+    stored = {a.get("name"): a for a in state.get("artifacts", []) if a.get("finalized")}
+    if "artifact:FinalizeArtifact" in required:
+        order = [lab for lab in labels if lab in ("artifact:CreateArtifact", "blob:put", "artifact:FinalizeArtifact")]
+        if not order or order[0] != "artifact:CreateArtifact" or order[-1] != "artifact:FinalizeArtifact" or \
+                "blob:put" not in order[1:-1]:
+            reasons.append("transfer_order:artifact_upload")
+        final = next((d for d in decisions if d.get("decision") == "artifact:FinalizeArtifact"), {})
+        match = [a for a in stored.values() if a.get("hash") == final.get("hash")]
+        if len(match) != 1 or final.get("hash") != f"sha256:{match[0].get('blob_sha256')}" or \
+                str(final.get("size")) != str(match[0].get("blob_size")):
+            reasons.append("transfer_bytes:artifact_upload")
+    if "artifact:GetSignedArtifactURL" in required:
+        lists = [d for d in decisions if d.get("decision") == "artifact:ListArtifacts"]
+        if [d.get("fields") for d in lists[:2]] != [["name_filter"], ["id_filter"]]:
+            reasons.append("transfer_order:artifact_list_filters")
+        order = [lab for lab in labels if lab in ("artifact:ListArtifacts", "artifact:GetSignedArtifactURL", "blob:get")]
+        if order[-2:] != ["artifact:GetSignedArtifactURL", "blob:get"] or order[:2] != ["artifact:ListArtifacts"] * 2:
+            reasons.append("transfer_order:artifact_download")
+        got = next((d for d in decisions if d.get("decision") == "blob:get"), {})
+        if not any(a.get("blob_sha256") == got.get("sha256") and a.get("blob_size") == got.get("bytes") and
+                   a.get("hash") == f"sha256:{got.get('sha256')}" for a in stored.values()):
+            reasons.append("transfer_bytes:artifact_download")
+    cache = [d for d in decisions if str(d.get("decision", "")).startswith("cache:")]
+    if cache:
+        versions = {d.get("version") for d in cache} | \
+            {c.get("version") for c in state.get("caches", []) if c.get("finalized")}
+        if len(versions) != 1 or None in versions:
+            reasons.append("cache_version_mismatch")
+        lookup = next((d for d in cache if d.get("decision") == "cache:GetCacheEntryDownloadURL"), {})
+        if lookup.get("hit") is not ("blob:get" in required):
+            reasons.append("cache_lookup_result")
+        final = next((d for d in cache if d.get("decision") == "cache:FinalizeCacheEntryUpload"), None)
+        if final is not None:
+            order = [lab for lab in labels if lab in ("cache:CreateCacheEntry", "blob:put",
+                                                       "cache:FinalizeCacheEntryUpload")]
+            if order[:1] != ["cache:CreateCacheEntry"] or order[-1:] != ["cache:FinalizeCacheEntryUpload"]:
+                reasons.append("transfer_order:cache_upload")
+            if not any(str(c.get("size")) == str(final.get("size")) == str(c.get("blob_size")) and
+                       c.get("blob_sha256") for c in state.get("caches", []) if c.get("finalized")):
+                reasons.append("transfer_bytes:cache_upload")
+
+
+def check_export(case, records_list, host, reasons):
+    """W04, W06, W07: exactly one complete export, reassembled and stored durably by the host before success."""
+    chunks = [r for r in records_list if r.get("kind") == "service_export_chunk"]
+    exports = [r for r in records_list if r.get("kind") == "service_export"]
+    if not case.get("exports_service_state"):
+        return
+    if len(exports) != 1 or [c.get("index") for c in chunks] != list(range(len(chunks))) or \
+            exports[0].get("chunks") != len(chunks) or \
+            sum(c.get("size", 0) for c in chunks) != exports[0].get("size"):
+        reasons.append("service_export_incomplete")
+        return
+    stored = (host or {}).get("service_export") if isinstance(host, dict) else None
+    if not isinstance(stored, dict) or stored.get("stored") is not True or \
+            stored.get("sha256") != exports[0].get("sha256") or stored.get("size") != exports[0].get("size"):
+        reasons.append("service_export_not_durable")
+
+
+def check_host_gate(case, host, reasons):
+    """The emulator's limits read before the permit, the permit acknowledged, a normal exit, complete channels."""
+    if not isinstance(host, dict):
+        return
+    checks = host.get("checks") if isinstance(host.get("checks"), dict) else {}
+    cgroup = checks.get("host_cgroup") or {}
+    if cgroup.get("values") != HOST_ACTUAL or \
+            cgroup.get("in_t3build_slice") is not True:
+        reasons.append("host_limits_unproved")
+    limits = (checks.get("host_parent_io") or {}).get("limits")
+    for key, ceiling in IO_CEILING.items():
+        value = limits.get(key) if isinstance(limits, dict) else None
+        if not isinstance(value, str) or not value.isdigit() or not 0 < int(value) <= ceiling:
+            reasons.append(f"host_io_unproved:{key}")
+    if case.get("permit") == "withhold":
+        return
+    for name in ("vm_check", "qemu_binary", "qemu_devices", "host_cgroup", "host_parent_io",
+                 "vm_state_location", "qemu_paused"):
+        if (checks.get(name) or {}).get("pass") is not True:
+            reasons.append(f"host_gate:{name}")
+    if checks.get("serial_before_permit") != {"console": 0, "channel": 0}:
+        reasons.append("host_gate:serial_before_permit")
+    if host.get("permit") != "sent" or host.get("permit_ack") is not True:
+        reasons.append("permit_unacknowledged")
+    if host.get("launcher_exit") != 0 or not strict_int(host.get("launcher_exit")):
+        reasons.append("launcher_exit_abnormal")
+    complete = host.get("serial_complete")
+    for channel in ("console", "channel"):
+        if not isinstance(complete, dict) or complete.get(channel) is not True:
+            reasons.append(f"serial_incomplete:{channel}")
 
 
 def _gateway_reason(label):

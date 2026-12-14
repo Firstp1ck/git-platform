@@ -124,16 +124,25 @@ class StateLookup:
         self.path = path
 
     def __call__(self, run, name):
+        """The artifact name in run as the double would serve it, or None.
+
+        The double's GetSignedArtifactURL returns the first finalized item with
+        the name, so more than one finalized item is reported as ambiguous
+        rather than guessing which one the double picks.
+        """
         try:
             with open(self.path, "rb") as handle:
                 data = handle.read(self.LIMIT + 1)
             state = json.loads(data) if len(data) <= self.LIMIT else {}
         except (OSError, ValueError):
             return None
-        for item in reversed(state.get("artifacts", []) if isinstance(state, dict) else []):
-            if isinstance(item, dict) and item.get("run") == run and item.get("name") == name:
-                return {"job": item.get("job"), "finalized": item.get("finalized") is True}
-        return None
+        items = [item for item in (state.get("artifacts", []) if isinstance(state, dict) else [])
+                 if isinstance(item, dict) and item.get("run") == run and item.get("name") == name]
+        if not items:
+            return None
+        finalized = [item for item in items if item.get("finalized") is True]
+        chosen = finalized[0] if finalized else items[-1]
+        return {"job": chosen.get("job"), "finalized": bool(finalized), "ambiguous": len(finalized) > 1}
 
 
 def _wrapped(value):
@@ -219,8 +228,11 @@ class Gateway:
                 return "denied:git_write", 403
             if f"{owner}/{repo}" not in self.git_repos:
                 return "denied:git_repo", 404
-            if verify_token(self.key, bearer(headers), self.clock()) is None:
+            scope = verify_token(self.key, bearer(headers), self.clock())
+            if scope is None:
                 return "denied:token_invalid", 401
+            if scope != (self.run_backend, self.job_backend):
+                return "denied:token_scope", 403
             return ("git:info-refs", None) if op == "info/refs" else ("git:upload-pack", None)
         return "denied:route", 404
 
@@ -237,6 +249,8 @@ class Gateway:
             return "denied:artifact_job_scope", 403
         name = _wrapped(request.get("name"))
         found = self.artifact_lookup(run, name)
+        if found is not None and found.get("ambiguous"):
+            return "denied:artifact_ambiguous", 409
         if found is None or found["job"] != job:
             return "denied:artifact_job_scope", 403
         if not found["finalized"]:
@@ -261,7 +275,7 @@ class Gateway:
             out_body = self.filter_listing(out_body)
         if decision == "worker:resolve" and status == 200:
             out_body = self.rewrite_resolve(out_body)
-        facts = {}
+        facts = transfer_facts(decision, target, body, status, out_body)
         if decision == "worker:completejob":
             # The Worker's job result is bound to these bytes; the claim is checked against them.
             facts["body_sha256"] = hashlib.sha256(body).hexdigest()
@@ -284,7 +298,11 @@ class Gateway:
         for field, op in (("signed_upload_url", "put"), ("signed_url", "get"), ("signed_download_url", "get"),
                           ("archive_location", "get")):
             url = response.get(field)
+            if url is None:
+                continue
             if not isinstance(url, str) or not url.startswith(self.upstream_origin + "/blob/"):
+                # Only the double's own blob URLs are re-signed; nothing else may reach the workload.
+                response[field] = ""
                 continue
             name = urlsplit(url).path[len("/blob/"):]
             if not BLOB_ROUTE.fullmatch("/blob/" + name):
@@ -328,6 +346,57 @@ class Gateway:
         """Ordered decision labels for the validator."""
         with self.lock:
             return [dict(d) for d in self.decisions]
+
+
+def _present(request, field):
+    return isinstance(request, dict) and request.get(field) is not None
+
+
+def transfer_facts(decision, target, body, status, out_body):
+    """Sanitised facts about one forwarded transfer for the validator: never a token, URL signature or payload.
+
+    Twirp requests record which optional fields were present and the size,
+    hash, cache key digest and version the client sent; blob transfers record
+    the Azure operation and the byte count and SHA-256 of the body that
+    crossed the gateway (request body for PUT, response body for GET).
+    """
+    facts = {}
+    if decision.startswith(("artifact:", "cache:")):
+        try:
+            request = json.loads(body or b"{}")
+        except ValueError:
+            request = {}
+        try:
+            response = json.loads(out_body or b"{}") if status == 200 else {}
+        except ValueError:
+            response = {}
+        rpc = decision.split(":", 1)[1]
+        if rpc == "ListArtifacts":
+            facts["fields"] = sorted(f for f in ("name_filter", "id_filter", "latest") if _present(request, f))
+            items = response.get("artifacts") if isinstance(response, dict) else None
+            facts["listed"] = len(items) if isinstance(items, list) else None
+        elif rpc == "FinalizeArtifact":
+            facts["size"] = _wrapped(request.get("size")) if isinstance(request, dict) else None
+            facts["hash"] = _wrapped(request.get("hash")) if isinstance(request, dict) else None
+        elif rpc == "GetSignedArtifactURL":
+            facts["url_issued"] = bool(isinstance(response, dict) and response.get("signed_url"))
+        elif decision.startswith("cache:") and isinstance(request, dict):
+            key = request.get("key")
+            facts["key_sha256"] = hashlib.sha256(key.encode()).hexdigest() if isinstance(key, str) else None
+            facts["version"] = request.get("version") if isinstance(request.get("version"), str) else None
+            if rpc == "GetCacheEntryDownloadURL":
+                keys = request.get("restore_keys")
+                facts["restore_keys"] = len(keys) if isinstance(keys, list) else None
+                facts["hit"] = bool(isinstance(response, dict) and response.get("signed_download_url"))
+            elif rpc == "FinalizeCacheEntryUpload":
+                size = request.get("size_bytes")
+                facts["size"] = size if isinstance(size, (int, str)) and not isinstance(size, bool) else None
+    elif decision.startswith("blob:"):
+        comp = parse_qs(urlsplit(target).query).get("comp", [None])[0]
+        payload = body if decision == "blob:put" else out_body
+        facts.update(comp=comp if comp in ("block", "blocklist") else None, bytes=len(payload or b""),
+                     sha256=hashlib.sha256(payload or b"").hexdigest())
+    return facts
 
 
 def decision_matches(label, pattern):

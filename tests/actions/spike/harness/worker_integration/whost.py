@@ -59,6 +59,7 @@ import preflight  # noqa: E402
 import records  # noqa: E402
 import validate as confined_validate  # noqa: E402  (confined/validate.py: the gate names)
 import wbudget  # noqa: E402
+import wdomain  # noqa: E402  (the ProcessChannel frame the supervisor sends)
 import wledger  # noqa: E402
 import wseed  # noqa: E402
 import wvalidate  # noqa: E402
@@ -257,11 +258,12 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
         else:
             ack = monitor.command("cont")
             record["permit"] = "sent"
+            record["permit_ack"] = ack is not None
             if ack is None:
                 raise HostError("QEMU did not acknowledge cont")
             dog = ops.watchdog(launched + budget["watchdog"], vm, scope)
             try:
-                proc.wait(timeout=budget["watchdog"] + 60)
+                record["launcher_exit"] = proc.wait(timeout=budget["watchdog"] + 60)
             except subprocess.TimeoutExpired:
                 errors.append("guest exceeded its runtime")
             dog.stop.set()
@@ -303,14 +305,17 @@ def teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_creat
     stopped = facts["process_absent"] and facts["scope_absent"]
     console_limit, channel_limit = ops.channel_limits()
     record["serial_bytes"] = {}
+    record["serial_complete"] = {}
     for serial, target, limit, key in (("console.log", "console.log", console_limit, "console"),
                                        ("channel.log", "channel.bin", channel_limit, "channel")):
         if vm_created and os.path.lexists(vm / serial):
             copied = steps.attempt(f"copy_{key}", lambda s=serial, t=target, n=limit:
                                    ops.copy_serial(vm / s, os.path.join(run_dir, t), n))
             record["serial_bytes"][key] = copied.get("bytes") if copied and stopped else None
+            record["serial_complete"][key] = bool(copied and stopped and copied.get("complete") is True)
         else:
             record["serial_bytes"][key] = None
+            record["serial_complete"][key] = False
     if defined:
         steps.attempt("undefine", lambda: ops.undefine(name))
     facts["domain_absent"] = steps.attempt("domain_absent", lambda: ops.domain_absent(name), False)
@@ -342,17 +347,67 @@ def read_channel(run_dir, key, run_id):
 
 
 def store_export(verified, run_dir):
-    """The signed service export, written beside the run; its digest is what a later case imports by."""
+    """Reassemble the signed export chunks, check them against the summary record and store them durably.
+
+    Returns {stored, sha256, size} for the host record, or None when the
+    records do not hold exactly one complete export. The file is fsynced
+    with its directory before the validator sees the facts, so a pass for a
+    producer always has its export on disk.
+    """
     exports = [r for r in verified if r.get("kind") == "service_export"]
-    if len(exports) != 1:
+    chunks = [r for r in verified if r.get("kind") == "service_export_chunk"]
+    if len(exports) != 1 or [c.get("index") for c in chunks] != list(range(len(chunks))) or \
+            exports[0].get("chunks") != len(chunks):
         return None
-    data = base64.b64decode(exports[0]["data"], validate=True)
+    try:
+        data = b"".join(base64.b64decode(c["data"], validate=True) for c in chunks)
+    except (KeyError, TypeError, ValueError):
+        return None
     digest = hashlib.sha256(data).hexdigest()
     if digest != exports[0].get("sha256") or len(data) != exports[0].get("size"):
         return None
-    with open(os.path.join(run_dir, "service-export.tar"), "xb") as handle:
+    path = os.path.join(run_dir, "service-export.tar")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
         handle.write(data)
-    return digest
+        handle.flush()
+        os.fsync(handle.fileno())
+    sync_dir(run_dir)
+    return {"stored": True, "sha256": digest, "size": len(data)}
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def job_frame(seed):
+    """Size and digest of the job frame the supervisor will send, from the seed's bound job message."""
+    path = os.path.join(seed, "job.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        data = wdomain.frame(wdomain.MESSAGE_JOB, handle.read())
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+# Reasons that mean the evidence or the environment cannot be trusted. Any of them, a host error, a missing
+# verdict or unverified cleanup stops the sequence; a clean semantic mismatch is recorded and it continues.
+INTEGRITY_PREFIXES = ("channel:", "host_", "binding_", "launch_record_", "launch_exec_unproved",
+                      "launch_pid_mismatch", "launch_cleanup_unverified", "launch_confinement",
+                      "guest_teardown_unverified", "teardown_unverified", "supervisor_error", "record_",
+                      "budget_", "serial_", "permit_", "launcher_exit", "worker_exec_unproved", "worker_order",
+                      "job_frame_unbound", "seed_not_unmounted", "service_export_", "started", "paused_refusal",
+                      "replay_mismatch", "request_conflict", "protocol_error", "log_")
+
+
+def integrity_fault(verdict, record):
+    if verdict is None or record["errors"]:
+        return True
+    return any(r.startswith(INTEGRITY_PREFIXES) for r in verdict["reasons"])
 
 
 def write_exclusive(path, doc):
@@ -405,13 +460,25 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
     run_id = secrets.token_hex(16)
     run_key, gateway_key = secrets.token_bytes(32), secrets.token_bytes(32)
     name = f"{PREFIX}{case_id.lower()}-{secrets.token_hex(4)}"
+    iso, iso_sha = ops.iso()
+    if wseed.sha256_file(iso) != iso_sha:
+        raise HostError("guest ISO digest differs from its pin; nothing reserved")
     scratch = ops.scratch()
     with ledger:
         if not os.path.exists(os.path.join(ledger_dir, "ledger.json")):
             ledger.init(revision)
+        source = cases["dependencies"].get(case_id)
+        if source and (ledger.outcome(source) or {}).get("verdict") != "pass":
+            # The skip is recorded before anything is compiled or imported; it consumes no start.
+            ops.remove_owned(scratch)
+            status = ledger.reserve(case_id, revision, cases["authorization"])
+            if status != "skipped":
+                raise HostError(f"dependency {source} did not pass but the ledger did not skip {case_id}")
+            return {"case": case_id, "skipped": True}
         try:
             withheld = case.get("permit") == "withhold"
             compiled = compile_dir = None
+            source_import = import_source(ledger, cases, case)
             seed = os.path.join(scratch, "seed")
             os.mkdir(seed, 0o700)
             if not withheld:
@@ -420,8 +487,7 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
                 if not compiled.get("admitted"):
                     raise HostError("case not admitted after compile")
                 seed_facts = (seed_fn or wseed.build)(case_id, seed, scratch, run_id, revision, run_key,
-                                                      gateway_key, compiled, compile_dir,
-                                                      import_source(ledger, cases, case))
+                                                      gateway_key, compiled, compile_dir, source_import)
             else:
                 # W01 never boots past the paused gate; the seed carries only the boot entry point.
                 seed_facts = (seed_fn or withheld_seed)(case_id, seed, run_key)
@@ -433,7 +499,7 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
             ops.remove_owned(scratch)
             return {"case": case_id, "skipped": True}
         return run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, seed_facts, seed,
-                            scratch, name)
+                            scratch, name, source_import[1] if source_import else None)
 
 
 def withheld_seed(case_id, seed, run_key):
@@ -441,7 +507,16 @@ def withheld_seed(case_id, seed, run_key):
     return {"inputs": {"supervisor.py": wseed.sha256_file(os.path.join(seed, "supervisor.py"))}}
 
 
-def run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, seed_facts, seed, scratch, name):
+def run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, seed_facts, seed, scratch, name,
+                 import_sha=None):
+    """Steps 4 to 6 for a reserved start. Every path ends in exactly one outcome or a pending reservation.
+
+    Scratch is removed and the export stored before the verdict is computed,
+    so the validator sees the final cleanup and durability facts. If writing
+    the evidence fails afterwards, an "unknown" outcome that stops the
+    sequence is attempted; if even that fails the reservation stays without
+    an outcome, which the ledger treats as a stop.
+    """
     started = time.monotonic()
     case_id = case["id"]
     reservation = ledger.reservation(case_id)
@@ -449,9 +524,11 @@ def run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, se
     record = {"format": "worker-integration.host.v1", "authorization": cases["authorization"], "case": case_id,
               "run_id": run_id, "reservation": reservation, "errors": [], "seconds": {}, "watchdog_fired": False,
               "permit": None, "checks": {}, "host_expect": expectation(case), "seed": seed_facts,
-              "vm_name_digest": hashlib.sha256(name.encode()).hexdigest()[:16]}
+              "vm_name_digest": hashlib.sha256(name.encode()).hexdigest()[:16], "job_frame": job_frame(seed)}
+    if import_sha:
+        record["service_import_sha256"] = import_sha
     verdict = None
-    verified = []
+    verified, problems = [], []
     try:
         write_exclusive(os.path.join(run_dir, "run.key.json"), {"key": run_key.hex()})
         if compiled is not None:
@@ -463,38 +540,73 @@ def run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, se
         for key in ("setup", "job"):
             if isinstance(guest_seconds.get(key), (int, float)):
                 record["seconds"][key] = guest_seconds[key]
-        record["seconds"]["total"] = round(time.monotonic() - started, 3)
-        verdict = wvalidate.validate(case, verified, problems, record, compiled, reservation, run_id, budget,
-                                     cases["authorization"])
     except Exception as error:  # a crash still produces an outcome
         record["errors"].append(f"{type(error).__name__}: {error}"[:300])
-    finally:
-        removed = False
+    removed = False
+    try:
+        removed = ops.remove_owned(scratch)
+    except Exception as error:
+        record["errors"].append(f"scratch: {type(error).__name__}: {error}"[:200])
+    record["teardown"] = dict(record.get("teardown") or {}, owned_removed=bool(
+        (record.get("teardown") or {}).get("owned_removed")) and bool(removed) and not os.path.lexists(scratch))
+    if case.get("exports_service_state"):
         try:
-            removed = ops.remove_owned(scratch)
-        except Exception as error:
-            record["errors"].append(f"scratch: {type(error).__name__}: {error}"[:200])
-        record["teardown"] = dict(record.get("teardown") or {}, owned_removed=bool(
-            (record.get("teardown") or {}).get("owned_removed")) and bool(removed))
-    export = store_export(verified, run_dir) if verdict and verdict["verdict"] == "pass" and \
-        case.get("exports_service_state") else None
-    write_exclusive(os.path.join(run_dir, "host-record.json"), record)
-    if verdict is not None:
-        write_exclusive(os.path.join(run_dir, "verdict.json"), verdict)
+            record["service_export"] = store_export(verified, run_dir)
+        except OSError as error:
+            record["errors"].append(f"export: {type(error).__name__}: {error}"[:200])
+    record["seconds"]["total"] = round(time.monotonic() - started, 3)
+    try:
+        verdict = wvalidate.validate(case, verified, problems, record, compiled, reservation, run_id, budget,
+                                     cases["authorization"])
+    except Exception as error:
+        record["errors"].append(f"validate: {type(error).__name__}: {error}"[:300])
     host_cleanup = all(record["teardown"].get(k) is True for k in wvalidate.HOST_TEARDOWN_KEYS)
     guest_end = [r for r in verified if r.get("kind") == "end"]
     teardown_verified = host_cleanup and (case.get("permit") == "withhold" or
                                           (len(guest_end) == 1 and guest_end[0].get("teardown_verified") is True))
     as_expected = bool(verdict and verdict["as_expected"])
+    stop = integrity_fault(verdict, record)
     detail = {"run_dir": os.path.basename(run_dir), "reasons": verdict["reasons"] if verdict else None,
               "errors": list(record["errors"])[:20]}
-    if export:
-        detail["service_export_sha256"] = export
-    ledger.record_outcome(case_id, verdict["verdict"] if verdict else "unknown", not as_expected, detail,
-                          host_cleanup=host_cleanup, teardown_verified=teardown_verified)
+    export = record.get("service_export")
+    if export and verdict and verdict["verdict"] == "pass":
+        detail["service_export_sha256"] = export["sha256"]
+    try:
+        write_exclusive(os.path.join(run_dir, "host-record.json"), record)
+        if verdict is not None:
+            write_exclusive(os.path.join(run_dir, "verdict.json"), verdict)
+    except OSError as error:
+        record["errors"].append(f"evidence: {type(error).__name__}: {error}"[:200])
+        detail["errors"] = list(record["errors"])[:20]
+        ledger.record_outcome(case_id, "unknown", True, detail, host_cleanup=host_cleanup,
+                              teardown_verified=teardown_verified, run_id=run_id)
+        return {"case": case_id, "run_dir": run_dir, "verdict": None, "as_expected": False,
+                "host_cleanup": host_cleanup, "teardown_verified": teardown_verified, "errors": record["errors"]}
+    ledger.record_outcome(case_id, verdict["verdict"] if verdict else "unknown", stop, detail,
+                          host_cleanup=host_cleanup, teardown_verified=teardown_verified, run_id=run_id)
     return {"case": case_id, "run_dir": run_dir, "verdict": verdict["verdict"] if verdict else None,
             "as_expected": as_expected, "host_cleanup": host_cleanup, "teardown_verified": teardown_verified,
-            "errors": record["errors"]}
+            "errors": record["errors"], "stop": stop}
+
+
+def revalidate_run(run_dir, case_id, cases=None):
+    """Recheck a saved run from its files alone: the hex key file, the channel, host record and reservation.
+
+    W01 has no compile.json. Returns the verdict document; raises when an input is missing or malformed.
+    """
+    cases = cases or wcompile.load_cases()
+    case = dict(cases["cases"][case_id], id=case_id)
+    with open(os.path.join(run_dir, "run.key.json")) as handle:
+        key = bytes.fromhex(json.load(handle)["key"])
+    with open(os.path.join(run_dir, "host-record.json")) as handle:
+        record = json.load(handle)
+    compiled = None
+    if case.get("permit") != "withhold":
+        with open(os.path.join(run_dir, "compile.json")) as handle:
+            compiled = json.load(handle)
+    verified, problems = read_channel(run_dir, key, record["run_id"])
+    return wvalidate.validate(case, verified, problems, record, compiled, record.get("reservation"),
+                              record["run_id"], wbudget.effective(), cases["authorization"])
 
 
 def main(argv=None):

@@ -12,15 +12,19 @@ deadline: a launch whose client stays detached for detach_grace seconds is
 cancelled, and accept and read calls time out so stop() always returns.
 
 The Executor is the only part that differs between the offline tests and
-the guest. The tests use a scripted executor that runs nothing. The guest
-executor, which would run each plan through the confined supervisor's
-gp-enter path, is not implemented in this revision (see
-evidence/worker_integration/decision.md).
+the guest. The tests use a scripted executor that runs nothing, or the real
+wexec.ConfinedExecutor on unprivileged processes. In the guest the
+supervisor passes wexec.ConfinedExecutor, which runs each plan through
+gp-wenter. Only the Worker UID may connect (SO_PEERCRED), and once the
+executor halts after a cleanup or effects failure every new launch is
+refused.
 """
 
 import base64
 import os
 import socket
+import stat
+import struct
 import threading
 import time
 
@@ -40,8 +44,14 @@ class Executor:
 
 class LaunchServer:
     def __init__(self, path, layout, pinned_entries, executor, emit, step_seconds=300, detach_grace=10.0,
-                 open_fn=os.open):
+                 open_fn=os.open, owner_uid=None, peer_uids=None, chown_fn=None):
+        """owner_uid: the socket file's owner (the Worker UID in the guest; None keeps the creator, as an
+        unprivileged test must). peer_uids: the only UIDs SO_PEERCRED may report; None means this
+        process's own UID. chown_fn: the ownership seam (os.chown in the guest)."""
         self.path = path
+        self.owner_uid = owner_uid
+        self.peer_uids = frozenset(peer_uids) if peer_uids is not None else frozenset({os.getuid()})
+        self.chown_fn = chown_fn or os.chown
         self.layout = layout
         self.pinned = pinned_entries
         self.executor = executor
@@ -57,6 +67,7 @@ class LaunchServer:
         self.faults = {}
         self.action_roots = set()
         self.started_at = {}
+        self.exec_at = {}
         # env_overlay(plan) -> {name: value}; values never reach a record, only the names.
         self.env_overlay = lambda plan: {}
 
@@ -65,15 +76,33 @@ class LaunchServer:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         self.sock.bind(self.path)
         os.chmod(self.path, 0o600)
+        if self.owner_uid is not None:
+            self.chown_fn(self.path, self.owner_uid, self.owner_uid)
         self.sock.listen(8)
         self.sock.settimeout(ACCEPT_TICK)
         thread = threading.Thread(target=self.accept_loop, name="wlaunch-accept", daemon=True)
         thread.start()
         self.threads.append(thread)
 
+    def socket_facts(self):
+        """Mode and owner of the socket file as this process sees them, and the UIDs allowed to connect."""
+        info = os.lstat(self.path)
+        return {"mode": f"{stat.S_IMODE(info.st_mode):04o}", "is_socket": stat.S_ISSOCK(info.st_mode),
+                "owner_uid": info.st_uid, "expected_owner": self.owner_uid, "peer_uids": sorted(self.peer_uids)}
+
     def launch_started_at(self, index):
-        """Monotonic start time of launch index, or None before it started (W10's cancel timer)."""
-        return self.started_at.get(index)
+        """Time launch index's exec was proved, or None before that (W10's cancel timer).
+
+        Accepting the request is not enough: a launch that fails before its workload runs never starts
+        the timer.
+        """
+        with self.lock:
+            return self.exec_at.get(index)
+
+    def note_exec(self, index, when):
+        """The supervisor's clock reading at the executor's proved-exec record for launch index."""
+        with self.lock:
+            self.exec_at.setdefault(index, when)
 
     def stop(self, timeout=5.0):
         """Stop accepting, then wait for connection threads within timeout. Returns joined-all."""
@@ -106,6 +135,12 @@ class LaunchServer:
         conn.settimeout(READ_TIMEOUT)
         link = Link(conn)
         try:
+            pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                              struct.calcsize("3i")))
+            if uid not in self.peer_uids:
+                self.emit("launch_protocol_error", reason="peer_refused", detail=f"uid {uid}")
+                link.send({"type": "refused", "reason": "peer_refused"})
+                return
             frame = link.read_frame(self.stopping, deadline=time.monotonic() + 10)
             if frame is None:
                 return
@@ -144,6 +179,14 @@ class LaunchServer:
                 if self.table.active is not None:
                     self.emit("launch_busy", request_id=rid, active=self.table.active)
                     link.send({"type": "refused", "reason": "launch_busy"})
+                    return
+                halted = getattr(self.executor, "halted", None)
+                if halted:
+                    # A launch whose cleanup or effects failed leaves the job in an unknown state.
+                    self.table.record_refusal(rid, digest, "executor_halted")
+                    self.emit("launch_refused", request_id=rid, digest=digest, mode=request["mode"],
+                              reason="executor_halted", detail=str(halted)[:300])
+                    link.send({"type": "refused", "reason": "executor_halted"})
                     return
                 try:
                     plan = wiproto.decide(request, self.layout, self.pinned, self.open_fn)
@@ -185,6 +228,7 @@ class LaunchServer:
             deadline = started + self.step_seconds
             reader = threading.Thread(target=self.read_control, args=(entry, link, handle), daemon=True)
             reader.start()
+            self.threads.append(reader)  # stop() joins it within its bound and reports it if still alive
             result = handle.wait(deadline, lambda: self.detached_too_long(entry, handle))
         except Exception as error:  # the executor failed: the outcome is unknown, never success
             result = {"outcome": "unknown", "error": f"{type(error).__name__}: {error}"[:300]}
