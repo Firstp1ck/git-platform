@@ -1,16 +1,16 @@
 # Worker integration: offline decision record
 
-Date: 2026-12-14. Branch `t3/integrate-protected-worker`. Design and frozen cases at `64df010` and `0c4ea5f`; first offline layers at `b126959`; the complete launch path in the commit that adds this revision of the record.
+Date: 2026-12-14. Branch `t3/integrate-protected-worker`. Design and frozen cases at `64df010` and `0c4ea5f`; first offline layers at `b126959`; the complete launch path at `68248a3`. The round-one corrections for the first Worker review are on branch `t3/worker-integration-round-one-fixes`, based on `55f8766`.
 
 ## Answer
 
 We can adapt the stock `Runner.Worker` 2.339.0 to the protected supervisor without a deep fork. Every step launch the Worker makes for a supported handler becomes a request to the supervisor. The Worker binary, its scheduler and its handler stack are unchanged. No source hook was needed.
 
-All five engineering items of the earlier "Remaining work" list are now implemented: the guest executor, `gp-wenter` with the runner's tree, the Worker domain and its driver, the gateway listeners in separate network namespaces, and the seed builder and KVM launcher on the new ledger. They pass 87 offline tests with 0 skipped. The reused confined suite still passes its 115 tests.
+All five engineering items of the earlier "Remaining work" list are now implemented: the guest executor, `gp-wenter` with the runner's tree, the Worker domain and its driver, the gateway listeners in separate network namespaces, and the seed builder and KVM launcher on the new ledger. After the round-one corrections they pass 125 offline tests (the 87 earlier tests unchanged, plus 38 new) with 0 skipped. The reused confined suite still passes its 115 tests.
 
 **No guest has started.** Guest start count for this work: 0. No QEMU, virsh, Worker, workflow step, action, network or real ledger was used. Everything below "Verified offline" was checked with synthetic data, scripted layers, a stub QEMU and temporary ledgers. The first real evidence will come from the parent's guest trials (item 6).
 
-Confidence: 65/100 that the first guest runs of the frozen cases pass as expected without code changes. The privileged guest operations (`GuestOps`, `HostOps` and the non-dry `gp-wenter` modes) have never run, and the first boot usually finds environment gaps. Confidence: 85/100 that whatever fails can be fixed inside the harness, without a Worker fork. Confidence: 90/100 that the offline checks described here are accurate, because each was run in this revision.
+Confidence: 60/100 that the first guest runs of the frozen cases pass as expected without code changes. The round-one corrections close the defects the review found, but they add privileged guest code (Git install, checkout reads, peer checks) that has also never run. The privileged guest operations (`GuestOps`, `HostOps` and the non-dry `gp-wenter` modes) have never run, and the first boot usually finds environment gaps. Confidence: 85/100 that whatever fails can be fixed inside the harness, without a Worker fork. Confidence: 90/100 that the offline checks described here are accurate, because each was run in this revision.
 
 ## Source evidence (runner 2.339.0, source at `75697f7`)
 
@@ -72,7 +72,7 @@ W12 alone gets `ACTIONS_RESULTS_URL` and `ACTIONS_RUNTIME_TOKEN`, injected by th
 
 ## Verified offline (this revision)
 
-Run: `t3-build timeout 600s python3 -IB -W error::ResourceWarning tests/actions/spike/harness/worker_integration/test_worker_integration.py`. Result: 87 tests, OK, 0 skipped, with no unclosed resources. Three repeat runs also passed. `tests/actions/spike/harness/confined/test_confined.py`: 115 tests, OK. `git diff --stat` on `frozen/` is empty.
+Run: `t3-build timeout 600s python3 -IB -W error::ResourceWarning tests/actions/spike/harness/worker_integration/test_worker_integration.py`. Result after round one: 125 tests, OK, 0 skipped, with no unclosed resources (at `68248a3`: 87 tests, three repeat runs). `tests/actions/spike/harness/confined/test_confined.py`: 115 tests, OK. `git diff --stat` on `frozen/` is empty.
 
 Everything verified at `b126959` still holds and is still tested: protocol, client and server, command files, gateway, admission, ledger, validator, Landlock. That earlier list is in Git history. New in this revision:
 
@@ -89,23 +89,45 @@ Everything verified at `b126959` still holds and is still tested: protocol, clie
 - **Validator.** These negative controls are added: an unproved Worker exec, a mismatched wait or exit, wrong frames, host facts overriding guest claims, a launch chain without positive evidence, and the parent's reproduced record attacks (a prior conflicting `launch_end`, an end before its start, a duplicate end). W01 requires the exact paused refusal.
 - **Preflight.** These cases are covered: a missing launcher (mocked), a present launcher leaving only the checkout, runner and ISO gates, the revision gate, and the fixed live directory. Preflight was never run against the live ledger.
 
+## Round-one corrections (first Worker review)
+
+The [first Worker review](../../../../../plans/planned/github-actions.md#first-worker-review) listed 11 checks that block the first start. Each is corrected in the harness and has offline regression checks. None changes a frozen case, limit, case order, capability or the budget. Guest start count for this round: 0.
+
+| Check | Correction | Offline checks |
+| --- | --- | --- |
+| 1. Guest inputs | The seed stages the five pinned Git packages by digest. The supervisor unpacks only their `usr/` members, refuses to replace an ISO file and checks for missing libraries. The host checks the ISO hash before reservation (and, as before, after cleanup). `git_installed` is required. | `package_members` refusals; `git_not_installed` |
+| 2. Setup | The private copy keeps the helpers' mode. Memory is converted from MiB to bytes once. Modules load before the seed is unmounted. `/job/mnt` exists for `/job/mnt/root`. `_actions` exists before the first step and is recreated before each launch. The seed unmount, a fresh or digest-verified imported state and the socket facts are required. | job tree modes and owners; `_actions` recreation; `setup_phases`, `seed_not_unmounted`, `service_state_not_fresh`, `service_import_unverified` |
+| 3. Worker access | The launch socket belongs to UID 1001 with mode 0600, and SO_PEERCRED admits only that UID. The Worker allowlist adds `tar` and `gzip`. The double sees its archives at `/mnt/actions`. Outer `/job` is mode 0700. | unlisted peer refused before launch; `launch_socket_access` |
+| 4. Action inputs and paths | `INPUT_` names keep hyphens; other names do not. Workspace files are read from the backing directory while plans keep the logical path. | the hyphenated inputs of all four pinned manifests; refusals; backing read of a local action |
+| 5. Local services | Only the double's own blob URLs are re-signed; anything else becomes empty. A same-run, same-name artifact that is finalized twice is refused as `denied:artifact_ambiguous` (409); the double is unchanged. Git routes require the token's run and job. Fresh state is written explicitly. | foreign URLs blanked; ambiguity 409; Git `denied:token_scope` |
+| 6. Host permit and exit | The host reads the scope's limits and requires the profile values in `t3build.slice` and disk limits within the budget. Resumed guests need the permit acknowledgement, launcher exit 0 and complete channels. W01 keeps only the deliberate 512 versus 256 refusal. | `permit_unacknowledged`, `launcher_exit_abnormal`, `serial_incomplete`, `host_limits_unproved` (999 tasks), `host_io_unproved` |
+| 7. Step evidence | Worker exec before any launch and its wait after the last. The job frame is bound to the seed's job message. Both argument lists are checked against the template. Confinement is read at the exec stop. Workspace effects after each step. Cache absence (F10) and checkout facts after launches 1 and 5 and after the job (F9, `wgitcheck.py`). Cleanup values must be strict. A failed copy-back, unverified cleanup or unreaped process halts later launches. | `worker_order`, `job_frame_unbound`, `launch_template_argv`, `launch_confinement`, `cache_absence_unproved`, `checkout_unclean`, `checkout_credentials`, strict cleanup, `executor_halted`, `stop_facts` on a live process, a synthetic Git repository |
+| 8. Transfers | Attempted operations must succeed, in protocol order, with both W05 list filters. The gateway records sanitized request shapes, cache versions, sizes and hashes. Finalized, stored and transferred bytes must match. An incomplete ZIP listing fails. Producers emit exactly one export in bounded chunks, and the host stores it durably before validation. | `transfer_failed` (Git 500, HEAD for GET), `transfer_order`, `transfer_bytes`, `cache_version_mismatch`, `cache_lookup_result`, `service_state_incomplete`, `service_export_*`; 40960-byte round trip and refusal above it; incomplete ZIP |
+| 9. Cancellation and response loss | W10's cancel is timed from the second verified exec and must come before the deadline, then the signal and wait. W11 drops launch 1's result and requires one execution, one drop and a replay after completion; `missing_launch:2` stays the only expected failure. Threads and waits are bounded. | `cancel_unproved`, `cancel_timing`, `response_loss_unproved`; drain stop; Worker wait deadline after kill |
+| 10. Resource accounting | One log budget for all steps and streams, with overflow reported. Scratch is removed and the export stored before the verdict. | shared budget arithmetic; `log_budget`, `log_overflow` |
+| 11. Recovery | Outcomes bind authorization, revision, start, reservation time and run ID. Integrity faults stop; clean semantic mismatches continue. A dependent case is skipped before compile or import. A late evidence write failure records `unknown` with a stop. Saved runs can be rechecked from the hex key file, and W01 needs no compiled job. | `ledger_outcome_unbound` for each field; W04 mismatch continues and W05 skips without compiling; late failure stops; saved W02 rechecks to `pass` |
+
+Red before: the 38 new tests were run against the base modules (`55f8766`) with only the new test file and `wgitcheck.py` added. 34 failed or errored. The 4 that passed were the three `wgitcheck` tests (a new module) and the refusal of non-input hyphenated names, which the old pattern also refused. Most validator controls errored on missing base constants rather than on the missing check, so for those rows the evidence is the new check plus the passing control, not a clean red-to-green run.
+
+Not established by round one: every privileged path above (`install_git`, the peer check against the real Worker, the checkout reads against checkout's own output, the host scope readings) has only run against fakes. Exact phase seconds for W10's cancel on a real guest are unknown.
+
 ## Not established
 
 - **End to end.** No guest, Worker or step has run under this adapter. `GuestOps` (mkfs, mounts, cgroups, `ip netns`, runner install, double via `unshare`), `HostOps` against real QEMU, and the non-dry `step` and `worker` modes of `gp-wenter` are untested. The step's workload root (copied `/etc` and the ID shift) is new and untested.
-- **Guest image.** The guest ISO must contain `unshare`, `git-http-backend`, `mkfs.ext4` and `ip`. This has not been checked.
+- **Guest image.** The review verified that the ISO contains `unshare`, `mkfs.ext4`, `ip` and `zstd` and lacks Git. The five pinned Git packages are now staged and installed by `GuestOps.install_git`, which has only run against fakes. Whether `git-http-backend` then runs in the double's namespace is unverified.
 - **Checkout (W02).** We expect checkout to send the runtime token as `x-access-token` basic auth to the Worker listener, but we have not observed it.
 - **Interrupt (W10).** The outcome depends on shell timing. The frozen case accepts four outcomes.
 - **Step stage.** `pre:` is unsupported and refused. Main and post come from the action root, not from a supervisor observation of the stage.
 - **Client interpreter.** The launch client is Python, so `/usr/bin/python3` is on the Worker's exec allowlist. That gives the Worker domain (not the workload) an interpreter.
 - **Double.** It runs as root in the outer namespace, reachable only through the gateway.
-- **Caches.** Only key and finalized state are summarized. Cache members are not, because `zstd` is not in the guest.
-- **Service export and import** (W04 to W05). The host stores the export by the digest in the signed record, and the seed carries it by that digest. Neither path has an offline test of its own.
+- **Caches.** Key, version, finalized state and blob size and digest are summarized. Cache members are not listed: the ISO has the `zstd` tool, but the summary runs in the supervisor's Python, which has no zstd reader, and no frozen expectation names cache members.
+- **Service export and import** (W04 to W05). The export now crosses the channel in two signed chunks of at most 24 KiB and has an offline round trip at the full 40960 bytes. The import into a real double has not run.
 - **Guest seconds.** Setup and job seconds come from the signed supervisor record. The host measures total and cleanup.
 - **Memory.** The split (job 2560 MiB, Worker 640 MiB) is from the budget and has not been measured.
 
 ## Remaining work
 
-Item 6 belongs to the parent alone: an offline review of this revision, `approval.json` naming the reviewed revision, then the guest trials in ledger order. This worker did not start any of it. The implementation used about 3.5 of the 5 engineering days. If a guest trial shows that the Worker's own scheduling or handler code must change, that triggers the stop rule.
+Item 6 belongs to the parent alone: an offline review of this revision, `approval.json` naming the reviewed revision, then the guest trials in ledger order. This worker did not start any of it. The implementation used about 3.5 of the 5 engineering days; round one used about 1 more, so about 4.5 are spent and about 0.5 remain for the guest-trial fixes. If a guest trial shows that the Worker's own scheduling or handler code must change, that triggers the stop rule.
 
 ## Alternatives and costs
 
