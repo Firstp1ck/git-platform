@@ -589,6 +589,24 @@ Sol and Astra reviewed the integrated code independently. The integration owner 
 
 The [original estimate](../../tests/actions/spike/evidence/worker_integration/decision.md) accounts for 3.5 of the five engineering days. That exceeds the worker's internal 2.5-day allocation for offline work. Keep the owner's five-day total. Do not extend the trial, change the expected outcomes or spend a start to diagnose a known setup error.
 
+#### Worker review follow-up
+
+Neon checked the same revision. Findings 1–6 and 10–11 confirm the setup, routing, limits and recovery problems above. The host Python HTTP parser normalizes a leading double slash. The confirmed routing error is the difference between the service's advertised address and the address used to connect to it. For shell-only jobs, check the empty action directory at launch because the pinned Worker's `ActionManager` deletes it during preparation.
+
+| Finding | Decision and evidence |
+| --- | --- |
+| 7. Step home | Give steps a writable home in the workload when they inherit the Worker's default. Preserve explicit workflow settings. Checkout creates a temporary home under `RUNNER_TEMP` for global Git changes, so the default home alone does not establish a checkout failure. |
+| 8. Service records | A synthetic 10 KiB export survived signing and verification. Both 40 KiB and 48 KiB produced `record_oversize` because the data and the enclosing record are each encoded. Bound the encoded size, verify the complete transfer and reject missing exports. Keep the [frozen limits](../../tests/actions/spike/harness/worker_integration/frozen/budget.json). |
+| 9 and 14. Replay and tests | The validator rejected a valid synthetic W02 capture with the host's JSON key format and returned exit status 0. The same capture passed with raw key bytes. Check the actual CLI, origins, mount paths, export and import, and dependency skips offline. An unreadable or unauthenticated capture must still stop the sequence. |
+| 12. Artifact selection | The gateway searched from the end of the list. The [local service](../../tests/actions/spike/harness/guest/double.mjs) takes the first finalized match. Refuse ambiguous matches and unreadable state. Keep the pinned service unchanged. The single-artifact cases cannot establish concurrent update behavior. |
+| 13. Independent evidence | Separate signed W02 examples passed with a Boolean exit code, a Boolean sample count, contradictory cleanup, errors in the final record or absent host checks. Check exact types and underlying observations. Require seed unmount and the [checkout checks](../../tests/actions/spike/expected/checkout-composite-r3.json) after checkout and cleanup. Record only presence or absence for synthetic authentication data. |
+| 15. Files and scopes | Keep the backing directories private and give the Worker the intended read-only workspace view and writable private state. Check the Git request's run and job. Reject incomplete archive summaries. The reader skips large members and stops at 256 entries. The review did not establish unbounded decompression. |
+| 16. Shutdown | The cancellation thread can outlive the wait, the reply pipe lacks a close and the kill loop has no final deadline. Bound and join the control and output tasks, close descriptors and record failures. Validate cleanup before publishing any outcome. A partially written reservation must block further starts. |
+
+**Offline staging costs.** At `55f8766`, nine of the 11 compiled jobs that would resume a guest referenced one remote action each. W10 and W11 referenced none. All 11 sets matched the frozen launch lists. The integration owner timed [action archive preparation](../../tests/actions/spike/harness/worker_integration/wseed.py) under `t3-build` with warm mirrors, one warm-up and ten alternating runs per variant. Preparing all four archives took a median 329 ms for 6,036,093 bytes. Preparing just W02's checkout took 32 ms for 437,650 bytes and produced the same SHA-256. W10 needed only an empty directory. Revisit per-job selection in M10 after checking transitive action references. These measurements exclude guest setup and workflow execution.
+
+Keep source and destination verification. Six alternating warm pairs over the 1,333,084,160-byte ISO gave median times of 589 ms with the current loop and 583 ms with `hashlib.file_digest`. Both matched the pin and the ranges overlapped. Defer changing extraction, polling and state caching until guest measurements show a benefit. The current trial has no spare starts for performance experiments.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
