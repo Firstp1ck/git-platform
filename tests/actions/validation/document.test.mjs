@@ -320,3 +320,92 @@ test("contract misuse fails loudly", async () => {
   await assert.rejects(checkDocument("", Buffer.from("x: 1\n"), "workflow"), TypeError);
   await assert.rejects(checkDocument(W, "x: 1\n", "workflow"), TypeError);
 });
+
+test("non-string or blank uses is invalid at its value and never becomes a reference", async () => {
+  const step = (v) => workflow(`    steps:\n      - uses: ${v}\n`);
+  for (const v of ["false", "123", "''", "'  '"]) {
+    const r = await check(step(v));
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@7:jobs.a.steps[0].uses"], v);
+  }
+  for (const v of ["false", "123", "''", "' '"]) {
+    const r = await check(`name: t\non: push\njobs:\n  call:\n    uses: ${v}\n`);
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@5:jobs.call.uses"], v);
+  }
+  const action = (v) => `name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - uses: ${v}\n`;
+  for (const v of ["false", "123", "''", "' '"]) {
+    const r = await check(action(v), "action", "a/action.yml");
+    assert.deepEqual(r.references, [], v);
+    assert.deepEqual(brief(r).map((s) => s.replace(/^invalid:(invalid-type|invalid-value)@/, "invalid@")), ["invalid@6:runs.steps[0].uses"], v);
+  }
+});
+
+test("non-string needs entries stay visible at their location", async () => {
+  const jobs = (needs) => `name: t\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  a:\n    runs-on: ubuntu-latest\n    needs: ${needs}\n    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(jobs("false"))), ["invalid:invalid-type@10:jobs.a.needs"]);
+  assert.deepEqual(brief(await check(jobs("123"))), ["invalid:invalid-type@10:jobs.a.needs"]);
+  assert.deepEqual(brief(await check(jobs("[b, false, 123]"))), ["invalid:invalid-type@10:jobs.a.needs[1]", "invalid:invalid-type@10:jobs.a.needs[2]"]);
+  assert.deepEqual(brief(await check(jobs("[b]"))), []);
+  // A typed false stays valid where the schema allows it.
+  assert.deepEqual(brief(await check(workflow("    if: false\n    steps:\n      - run: echo\n        if: false\n        continue-on-error: false\n"))), []);
+});
+
+test("aliased uses and needs are located at the alias, not the anchor", async () => {
+  const r = await check("name: t\non: push\nenv:\n  R: &r ./.github/workflows/b.yml\n  N: &n zz\n  S: &s ./local\njobs:\n  call:\n    uses: *r\n  a:\n    runs-on: ubuntu-latest\n    needs: *n\n    steps:\n      - uses: *s\n");
+  assert.deepEqual(r.references.map((x) => `${x.ref}@${x.line}:${x.column}:${x.path}`), [
+    "./.github/workflows/b.yml@9:11:jobs.call.uses",
+    "./local@14:15:jobs.a.steps[0].uses",
+  ]);
+  assert.deepEqual(brief(r), ["invalid:missing-needs@12:jobs.a.needs"]);
+  const list = await check("name: t\non: push\nenv:\n  N: &n zz\njobs:\n  a:\n    runs-on: ubuntu-latest\n    needs: [*n]\n    steps:\n      - run: echo\n");
+  assert.deepEqual(brief(list), ["invalid:missing-needs@8:jobs.a.needs[0]"]);
+  assert.equal(list.diagnostics[0].column, 13);
+});
+
+test("a workflow needs at least one event and runnable jobs need steps", async () => {
+  const body = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+  assert.deepEqual(brief(await check(`on: {}\n${body}`)), ["invalid:no-events@1:on"]);
+  assert.deepEqual(brief(await check(`on: []\n${body}`)), ["invalid:no-events@1:on"]);
+  assert.deepEqual(brief(await check(`on: [push]\n${body}`)), []);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n")), ["invalid:missing-key@3:jobs.a"]);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n")), ["invalid:no-steps@5:jobs.a.steps"]);
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    if: false\n    runs-on: ubuntu-latest\n    steps: []\n")), ["invalid:no-steps@6:jobs.a.steps"]);
+  // A reusable call has no steps of its own.
+  assert.deepEqual(brief(await check("on: push\njobs:\n  call:\n    uses: org/repo/.github/workflows/w.yml@v1\n")), []);
+  // A non-sequence keeps the parser's existing diagnosis only.
+  assert.ok(!brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: x\n")).some((s) => s.includes("no-steps") || s.includes("missing-key")));
+});
+
+test("run commands must not be blank", async () => {
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: ''\n"))), ["invalid:empty-run@7:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: |\n          \n      - run: echo\n"))), ["invalid:empty-run@7:jobs.a.steps[0].run"]);
+  const action = (steps) => `name: a\ndescription: d\nruns:\n  using: composite\n${steps}`;
+  assert.deepEqual(brief(await check(action("  steps:\n    - run: '  '\n      shell: bash\n"), "action", "a/action.yml")), ["invalid:empty-run@6:runs.steps[0].run"]);
+  assert.deepEqual(brief(await check(action("  steps: []\n"), "action", "a/action.yml")), ["invalid:no-steps@5:runs.steps"]);
+  // Missing composite steps already has the parser's diagnosis.
+  assert.equal(brief(await check(action(""), "action", "a/action.yml")).length, 1);
+});
+
+test("call inputs carry names, key locations and literal types but no values", async () => {
+  const decl = await check("on:\n  workflow_call:\n    inputs:\n      a:\n        type: boolean\n        required: true\n      b:\n        type: number\n      c:\n        type: string\n        required: false\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
+  assert.deepEqual(decl.inputs, [
+    { name: "a", required: true, type: "boolean" },
+    { name: "b", required: false, type: "number" },
+    { name: "c", required: false, type: "string" },
+  ]);
+  const r = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      t: true\n      n: 2\n      s: SECRET-VALUE\n      e: ${{ github.ref }}\n      z:\n  bare:\n    uses: ./.github/workflows/w.yml\n");
+  assert.deepEqual(r.references.map((x) => x.with), [
+    [
+      { name: "t", path: "jobs.call.with.t", line: 7, column: 7, type: "boolean" },
+      { name: "n", path: "jobs.call.with.n", line: 8, column: 7, type: "number" },
+      { name: "s", path: "jobs.call.with.s", line: 9, column: 7, type: "string" },
+      { name: "e", path: "jobs.call.with.e", line: 10, column: 7, type: "expression" },
+      { name: "z", path: "jobs.call.with.z", line: 11, column: 7, type: "other" },
+    ],
+    [],
+  ]);
+  assert.doesNotMatch(JSON.stringify(r.references), /SECRET-VALUE/);
+  const dynamic = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      ${{ x }}: 1\n");
+  assert.equal(dynamic.references[0].with, undefined);
+});

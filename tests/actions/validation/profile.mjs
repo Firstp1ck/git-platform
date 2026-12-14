@@ -37,12 +37,23 @@ const KNOWN_RUNTIMES = set("node12", "node16", "docker");
 const DISPATCH_TYPES = set("string", "boolean", "number", "choice");
 const CALL_TYPES = set("string", "boolean", "number");
 
+/** Literal YAML type of a call input value; expressions are never evaluated. */
+function literalType(node) {
+  if (!isScalar(node) || node.value === null) return "other";
+  if (typeof node.value === "string") return node.value.includes("${{") ? "expression" : "string";
+  return typeof node.value === "boolean" || typeof node.value === "number" ? typeof node.value : "other";
+}
+
 /**
  * Walk one guarded document.
  *
- * Returns { diagnostics, references, callable }. Diagnostics lack the file
- * field; each unsupported key carries `known` so the caller can drop keys
- * whose validity only the GitHub parser can decide.
+ * Returns { diagnostics, references, callable, inputs }. Diagnostics lack
+ * the file field; each unsupported key carries `known` so the caller can
+ * drop keys whose validity only the GitHub parser can decide. inputs lists
+ * the on.workflow_call input declarations as { name, required, type }, and
+ * each workflow reference carries `with`: the supplied input names with
+ * their key location and literal value type, or undefined when an
+ * expression key or non-mapping hides them.
  */
 export function checkProfile(guard, kind, file) {
   const { doc, lineCounter } = guard;
@@ -55,13 +66,15 @@ export function checkProfile(guard, kind, file) {
   const report = (node, path, kind_, code, reason, capability, known = true) =>
     diagnostics.push({ ...at(node), path, kind: kind_, code, reason, capability, known });
   const str = (node) => (isScalar(node) && typeof node.value === "string" ? node.value : undefined);
+  // The parser already reports null where a string is required.
+  const typedScalar = (node) => isScalar(node) && node.value !== null && typeof node.value !== "string";
   const entries = (map, path) => {
     if (!isMap(map)) return [];
     const out = [];
     for (const pair of map.items) {
       const name = str(pair.key);
       if (name === undefined || name === "") continue;
-      out.push({ name, keyNode: pair.key, value: deref(doc, pair.value), path: joinPath(path, name) });
+      out.push({ name, keyNode: pair.key, node: pair.value, value: deref(doc, pair.value), path: joinPath(path, name) });
     }
     return out;
   };
@@ -75,52 +88,92 @@ export function checkProfile(guard, kind, file) {
     }
     return out;
   };
+  // The pinned parser drops a non-string scalar where it expects a string,
+  // so the type is checked here. Locations use the original node, which is
+  // the alias rather than its anchor when the value is aliased.
+  const wrongType = (e) => report(e.node, e.path, "invalid", "invalid-type", "value has the wrong YAML type for this position", `${kind}.schema`);
   const literalUses = (e, refKind) => {
+    if (typedScalar(e.value)) {
+      wrongType(e);
+      return undefined;
+    }
     const ref = str(e.value);
     if (ref === undefined) return;
-    if (ref.includes("${{")) {
-      report(e.value, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
+    if (ref.trim() === "") {
+      report(e.node, e.path, "invalid", "invalid-value", "uses must name a reference", `${kind}.schema`);
       return;
     }
-    references.push({ kind: refKind, ref, file, path: e.path, ...at(e.value) });
+    if (ref.includes("${{")) {
+      report(e.node, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
+      return;
+    }
+    const reference = { kind: refKind, ref, file, path: e.path, ...at(e.node) };
+    references.push(reference);
+    return reference;
+  };
+  // Supplied call inputs with the literal type of each value. The graph
+  // compares them with the callee's declarations; values never leave here.
+  // undefined means the names cannot be known statically, so no comparison.
+  const callWith = (e) => {
+    if (!e) return [];
+    if (!isMap(e.value)) return undefined;
+    const supplied = [];
+    for (const input of entries(e.value, e.path)) {
+      if (input.name.includes("${{")) return undefined;
+      supplied.push({ name: input.name, path: input.path, ...at(input.keyNode), type: literalType(input.value) });
+    }
+    return supplied;
   };
   const gateShell = (e) => {
     const shell = str(e.value);
     if (shell === undefined || !SHELLS.has(shell))
       report(e.value, e.path, "unsupported", "shell", "only bash and sh shells are in the local profile", "step.shell");
   };
-  const gateSteps = (steps, path, rules, area) => {
-    for (const s of items(steps, path)) {
+  // The schema accepts an empty sequence and an empty command, but neither
+  // can run; a missing or non-sequence `steps` is left to the parser where
+  // it already reports one.
+  const gateSteps = (entry, rules, area) => {
+    if (isSeq(entry.value) && entry.value.items.length === 0)
+      report(entry.node, entry.path, "invalid", "no-steps", "steps must contain at least one step", `${kind}.schema`);
+    for (const s of items(entry.value, entry.path)) {
       const keys = gateKeys(s.value, s.path, rules, "step-key", area);
       if (keys.has("uses")) literalUses(keys.get("uses"), "action");
       if (keys.has("shell")) gateShell(keys.get("shell"));
+      const run = keys.get("run");
+      if (run && str(run.value)?.trim() === "")
+        report(run.node, run.path, "invalid", "empty-run", "run must contain a command", `${kind}.schema`);
     }
   };
 
-  const gateInputs = (map, path, rules, types) => {
+  const gateInputs = (map, path, rules, types, declared) => {
     for (const input of entries(map, path)) {
       const keys = gateKeys(input.value, input.path, rules, "input-key", "input");
       const type = keys.get("type");
       const t = type && str(type.value);
       if (type && t !== undefined && !types.has(t))
         report(type.value, type.path, "unsupported", "input-type", "input type is outside the local static profile", "input.type");
+      const required = keys.get("required");
+      declared?.push({ name: input.name, required: isScalar(required?.value) && required.value.value === true, type: t ?? null });
     }
   };
   const gateEventOptions = (name, value, path) => {
     for (const option of entries(value, path)) {
       if (name === "workflow_dispatch" && option.name === "inputs") gateInputs(option.value, option.path, DISPATCH_INPUT, DISPATCH_TYPES);
-      else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES);
+      else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES, inputs);
       else if (name === "workflow_call" && option.name === "outputs") {
         for (const out of entries(option.value, option.path)) gateKeys(out.value, out.path, CALL_OUTPUT, "output-key", "output");
       } else report(option.keyNode, option.path, "unsupported", "event-option", "event option is outside the local static profile", `event.${name}.${option.name}`);
     }
   };
   let callable = false;
+  const inputs = [];
   const gateEvent = (name, node, path) => {
     if (name === "workflow_call") callable = true;
     if (!EVENTS.has(name)) report(node, path, "unsupported", "event", "event is outside the local static profile", `event.${name}`);
   };
   const gateOn = (e) => {
+    if ((isSeq(e.value) || isMap(e.value)) && e.value.items.length === 0)
+      report(e.node, e.path, "invalid", "no-events", "workflow defines no triggering events", "workflow.on");
     const name = str(e.value);
     if (name !== undefined) gateEvent(name, e.value, e.path);
     else if (isSeq(e.value)) {
@@ -139,7 +192,10 @@ export function checkProfile(guard, kind, file) {
   const gateJob = (job) => {
     const isCall = isMap(job.value) && entries(job.value, job.path).some((x) => x.name === "uses");
     const keys = gateKeys(job.value, job.path, isCall ? CALL_JOB : JOB, "job-key", "job");
-    if (isCall) literalUses(keys.get("uses"), "workflow");
+    if (isCall) {
+      const reference = literalUses(keys.get("uses"), "workflow");
+      if (reference) reference.with = callWith(keys.get("with"));
+    }
     const runsOn = keys.get("runs-on");
     if (runsOn) {
       const label = str(runsOn.value);
@@ -155,7 +211,8 @@ export function checkProfile(guard, kind, file) {
           report(dim.keyNode, dim.path, "unsupported", "matrix-key", "matrix include and exclude are outside the local static profile", `matrix.${dim.name}`);
       }
     }
-    if (keys.has("steps")) gateSteps(keys.get("steps").value, keys.get("steps").path, STEP, "step");
+    if (keys.has("steps")) gateSteps(keys.get("steps"), STEP, "step");
+    else if (!isCall && isMap(job.value)) report(job.keyNode, job.path, "invalid", "missing-key", "required key steps is missing", `${kind}.schema`);
   };
 
   const gateNeeds = (jobs, jobsEntry) => {
@@ -165,8 +222,12 @@ export function checkProfile(guard, kind, file) {
       const list = [];
       const needs = entries(job.value, job.path).find((x) => x.name === "needs");
       if (needs) {
-        const targets = isSeq(needs.value) ? items(needs.value, needs.path) : [{ value: needs.value, node: needs.value, path: needs.path }];
+        const targets = isSeq(needs.value) ? items(needs.value, needs.path) : [{ value: needs.value, node: needs.node, path: needs.path }];
         for (const t of targets) {
+          if (typedScalar(t.value)) {
+            wrongType(t);
+            continue;
+          }
           const name = str(t.value);
           if (name === undefined) continue;
           if (!ids.has(name)) report(t.node, t.path, "invalid", "missing-needs", "needs names a job that is not defined in this workflow", "job.needs");
@@ -251,7 +312,7 @@ export function checkProfile(guard, kind, file) {
       const runtime = using && str(using.value);
       if (runtime === "composite") {
         const rk = gateKeys(runs.value, runs.path, RUNS_COMPOSITE, "runs-key", "runs");
-        if (rk.has("steps")) gateSteps(rk.get("steps").value, rk.get("steps").path, COMPOSITE_STEP, "composite-step");
+        if (rk.has("steps")) gateSteps(rk.get("steps"), COMPOSITE_STEP, "composite-step");
       } else if (runtime !== undefined && NODE_RUNTIMES.has(runtime)) {
         gateKeys(runs.value, runs.path, RUNS_NODE, "runs-key", "runs");
       } else if (using) {
@@ -260,5 +321,5 @@ export function checkProfile(guard, kind, file) {
       }
     }
   }
-  return { diagnostics, references, callable };
+  return { diagnostics, references, callable, inputs };
 }
