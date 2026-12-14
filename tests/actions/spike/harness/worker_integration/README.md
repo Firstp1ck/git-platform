@@ -2,7 +2,7 @@
 
 This harness adapts the stock GitHub `Runner.Worker` 2.339.0 so that every step it starts goes through the protected supervisor. The Worker binary is not modified. The frozen cases, pins, trust diagram and budget in `frozen/` were committed before any of this code existed, and the code reads them without changing them. The decision record is `../../evidence/worker_integration/decision.md`.
 
-This revision contains the whole launch path: host launcher, seed, guest supervisor, Worker domain, step executor, gateway listeners and validator. It has only been checked offline. No guest, Worker, workflow step or action has run with it. A real start needs the parent's offline review and `approval.json` naming the reviewed revision; until then `preflight.py` refuses it at the revision gate. Only the parent runs preflight or `whost.py` against the live ledger.
+The [first KVM trial](../../evidence/worker_integration/trial-2026-12-14.md) at `55c8f1b` passed permit refusal and checkout with a composite action. The supervisor refused both local Node entries in W03. The ledger stopped at W04 after the artifact upload failed. The eight remaining cases did not run. Use the saved-run command below to replay the evidence. The original ledger is closed.
 
 ## Components
 
@@ -51,7 +51,7 @@ t3-build timeout 90s python3 -IB tests/actions/spike/harness/worker_integration/
   W02 /mnt/SSD_NVME_4TB/Development/Build/tmp/gp-wi-scratch/compile-W02
 ```
 
-Parent only, after the offline review and `approval.json`:
+The integration owner used these commands at the approved revision. They require a fresh authorization for a new trial. Do not reset the existing ledger.
 
 ```sh
 # Read-only check of the next start against the live ledger.
@@ -66,9 +66,9 @@ The compile tests and the custom-shell negative control need the pinned parser a
 
 - Guest: 3584 MiB RAM, 2 vCPUs, an 8 GiB sparse job disk, no NIC. Job cgroup 2560 MiB and 512 pids; Worker cgroup 640 MiB and 128 pids; no swap.
 - Time: setup 120 s, job 900 s, cleanup 60 s, boot margin 180 s; the watchdog fires at 1260 s. No retries and no development boots.
-- Seed: about 144 MB for W02 (measured offline before the five Git packages were added; not remeasured), built under the run's scratch directory and deleted with it.
+- The W02 seed measured 157,900,655 bytes before packaging and 158,461,952 bytes as an ISO. The launcher removes the seed with its scratch directory.
 - Host tools: `qemu-system-x86_64`, `systemd-run`, `virsh`, `~/.local/bin/t3-vm-check`, `bsdtar`, `xorriso`, `gcc` with static glibc, `git`. Preflight reports any that are missing.
-- The verified guest ISO contains `unshare`, `mkfs.ext4`, `ip` and `zstd` but no Git. The seed carries the five pinned Git and dependency packages (`evidence/pins.json`), which the supervisor checks by digest, unpacks under `/usr` without replacing ISO files and checks for missing libraries before the job. That step has only run against fakes.
+- The verified guest ISO contains `unshare`, `mkfs.ext4`, `ip` and `zstd` but no Git. The seed carries the five pinned Git and dependency packages (`evidence/pins.json`), which the supervisor checks by digest, unpacks under `/usr` without replacing ISO files and checks for missing libraries before the job. W02 and W03 completed checkout with these packages.
 
 ## Rules the code keeps
 

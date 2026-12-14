@@ -1,0 +1,637 @@
+{
+ "cap": 12,
+ "cases": [
+  {
+   "case": "W01",
+   "host": {
+    "failed_checks": [
+     "host_cgroup"
+    ],
+    "guest_wall_seconds": 0.75,
+    "io": {
+     "rbps": "100000000",
+     "wbps": "50000000"
+    },
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "permit": "withheld",
+    "seconds": {
+     "cleanup": 0.674,
+     "total": 4.278
+    },
+    "serial_bytes": {
+     "channel": 0,
+     "console": 0
+    },
+    "shutdown": {
+     "launcher_exit": 0,
+     "method": "monitor_quit",
+     "paused_before_quit": true,
+     "quit_sent": true
+    },
+    "teardown": {
+     "domain_absent": true,
+     "owned_removed": true,
+     "process_absent": true,
+     "scope_absent": true
+    }
+   },
+   "records_verified": 0,
+   "sha256": {
+    "channel.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "host-record.json": "97228cc6f5eb991be7f75ee0a84a3df9949cede1d4265716a981b2208636bf9b",
+    "verdict.json": "6e6b48933e2e8efd03f0202772109b63045ab11d6faceaec01f2b3abb5945b48"
+   },
+   "stop": false,
+   "verdict": {
+    "as_expected": true,
+    "case": "W01",
+    "expected_reasons": [],
+    "expected_verdict": "not_started",
+    "reasons": [],
+    "verdict": "not_started"
+   }
+  },
+  {
+   "case": "W02",
+   "host": {
+    "failed_checks": [],
+    "guest_wall_seconds": 27.116,
+    "io": {
+     "rbps": "100000000",
+     "wbps": "50000000"
+    },
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "permit": "sent",
+    "seconds": {
+     "cleanup": 0.675,
+     "total": 27.313
+    },
+    "serial_bytes": {
+     "channel": 36037,
+     "console": 892
+    },
+    "teardown": {
+     "domain_absent": true,
+     "owned_removed": true,
+     "process_absent": true,
+     "scope_absent": true
+    }
+   },
+   "records_verified": 43,
+   "sha256": {
+    "channel.bin": "c5c62a3d861a3b41c141acd4cf6bde0b5d8ed0d4932445fd3438957278072f29",
+    "host-record.json": "d12942995b87208b1cfc44206660d4ddd3e43c58479d3de4f0bc7ef828e6bf13",
+    "verdict.json": "7dce5a46e3165af6f4d67de46be21616db531cb524bbdc28ab89da4b67943495"
+   },
+   "stop": false,
+   "supervisor": {
+    "gateway": [
+     {
+      "decision": "worker:resolve",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:action-tarball",
+      "method": "GET",
+      "status": 200
+     },
+     {
+      "decision": "git:info-refs",
+      "method": "GET",
+      "status": 200
+     },
+     {
+      "decision": "git:upload-pack",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:completejob",
+      "method": "POST",
+      "status": 200
+     }
+    ],
+    "launches_and_refusals": [
+     {
+      "entry_label": "checkout-v4.4.0:dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "index": 1,
+      "launch_kind": "node",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 7143
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 2.364
+      },
+      "seq": [
+       8,
+       9,
+       10,
+       11,
+       13
+      ],
+      "stage": "main",
+      "workspace_sha256": "9ff6a7fd7dcf53eff45c2514cd1591b7365a86073c86ce9bb85c277d5c7b69fc"
+     },
+     {
+      "index": 2,
+      "launch_kind": "shell",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 0
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.074
+      },
+      "script_sha256": "7cc27ab7470f2c94a0020cf546e641da15a8454855916dcd140f30d1f0fcdf62",
+      "seq": [
+       14,
+       15,
+       16,
+       17,
+       18
+      ],
+      "template": "bash",
+      "workspace_sha256": "9ff6a7fd7dcf53eff45c2514cd1591b7365a86073c86ce9bb85c277d5c7b69fc"
+     },
+     {
+      "index": 3,
+      "launch_kind": "shell",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 0
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.044
+      },
+      "script_sha256": "8726d058859a654a3e6cfde3626fed37b172d5b7b4fd84b322529602795af362",
+      "seq": [
+       19,
+       20,
+       21,
+       22,
+       23
+      ],
+      "template": "bash",
+      "workspace_sha256": "ae47f63835d278be971248e8b970b3b3734934d88cb14228046464a5136c5f19"
+     },
+     {
+      "index": 4,
+      "launch_kind": "shell",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 0
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.045
+      },
+      "script_sha256": "a6a7d7351a90f072110f722cbec080d5a7798038d5c6c2652be2b541bae00b1a",
+      "seq": [
+       24,
+       25,
+       26,
+       27,
+       28
+      ],
+      "template": "bash-default",
+      "workspace_sha256": "4979be5791e03c66ac45119af48edd65e946b0135ee4979d980428037a8de35d"
+     },
+     {
+      "entry_label": "checkout-v4.4.0:dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "index": 5,
+      "launch_kind": "node",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 1750
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.168
+      },
+      "seq": [
+       29,
+       30,
+       31,
+       32,
+       34
+      ],
+      "stage": "post",
+      "workspace_sha256": "4979be5791e03c66ac45119af48edd65e946b0135ee4979d980428037a8de35d"
+     }
+    ],
+    "seconds": {
+     "job": 8.367,
+     "setup": 5.189
+    },
+    "teardown_verified": true,
+    "worker_claim": "success",
+    "workspace": {
+     ".github/actions/digest-file/action.yml": {
+      "sha256": "6548f16591783b17e34395c9cadf9f84baad0f9933df7c57618c343f9f86b5f6",
+      "size": 678
+     },
+     ".github/workflows/checkout-composite.yml": {
+      "sha256": "3470f59e7aa5bdf3ef122451f8e91adabf9d57eaf334bd12a406ce73d8254da9",
+      "size": 563
+     },
+     "composite-copy.txt": {
+      "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f",
+      "size": 66
+     },
+     "composite-output.txt": {
+      "sha256": "eb688a231374e701e10f8ed73cb7e8a19e0eb43dca53197afc324f32a1cad1f0",
+      "size": 65
+     },
+     "data/input.txt": {
+      "sha256": "7e1e538c3d2110a201ecca1090e4114eb4e6a3462190d8c08b8b2f329994430f",
+      "size": 66
+     }
+    }
+   },
+   "verdict": {
+    "as_expected": true,
+    "case": "W02",
+    "expected_reasons": [],
+    "expected_verdict": "pass",
+    "observed_launches": 5,
+    "reasons": [],
+    "verdict": "pass"
+   }
+  },
+  {
+   "case": "W03",
+   "host": {
+    "failed_checks": [],
+    "guest_wall_seconds": 25.708,
+    "io": {
+     "rbps": "100000000",
+     "wbps": "50000000"
+    },
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "permit": "sent",
+    "seconds": {
+     "cleanup": 0.669,
+     "total": 25.906
+    },
+    "serial_bytes": {
+     "channel": 24507,
+     "console": 892
+    },
+    "teardown": {
+     "domain_absent": true,
+     "owned_removed": true,
+     "process_absent": true,
+     "scope_absent": true
+    }
+   },
+   "records_verified": 32,
+   "sha256": {
+    "channel.bin": "7e2f1ff927006f75ebc1ab0664b5c8426cfab7f28a0d4f9ab6428c72c168bf5a",
+    "host-record.json": "7097327b604e81596c413d15f585b68a450e34fde51720a40499de3bc5994aac",
+    "verdict.json": "eb211b5005ce4ae1aeb44c0c4acf6427b6c854466b17654a090fdc05ea4c0ebe"
+   },
+   "stop": false,
+   "supervisor": {
+    "gateway": [
+     {
+      "decision": "worker:resolve",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:action-tarball",
+      "method": "GET",
+      "status": 200
+     },
+     {
+      "decision": "git:info-refs",
+      "method": "GET",
+      "status": 200
+     },
+     {
+      "decision": "git:upload-pack",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:completejob",
+      "method": "POST",
+      "status": 200
+     }
+    ],
+    "launches_and_refusals": [
+     {
+      "entry_label": "checkout-v4.4.0:dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "index": 1,
+      "launch_kind": "node",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 6972
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.265
+      },
+      "seq": [
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "stage": "main",
+      "workspace_sha256": "5ed60975b451ddce64115891058ecd7f29c29209722351aee47ec6e60567224c"
+     },
+     {
+      "path": "./.github/actions/post-recorder/main.js",
+      "refused": "entry_path_invalid",
+      "seq": 13
+     },
+     {
+      "index": 2,
+      "launch_kind": "shell",
+      "output_bytes": {
+       "stderr": 116,
+       "stdout": 0
+      },
+      "result": {
+       "code": 1,
+       "outcome": "exited",
+       "seconds": 0.041
+      },
+      "script_sha256": "7f5d34370d602bbc1cc4bc01f649c05957fdf0ac74554ae635b25d244e85476a",
+      "seq": [
+       14,
+       15,
+       16,
+       17,
+       18
+      ],
+      "template": "bash-default",
+      "workspace_sha256": "5ed60975b451ddce64115891058ecd7f29c29209722351aee47ec6e60567224c"
+     },
+     {
+      "path": "./.github/actions/post-recorder/post.js",
+      "refused": "entry_path_invalid",
+      "seq": 19
+     },
+     {
+      "entry_label": "checkout-v4.4.0:dist/index.js",
+      "entry_sha256": "ff743df9891fd49ffdf6e6bb11ad574bce26a13862ede59474201ef4c9ae029e",
+      "index": 3,
+      "launch_kind": "node",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 1732
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.136
+      },
+      "seq": [
+       20,
+       21,
+       22,
+       23,
+       24
+      ],
+      "stage": "post",
+      "workspace_sha256": "5ed60975b451ddce64115891058ecd7f29c29209722351aee47ec6e60567224c"
+     }
+    ],
+    "seconds": {
+     "job": 5.34,
+     "setup": 5.18
+    },
+    "teardown_verified": true,
+    "worker_claim": "failure",
+    "workspace": {
+     ".github/actions/post-recorder/action.yml": {
+      "sha256": "d39d630adb42326b2fadd9bb999a3f895dcd47991a2372ffcdea7063380db90b",
+      "size": 181
+     },
+     ".github/actions/post-recorder/main.js": {
+      "sha256": "0db76030cb334816200484073268fbc6c3450a8ae7f0939ce84dd12e6ecf4c95",
+      "size": 373
+     },
+     ".github/actions/post-recorder/post.js": {
+      "sha256": "24df24049d8608377e70af392fd1bd49176e216cd89e523c35703892ef2a3725",
+      "size": 372
+     },
+     ".github/workflows/lifecycle.yml": {
+      "sha256": "ae781fa3b2e9f8af552fabebf623325112a635a7282a9c96cab53b8d8a62d74e",
+      "size": 909
+     }
+    }
+   },
+   "verdict": {
+    "as_expected": false,
+    "case": "W03",
+    "expected_reasons": [],
+    "expected_verdict": "pass",
+    "observed_launches": 3,
+    "reasons": [
+     "launch_kind:2",
+     "launch_kind:3",
+     "launch_refused:entry_path_invalid",
+     "missing_launch:4",
+     "workspace:evidence/always",
+     "workspace:evidence/failing",
+     "workspace:evidence/recorder-main",
+     "workspace:evidence/recorder-post",
+     "workspace:evidence/tolerated"
+    ],
+    "verdict": "rejected"
+   }
+  },
+  {
+   "case": "W04",
+   "host": {
+    "failed_checks": [],
+    "guest_wall_seconds": 26.421,
+    "io": {
+     "rbps": "100000000",
+     "wbps": "50000000"
+    },
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "permit": "sent",
+    "seconds": {
+     "cleanup": 0.635,
+     "total": 26.63
+    },
+    "serial_bytes": {
+     "channel": 36223,
+     "console": 891
+    },
+    "teardown": {
+     "domain_absent": true,
+     "owned_removed": true,
+     "process_absent": true,
+     "scope_absent": true
+    }
+   },
+   "records_verified": 27,
+   "sha256": {
+    "channel.bin": "648c3738c35c02d799f7ff39baf162dc284cfd3aab2c28eb0a712cae27616724",
+    "host-record.json": "0073ec04bee2b69a466d0abbef7a560e88fc4c08738ab6f76fe6a87762dad604",
+    "verdict.json": "5de7def59c489dbc4270f1af4bca264d648e61c5180e5e296d0f0e45a2b81bc1"
+   },
+   "stop": true,
+   "supervisor": {
+    "artifact": {
+     "finalized": false,
+     "name": "green"
+    },
+    "gateway": [
+     {
+      "decision": "worker:resolve",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:action-tarball",
+      "method": "GET",
+      "status": 200
+     },
+     {
+      "decision": "artifact:CreateArtifact",
+      "method": "POST",
+      "status": 200
+     },
+     {
+      "decision": "worker:completejob",
+      "method": "POST",
+      "status": 200
+     }
+    ],
+    "launches_and_refusals": [
+     {
+      "index": 1,
+      "launch_kind": "shell",
+      "output_bytes": {
+       "stderr": 0,
+       "stdout": 0
+      },
+      "result": {
+       "code": 0,
+       "outcome": "exited",
+       "seconds": 0.03
+      },
+      "script_sha256": "151c92794dadbf42341eb03ffadfe1c259cd12c4b7433b2a2f9d06b97ff45df6",
+      "seq": [
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "template": "bash-default",
+      "workspace_sha256": "78eabcc5b350fedbfba42660775734ee9ac53988aa431b9700e4216bcfa9164f"
+     },
+     {
+      "entry_label": "upload-artifact-v4.6.2:dist/upload/index.js",
+      "entry_sha256": "0165b8a75330f3228f2c7a234b4ff8a107b9139c2b519147f4c8e9fe99b262d8",
+      "index": 2,
+      "launch_kind": "node",
+      "output_bytes": {
+       "stderr": 196,
+       "stdout": 2116
+      },
+      "result": {
+       "code": 1,
+       "outcome": "exited",
+       "seconds": 0.153
+      },
+      "seq": [
+       13,
+       14,
+       15,
+       16,
+       17
+      ],
+      "stage": "main",
+      "workspace_sha256": "78eabcc5b350fedbfba42660775734ee9ac53988aa431b9700e4216bcfa9164f"
+     }
+    ],
+    "seconds": {
+     "job": 7.339,
+     "setup": 5.295
+    },
+    "teardown_verified": true,
+    "worker_claim": "failure",
+    "workspace": {
+     "color": {
+      "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2",
+      "size": 6
+     }
+    }
+   },
+   "verdict": {
+    "as_expected": false,
+    "case": "W04",
+    "expected_reasons": [],
+    "expected_verdict": "pass",
+    "observed_launches": 2,
+    "reasons": [
+     "gateway_missing:artifact:FinalizeArtifact",
+     "gateway_missing:blob:put",
+     "job_result_mismatch",
+     "launch_outcome:2",
+     "service_state",
+     "transfer_bytes:artifact_upload",
+     "transfer_order:artifact_upload"
+    ],
+    "verdict": "rejected"
+   }
+  }
+ ],
+ "frozen_manifest_sha256": "46cf0a033914dd4bb3de29066b1061cb0fb9e5313f2a3264e01281c600ebfecf",
+ "reservations": 4,
+ "revision": "55c8f1b577d608237f78442e2f4103fa013f08af",
+ "stop": "sequence_stopped: W04",
+ "unattempted": [
+  "W05",
+  "W06",
+  "W07",
+  "W08",
+  "W09",
+  "W10",
+  "W11",
+  "W12"
+ ]
+}

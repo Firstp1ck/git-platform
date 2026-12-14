@@ -1,5 +1,7 @@
 # Worker integration: offline decision record
 
+**Trial update.** This record covers the design and offline checks before guest verification. The [subsequent trial at `55c8f1b`](trial-2026-12-14.md) stopped at W04 after two matches and two failures. The original ledger is closed.
+
 Date: 2026-12-14. Branch `t3/integrate-protected-worker`. Design and frozen cases at `64df010` and `0c4ea5f`; first offline layers at `b126959`; the complete launch path at `68248a3`. The round-one corrections for the first Worker review are on branch `t3/worker-integration-round-one-fixes`, based on `55f8766`.
 
 ## Answer
@@ -8,7 +10,7 @@ We can adapt the stock `Runner.Worker` 2.339.0 to the protected supervisor witho
 
 All five engineering items of the earlier "Remaining work" list are now implemented: the guest executor, `gp-wenter` with the runner's tree, the Worker domain and its driver, the gateway listeners in separate network namespaces, and the seed builder and KVM launcher on the new ledger. After the round-one corrections they pass 125 offline tests (the 87 earlier tests unchanged, plus 38 new) with 0 skipped. The reused confined suite still passes its 115 tests.
 
-**No guest has started.** Guest start count for this work: 0. No QEMU, virsh, Worker, workflow step, action, network or real ledger was used. Everything below "Verified offline" was checked with synthetic data, scripted layers, a stub QEMU and temporary ledgers. The first real evidence will come from the parent's guest trials (item 6).
+The offline phase used synthetic data, scripted layers, a stub QEMU and temporary ledgers. No guest started during that phase.
 
 Confidence: 60/100 that the first guest runs of the frozen cases pass as expected without code changes. The round-one corrections close the defects the review found, but they add privileged guest code (Git install, checkout reads, peer checks) that has also never run. The privileged guest operations (`GuestOps`, `HostOps` and the non-dry `gp-wenter` modes) have never run, and the first boot usually finds environment gaps. Confidence: 85/100 that whatever fails can be fixed inside the harness, without a Worker fork. Confidence: 90/100 that the offline checks described here are accurate, because each was run in this revision.
 
@@ -145,9 +147,9 @@ Not established by this round: `net_is_job`, the bounded teardown order and the 
 - **Guest seconds.** Setup and job seconds come from the signed supervisor record. The host measures total and cleanup.
 - **Memory.** The split (job 2560 MiB, Worker 640 MiB) is from the budget and has not been measured.
 
-## Remaining work
+## Handoff before the trial
 
-Item 6 belongs to the parent alone: an offline review of this revision, `approval.json` naming the reviewed revision, then the guest trials in ledger order. This worker did not start any of it. The implementation used about 3.5 of the 5 engineering days; round one used about 1 more, so about 4.5 are spent and about 0.5 remain for the guest-trial fixes. If a guest trial shows that the Worker's own scheduling or handler code must change, that triggers the stop rule.
+The integration owner reviewed the corrections, recorded approval for `55c8f1b` and ran the cases in ledger order. The two rounds of corrections brought the implementation estimate to 4.85 of five engineering days. The requirement to stop if the adapter needs to replace upstream scheduling or handler logic still applies.
 
 ## Alternatives and costs
 
