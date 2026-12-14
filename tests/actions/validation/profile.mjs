@@ -37,12 +37,23 @@ const KNOWN_RUNTIMES = set("node12", "node16", "docker");
 const DISPATCH_TYPES = set("string", "boolean", "number", "choice");
 const CALL_TYPES = set("string", "boolean", "number");
 
+/** Literal YAML type of a call input value; expressions are never evaluated. */
+function literalType(node) {
+  if (!isScalar(node) || node.value === null) return "other";
+  if (typeof node.value === "string") return node.value.includes("${{") ? "expression" : "string";
+  return typeof node.value === "boolean" || typeof node.value === "number" ? typeof node.value : "other";
+}
+
 /**
  * Walk one guarded document.
  *
- * Returns { diagnostics, references, callable }. Diagnostics lack the file
- * field; each unsupported key carries `known` so the caller can drop keys
- * whose validity only the GitHub parser can decide.
+ * Returns { diagnostics, references, callable, inputs }. Diagnostics lack
+ * the file field; each unsupported key carries `known` so the caller can
+ * drop keys whose validity only the GitHub parser can decide. inputs lists
+ * the on.workflow_call input declarations as { name, required, type }, and
+ * each workflow reference carries `with`: the supplied input names with
+ * their key location and literal value type, or undefined when an
+ * expression key or non-mapping hides them.
  */
 export function checkProfile(guard, kind, file) {
   const { doc, lineCounter } = guard;
@@ -82,7 +93,10 @@ export function checkProfile(guard, kind, file) {
   // the alias rather than its anchor when the value is aliased.
   const wrongType = (e) => report(e.node, e.path, "invalid", "invalid-type", "value has the wrong YAML type for this position", `${kind}.schema`);
   const literalUses = (e, refKind) => {
-    if (typedScalar(e.value)) return wrongType(e);
+    if (typedScalar(e.value)) {
+      wrongType(e);
+      return undefined;
+    }
     const ref = str(e.value);
     if (ref === undefined) return;
     if (ref.trim() === "") {
@@ -93,7 +107,22 @@ export function checkProfile(guard, kind, file) {
       report(e.node, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
       return;
     }
-    references.push({ kind: refKind, ref, file, path: e.path, ...at(e.node) });
+    const reference = { kind: refKind, ref, file, path: e.path, ...at(e.node) };
+    references.push(reference);
+    return reference;
+  };
+  // Supplied call inputs with the literal type of each value. The graph
+  // compares them with the callee's declarations; values never leave here.
+  // undefined means the names cannot be known statically, so no comparison.
+  const callWith = (e) => {
+    if (!e) return [];
+    if (!isMap(e.value)) return undefined;
+    const supplied = [];
+    for (const input of entries(e.value, e.path)) {
+      if (input.name.includes("${{")) return undefined;
+      supplied.push({ name: input.name, path: input.path, ...at(input.keyNode), type: literalType(input.value) });
+    }
+    return supplied;
   };
   const gateShell = (e) => {
     const shell = str(e.value);
@@ -116,25 +145,28 @@ export function checkProfile(guard, kind, file) {
     }
   };
 
-  const gateInputs = (map, path, rules, types) => {
+  const gateInputs = (map, path, rules, types, declared) => {
     for (const input of entries(map, path)) {
       const keys = gateKeys(input.value, input.path, rules, "input-key", "input");
       const type = keys.get("type");
       const t = type && str(type.value);
       if (type && t !== undefined && !types.has(t))
         report(type.value, type.path, "unsupported", "input-type", "input type is outside the local static profile", "input.type");
+      const required = keys.get("required");
+      declared?.push({ name: input.name, required: isScalar(required?.value) && required.value.value === true, type: t ?? null });
     }
   };
   const gateEventOptions = (name, value, path) => {
     for (const option of entries(value, path)) {
       if (name === "workflow_dispatch" && option.name === "inputs") gateInputs(option.value, option.path, DISPATCH_INPUT, DISPATCH_TYPES);
-      else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES);
+      else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES, inputs);
       else if (name === "workflow_call" && option.name === "outputs") {
         for (const out of entries(option.value, option.path)) gateKeys(out.value, out.path, CALL_OUTPUT, "output-key", "output");
       } else report(option.keyNode, option.path, "unsupported", "event-option", "event option is outside the local static profile", `event.${name}.${option.name}`);
     }
   };
   let callable = false;
+  const inputs = [];
   const gateEvent = (name, node, path) => {
     if (name === "workflow_call") callable = true;
     if (!EVENTS.has(name)) report(node, path, "unsupported", "event", "event is outside the local static profile", `event.${name}`);
@@ -160,7 +192,10 @@ export function checkProfile(guard, kind, file) {
   const gateJob = (job) => {
     const isCall = isMap(job.value) && entries(job.value, job.path).some((x) => x.name === "uses");
     const keys = gateKeys(job.value, job.path, isCall ? CALL_JOB : JOB, "job-key", "job");
-    if (isCall) literalUses(keys.get("uses"), "workflow");
+    if (isCall) {
+      const reference = literalUses(keys.get("uses"), "workflow");
+      if (reference) reference.with = callWith(keys.get("with"));
+    }
     const runsOn = keys.get("runs-on");
     if (runsOn) {
       const label = str(runsOn.value);
@@ -286,5 +321,5 @@ export function checkProfile(guard, kind, file) {
       }
     }
   }
-  return { diagnostics, references, callable };
+  return { diagnostics, references, callable, inputs };
 }

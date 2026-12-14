@@ -386,3 +386,26 @@ test("run commands must not be blank", async () => {
   // Missing composite steps already has the parser's diagnosis.
   assert.equal(brief(await check(action(""), "action", "a/action.yml")).length, 1);
 });
+
+test("call inputs carry names, key locations and literal types but no values", async () => {
+  const decl = await check("on:\n  workflow_call:\n    inputs:\n      a:\n        type: boolean\n        required: true\n      b:\n        type: number\n      c:\n        type: string\n        required: false\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
+  assert.deepEqual(decl.inputs, [
+    { name: "a", required: true, type: "boolean" },
+    { name: "b", required: false, type: "number" },
+    { name: "c", required: false, type: "string" },
+  ]);
+  const r = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      t: true\n      n: 2\n      s: SECRET-VALUE\n      e: ${{ github.ref }}\n      z:\n  bare:\n    uses: ./.github/workflows/w.yml\n");
+  assert.deepEqual(r.references.map((x) => x.with), [
+    [
+      { name: "t", path: "jobs.call.with.t", line: 7, column: 7, type: "boolean" },
+      { name: "n", path: "jobs.call.with.n", line: 8, column: 7, type: "number" },
+      { name: "s", path: "jobs.call.with.s", line: 9, column: 7, type: "string" },
+      { name: "e", path: "jobs.call.with.e", line: 10, column: 7, type: "expression" },
+      { name: "z", path: "jobs.call.with.z", line: 11, column: 7, type: "other" },
+    ],
+    [],
+  ]);
+  assert.doesNotMatch(JSON.stringify(r.references), /SECRET-VALUE/);
+  const dynamic = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      ${{ x }}: 1\n");
+  assert.equal(dynamic.references[0].with, undefined);
+});

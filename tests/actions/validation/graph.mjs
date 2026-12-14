@@ -29,6 +29,10 @@ const DIAGNOSTIC_FIELDS = ["file", "line", "column", "path", "key", "kind", "cod
 const REFERENCE_FIELDS = ["kind", "ref", "file", "path", "line", "column"];
 const KINDS = new Set(["invalid", "unsupported"]);
 const REFERENCE_KINDS = new Set(["workflow", "action"]);
+const INPUT_TYPES = new Set(["string", "boolean", "number"]);
+const SUPPLIED_TYPES = new Set(["string", "boolean", "number", "expression", "other"]);
+const INPUT_NAME = /^[A-Za-z0-9_-]{1,100}$/;
+const CALL_INPUTS = "workflows.call-inputs";
 // Path and key for findings about a whole file that no reference points to,
 // which only happens for the root.
 const FILE_PATH = "$";
@@ -69,7 +73,9 @@ export async function resolveRepository(repository) {
  *
  * `checkDocument(file, bytes, kind)` is document.mjs's checker: `file` is a
  * repository-relative POSIX path, `bytes` the original Buffer and `kind`
- * "workflow" or "action". It must return { diagnostics, references, callable }.
+ * "workflow" or "action". It must return { diagnostics, references, callable }
+ * and may add `inputs` declarations and per-reference `with` details, which
+ * enable the reusable-call input checks.
  *
  * Returns { version: 1, status, executable: false, files, pins, diagnostics }
  * with files sorted by path, pins by reference and diagnostics by location.
@@ -144,10 +150,39 @@ class Graph {
       if (!child) continue;
       if (ref.kind === "workflow" && !child.callable) {
         this.add(ref, "invalid", "workflow_not_callable", `${file} does not declare on.workflow_call`, capability);
+      } else if (ref.kind === "workflow") {
+        this.checkInputs(ref, child, file);
       }
       active.add(key);
       await this.visit(child, depth + 1, active);
       active.delete(key);
+    }
+  }
+
+  /**
+   * Compare one call's supplied inputs with the callee's declarations, as the
+   * pinned parser's convertWorkflowJobInputs does: names match
+   * case-insensitively, a missing required input is reported at the caller's
+   * uses and an undeclared one at its key. A boolean or number input given a
+   * literal of another type is also refused; expressions are never evaluated,
+   * and a string input accepts any scalar because GitHub's conversion of
+   * typed literals to strings is not established offline.
+   * Skipped when either side lacks static input details.
+   */
+  checkInputs(ref, child, file) {
+    if (!Array.isArray(ref.with) || !Array.isArray(child.inputs)) return;
+    const declared = new Map(child.inputs.map((i) => [i.name.toLowerCase(), i]));
+    const supplied = new Set(ref.with.map((w) => w.name.toLowerCase()));
+    for (const [lower, input] of declared) {
+      if (input.required && !supplied.has(lower))
+        this.add(ref, "invalid", "input_required", `${file} requires input ${inputName(input.name)}, which this call does not provide`, CALL_INPUTS);
+    }
+    for (const w of ref.with) {
+      const at = { file: ref.file, line: w.line, column: w.column, path: w.path };
+      const input = declared.get(w.name.toLowerCase());
+      if (!input) this.add(at, "invalid", "input_unknown", `${file} does not declare input ${inputName(w.name)}`, CALL_INPUTS);
+      else if ((input.type === "boolean" || input.type === "number") && INPUT_TYPES.has(w.type) && w.type !== input.type)
+        this.add(at, "invalid", "input_type", `input ${inputName(w.name)} of ${file} expects a ${input.type}, not a ${w.type} literal`, CALL_INPUTS);
     }
   }
 
@@ -381,7 +416,7 @@ function checkResult(file, kind, result) {
     throw new ValidationSetupError("checker_contract", `the document checker returned ${what} for ${file}`);
   };
   if (!result || typeof result !== "object") fail("no result object");
-  const { diagnostics, references, callable } = result;
+  const { diagnostics, references, callable, inputs } = result;
   if (!Array.isArray(diagnostics) || !Array.isArray(references)) fail("non-array diagnostics or references");
   if (typeof callable !== "boolean") fail("a non-boolean callable");
   for (const d of diagnostics) {
@@ -404,13 +439,41 @@ function checkResult(file, kind, result) {
       if (!ok) fail(`an invalid reference ${f}`);
     }
   }
+  // Input details are optional so a checker without them still works; when
+  // present they must be well formed, because the graph reports from them.
+  if (inputs !== undefined) {
+    if (!Array.isArray(inputs)) fail("non-array inputs");
+    for (const i of inputs) {
+      const ok = i && typeof i.name === "string" && i.name !== "" && typeof i.required === "boolean" && (i.type === null || typeof i.type === "string");
+      if (!ok) fail("an invalid input declaration");
+    }
+  }
+  for (const r of references) {
+    if (r.with === undefined) continue;
+    if (r.kind !== "workflow" || !Array.isArray(r.with)) fail("invalid supplied inputs");
+    for (const w of r.with) {
+      const ok = w && typeof w.name === "string" && w.name !== "" && typeof w.path === "string" && w.path !== ""
+        && Number.isInteger(w.line) && w.line >= 1 && Number.isInteger(w.column) && w.column >= 1 && SUPPLIED_TYPES.has(w.type);
+      if (!ok) fail("an invalid supplied input");
+    }
+  }
   const ordered = references
-    .map((r) => Object.fromEntries(REFERENCE_FIELDS.map((f) => [f, r[f]])))
+    .map((r) => {
+      const out = Object.fromEntries(REFERENCE_FIELDS.map((f) => [f, r[f]]));
+      if (r.with !== undefined) out.with = r.with.map(({ name, path, line, column, type }) => ({ name, path, line, column, type }));
+      return out;
+    })
     .sort((a, b) => a.line - b.line || a.column - b.column || cmp(a.path, b.path));
-  return { diagnostics, references: ordered, callable: kind === "workflow" && callable };
+  return {
+    diagnostics,
+    references: ordered,
+    callable: kind === "workflow" && callable,
+    inputs: inputs?.map(({ name, required, type }) => ({ name, required, type })),
+  };
 }
 
 const docKey = (kind, file) => `${kind}\0${file}`;
+const inputName = (name) => (INPUT_NAME.test(name) ? name : "with an unusual name");
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Last mapping key of a logical path: jobs.a.steps[0].uses -> uses. */

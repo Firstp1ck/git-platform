@@ -48,3 +48,77 @@ test("blank or typed uses is an invalid result, not a checker contract failure",
     ], v);
   }
 });
+
+const CALLEE = ".github/workflows/callee.yml";
+const callee = "on:\n  workflow_call:\n    inputs:\n      Flag:\n        type: boolean\n        required: true\n      count:\n        type: number\n        required: false\n      label:\n        type: string\n        default: x\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+const caller = (jobs) => `on: push\njobs:\n${jobs}`;
+const call = (id, withBody, extra = "") => `  ${id}:\n${extra}    uses: ./${CALLEE}\n${withBody === undefined ? "" : `    with:\n${withBody}`}`;
+
+test("local calls that supply declared inputs are valid, matching names case-insensitively", async () => {
+  const r = await validate({
+    [ROOT]: caller(call("a", "      flag: false\n      COUNT: 3\n      label: ${{ github.ref }}\n") + call("b", "      Flag: ${{ github.event_name == 'push' }}\n      count: ${{ 1 }}\n")),
+    [CALLEE]: callee,
+  });
+  assert.deepEqual(brief(r), []);
+  assert.equal(r.status, "valid");
+});
+
+test("a missing required input is invalid at the caller's uses, an undeclared one at its key", async () => {
+  const r = await validate({
+    [ROOT]: caller(call("a", "      count: 1\n      extra: x\n") + call("b")),
+    [CALLEE]: callee,
+  });
+  assert.equal(r.status, "invalid");
+  assert.deepEqual(brief(r), [
+    `invalid:input_required@${ROOT}:4:jobs.a.uses`,
+    `invalid:input_unknown@${ROOT}:7:jobs.a.with.extra`,
+    `invalid:input_required@${ROOT}:9:jobs.b.uses`,
+  ]);
+  assert.deepEqual(r.diagnostics.map((d) => [d.column, d.key, d.capability]), [
+    [11, "uses", "workflows.call-inputs"],
+    [7, "extra", "workflows.call-inputs"],
+    [11, "uses", "workflows.call-inputs"],
+  ]);
+  assert.match(r.diagnostics[0].reason, /Flag/);
+});
+
+test("unambiguous literal type mismatches are invalid; expressions and strings for string inputs pass", async () => {
+  const r = await validate({
+    [ROOT]: caller(call("a", "      flag: 'true'\n      count: true\n      label: 7\n") + call("b", "      flag: 1\n      count: '3'\n")),
+    [CALLEE]: callee,
+  });
+  assert.deepEqual(brief(r), [
+    `invalid:input_type@${ROOT}:6:jobs.a.with.flag`,
+    `invalid:input_type@${ROOT}:7:jobs.a.with.count`,
+    `invalid:input_type@${ROOT}:12:jobs.b.with.flag`,
+    `invalid:input_type@${ROOT}:13:jobs.b.with.count`,
+  ]);
+});
+
+test("every call edge is checked, including skipped, repeated and nested callers, without extra reads", async () => {
+  const calls = [];
+  const mid = ".github/workflows/mid.yml";
+  const r = await validate({
+    [ROOT]: caller(call("skipped", "      nope: 1\n", "    if: false\n") + call("ok", "      flag: true\n") + `  m:\n    uses: ./${mid}\n`),
+    [mid]: `on: workflow_call\njobs:\n${call("inner", "      count: 2\n")}${call("again", "      flag: true\n")}`,
+    [CALLEE]: callee,
+  }, calls);
+  assert.deepEqual(brief(r), [
+    `invalid:input_required@${ROOT}:5:jobs.skipped.uses`,
+    `invalid:input_unknown@${ROOT}:7:jobs.skipped.with.nope`,
+    `invalid:input_required@${mid}:4:jobs.inner.uses`,
+  ]);
+  assert.deepEqual(calls.sort(), [`workflow:${CALLEE}`, `workflow:${ROOT}`, `workflow:${mid}`]);
+  assert.deepEqual(r.files.map((f) => f.file), [CALLEE, ROOT, mid]);
+});
+
+test("a callee without declared inputs refuses every supplied name; reasons carry no values", async () => {
+  const secret = "SENTINEL-INPUT-4471";
+  const r = await validate({
+    [ROOT]: caller(call("a", `      flag: ${secret}\n      label: "${secret}"\n`)),
+    [CALLEE]: "on: [workflow_call]\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+  });
+  assert.deepEqual(brief(r), [`invalid:input_unknown@${ROOT}:6:jobs.a.with.flag`, `invalid:input_unknown@${ROOT}:7:jobs.a.with.label`]);
+  assert.doesNotMatch(JSON.stringify(r), new RegExp(secret));
+  assert.deepEqual(Object.keys(r), ["version", "status", "executable", "files", "pins", "diagnostics"]);
+});

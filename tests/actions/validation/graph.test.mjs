@@ -514,12 +514,30 @@ describe("document checker contract", () => {
     ["empty reason", async (file) => ({ ...ok, diagnostics: [{ file, line: 1, column: 1, path: "a", key: "a", kind: "invalid", code: "c", reason: "", capability: "x" }] })],
     ["foreign file", async () => ({ ...ok, diagnostics: [{ file: "other.yml", line: 1, column: 1, path: "a", key: "a", kind: "invalid", code: "c", reason: "r", capability: "x" }] })],
     ["bad reference kind", async (file) => ({ ...ok, references: [{ kind: "job", ref: "./x", file, path: "a", line: 1, column: 1 }] })],
+    ["non-array inputs", async () => ({ ...ok, inputs: {} })],
+    ["input without a boolean required", async () => ({ ...ok, inputs: [{ name: "a", required: "yes", type: "string" }] })],
+    ["supplied inputs on an action reference", async (file) => ({ ...ok, references: [{ kind: "action", ref: "./x", file, path: "a", line: 1, column: 1, with: [] }] })],
+    ["supplied input with an unknown type", async (file) => ({ ...ok, references: [{ kind: "workflow", ref: "./.github/workflows/x.yml", file, path: "a", line: 1, column: 1, with: [{ name: "a", path: "a.with.a", line: 1, column: 1, type: "date" }] }] })],
   ];
   for (const [name, checkDocument] of broken) {
     test(`rejects ${name}`, async () => {
       await assert.rejects(check(await makeRepo({ [ROOT]: "on: push\n" }), { checkDocument }), (e) => e instanceof ValidationSetupError && e.code === "checker_contract");
     });
   }
+
+  test("input checks need details from both the call and the callee", async () => {
+    const files = { [ROOT]: "on: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n", ".github/workflows/r.yml": callable() };
+    const details = (withCall, withCallee) => async (file, bytes, kind) => {
+      const r = await standIn()(file, bytes, kind);
+      if (withCall) r.references = r.references.map((x) => ({ ...x, with: [] }));
+      if (withCallee && file !== ROOT) r.inputs = [{ name: "need", required: true, type: "string" }];
+      return r;
+    };
+    assert.equal((await check(await makeRepo(files), { checkDocument: details(false, true) })).status, "valid");
+    assert.equal((await check(await makeRepo(files), { checkDocument: details(true, false) })).status, "valid");
+    const both = await check(await makeRepo(files), { checkDocument: details(true, true) });
+    assert.deepEqual(both.diagnostics.map((d) => [d.file, d.line, d.code, d.reason]), [[ROOT, 4, "input_required", ".github/workflows/r.yml requires input need, which this call does not provide"]]);
+  });
 
   test("a throwing checker is a setup error without its message", async () => {
     const dir = await makeRepo({ [ROOT]: "on: push\n" });
