@@ -25,6 +25,7 @@ This revision contains the whole launch path: host launcher, seed, guest supervi
 | `wbudget.py`, `effective_budget.json` | host | Overlay on `frozen/budget.json` that applies the owner's stricter limits (setup 120 s) without changing the frozen file. |
 | `wledger.py` | host | Fresh exclusive ledger for the 12 starts. It enforces fixed order, the cap of 12, no retries, dependency skips and stop rules. A reservation must carry the ledger's revision and authorization; the live directory is fixed and cannot be overridden. |
 | `preflight.py` | host | Read-only. Verifies the frozen set and pins, checks for a clean checkout, checks that HEAD matches the revision in the parent's `approval.json`, checks ledger order and the offline-only rule, and checks that the launcher and its dependencies exist. It never creates an approval or a ledger. |
+| `wgitcheck.py` | guest | F9 checkout facts from plain reads of `.git` (HEAD, commit tree, index, config) and the worktree, without running `git`. Records only booleans, counts and object IDs, never the token. |
 | `wvalidate.py` | host | Verdict from verified signed records and the host record only, compared with the frozen expectation. It refuses host errors, an exceeded budget and unproved teardown, and binds the Worker's claim to the observed exec, exit and frames. |
 
 ## Commands
@@ -32,9 +33,10 @@ This revision contains the whole launch path: host launcher, seed, guest supervi
 Run these from the repository root. Each is bounded by `timeout`.
 
 ```sh
-# All offline tests (87, 0 skipped with the dependency cache present). They use
+# All offline tests (125, 0 skipped with the dependency cache present). They use
 # scripted and stub layers, a real Unix socket, real gp-wenter dry runs, a stub
-# QEMU that speaks HMP, and synthetic ledgers in temporary directories.
+# QEMU that speaks HMP, synthetic ledgers and a synthetic local Git repository
+# in temporary directories.
 t3-build timeout 600s python3 -IB -W error::ResourceWarning \
   tests/actions/spike/harness/worker_integration/test_worker_integration.py
 
@@ -61,9 +63,9 @@ The compile tests and the custom-shell negative control need the pinned parser a
 
 - Guest: 3584 MiB RAM, 2 vCPUs, an 8 GiB sparse job disk, no NIC. Job cgroup 2560 MiB and 512 pids; Worker cgroup 640 MiB and 128 pids; no swap.
 - Time: setup 120 s, job 900 s, cleanup 60 s, boot margin 180 s; the watchdog fires at 1260 s. No retries and no development boots.
-- Seed: about 144 MB (measured for W02 offline), built under the run's scratch directory and deleted with it.
+- Seed: about 144 MB for W02 (measured offline before the five Git packages were added; not remeasured), built under the run's scratch directory and deleted with it.
 - Host tools: `qemu-system-x86_64`, `systemd-run`, `virsh`, `~/.local/bin/t3-vm-check`, `bsdtar`, `xorriso`, `gcc` with static glibc, `git`. Preflight reports any that are missing.
-- The guest ISO must also contain `unshare`, `git-http-backend`, `mkfs.ext4` and `ip`. This has not been checked.
+- The verified guest ISO contains `unshare`, `mkfs.ext4`, `ip` and `zstd` but no Git. The seed carries the five pinned Git and dependency packages (`evidence/pins.json`), which the supervisor checks by digest, unpacks under `/usr` without replacing ISO files and checks for missing libraries before the job. That step has only run against fakes.
 
 ## Rules the code keeps
 
@@ -71,4 +73,6 @@ The compile tests and the custom-shell negative control need the pinned parser a
 - A launch that does not match a template is refused before anything runs, and the refusal is a validator reason. Examples are another shell, extra arguments, `--no-maglev`, a script outside the Worker temp directory, and a node entry outside the action and workspace trees or not in the pins.
 - An unsupported protocol attempt fails certification, even when the case expects the attempt (W09).
 - Raw tokens and keys never appear in records, logs or the host record; W12's fixture env is recorded by name only.
-- Every wait has a deadline: server accept and read ticks, the detach grace, the client connect timeout and reconnect count, the step deadline passed to the executor, and the compile and git timeouts.
+- Every wait has a deadline: server accept and read ticks, the detach grace, the client connect timeout and reconnect count, the step deadline passed to the executor, the compile and git timeouts, the cancel thread, the reply-pipe drain and the Worker wait after its kill.
+- An integrity fault (unverified cleanup, missing evidence, a host or binding error) stops the sequence. A clean semantic mismatch is recorded and later independent cases continue; a case whose dependency did not pass is skipped before compile or import.
+- After a launch with unverified cleanup, a failed copy-back or an unreaped process, the executor halts and the server refuses every later launch as `executor_halted`.

@@ -11,6 +11,7 @@ child. The admission compile tests run the read-only runner-job.mjs compiler
 with the pinned parser and skip when that cache is absent.
 """
 
+import atexit
 import base64
 import hashlib
 import json
@@ -45,6 +46,7 @@ import wdomain  # noqa: E402
 import wexec  # noqa: E402
 import wsupervisor  # noqa: E402
 import wbudget  # noqa: E402
+import wgitcheck  # noqa: E402
 import wvalidate  # noqa: E402
 from wiproto import Refused  # noqa: E402
 
@@ -1054,17 +1056,99 @@ def ideal_reservation(case):
     return {"case": case["id"], "seq": CASES["order"].index(case["id"]), "revision": "rev"}
 
 
+IDEAL_BLOB = {"bytes": 4321, "sha256": "b" * 64}
+IDEAL_VERSION = "9" * 64
+IDEAL_IMPORT = "a" * 64
+IDEAL_EXPORT = b"synthetic-export"
+# The frame of the FakeOps job message "{}", so supervisor and validator tests share one binding.
+IDEAL_JOB_FRAME = {"bytes": len(wdomain.frame(wdomain.MESSAGE_JOB, "{}")),
+                   "sha256": hashlib.sha256(wdomain.frame(wdomain.MESSAGE_JOB, "{}")).hexdigest()}
+
+
 def ideal_host(case):
     host = {"case": case["id"], "run_id": RUN_ID, "reservation": ideal_reservation(case), "errors": [],
             "seconds": {"setup": 50.0, "job": 100.0, "cleanup": 10.0, "total": 200.0}, "watchdog_fired": False,
             "teardown": {"scope_absent": True, "process_absent": True, "domain_absent": True, "owned_removed": True},
-            "permit": "sent", "serial_bytes": {"console": 1000, "channel": 2000}}
+            "permit": "sent", "permit_ack": True, "launcher_exit": 0,
+            "serial_bytes": {"console": 1000, "channel": 2000}, "serial_complete": {"console": True, "channel": True},
+            "job_frame": dict(IDEAL_JOB_FRAME),
+            "checks": {name: {"pass": True} for name in ("vm_check", "qemu_binary", "qemu_devices",
+                                                          "vm_state_location", "qemu_paused")}}
+    host["checks"].update(
+        host_cgroup={"values": dict(wvalidate.HOST_ACTUAL), "in_t3build_slice": True, "pass": True},
+        host_parent_io={"limits": {"rbps": str(100 * 1024 * 1024), "wbps": str(50 * 1024 * 1024)}, "pass": True},
+        serial_before_permit={"console": 0, "channel": 0})
+    if case.get("imports_service_state"):
+        host["service_import_sha256"] = IDEAL_IMPORT
+    if case.get("exports_service_state"):
+        host["service_export"] = {"stored": True, "sha256": hashlib.sha256(IDEAL_EXPORT).hexdigest(),
+                                  "size": len(IDEAL_EXPORT)}
     if case.get("permit") == "withhold":
         host.update(permit="withheld", seconds={"cleanup": 1.0, "total": 5.0}, serial_bytes={"console": 0, "channel": 0},
                     paused_refusal={"mismatch": {"pids_max": {"expected": "256", "observed": "512"}},
                                     "status": "paused (prelaunch)", "cont_sent": False, "quit": "normal",
                                     "launcher_exit": 0})
+        host["checks"]["host_cgroup"]["pass"] = False
+        for key in ("permit_ack", "launcher_exit", "serial_complete", "job_frame"):
+            host.pop(key)
     return host
+
+
+def ideal_decisions(case):
+    """Gateway decisions a correct run would record, with the sanitised transfer facts in protocol order."""
+    blob = dict(IDEAL_BLOB)
+    final_hash = f"sha256:{blob['sha256']}"
+    out = []
+    for label in case["expected"].get("gateway", {}).get("required", []):
+        if label.startswith(("denied:", "legacy:")):
+            out.append({"decision": label, "method": "POST", "status": 401 if label == "denied:token_invalid" else 403})
+        elif label.startswith("git:"):
+            out.append({"decision": label, "method": "GET" if label == "git:info-refs" else "POST", "status": 200})
+        elif label == "blob:put":
+            out.append({"decision": label, "method": "PUT", "status": 201, "comp": None, **blob})
+        elif label == "blob:get":
+            out.append({"decision": label, "method": "GET", "status": 200, "comp": None, **blob})
+        elif label == "artifact:FinalizeArtifact":
+            out.append({"decision": label, "method": "POST", "status": 200, "size": str(blob["bytes"]),
+                        "hash": final_hash})
+        elif label == "artifact:ListArtifacts":
+            out.append({"decision": label, "method": "POST", "status": 200, "fields": ["name_filter"], "listed": 1})
+            if "artifact:GetSignedArtifactURL" in case["expected"]["gateway"]["required"]:
+                out.append({"decision": label, "method": "POST", "status": 200, "fields": ["id_filter"], "listed": 1})
+        elif label == "artifact:GetSignedArtifactURL":
+            out.append({"decision": label, "method": "POST", "status": 200, "url_issued": True})
+        elif label.startswith("cache:"):
+            entry = {"decision": label, "method": "POST", "status": 200, "key_sha256": "c" * 64,
+                     "version": IDEAL_VERSION}
+            if label == "cache:GetCacheEntryDownloadURL":
+                entry.update(restore_keys=0, hit="blob:get" in case["expected"]["gateway"]["required"])
+            if label == "cache:FinalizeCacheEntryUpload":
+                entry["size"] = blob["bytes"]
+            out.append(entry)
+        else:
+            out.append({"decision": label, "method": "POST", "status": 200})
+    # Cache lookups come first and a download precedes the next upload, as actions/cache does.
+    order = {"cache:GetCacheEntryDownloadURL": 0, "blob:get": 1, "cache:CreateCacheEntry": 2}
+    if any(d["decision"].startswith("cache:") for d in out):
+        out.sort(key=lambda d: order.get(d["decision"], 3))
+    return out
+
+
+def ideal_summary(case):
+    exp = case["expected"]
+    summary = json.loads(json.dumps(exp.get("service_state_after", {"artifacts": [], "caches": []})))
+    blob = {"blob_size": IDEAL_BLOB["bytes"], "blob_sha256": IDEAL_BLOB["sha256"]}
+    labels = exp.get("gateway", {}).get("required", [])
+    if "artifact:GetSignedArtifactURL" in labels and not summary["artifacts"]:
+        summary["artifacts"] = [{"name": "green", "finalized": True}]
+    for item in summary["artifacts"]:
+        if item.get("finalized"):
+            item.update(size=IDEAL_BLOB["bytes"], hash=f"sha256:{IDEAL_BLOB['sha256']}", **blob)
+    for item in summary["caches"]:
+        if item.get("finalized"):
+            item.update(version=IDEAL_VERSION, size=IDEAL_BLOB["bytes"], **blob)
+    summary.update(complete=True, errors=[])
+    return summary
 
 
 def ideal_records(case):
@@ -1076,10 +1160,20 @@ def ideal_records(case):
     out = [{"kind": "case_bind", "case": case["id"], "authorization": CASES["authorization"],
             "revision": reservation["revision"], **{k: compiled[k] for k in
                                                     ("job_sha256", "spec_sha256", "run_backend", "job_backend")}}]
+    out += [{"kind": "phase", "name": "setup"}, {"kind": "phase", "name": "seed_unmounted", "unmounted": True},
+            {"kind": "git_installed", "packages": dict(SYNTHETIC_GIT_PACKAGES),
+             "binaries": list(wsupervisor.GIT_BINARIES)},
+            {"kind": "service_state_before", "mode": "import", "sha256": IDEAL_IMPORT, "artifacts": 1, "caches": 1,
+             "next_id": 2} if case.get("imports_service_state") else
+            {"kind": "service_state_before", "mode": "fresh", "artifacts": 0, "caches": 0, "next_id": 1},
+            {"kind": "launch_socket", "mode": "0600", "is_socket": True, "owner_uid": 1001, "expected_owner": 1001,
+             "peer_uids": [1001]},
+            {"kind": "phase", "name": "job"}]
     argv = ["/gpw/runner/bin/Runner.Worker", "spawnclient", "7", "8"]
     out.append({"kind": "worker_exec", "pid": 900, "exe_match": True, "label": "ok", "argv": argv,
                 "expected_argv": argv})
     seen_actions = set()
+    cache_case = case["id"] in wvalidate.CACHE_CASES
     for i, launch in enumerate(exp["launches"]):
         index = i + 1
         if exp.get("observed_launches") is not None and i >= exp["observed_launches"]:
@@ -1089,52 +1183,90 @@ def ideal_records(case):
         start = {"kind": "launch_start", "index": index, "launch_kind": launch["kind"], "request_id": request_id,
                  "digest": f"d{index}"}
         if launch["kind"] == "shell":
-            argv = ["/usr/bin/bash", "-e", f"/temp/{index}.sh"]
-            start.update(template=launch["template"], script_sha256=launch["script_sha256"])
+            flags = wvalidate.SHELL_FLAGS[launch["template"]]
+            script = f"/temp/{index}.sh"
+            argv = ["/usr/bin/bash", *flags, script]
+            start.update(template=launch["template"], script_sha256=launch["script_sha256"],
+                         worker_argv=["/run/gp-wshim/bash", *flags, script])
         else:
             action = launch["action"]
             argv = ["/runner/externals/node24/bin/node", f"/work/_actions/{action}/{launch['entry']}"]
-            start.update(entry_sha256=launch["entry_sha256"], entry_path=argv[1],
+            start.update(entry_sha256=launch["entry_sha256"], entry_path=argv[1], worker_argv=list(argv),
                          stage="post" if action in seen_actions else "main")
             seen_actions.add(action)
         start["workload_argv"] = argv
         out.append(start)
-        out.append({"kind": "launch_exec", "index": index, "pid": pid, "exe_match": True, "argv": argv})
+        confinement = dict(wvalidate.CONFINEMENT, ns_differs=sorted(wvalidate.UNSHARED), ns_unreadable=[],
+                           cgroup=f"/gp-job/steps/launch-{index}", cap_eff="000001ffffffffff",
+                           cap_bnd="000001ffffffffff")
+        out.append({"kind": "launch_exec", "index": index, "pid": pid, "exe_match": True, "argv": argv,
+                    "confinement": confinement, "home_mapped": True, "actions_recreated": False,
+                    "paths_present": {p: False for p in wvalidate.CACHE_PATHS} if cache_case else {}})
         outcome = launch["outcome"]
         first = outcome["any_of"][0] if "any_of" in outcome else outcome
         initiated = None
         if outcome.get("initiated") == "cancel":
+            if case.get("cancel", {}).get("after_launch") == index:
+                out.append({"kind": "worker_cancel_sent", "after_launch": index,
+                            "delay_seconds": case["cancel"]["delay_seconds"]})
             out.append({"kind": "launch_cancel", "index": index, "source": "client", "signal": "SIGINT"})
             initiated = "cancel"
         result = {"outcome": "exited", "code": first["exited"]} if "exited" in first else \
             {"outcome": "signaled", "signal": SIGNALS[first["signaled"]]}
         out.append({"kind": "launch_wait", "index": index, "pid": pid, "initiated": initiated, **result})
         out.append({"kind": "launch_cleanup", "index": index, "verified": True, "samples": 3, "read_errors": 0,
-                    "sampled_max": {"job": 4, "steps": 2}})
+                    "sampled_max": {"job": 4, "steps": 2}, "leftover": 0, "emptied": True, "removed": True,
+                    "error": None})
         end = {"kind": "launch_end", "index": index, "pid": pid, "request_id": request_id, "initiated": initiated,
-               "effects_withheld": None, **result}
+               "effects_withheld": None, "effects": {"workspace_files": 3, "workspace_complete": True,
+                                                     "workspace_sha256": "d" * 64},
+               "log": {"stdout": 10, "stderr": 0, "forwarded": 10, "job_used": 10 * index, "job_dropped": 0},
+               **result}
         files = exp.get("command_files", {}).get(str(index))
         if files:
             end["command_files_copied"] = files
         out.append(end)
+        if case.get("fault") and index == 1:
+            out.append({"kind": "fault_injected", "fault": "drop_result", "index": 1})
+            out.append({"kind": "launch_replay", "request_id": request_id, "index": 1, "replays": 1,
+                        "digest": start["digest"]})
+        if case["id"] in wvalidate.CHECKOUT_CASES and index in wvalidate.CHECKOUT_AFTER:
+            out.append(ideal_checkout(index, "launch"))
     conclusion, worker_exit = RESULT_CONCLUSION[exp["job_result"]]
-    frames = [{"type": 1, "bytes": 10, "sha256": "f" * 64}] + \
-        ([{"type": 2, "bytes": 8, "sha256": "e" * 64}] if case.get("cancel") else [])
-    out.append({"kind": "worker_wait", "pid": 900, "exit": worker_exit, "initiated": None, "frames": frames})
+    frames = [{"type": 1, **IDEAL_JOB_FRAME}] + ([dict(wvalidate.CANCEL_FRAME)] if case.get("cancel") else [])
+    cancel = {"after_launch": case["cancel"]["after_launch"], "exec_proved_at": 20.0,
+              "sent_at": 20.0 + case["cancel"]["delay_seconds"] + 0.05,
+              "waited": case["cancel"]["delay_seconds"] + 0.05, "deadline": 900.0} if case.get("cancel") else None
+    out.append({"kind": "worker_wait", "pid": 900, "exit": worker_exit, "initiated": None, "frames": frames,
+                "cancel": cancel})
     out.append({"kind": "workspace", "complete": True,
                 "files": dict(exp.get("workspace_after", {}).get("present", {}))})
-    decisions = [{"decision": d} for d in exp.get("gateway", {}).get("required", [])]
+    decisions = ideal_decisions(case)
     decisions.append({"decision": "worker:completejob", "status": 200, "body_sha256": "c" * 64,
                       "conclusion": conclusion})
     out.append({"kind": "gateway", "decisions": [dict(d, seq=n) for n, d in enumerate(decisions)]})
-    if "service_state_after" in exp:
-        out.append({"kind": "service_state", "summary": json.loads(json.dumps(exp["service_state_after"]))})
+    if case["id"] in wvalidate.CHECKOUT_CASES:
+        out.append(ideal_checkout(None, "post_job"))
+    out.append({"kind": "service_state", "summary": ideal_summary(case)})
+    if case.get("exports_service_state"):
+        out.append({"kind": "service_export_chunk", "index": 0, "size": len(IDEAL_EXPORT),
+                    "data": base64.b64encode(IDEAL_EXPORT).decode()})
+        out.append({"kind": "service_export", "sha256": hashlib.sha256(IDEAL_EXPORT).hexdigest(),
+                    "size": len(IDEAL_EXPORT), "chunks": 1})
     out.append({"kind": "worker_result", "result": exp["job_result"], "worker_exit": worker_exit,
                 "completejob_sha256": "c" * 64})
     out.append({"kind": "teardown", "complete": True, "errors": [], "job_pids_current": "0",
                 "worker_pids_current": "0", "populated": []})
-    out.append({"kind": "end", "teardown_verified": True})
+    out.append({"kind": "end", "teardown_verified": True, "errors": []})
     return out
+
+
+def ideal_checkout(index, at):
+    return {"kind": "checkout_check", "index": index, "at": at, "repo_present": True, "config_read": True,
+            "worktree_complete": True, "worktree_files": 3, "extraheader": False, "credential": False,
+            "token_absent": True, "head": wvalidate.GIT_AFTER_CHECKOUT["HEAD"],
+            "tree": wvalidate.GIT_AFTER_CHECKOUT["tree"], "head_matches": True, "tree_matches": True,
+            "index_read": True, "untracked": 0, "modified": 0, "status_clean": True}
 
 
 def sign(records_list, key=KEY, run_id="0" * 32):
@@ -1372,12 +1504,17 @@ class ValidatorTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+WENTER_DIRS = []
+atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in WENTER_DIRS])
+
+
 @unittest.skipUnless(wjail.abi_version() >= 1, "Landlock not available on this kernel")
 def build_wenter():
-    """Compile gp-wenter into scratch; None when no C compiler is available."""
+    """Compile gp-wenter into scratch, removed at exit; None when no C compiler is available."""
     if not shutil.which("gcc"):
         return None
-    out = scratch() + "/gp-wenter"
+    WENTER_DIRS.append(scratch())
+    out = WENTER_DIRS[-1] + "/gp-wenter"
     source = os.path.join(HERE, "gp-wenter.c")
     for extra in (["-static"], []):
         done = subprocess.run(["gcc", *extra, "-O2", "-Wall", "-Wextra", "-Werror", "-o", out, source],
@@ -1664,6 +1801,9 @@ class FakeWorker:
         pass
 
 
+SYNTHETIC_GIT_PACKAGES = {name: "0" * 64 for name in wsupervisor.GIT_PACKAGE_NAMES}
+
+
 class FakeOps:
     """Supervisor operations without privilege: real gateway listeners on loopback, a scripted executor."""
 
@@ -1673,7 +1813,7 @@ class FakeOps:
         self.state = tree.root + "/double"
         os.makedirs(self.state + "/blobs", exist_ok=True)
         with open(self.state + "/state.json", "w") as handle:
-            json.dump({"artifacts": [], "caches": [{"key": "k1", "version": "v", "finalized": True}]}, handle)
+            json.dump(wsupervisor.FRESH_STATE, handle)
         self.double = None
 
     def __getattr__(self, name):
@@ -1693,9 +1833,17 @@ class FakeOps:
     def install_runner(self, settings):
         self.settings = settings
 
+    def install_git(self):
+        return {"packages": dict(SYNTHETIC_GIT_PACKAGES), "binaries": list(wsupervisor.GIT_BINARIES)}
+
+    def socket_access(self):
+        # The test owns its socket already; the chown to its own UID exercises the ownership path.
+        return {"owner_uid": os.getuid(), "peer_uids": {os.getuid()}, "chown": os.chown}
+
     def start_double(self, port, service_import):
         self.double = FakeDouble()
-        return self.double.port
+        facts = wsupervisor.check_state_document(self.state + "/state.json")
+        return self.double.port, {"mode": "import" if service_import else "fresh", **facts}
 
     def double_state_dir(self):
         return self.state
@@ -2040,6 +2188,7 @@ class StubHostOps:
             handle.write(STUB_QEMU)
         self.cgroup_values = {"cpu.max": "200000 100000", "memory.max": "4294967296", "memory.swap.max": "0",
                               "pids.max": "512"}
+        self.io_limits = {"rbps": str(100 * 1024 * 1024), "wbps": str(50 * 1024 * 1024)}
 
     def check_environment(self):
         pass
@@ -2084,7 +2233,9 @@ class StubHostOps:
         checks = record["checks"]
         for name in whost.confined_validate.GATE:
             checks.setdefault(name, {"pass": True})
-        checks["host_cgroup"] = {"values": dict(self.cgroup_values), "pass": self.cgroup_values == expect}
+        checks["host_cgroup"] = {"values": dict(self.cgroup_values), "in_t3build_slice": True,
+                                 "pass": self.cgroup_values == expect}
+        checks["host_parent_io"] = {"limits": dict(self.io_limits), "pass": True}
         status = monitor.command("info status")
         checks["qemu_paused"] = {"pass": status is not None and "paused (prelaunch)" in status}
         checks["serial_before_permit"] = {"console": (vm / "console.log").stat().st_size,
@@ -2146,6 +2297,8 @@ class HostStubTests(unittest.TestCase):
         recs = ideal_records(case)
         recs[-1] = dict(recs[-1], seconds={"setup": 40.0, "job": 300.0})
         recs = self.mutate(recs)
+        with open(seed + "/job.json", "w") as handle:
+            handle.write("{}")  # the job message whose frame the ideal records carry
         with open(seed + "/channel.src", "wb") as handle:
             handle.write(sign(recs, run_key, run_id))
         return {"inputs": {}}
@@ -2291,6 +2444,679 @@ class LandlockTests(unittest.TestCase):
             self.assertEqual(json.loads(data), [0, 100 + errno.EACCES])
         finally:
             shutil.rmtree(root)
+
+
+# ---------------------------------------------------------------------------
+# Round-one review fixes (plans/planned/github-actions.md, "First Worker review"). Each class names the rows it
+# covers; every control changes one fact of an otherwise ideal run.
+
+# Hyphenated inputs of the four pinned actions, read from their action.yml at the pinned commits.
+PINNED_HYPHEN_INPUTS = {
+    "checkout": ["ssh-key", "ssh-known-hosts", "ssh-strict", "ssh-user", "persist-credentials", "sparse-checkout",
+                 "sparse-checkout-cone-mode", "fetch-depth", "fetch-tags", "show-progress", "set-safe-directory",
+                 "github-server-url", "allow-unsafe-pr-checkout"],
+    "upload-artifact": ["compression-level", "if-no-files-found", "include-hidden-files", "retention-days"],
+    "download-artifact": ["artifact-ids", "github-token", "merge-multiple", "run-id"],
+    "cache": ["fail-on-cache-miss", "lookup-only", "restore-keys", "save-always", "upload-chunk-size"],
+}
+
+
+def edit_record(kind, index=None, **fields):
+    def mutate(recs):
+        for r in recs:
+            if r["kind"] == kind and (index is None or r.get("index") == index):
+                r.update(fields)
+    return mutate
+
+
+def drop_records(kind, index=None):
+    def mutate(recs):
+        recs[:] = [r for r in recs if not (r["kind"] == kind and (index is None or r.get("index") == index))]
+    return mutate
+
+
+class RoundOneValidatorTests(unittest.TestCase):
+    """Rows 1-3, 6-11: the validator rejects each missing or weakened fact the review named."""
+
+    run_case = ValidatorTests.run_case
+    find = ValidatorTests.find
+
+    def assert_reason(self, case_id, reason, mutate=None, host_mutate=None):
+        result = self.run_case(case_id, mutate, host_mutate=host_mutate)
+        self.assertIn(reason, result["reasons"], result)
+        self.assertFalse(result["as_expected"])
+
+    def test_cleanup_and_end_need_strict_values(self):
+        controls = {
+            "launch_cleanup_unverified:1": [edit_record("launch_cleanup", 1, samples=True),
+                                            edit_record("launch_cleanup", 1, sampled_max={"job": True}),
+                                            edit_record("launch_cleanup", 1, emptied=False),
+                                            edit_record("launch_cleanup", 1, removed=None),
+                                            edit_record("launch_cleanup", 1, leftover=False),
+                                            edit_record("launch_cleanup", 1, error="rmdir failed")],
+            "launch_wait_mismatch:1": [edit_record("launch_wait", 1, code=True),
+                                       edit_record("launch_end", 1, code=True)],
+            "teardown_unverified": [lambda recs: recs[-1].update(errors=["late"])],
+        }
+        for reason, mutations in controls.items():
+            for n, mutate in enumerate(mutations):
+                with self.subTest(reason=reason, n=n):
+                    self.assert_reason("W02", reason, mutate)
+
+    def test_setup_facts(self):
+        controls = {
+            "setup_phases": lambda recs: recs.remove(next(r for r in recs if r.get("name") == "seed_unmounted")),
+            "seed_not_unmounted": edit_record("phase", unmounted=False),
+            "git_not_installed": drop_records("git_installed"),
+            "service_state_not_fresh": edit_record("service_state_before", artifacts=1),
+            "launch_socket_access": edit_record("launch_socket", peer_uids=[1001, 0]),
+        }
+        for reason, mutate in controls.items():
+            with self.subTest(reason=reason):
+                self.assert_reason("W02", reason, mutate)
+        self.assert_reason("W05", "service_import_unverified",
+                           host_mutate=lambda h: h.update(service_import_sha256="f" * 64))
+
+    def test_worker_order_and_job_frame(self):
+        def wait_first(recs):
+            wait = recs.pop(self.find(recs, "worker_wait"))
+            recs.insert(self.find(recs, "worker_exec") + 1, wait)
+        self.assert_reason("W02", "worker_order", wait_first)
+        self.assert_reason("W02", "worker_exec_unproved", edit_record("worker_exec", argv=["/usr/bin/bash"]))
+        self.assert_reason("W02", "job_frame_unbound", host_mutate=lambda h: h["job_frame"].update(sha256="0" * 64))
+        self.assert_reason("W10", "cancel_frame_mismatch",
+                           lambda recs: recs[self.find(recs, "worker_wait")]["frames"][1].update(bytes=9))
+
+    def test_step_argv_confinement_and_effects(self):
+        controls = {
+            "launch_template_argv:2": edit_record("launch_start", 2, worker_argv=["/run/gp-wshim/bash", "-e", "/s"]),
+            "launch_template_argv:1": edit_record("launch_start", 1, worker_argv=["/x/node", "/elsewhere.js"]),
+            "launch_confinement:2": lambda recs: recs[self.find(recs, "launch_exec", 2)]["confinement"].update(
+                uid_map="0 0 4294967295"),
+            "launch_confinement:3": lambda recs: recs[self.find(recs, "launch_exec", 3)]["confinement"].update(
+                ns_differs=["mnt"]),
+            "launch_effects_unrecorded:4": edit_record("launch_end", 4, effects=None),
+            "log_budget:1": lambda recs: recs[self.find(recs, "launch_end", 1)]["log"].update(job_dropped=5),
+            "log_overflow": lambda recs: recs.insert(self.find(recs, "worker_wait"),
+                                                     {"kind": "log_overflow", "index": 2, "dropped": 5}),
+        }
+        for reason, mutate in controls.items():
+            with self.subTest(reason=reason):
+                self.assert_reason("W02", reason, mutate)
+
+    def test_checkout_facts_f9(self):
+        controls = {
+            "checkout_unclean:after_checkout": [
+                lambda recs: recs[self.find(recs, "checkout_check", 1)].update(status_clean=False, untracked=1),
+                lambda recs: recs[self.find(recs, "checkout_check", 1)].update(tree="0" * 40),
+                drop_records("checkout_check", 1)],
+            "checkout_credentials:launch": [
+                lambda recs: recs[self.find(recs, "checkout_check", 5)].update(token_absent=False),
+                lambda recs: recs[self.find(recs, "checkout_check", 5)].update(extraheader=True)],
+            "checkout_credentials:post_job": [
+                lambda recs: next(r for r in recs if r["kind"] == "checkout_check" and r["at"] == "post_job").update(
+                    credential=True)],
+        }
+        for reason, mutations in controls.items():
+            for n, mutate in enumerate(mutations):
+                with self.subTest(reason=reason, n=n):
+                    self.assert_reason("W02", reason, mutate)
+
+    def test_cache_payload_absent_f10(self):
+        for case_id in wvalidate.CACHE_CASES:
+            with self.subTest(case=case_id):
+                self.assert_reason(case_id, "cache_absence_unproved",
+                                   edit_record("launch_exec", 1, paths_present={"cache-dir": True}))
+
+    def test_cancel_and_response_loss(self):
+        self.assert_reason("W10", "cancel_unproved", drop_records("worker_cancel_sent"))
+
+        def cancel_before_exec(recs):
+            sent = recs.pop(self.find(recs, "worker_cancel_sent"))
+            recs.insert(self.find(recs, "launch_exec", 2), sent)
+        self.assert_reason("W10", "cancel_unproved", cancel_before_exec)
+        for waited in (1.0, 9.0):
+            with self.subTest(waited=waited):
+                self.assert_reason("W10", "cancel_timing",
+                                   lambda recs: recs[self.find(recs, "worker_wait")]["cancel"].update(waited=waited))
+        self.assert_reason("W11", "response_loss_unproved", drop_records("launch_replay"))
+
+        def replay_before_end(recs):
+            replay = recs.pop(self.find(recs, "launch_replay"))
+            drop = recs.pop(self.find(recs, "fault_injected"))
+            recs.insert(self.find(recs, "launch_end", 1), replay)
+            recs.insert(self.find(recs, "launch_end", 1), drop)
+        result = self.run_case("W11", replay_before_end)
+        self.assertFalse(result["as_expected"])
+
+    def test_transfers(self):
+        def status(label, value):
+            return lambda recs: [d.update(status=value) for d in recs[self.find(recs, "gateway")]["decisions"]
+                                 if d["decision"] == label]
+        self.assert_reason("W02", "transfer_failed:git:upload-pack", status("git:upload-pack", 500))
+        self.assert_reason("W05", "transfer_failed:blob:get_method",
+                           lambda recs: [d.update(method="HEAD") for d in recs[self.find(recs, "gateway")]["decisions"]
+                                         if d["decision"] == "blob:get"])
+
+        def no_id_filter(recs):
+            for d in recs[self.find(recs, "gateway")]["decisions"]:
+                if d.get("fields") == ["id_filter"]:
+                    d["fields"] = ["name_filter"]
+        self.assert_reason("W05", "transfer_order:artifact_list_filters", no_id_filter)
+        self.assert_reason("W04", "transfer_bytes:artifact_upload",
+                           lambda recs: [d.update(size=1) for d in recs[self.find(recs, "gateway")]["decisions"]
+                                         if d["decision"] == "artifact:FinalizeArtifact"])
+        self.assert_reason("W05", "transfer_bytes:artifact_download",
+                           lambda recs: [d.update(sha256="0" * 64) for d in
+                                         recs[self.find(recs, "gateway")]["decisions"] if d["decision"] == "blob:get"])
+        self.assert_reason("W06", "cache_version_mismatch",
+                           lambda recs: recs[self.find(recs, "gateway")]["decisions"][0].update(version="8" * 64))
+        self.assert_reason("W06", "cache_lookup_result",
+                           lambda recs: [d.update(hit=True) for d in recs[self.find(recs, "gateway")]["decisions"]
+                                         if d["decision"] == "cache:GetCacheEntryDownloadURL"])
+        self.assert_reason("W04", "service_state_incomplete",
+                           lambda recs: recs[self.find(recs, "service_state")]["summary"].update(complete=False))
+
+    def test_export_once_and_durable(self):
+        self.assert_reason("W04", "service_export_incomplete", drop_records("service_export_chunk"))
+        self.assert_reason("W04", "service_export_incomplete",
+                           lambda recs: recs.insert(self.find(recs, "worker_result"),
+                                                    dict(recs[self.find(recs, "service_export")])))
+        self.assert_reason("W06", "service_export_not_durable", host_mutate=lambda h: h.pop("service_export"))
+        self.assert_reason("W04", "service_export_not_durable",
+                           host_mutate=lambda h: h["service_export"].update(sha256="0" * 64))
+
+    def test_host_permit_exit_and_limits(self):
+        controls = {
+            "permit_unacknowledged": lambda h: h.update(permit_ack=False),
+            "launcher_exit_abnormal": lambda h: h.update(launcher_exit=True),
+            "serial_incomplete:channel": lambda h: h["serial_complete"].pop("channel"),
+            "host_gate:serial_before_permit": lambda h: h["checks"].update(
+                serial_before_permit={"console": 12, "channel": 0}),
+            "host_limits_unproved": lambda h: h["checks"]["host_cgroup"]["values"].update({"pids.max": "999"}),
+            "host_io_unproved:wbps": lambda h: h["checks"]["host_parent_io"]["limits"].update(wbps="max"),
+            "host_io_unproved:rbps": lambda h: h["checks"]["host_parent_io"]["limits"].update(
+                rbps=str(200 * 1024 * 1024)),
+        }
+        for reason, mutate in controls.items():
+            with self.subTest(reason=reason):
+                self.assert_reason("W02", reason, host_mutate=mutate)
+        self.assert_reason("W01", "host_limits_unproved",
+                           host_mutate=lambda h: h["checks"]["host_cgroup"].update(in_t3build_slice=False))
+
+
+class RoundOneProtocolTests(unittest.TestCase):
+    """Row 4: action inputs and the workspace read through its backing directory."""
+
+    def setUp(self):
+        self.t = Tree()
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def test_pinned_hyphenated_inputs_are_accepted(self):
+        path, _ = self.t.script("true\n")
+        for action, names in PINNED_HYPHEN_INPUTS.items():
+            env = {"PATH": "/usr/bin", **{"INPUT_" + n.upper(): "1" for n in names}}
+            with self.subTest(action=action):
+                wiproto.check_shape(self.t.request([self.t.layout.bash_shim, "-e", path], env=env))
+
+    def test_hyphens_stay_limited_to_input_names(self):
+        path, _ = self.t.script("true\n")
+        for key in ("FETCH-DEPTH", "INPUT_-x", "INPUT_fetch-depth", "GITHUB-TOKEN", "INPUT_A B"):
+            with self.subTest(key=key):
+                with self.assertRaises(Refused) as caught:
+                    wiproto.check_shape(self.t.request([self.t.layout.bash_shim, "-e", path], env={key: "1"}))
+                self.assertEqual(caught.exception.reason, "env_invalid")
+
+    def test_workspace_paths_are_read_from_the_backing_directory(self):
+        backing = self.t.root + "/backing"
+        os.makedirs(backing + "/.github/actions/x")
+        layout = wiproto.Layout(self.t.runner, self.t.work, self.t.temp, self.t.workspace, self.t.shim,
+                                workspace_backing=backing)
+        self.assertEqual(layout.read_path(self.t.workspace + "/.github/actions/x/i.js"),
+                         backing + "/.github/actions/x/i.js")
+        self.assertEqual(layout.read_path(self.t.workspace + "-other/x"), self.t.workspace + "-other/x")
+        self.assertEqual(layout.read_path(self.t.temp + "/a.sh"), self.t.temp + "/a.sh")
+        text = "console.log(1)\n"
+        with open(backing + "/.github/actions/x/i.js", "w") as handle:
+            handle.write(text)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        entry = self.t.workspace + "/.github/actions/x/i.js"
+        request = self.t.request([layout.node, entry], mode="node")
+        plan = wiproto.decide(request, layout, {digest: "local-main"})
+        self.assertEqual((plan["entry_sha256"], plan["workload_argv"][1], plan["worker_argv"]),
+                         (digest, entry, [layout.node, entry]))
+
+
+class RoundOneServerTests(unittest.TestCase):
+    """Rows 3 and 9: peer credentials on the launch socket and no new launch after an unclean one."""
+
+    setUp = ClientServerTests.setUp
+    tearDown = ClientServerTests.tearDown
+    harness = ClientServerTests.harness
+
+    def test_unlisted_peer_is_refused_before_any_launch(self):
+        h = self.harness()
+        h.server.peer_uids = frozenset({os.getuid() + 1})
+        path, _ = self.t.script("true\n")
+        code, _, err = h.run_client("bash", ["-e", path])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(h.executor.started, [])
+        refusal = next(r for r in h.records if r["kind"] == "launch_protocol_error")
+        self.assertEqual(refusal["reason"], "peer_refused")
+        facts = h.server.socket_facts()
+        self.assertEqual((facts["mode"], facts["is_socket"], facts["owner_uid"]), ("0600", True, os.getuid()))
+
+    def test_halted_executor_refuses_new_launches(self):
+        h = self.harness()
+        h.executor.halted = "cleanup unverified for launch 1"
+        path, _ = self.t.script("true\n")
+        code, _, err = h.run_client("bash", ["-e", path])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(h.executor.started, [])
+        self.assertIn("launch_refused", h.kinds())
+        refused = next(r for r in h.records if r["kind"] == "launch_refused")
+        self.assertEqual(refused["reason"], "executor_halted")
+
+
+class RoundOneGatewayTests(unittest.TestCase):
+    """Rows 5 and 8: the gateway hands out only its own URLs, never guesses an artifact, scopes Git by job."""
+
+    setUp = GatewayTests.setUp
+    twirp = GatewayTests.twirp
+
+    def test_foreign_signed_urls_are_blanked(self):
+        for url in ("http://evil.example/blob/artifact-1", "http://actions.localhost:9000/other/artifact-1",
+                    "http://actions.localhost:9000/blob/artifact-1/../x", 7):
+            with self.subTest(url=url):
+                out = json.loads(self.gw.rewrite_signed_urls(json.dumps({"signed_url": url}).encode()))
+                self.assertEqual(out["signed_url"], "")
+        out = json.loads(self.gw.rewrite_signed_urls(
+            json.dumps({"signed_upload_url": "http://actions.localhost:9000/blob/cache-3?x=1"}).encode()))
+        self.assertTrue(out["signed_upload_url"].startswith("http://actions.localhost:8080/blob/cache-3?sig="))
+
+    def test_ambiguous_same_name_artifacts_are_refused(self):
+        root = scratch()
+        try:
+            path = root + "/state.json"
+            item = {"run": RUN, "job": PRODUCER, "name": "green", "finalized": True}
+            with open(path, "w") as handle:
+                json.dump({"artifacts": [dict(item, id="1"), dict(item, id="2")], "caches": [], "nextId": 3}, handle)
+            lookup = gateway.StateLookup(path)
+            self.assertTrue(lookup(RUN, "green")["ambiguous"])
+            self.gw.artifact_lookup = lookup
+            ids = {"workflow_run_backend_id": RUN, "workflow_job_run_backend_id": PRODUCER, "name": "green"}
+            self.assertEqual(self.twirp("GetSignedArtifactURL", ids, self.token)[0], 409)
+            self.assertEqual(self.gw.observations()[-1]["decision"], "denied:artifact_ambiguous")
+            self.assertEqual(self.calls, [])
+            with open(path, "w") as handle:
+                json.dump({"artifacts": [dict(item, id="1"), dict(item, id="2", finalized=False)], "caches": [],
+                           "nextId": 3}, handle)
+            self.assertFalse(lookup(RUN, "green")["ambiguous"])
+            self.assertEqual(self.twirp("GetSignedArtifactURL", ids, self.token)[0], 200)
+        finally:
+            shutil.rmtree(root)
+
+    def test_git_routes_need_this_run_and_job(self):
+        target = "/fixture-owner/checkout-composite/info/refs?service=git-upload-pack"
+        other = gateway.mint_token(KEY, RUN, PRODUCER, 1797120000, 1797206400)
+        for token, want in ((other, 403), (self.token, 200)):
+            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+            status, _, _ = self.gw.handle("workload", "GET", target, {"Authorization": f"Basic {basic}"}, b"")
+            self.assertEqual(status, want)
+        self.assertEqual([d["decision"] for d in self.gw.observations()], ["denied:token_scope", "git:info-refs"])
+
+    def test_transfer_facts_carry_no_token_signature_or_payload(self):
+        secret = "s3cr3t-" + uuid.uuid4().hex
+        body = json.dumps({"key": secret, "version": "9" * 64, "restore_keys": ["a"]}).encode()
+        facts = gateway.transfer_facts("cache:GetCacheEntryDownloadURL", "/twirp/x", body, 200,
+                                       json.dumps({"ok": True, "signed_download_url": "u?sig=" + secret}).encode())
+        self.assertEqual((facts["version"], facts["hit"], facts["key_sha256"]),
+                         ("9" * 64, True, hashlib.sha256(secret.encode()).hexdigest()))
+        blob = gateway.transfer_facts("blob:put", "/blob/artifact-1?sig=abc&comp=block", b"x" * 5, 201, b"")
+        self.assertEqual((blob["bytes"], blob["sha256"]), (5, hashlib.sha256(b"x" * 5).hexdigest()))
+        self.assertNotIn(secret, json.dumps([facts, blob]))
+        self.assertNotIn("abc", json.dumps(blob))
+
+
+class RoundOneTransferTests(unittest.TestCase):
+    """Row 8: a 40960-byte export crosses the channel in bounded chunks; incomplete listings never pass."""
+
+    def test_largest_export_round_trips_through_signed_records(self):
+        data = os.urandom(wsupervisor.EXPORT_MAX)
+        recs = wsupervisor.export_records(data)
+        self.assertEqual([r["kind"] for r in recs], ["service_export_chunk"] * 2 + ["service_export"])
+        run_id = "1" * 32
+        data_lines = sign(recs + [{"kind": "end"}], run_id=run_id)
+        self.assertTrue(all(len(line) < records.MAX_PAYLOAD_CHARS + 256 for line in data_lines.splitlines()))
+        verified, problems = records.verify(data_lines, KEY, run_id)
+        self.assertEqual(problems, [])
+        verified = [r for r in verified if r["kind"] != "end"]
+        root = scratch()
+        try:
+            stored = whost.store_export(verified, root)
+            self.assertEqual(stored, {"stored": True, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+            with open(root + "/service-export.tar", "rb") as handle:
+                self.assertEqual(handle.read(), data)
+            self.assertIsNone(whost.store_export(verified + [dict(verified[-1])], root))
+            self.assertIsNone(whost.store_export(verified[1:], root))
+            bad = [dict(verified[0], data=base64.b64encode(b"x").decode())] + verified[1:]
+            self.assertIsNone(whost.store_export(bad, root))
+        finally:
+            shutil.rmtree(root)
+        with self.assertRaises(RuntimeError):
+            wsupervisor.export_records(data + b"x")
+
+    def test_incomplete_zip_listing_fails_explicitly(self):
+        import zipfile
+        root = scratch()
+        try:
+            os.makedirs(root + "/blobs")
+            with zipfile.ZipFile(root + "/blobs/artifact-1", "w") as archive:
+                for n in range(wdomain.ZIP_MEMBERS_MAX + 1):
+                    archive.writestr(f"m{n}", b"")
+            with open(root + "/blobs/artifact-2", "wb") as handle:
+                handle.write(b"not a zip")
+            with open(root + "/state.json", "w") as handle:
+                json.dump({"artifacts": [{"id": "1", "name": "many", "finalized": True},
+                                         {"id": "2", "name": "broken", "finalized": True},
+                                         {"id": "3", "name": "gone", "finalized": True}], "caches": []}, handle)
+            summary = wdomain.service_summary(root)
+            self.assertFalse(summary["complete"])
+            self.assertEqual([a["zip_complete"] for a in summary["artifacts"][:2]], [False, False])
+            self.assertEqual(len(summary["errors"]), 3, summary["errors"])
+            os.remove(root + "/state.json")
+            self.assertEqual(wdomain.service_summary(root)["complete"], False)
+        finally:
+            shutil.rmtree(root)
+
+
+class RoundOneExecutorTests(unittest.TestCase):
+    """Row 7: confinement read at the exec stop, one log budget per job, HOME mapped for the step."""
+
+    def test_stop_facts_read_a_live_process(self):
+        facts = wexec.stop_facts(os.getpid())
+        self.assertEqual(facts["ns_differs"], [])
+        self.assertEqual(facts["outer_uid"], os.getuid())
+        self.assertIn(facts["no_new_privs"], (0, 1))
+        self.assertTrue(facts["cgroup"].startswith("/"))
+        self.assertIsNotNone(facts["uid_map"])
+        gone = wexec.stop_facts(2 ** 22 + 7)
+        self.assertEqual((gone["uid_map"], gone["outer_uid"], gone["no_new_privs"]), (None, None, None))
+        self.assertTrue(gone["ns_unreadable"])
+
+    def test_log_budget_is_shared_and_counts_drops(self):
+        budget = wexec.LogBudget(10)
+        self.assertEqual([budget.take(6), budget.take(6), budget.take(3)], [6, 4, 0])
+        self.assertEqual((budget.used, budget.dropped), (10, 5))
+
+    def test_inherited_home_is_mapped_and_an_explicit_home_kept(self):
+        ex = wexec.ConfinedExecutor.__new__(wexec.ConfinedExecutor)
+        ex.env_base, ex.home_map = {"PATH": "/usr/bin"}, {"/home/gpworker": "/root"}
+        self.assertEqual(ex.launch_env({"env": {"HOME": "/home/gpworker"}}), ({"PATH": "/usr/bin", "HOME": "/root"},
+                                                                              True))
+        self.assertEqual(ex.launch_env({"env": {"HOME": "/srv/explicit"}})[0]["HOME"], "/srv/explicit")
+        self.assertFalse(ex.launch_env({"env": {}})[1])
+
+
+class RoundOneSupervisorTests(unittest.TestCase):
+    """Rows 9 and 10: bounded waits and drains, cgroup values in the kernel's units."""
+
+    def test_pipe_drain_stops_on_request_and_closes_its_descriptor(self):
+        read_fd, write_fd = os.pipe()
+        drain = wsupervisor.PipeDrain(read_fd)
+        drain.start()
+        os.write(write_fd, b"abc")
+        time.sleep(0.3)
+        drain.stop.set()
+        self.assertTrue(wsupervisor.join_bounded(drain, 2))
+        self.assertEqual((drain.received, drain.error), (3, None))
+        with self.assertRaises(OSError):
+            os.fstat(read_fd)
+        os.close(write_fd)
+
+    def test_worker_wait_has_a_deadline_after_the_kill(self):
+        now = [0.0]
+        sent, killed = [], []
+
+        class Proc:
+            pid = 4242
+
+            def send(self, kind, body):
+                sent.append(kind)
+
+            def close_input(self):
+                pass
+
+        def clock():
+            now[0] += 5.0
+            return now[0]
+        exit_code, initiated = wsupervisor.wait_bounded(Proc(), 10.0, 10.0, lambda: killed.append(1), clock=clock,
+                                                        waitpid=lambda pid, flags: (0, 0))
+        self.assertEqual((exit_code, initiated, sent, killed), (None, "deadline", [wdomain.MESSAGE_CANCEL], [1]))
+
+    def test_cgroup_limits_are_bytes(self):
+        limits = wsupervisor.cgroup_limits({"job_pids_max": 256, "job_memory_mib": 2048, "worker_pids_max": 128,
+                                            "worker_memory_mib": 1024})
+        self.assertEqual(limits["job"]["memory.max"], str(2048 * 1024 * 1024))
+        self.assertEqual(limits["worker"]["memory.swap.max"], "0")
+
+    def test_package_members_stay_under_usr(self):
+        self.assertEqual(wsupervisor.package_members("git", [".PKGINFO", "usr/", "usr/bin/git"]),
+                         ["usr/", "usr/bin/git"])
+        for bad in ("etc/passwd", "/usr/bin/x", "usr/../etc/x", "usr//x"):
+            with self.subTest(member=bad), self.assertRaises(RuntimeError):
+                wsupervisor.package_members("git", [bad])
+
+
+class RoundOneLedgerTests(unittest.TestCase):
+    """Row 11: an outcome binds the reservation and run it closes."""
+
+    setUp = LedgerTests.setUp
+    tearDown = LedgerTests.tearDown
+
+    def test_copied_or_unbound_outcome_is_refused(self):
+        with self.ledger as led:
+            led.init("rev")
+            led.reserve("W01", "rev", AUTH)
+            led.record_outcome("W01", "not_started", False, {}, run_id="a" * 32, **CLEAN)
+            self.assertEqual(led.next_case(), "W02")
+            led.reserve("W02", "rev", AUTH)
+            with self.assertRaises(wledger.LedgerRefused) as caught:
+                led.record_outcome("W02", "pass", False, {}, run_id="RUN", **CLEAN)
+            self.assertEqual(caught.exception.reason, "outcome_run_id_invalid")
+        path = os.path.join(self.dir, "00-W01-outcome.json")
+        with open(path) as handle:
+            entry = json.load(handle)
+        self.assertEqual((entry["run_id"], entry["revision"], entry["start"]), ("a" * 32, "rev", 1))
+        for field, value in (("start", 2), ("revision", "other"), ("reserved_at", "x"), ("run_id", "nothex")):
+            with self.subTest(field=field):
+                os.chmod(path, 0o600)
+                with open(path, "w") as handle:
+                    json.dump(dict(entry, **{field: value}), handle)
+                with self.assertRaises(wledger.LedgerRefused) as caught:
+                    with synthetic_ledger(self.dir) as led:
+                        led.next_case()
+                self.assertEqual(caught.exception.reason, "ledger_outcome_unbound")
+
+
+class RoundOneHostTests(unittest.TestCase):
+    """Row 11: dependency skips before compile, semantic mismatches continue, late I/O stops, runs recheck."""
+
+    setUp = HostStubTests.setUp
+    tearDown = HostStubTests.tearDown
+    seed_fn = HostStubTests.seed_fn
+    start = HostStubTests.start
+    ledger = HostStubTests.ledger
+
+    def compile_fn(self, case_id, out_dir, key):
+        self.compiled.append(case_id)
+        return dict(ideal_compiled(CASES["cases"][case_id]), admitted=True)
+
+    def mutate(self, recs):
+        return recs
+
+    def test_semantic_mismatch_continues_and_the_dependant_is_skipped_before_compile(self):
+        self.compiled = []
+        self.ops.cgroup_values["pids.max"] = "512"
+        for case_id in ("W01", "W02", "W03"):
+            self.assertTrue(self.start(case_id)["as_expected"], case_id)
+
+        def wrong_exit(recs):
+            for r in recs:
+                if r["kind"] in ("launch_wait", "launch_end") and r.get("index") == 1:
+                    r["code"] = 1
+            return recs
+        self.mutate = wrong_exit
+        result = self.start("W04")
+        self.assertEqual((result["verdict"], result["as_expected"], result["stop"]), ("rejected", False, False),
+                         result)
+        with self.ledger() as led:
+            self.assertEqual(led.next_case(), "W05")
+        compiled_before = list(self.compiled)
+        self.assertEqual(self.start("W05"), {"case": "W05", "skipped": True})
+        self.assertEqual(self.compiled, compiled_before)
+        with self.ledger() as led:
+            self.assertEqual(led.next_case(), "W06")
+
+    def test_late_evidence_failure_leaves_an_unknown_stop(self):
+        self.compiled = []
+        self.ops.cgroup_values["pids.max"] = "512"
+        self.start("W01")
+        original = whost.write_exclusive
+
+        def failing(path, doc):
+            if path.endswith("host-record.json"):
+                raise OSError(28, "No space left on device")
+            return original(path, doc)
+        whost.write_exclusive = failing
+        try:
+            result = self.start("W02")
+        finally:
+            whost.write_exclusive = original
+        self.assertIsNone(result["verdict"])
+        with self.ledger() as led:
+            outcome = led.outcome("W02")
+            self.assertEqual((outcome["verdict"], outcome["stop"]), ("unknown", True))
+            with self.assertRaises(wledger.LedgerRefused):
+                led.next_case()
+
+    def test_saved_run_revalidates_from_its_files(self):
+        self.compiled = []
+        self.ops.cgroup_values["pids.max"] = "512"
+        self.start("W01")
+        result = self.start("W02")
+        verdict = whost.revalidate_run(result["run_dir"], "W02")
+        self.assertEqual((verdict["verdict"], verdict["as_expected"]), ("pass", True), verdict)
+
+
+class RoundOneCheckoutTests(unittest.TestCase):
+    """Row 7 (F9): the checkout facts come from plain reads of a synthetic local repository."""
+
+    def setUp(self):
+        self.root = scratch()
+        self.repo = self.root + "/repo"
+        os.makedirs(self.repo + "/sub")
+        for rel, text in (("a.txt", "alpha\n"), ("sub/b.txt", "beta\n")):
+            with open(f"{self.repo}/{rel}", "w") as handle:
+                handle.write(text)
+        env = {"PATH": "/usr/bin", "HOME": self.root, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+               "GIT_AUTHOR_EMAIL": "t@localhost", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@localhost",
+               "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+
+        def git(*args):
+            return subprocess.run(["/usr/bin/git", "-C", self.repo, *args], env=env, check=True, timeout=30,
+                                  capture_output=True, stdin=subprocess.DEVNULL).stdout.decode().strip()
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "fixture")
+        self.head, self.tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+        self.token = "ghs_" + uuid.uuid4().hex
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def check(self):
+        return wgitcheck.check(self.repo, self.token, self.head, self.tree)
+
+    def test_clean_checkout(self):
+        facts = self.check()
+        self.assertEqual({k: facts[k] for k in ("head_matches", "tree_matches", "status_clean", "untracked",
+                                                 "modified", "extraheader", "credential", "token_absent",
+                                                 "worktree_files")},
+                         {"head_matches": True, "tree_matches": True, "status_clean": True, "untracked": 0,
+                          "modified": 0, "extraheader": False, "credential": False, "token_absent": True,
+                          "worktree_files": 2})
+
+    def test_dirty_or_credentialed_checkouts(self):
+        with open(self.repo + "/new.txt", "w") as handle:
+            handle.write("x")
+        facts = self.check()
+        self.assertEqual((facts["untracked"], facts["status_clean"]), (1, False))
+        os.remove(self.repo + "/new.txt")
+        with open(self.repo + "/a.txt", "a") as handle:
+            handle.write("changed\n")
+        facts = self.check()
+        self.assertEqual((facts["modified"], facts["status_clean"]), (1, False))
+        with open(self.repo + "/.git/config", "a") as handle:
+            handle.write(f'[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic {self.token}\n')
+        facts = self.check()
+        self.assertEqual((facts["extraheader"], facts["token_absent"]), (True, False))
+        self.assertNotIn(self.token, json.dumps(facts))
+
+    def test_other_commit_and_missing_repository(self):
+        self.assertFalse(wgitcheck.check(self.repo, self.token, "0" * 40, self.tree)["head_matches"])
+        facts = wgitcheck.check(self.root + "/absent", self.token, self.head, self.tree)
+        self.assertEqual((facts["repo_present"], facts["config_read"], facts["status_clean"], facts["token_absent"]),
+                         (False, False, False, False))
+
+
+class RoundOneGuestOpsTests(unittest.TestCase):
+    """Rows 2, 3 and 7: the job tree's modes, _actions kept for every step and checkout facts at named points."""
+
+    def setUp(self):
+        self.root = scratch()
+        for path in ("/etc", "/root", "/usr/local/bin", "/sys/fs/cgroup"):
+            os.makedirs(self.root + path)
+        self.commands, self.owners = [], {}
+        self.ops = wsupervisor.GuestOps(supervisor_plan("W02", repository="fixture-owner/checkout-composite"), root=self.root,
+                                        run_fn=lambda argv, timeout=60, **kw: self.commands.append(argv),
+                                        chown_fn=lambda path, uid, gid: self.owners.__setitem__(path, (uid, gid)))
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def mode(self, path):
+        return oct(os.stat(path).st_mode & 0o7777)
+
+    def test_job_tree_is_private_and_shim_state_belongs_to_the_worker(self):
+        self.ops.prepare_job_disk()
+        self.assertEqual(self.mode(self.ops.job), "0o700")
+        self.assertEqual(self.mode(self.ops.job + "/double"), "0o700")
+        self.assertEqual(self.mode(self.ops.shim_state), "0o700")
+        self.assertEqual(self.owners[self.ops.shim_state], (wsupervisor.WORKER_UID, wsupervisor.WORKER_UID))
+        self.assertEqual(self.owners[self.ops.job + "/workspace"], (wexec.UID_BASE, wexec.UID_BASE))
+        self.assertIn(["/usr/bin/mount", "--bind", "/job/runner", "/gpw"], self.commands)
+        with open(self.ops.job + "/wroot/etc/hosts") as handle:
+            self.assertEqual(handle.read(), wdomain.HOSTS_TEXT)
+
+    def test_actions_directory_is_recreated_for_each_step(self):
+        self.assertTrue(self.ops.ensure_actions_dir())
+        self.assertFalse(self.ops.ensure_actions_dir())
+        os.rmdir(self.ops.actions)
+        self.assertTrue(self.ops.ensure_actions_dir())
+        self.assertEqual(self.owners[self.ops.actions], (wsupervisor.WORKER_UID, wsupervisor.WORKER_UID))
+
+    def test_checkout_facts_only_after_the_named_launches(self):
+        calls = []
+        self.ops.checkout_check = lambda: calls.append(1) or {"checked": True}
+        self.ops.plan["checkout_check"] = {"after_launches": [1, 5], "head": "h", "tree": "t"}
+        self.assertEqual([self.ops.checkout_after(i) for i in (1, 2, 5)], [{"checked": True}, None,
+                                                                          {"checked": True}])
+        self.ops.plan.pop("checkout_check")
+        self.assertIsNone(self.ops.checkout_after(1))
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

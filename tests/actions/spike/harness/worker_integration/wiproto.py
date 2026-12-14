@@ -34,6 +34,10 @@ MAX_SCRIPT = 1024 * 1024
 MAX_ENTRY = 16 * 1024 * 1024
 COMMAND_FILE_KEYS = ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+# Handler.cs:185 names inputs INPUT_{key.Replace(' ', '_').ToUpperInvariant()}: hyphens stay, as in the
+# pinned actions' fetch-depth, if-no-files-found or restore-keys. Only INPUT_ names may carry them.
+INPUT_NAME = re.compile(r"INPUT_[A-Z0-9_][A-Z0-9_-]{0,121}")
 SCRIPT_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.sh")
 
 # ScriptHandler argument formats (ScriptHandlerHelpers, runner 2.339.0):
@@ -99,7 +103,11 @@ def request_digest(request):
 class Layout:
     """Fixed paths. Worker and workload see the same strings for shared paths."""
 
-    def __init__(self, runner, work, temp, workspace, bash_shim, workload_bash="/usr/bin/bash"):
+    def __init__(self, runner, work, temp, workspace, bash_shim, workload_bash="/usr/bin/bash",
+                 workspace_backing=None):
+        """workspace_backing: where the supervisor finds the workspace. The Worker sees JOB/workspace only
+        through its own bind at the workspace path, so the supervisor reads workspace files from the
+        backing directory while every plan and argv keeps the logical path. None: the same directory."""
         self.runner = runner.rstrip("/")
         self.work = work.rstrip("/")
         self.temp = temp.rstrip("/")
@@ -109,6 +117,13 @@ class Layout:
         self.bash_shim = bash_shim
         self.workload_bash = workload_bash
         self.command_dir = self.temp + "/_runner_file_commands"
+        self.workspace_backing = (workspace_backing or self.workspace).rstrip("/")
+
+    def read_path(self, path):
+        """The path the supervisor opens for a logical path; only workspace paths are mapped."""
+        if _inside(path, self.workspace):
+            return self.workspace_backing + path[len(self.workspace):]
+        return path
 
     def to_json(self):
         return {"runner": self.runner, "work": self.work, "temp": self.temp, "workspace": self.workspace,
@@ -147,7 +162,8 @@ def check_shape(request):
         raise Refused("env_invalid")
     total = 0
     for key, value in env.items():
-        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key) or "\0" in value:
+        if not isinstance(value, str) or not (ENV_NAME.fullmatch(key) or INPUT_NAME.fullmatch(key)) or \
+                "\0" in value:
             raise Refused("env_invalid", key[:40])
         total += len(key) + len(value) + 2
     if total > MAX_ENV_BYTES:
@@ -252,13 +268,13 @@ def decide(request, layout, pinned_entries, open_fn=os.open):
     match = classify(request, layout)
     files = check_context(request, layout)
     if match["kind"] == "shell":
-        content = read_regular(match["script_path"], MAX_SCRIPT, open_fn)
+        content = read_regular(layout.read_path(match["script_path"]), MAX_SCRIPT, open_fn)
         digest = hashlib.sha256(content).hexdigest()
         argv = [layout.workload_bash, *request["argv"][1:]]
         plan = {"kind": "shell", "template": match["template"], "script_path": match["script_path"],
                 "script_sha256": digest, "script_bytes": len(content)}
     else:
-        content = read_regular(match["entry_path"], MAX_ENTRY, open_fn)
+        content = read_regular(layout.read_path(match["entry_path"]), MAX_ENTRY, open_fn)
         digest = hashlib.sha256(content).hexdigest()
         if digest not in pinned_entries:
             raise Refused("entry_not_pinned", f"{match['entry_path'][:200]} {digest}")
@@ -266,6 +282,7 @@ def decide(request, layout, pinned_entries, open_fn=os.open):
         plan = {"kind": "node", "entry_path": match["entry_path"], "entry_sha256": digest,
                 "entry_label": pinned_entries[digest]}
     plan.update(request_id=request["request_id"], digest=request_digest(request), workload_argv=argv,
+                worker_argv=list(request["argv"]),
                 cwd=request["cwd"], command_files=files, env=dict(request["env"]))
     return plan
 

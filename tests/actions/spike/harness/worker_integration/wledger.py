@@ -39,6 +39,7 @@ ENTRY = re.compile(r"(\d{2})-(W\d{2})-(reserve|outcome|skip)\.json")
 ALLOWED_AT_INIT = {"approval.json"}
 # Per-start evidence (host record, channel, verdict) lives beside the entries, never inside an entry.
 RUNS = "runs"
+RUN_ID = re.compile(r"[0-9a-f]{32}")
 HEADER_KEYS = {"authorization", "order", "cap", "retries", "revision", "created"}
 
 
@@ -171,6 +172,14 @@ class Ledger:
                         not isinstance(entry.get("teardown_verified"), bool) or \
                         not isinstance(entry.get("stop"), bool) or not isinstance(entry.get("verdict"), str):
                     raise LedgerRefused("ledger_outcome_malformed", case)
+                # An outcome binds the authorization, revision and reservation it closes; one copied from
+                # another ledger, revision or start does not count.
+                run_id = entry.get("run_id")
+                if entry.get("revision") != header["revision"] or entry.get("authorization") != self.authorization \
+                        or entry.get("start") != reserved[case].get("start") or \
+                        entry.get("reserved_at") != reserved[case].get("at") or \
+                        not (run_id is None or (isinstance(run_id, str) and RUN_ID.fullmatch(run_id))):
+                    raise LedgerRefused("ledger_outcome_unbound", case)
                 outcomes[case] = entry
                 continue
             if seq != position or position >= len(self.order) or self.order[position] != case:
@@ -268,7 +277,7 @@ class Ledger:
         self._locked()
         return self.state()[2].get(case)
 
-    def record_outcome(self, case, verdict, stop, detail, *, host_cleanup, teardown_verified):
+    def record_outcome(self, case, verdict, stop, detail, *, host_cleanup, teardown_verified, run_id=None):
         """Record the outcome of a reserved start.
 
         stop=True, host_cleanup=False or teardown_verified=False each end the
@@ -284,7 +293,13 @@ class Ledger:
         for flag in (stop, host_cleanup, teardown_verified):
             if not isinstance(flag, bool):
                 raise LedgerRefused("outcome_flag_not_bool")
+        if run_id is not None and not (isinstance(run_id, str) and RUN_ID.fullmatch(run_id)):
+            raise LedgerRefused("outcome_run_id_invalid")
+        header = self.state()[0]
         seq = reserved[case]["seq"]
         _write_exclusive(self.directory, f"{seq:02d}-{case}-outcome.json",
                          {"case": case, "seq": seq, "verdict": verdict, "stop": stop, "host_cleanup": host_cleanup,
-                          "teardown_verified": teardown_verified, "detail": detail})
+                          "teardown_verified": teardown_verified, "detail": detail,
+                          "revision": header["revision"], "authorization": self.authorization,
+                          "start": reserved[case]["start"], "reserved_at": reserved[case].get("at"),
+                          "run_id": run_id})

@@ -93,8 +93,9 @@ def shim_config(sock, state_dir):
     return {"socket": sock, "state_dir": state_dir}
 
 
-def worker_allowlist(runner_root, shim_dir, interpreters):
-    """Exec allowlist of the Worker domain: the runner's own binaries, the two shims and their interpreters.
+def worker_allowlist(runner_root, shim_dir, interpreters, tools=()):
+    """Exec allowlist of the Worker domain: the runner's own binaries, the two shims, their interpreters and
+    the named tools (tar and gzip: ActionManager.cs:1328-1352 unpacks action archives with tar -xzf).
 
     interpreters: the ELF loader of Runner.Worker and the interpreter of the
     shims' shebang (python3). The shim interpreter is a known gap: the Worker
@@ -103,7 +104,7 @@ def worker_allowlist(runner_root, shim_dir, interpreters):
     through the launch server.
     """
     paths = [runner_root + "/bin", runner_root + "/externals/node24/bin", shim_dir]
-    return sorted(set(paths) | {p for p in interpreters if p})
+    return sorted(set(paths) | {p for p in interpreters if p} | set(tools))
 
 
 def worker_enter_argv(wenter, cgroup, netns_fd, shim_dir, runner_root, hosts, wsrc, workspace, uid, gid, allow):
@@ -278,6 +279,16 @@ class WorkerProcess:
             os.close(self.to_worker)
             self.to_worker = None
 
+    def close(self):
+        """Close both pipe ends the supervisor still holds; the reply end may belong to a drain thread."""
+        self.close_input()
+        if self.from_worker is not None:
+            try:
+                os.close(self.from_worker)
+            except OSError:
+                pass
+            self.from_worker = None
+
 
 # ---- observations after the job ------------------------------------------------
 def workspace_manifest(root, limit=WORKSPACE_FILES_MAX):
@@ -311,30 +322,117 @@ def workspace_manifest(root, limit=WORKSPACE_FILES_MAX):
     return files, complete
 
 
+STATE_DOCUMENT_MAX = 4 * 1024 * 1024
+BLOB_MAX = REQUEST_BODY_MAX
+
+
+def _bounded_digest(path, limit):
+    """(size, sha256) of a regular file read without following links, or (size, None) above limit."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return info.st_size, None
+        digest, size = hashlib.sha256(), 0
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            size += len(chunk)
+            if size > limit:
+                return size, None
+            digest.update(chunk)
+    return size, digest.hexdigest()
+
+
+def _zip_members(blob):
+    """({member: {size, sha256}}, complete, error) with every read bounded by WORKSPACE_FILE_BYTES.
+
+    complete is False when a member was skipped (oversize, over the member
+    cap) or a read failed: an incomplete listing never passes as the
+    expected one, because the validator requires complete.
+    """
+    members, complete = {}, True
+    try:
+        with zipfile.ZipFile(blob) as archive:
+            infos = archive.infolist()
+            if len(infos) > ZIP_MEMBERS_MAX:
+                complete = False
+            for info in infos[:ZIP_MEMBERS_MAX]:
+                if info.is_dir():
+                    continue
+                if info.file_size > WORKSPACE_FILE_BYTES:
+                    complete = False
+                    continue
+                with archive.open(info) as member:
+                    data = member.read(WORKSPACE_FILE_BYTES + 1)
+                if len(data) > WORKSPACE_FILE_BYTES:
+                    complete = False
+                    continue
+                members[info.filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, EOFError) as error:
+        return members, False, f"{type(error).__name__}: {error}"[:200]
+    return members, complete, None
+
+
 def service_summary(state_dir):
     """The double's state as the frozen expectations describe it: artifacts with zip members, caches by key.
 
-    Cache members are not listed: the cache archives are zstd tars and the
-    guest Python has no zstd reader; no frozen expectation names cache members.
+    Each finalized item also carries the size and hash the client declared
+    and the size and SHA-256 of the stored blob, so a transfer can be checked
+    end to end. complete is False when state.json is missing or oversize, a
+    blob is missing or oversize, or a ZIP could not be listed in full; every
+    read is bounded. Cache members are not listed: the cache archives are
+    zstd tars and the guest Python has no zstd reader; no frozen expectation
+    names cache members.
     """
-    with open(os.path.join(state_dir, "state.json"), "rb") as handle:
-        state = json.loads(handle.read(4 * 1024 * 1024))
+    errors = []
+    try:
+        with open(os.path.join(state_dir, "state.json"), "rb") as handle:
+            data = handle.read(STATE_DOCUMENT_MAX + 1)
+        if len(data) > STATE_DOCUMENT_MAX:
+            raise ValueError("state.json over the read limit")
+        state = json.loads(data)
+        if not isinstance(state, dict):
+            raise ValueError("state.json is not an object")
+    except (OSError, ValueError) as error:
+        return {"artifacts": [], "caches": [], "complete": False,
+                "errors": [f"state: {type(error).__name__}: {error}"[:200]]}
+
+    def blob_facts(entry, name):
+        path = os.path.join(state_dir, "blobs", name)
+        if not os.path.isfile(path) or os.path.islink(path):
+            errors.append(f"{name}: blob missing")
+            entry.update(blob_size=None, blob_sha256=None)
+            return None
+        size, digest = _bounded_digest(path, BLOB_MAX)
+        entry.update(blob_size=size, blob_sha256=digest)
+        if digest is None:
+            errors.append(f"{name}: blob over the read limit")
+            return None
+        return path
+
     artifacts = []
-    for item in state.get("artifacts", []):
+    for item in state.get("artifacts", []) if isinstance(state.get("artifacts"), list) else []:
+        item = item if isinstance(item, dict) else {}
         entry = {"name": item.get("name"), "finalized": item.get("finalized") is True}
-        blob = os.path.join(state_dir, "blobs", f"artifact-{item.get('id')}")
-        if entry["finalized"] and os.path.isfile(blob) and not os.path.islink(blob):
-            members = {}
-            with zipfile.ZipFile(blob) as archive:
-                for info in archive.infolist()[:ZIP_MEMBERS_MAX]:
-                    if info.is_dir() or info.file_size > WORKSPACE_FILE_BYTES:
-                        continue
-                    data = archive.read(info)
-                    members[info.filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-            entry["zip_members"] = members
+        if entry["finalized"]:
+            entry.update(run=item.get("run"), job=item.get("job"), size=item.get("size"), hash=item.get("hash"))
+            path = blob_facts(entry, f"artifact-{item.get('id')}")
+            if path is not None:
+                members, complete, error = _zip_members(path)
+                entry.update(zip_members=members, zip_complete=complete)
+                if not complete:
+                    errors.append(f"artifact-{item.get('id')}: zip listing incomplete" +
+                                  (f" ({error})" if error else ""))
         artifacts.append(entry)
-    caches = [{"key": c.get("key"), "finalized": c.get("finalized") is True} for c in state.get("caches", [])]
-    return {"artifacts": artifacts, "caches": caches}
+    caches = []
+    for item in state.get("caches", []) if isinstance(state.get("caches"), list) else []:
+        item = item if isinstance(item, dict) else {}
+        entry = {"key": item.get("key"), "finalized": item.get("finalized") is True}
+        if entry["finalized"]:
+            entry.update(version=item.get("version"), size=item.get("size"))
+            if "id" in item:
+                blob_facts(entry, f"cache-{item.get('id')}")
+        caches.append(entry)
+    return {"artifacts": artifacts, "caches": caches, "complete": not errors, "errors": errors[:20]}
 
 
 def wait_for_port(host, port, deadline):
