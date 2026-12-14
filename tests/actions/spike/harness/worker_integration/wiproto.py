@@ -173,10 +173,10 @@ def check_shape(request):
 def classify(request, layout):
     """Match a well-formed request to one launch template.
 
-    Returns {"kind": "shell", "template", "script_path"} or
-    {"kind": "node", "entry_path"}. Anything else is refused, including
-    another shell, extra arguments, a script outside the Worker's temp
-    directory and a node entry outside the action and workspace trees.
+    Shell matches include the template and script_path. Node matches keep
+    the Worker's spelling in entry_path and the path for file checks in
+    entry_resolved. Refuse other shells, extra arguments, scripts outside
+    the Worker's temp directory and entries outside the action and workspace trees.
     """
     argv, mode = request["argv"], request["mode"]
     if mode == "bash":
@@ -200,8 +200,6 @@ def classify(request, layout):
     if entry is None or not (_inside(entry, layout.actions) or _inside(entry, layout.workspace)) or \
             entry in (layout.actions, layout.workspace):
         raise Refused("entry_path_invalid", argv[1][:200])
-    # entry_path is the Worker's own spelling, which the workload runs unchanged; entry_resolved is the
-    # file the supervisor reads, pins and groups by.
     return {"kind": "node", "entry_path": argv[1], "entry_resolved": entry}
 
 
@@ -210,8 +208,8 @@ def local_dot_entry(path, layout):
 
     The stock Worker joins the workspace, a local action's reference as written in the workflow
     (`./.github/actions/x`) and the entry file without normalising, so a local entry arrives as
-    WORKSPACE/./rest (W03, trial-20261214.json sequences 13 and 19). Only that single leading `./` directly after the workspace is accepted, and rest must
-    itself be clean: no further dot segments, empty components or other trees.
+    WORKSPACE/./rest (W03, trial-20261214.json sequences 13 and 19). Only that single leading
+    `./` directly after the workspace is accepted. The remaining path must already be clean.
     """
     prefix = layout.workspace + "/./"
     if not isinstance(path, str) or not path.startswith(prefix):
