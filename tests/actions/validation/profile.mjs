@@ -88,9 +88,10 @@ export function checkProfile(guard, kind, file) {
     }
     return out;
   };
+  // Checks read the resolved value, but value diagnostics are located at
+  // e.node: the alias site rather than its anchor when the value is aliased.
   // The pinned parser drops a non-string scalar where it expects a string,
-  // so the type is checked here. Locations use the original node, which is
-  // the alias rather than its anchor when the value is aliased.
+  // so the type is checked here.
   const wrongType = (e) => report(e.node, e.path, "invalid", "invalid-type", "value has the wrong YAML type for this position", `${kind}.schema`);
   const literalUses = (e, refKind) => {
     if (typedScalar(e.value)) {
@@ -127,7 +128,7 @@ export function checkProfile(guard, kind, file) {
   const gateShell = (e) => {
     const shell = str(e.value);
     if (shell === undefined || !SHELLS.has(shell))
-      report(e.value, e.path, "unsupported", "shell", "only bash and sh shells are in the local profile", "step.shell");
+      report(e.node, e.path, "unsupported", "shell", "only bash and sh shells are in the local profile", "step.shell");
   };
   // The schema accepts an empty sequence and an empty command, but neither
   // can run; a missing or non-sequence `steps` is left to the parser where
@@ -151,7 +152,7 @@ export function checkProfile(guard, kind, file) {
       const type = keys.get("type");
       const t = type && str(type.value);
       if (type && t !== undefined && !types.has(t))
-        report(type.value, type.path, "unsupported", "input-type", "input type is outside the local static profile", "input.type");
+        report(type.node, type.path, "unsupported", "input-type", "input type is outside the local static profile", "input.type");
       const required = keys.get("required");
       declared?.push({ name: input.name, required: isScalar(required?.value) && required.value.value === true, type: t ?? null });
     }
@@ -175,7 +176,7 @@ export function checkProfile(guard, kind, file) {
     if ((isSeq(e.value) || isMap(e.value)) && e.value.items.length === 0)
       report(e.node, e.path, "invalid", "no-events", "workflow defines no triggering events", "workflow.on");
     const name = str(e.value);
-    if (name !== undefined) gateEvent(name, e.value, e.path);
+    if (name !== undefined) gateEvent(name, e.node, e.path);
     else if (isSeq(e.value)) {
       for (const item of items(e.value, e.path)) {
         const n = str(item.value);
@@ -200,7 +201,7 @@ export function checkProfile(guard, kind, file) {
     if (runsOn) {
       const label = str(runsOn.value);
       if (label === undefined || !RUNNER_LABELS.has(label))
-        report(runsOn.value, runsOn.path, "unsupported", "runner-label", "runner selection has no mapped local pool", "runner.label");
+        report(runsOn.node, runsOn.path, "unsupported", "runner-label", "runner selection has no mapped local pool", "runner.label");
     }
     const strategy = keys.get("strategy");
     if (strategy) {
@@ -316,7 +317,7 @@ export function checkProfile(guard, kind, file) {
       } else if (runtime !== undefined && NODE_RUNTIMES.has(runtime)) {
         gateKeys(runs.value, runs.path, RUNS_NODE, "runs-key", "runs");
       } else if (using) {
-        report(using.value, using.path, "unsupported", "runtime", "action runtime is outside the local static profile", "action.runtime",
+        report(using.node, using.path, "unsupported", "runtime", "action runtime is outside the local static profile", "action.runtime",
           runtime !== undefined && KNOWN_RUNTIMES.has(runtime));
       }
     }

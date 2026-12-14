@@ -374,3 +374,34 @@ test('command usage and setup errors exit 2', async (t) => {
     });
   }
 });
+
+test('aliased values are located where the workflow uses them', () => {
+  const workflow = '.github/workflows/ci.yml';
+  const repo = makeRepo({
+    [workflow]: 'name: AliasLoc\non: push\nenv:\n  ACT: &a ./.github/actions/absent\n  RUNNER: &r macos-latest\n  SH: &s python\n  JOB: &j missing\njobs:\n  build:\n    runs-on: *r\n    needs: *j\n    steps:\n      - uses: *a\n      - run: echo ok\n        shell: *s\n',
+  });
+  const { report } = validate(repo, workflow, 'invalid');
+  assert.deepEqual(report.diagnostics.map((d) => `${d.kind}@${d.line}:${d.path}`), [
+    'unsupported@10:jobs.build.runs-on',
+    'invalid@11:jobs.build.needs',
+    'invalid@13:jobs.build.steps[0].uses',
+    'unsupported@15:jobs.build.steps[1].shell',
+  ]);
+  for (const d of report.diagnostics) assertKeyOnLine(repo, d);
+});
+
+test('an incomplete job or step gets one mapping error and keeps its unsupported keys', () => {
+  const workflow = '.github/workflows/ci.yml';
+  const locations = (text) => validate(makeRepo({ [workflow]: text }), workflow, 'invalid').report.diagnostics.map((d) => `${d.kind}@${d.line}:${d.path}`).sort();
+  assert.deepEqual(locations('name: Bad\non: push\njobs:\n  never:\n    permissions: {}\n    if: false\n'),
+    ['invalid@5:jobs.never', 'unsupported@5:jobs.never.permissions']);
+  assert.deepEqual(locations('name: Bad\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - if: false\n        name: x\n'),
+    ['invalid@7:jobs.test.steps[0]']);
+  const action = '.github/actions/incomplete/action.yml';
+  const repo = makeRepo({
+    [workflow]: 'name: Uses\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/incomplete\n',
+    [action]: 'name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - if: false\n      name: x\n',
+  });
+  const { report } = validate(repo, workflow, 'invalid');
+  assert.deepEqual(report.diagnostics.map((d) => `${d.file}:${d.kind}@${d.line}:${d.path}`), [`${action}:invalid@6:runs.steps[0]`]);
+});

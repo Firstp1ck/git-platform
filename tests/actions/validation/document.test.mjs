@@ -409,3 +409,35 @@ test("call inputs carry names, key locations and literal types but no values", a
   const dynamic = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      ${{ x }}: 1\n");
   assert.equal(dynamic.references[0].with, undefined);
 });
+
+test("aliased profile values are located at the alias, checked by the anchor's value", async () => {
+  const at = (r) => r.diagnostics.map((d) => `${d.code}@${d.line}:${d.column}:${d.path}`);
+  const r = await check("name: AliasLoc\non: push\nenv:\n  ACT: &a ./.github/actions/absent\n  RUNNER: &r macos-latest\n  SH: &s python\n  JOB: &j missing\njobs:\n  build:\n    runs-on: *r\n    needs: *j\n    steps:\n      - uses: *a\n      - run: echo ok\n        shell: *s\n");
+  assert.deepEqual(at(r), ["runner-label@10:14:jobs.build.runs-on", "missing-needs@11:12:jobs.build.needs", "shell@15:16:jobs.build.steps[1].shell"]);
+  assert.deepEqual(r.references.map((x) => `${x.line}:${x.path}`), ["13:jobs.build.steps[0].uses"]);
+  // Supported values behind an alias stay accepted.
+  assert.deepEqual(at(await check("name: t\non: push\nenv:\n  R: &r ubuntu-latest\n  S: &s bash\njobs:\n  a:\n    runs-on: *r\n    steps:\n      - run: echo\n        shell: *s\n")), []);
+  assert.deepEqual(at(await check("name: t\nenv:\n  E: &e schedule\non: *e\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")), ["event@4:5:on"]);
+  assert.deepEqual(at(await check("name: t\nenv:\n  T: &t environment\non:\n  workflow_dispatch:\n    inputs:\n      a:\n        type: *t\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")),
+    ["input-type@8:15:on.workflow_dispatch.inputs.a.type"]);
+  const action = await check("name: a\ndescription: d\nauthor: &u docker\nruns:\n  using: *u\n  image: x\n", "action", "a/action.yml");
+  assert.deepEqual(at(action), ["runtime@5:10:runs.using"]);
+});
+
+test("a mapping without an identifiable form gets one located reason and keeps unsupported keys", async () => {
+  const full = (r) => r.diagnostics.map((d) => `${d.kind}:${d.code}@${d.line}:${d.path}:${d.reason}`);
+  const job = "invalid:missing-key@5:jobs.never:job needs runs-on and steps, or uses";
+  assert.deepEqual(full(await check("name: Bad\non: push\njobs:\n  never:\n    permissions: {}\n    if: false\n")),
+    ["unsupported:job-key@5:jobs.never.permissions:job key is outside the local static profile", job]);
+  assert.deepEqual(full(await check("name: Bad\non: push\njobs:\n  never: {permissions: {}, if: false}\n")),
+    ["invalid:missing-key@4:jobs.never:job needs runs-on and steps, or uses", "unsupported:job-key@4:jobs.never.permissions:job key is outside the local static profile"]);
+  assert.deepEqual(full(await check("name: Bad\non: push\njobs:\n  never:\n    if: false\n    name: x\n")), [job]);
+  const step = "invalid:missing-key@7:jobs.test.steps[0]:step needs run or uses";
+  assert.deepEqual(full(await check(workflow("    steps:\n      - if: false\n        name: x\n").replace("  a:\n", "  test:\n"))), [step]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - {if: false, name: x}\n"))), ["invalid:missing-key@7:jobs.a.steps[0]"]);
+  const action = await check("name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - if: false\n      name: x\n", "action", "a/action.yml");
+  assert.deepEqual(full(action), ["invalid:missing-key@6:runs.steps[0]:step needs run or uses"]);
+  // An ordinary job keeps its missing steps diagnosis.
+  assert.deepEqual(brief(await check("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions: {}\n")),
+    ["invalid:missing-key@3:jobs.a", "unsupported:job-key@5:jobs.a.permissions"]);
+});
