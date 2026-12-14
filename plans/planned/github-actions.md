@@ -698,6 +698,10 @@ This is a complex change because several modules share the diagnostic format, fi
 | 6. Pinned tools | Accepted the offline lock and both schema checks. Local package resolution removes the need to supply a host-specific modules path. |
 | Performance | Reuse a parsed dependency within a check and bound alias work. Defer a batch protocol until repeated startup is a measured obstacle for the single-workflow command. |
 
+**Command acceptance tests.** The test worker delivered `e2281da`, integrated at `ff3dd77`. Before the command existed, the integration owner confirmed 48 failures and no skips in a network namespace with no external route. The [command checks](../../tests/actions/validation/compatibility.test.mjs) preserve each written reference in the pin list and compare YAML bytes against the original companion digests. A missing input workflow is a command setup error. A missing action named by a workflow is an error in that workflow. Both invalid syntax and unsupported features must remain visible when they occur together.
+
+**Repository traversal.** Opus delivered `d3d8950`, integrated at `39f9d42`. All 73 graph tests passed offline with a substitute document checker. Two integration checks exposed gaps. The command returned 1 for a missing root file. For eight 200 KiB action files, the graph reported 1,024,210 bytes but the process read 1,639,438 bytes including measurement overhead. Check the remaining byte budget before reading the next file.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
