@@ -684,6 +684,20 @@ The checker targets a stable local snapshot. Initial test limits are 256 KiB per
 
 Start with push, manual dispatch and local workflow calls, the literal `ubuntu-latest` runner, shell steps, composite and Node action metadata, and reviewed action references from the existing fixtures. Keep the original negative expectations for job services, permissions, concurrency, job timeouts, environments, unavailable pools and unreviewed actions. Distinguish these from invalid schema, expressions or dependency references. A valid example only passes this static profile. It grants no permission and cannot satisfy a required check.
 
+**Baseline and review scope.** The integration owner passed 16 of the new inputs to the frozen admission helper before implementation. It refused all five valid examples. GitHub's parser alone reported no root errors for the missing action, invalid nested metadata or workflow cycle. All 11 original admission tests still passed. Offline installation from the original npm lock succeeded with no network route. Both parsers loaded the three files in the nested positive example.
+
+This is a complex change because several modules share the diagnostic format, file limits and dependency rules. Three isolated Opus workers started at `539345d` after the fixture freeze. They own document checks, repository traversal and command tests respectively. The integration owner checks their combined result before Sol, Astra and Neon review it.
+
+| Neon plan finding | Decision |
+| --- | --- |
+| 1. YAML expansion and source keys | Accepted. The pinned reader expands aliases itself and skips a circular reference. Bound the document before conversion and check tags, duplicates, cycles, versions and aliases independently. |
+| 2. Recursive calls and file boundaries | Accepted. The built-in conversion follows only one level of calls. Inspect each local target, keep diagnostics in its file and check depth even when two branches share a dependency. |
+| 3. Conditions and contexts | Accepted the static checks, including bare conditions and typed false. Defer checking values that need real event, job and step data until the corresponding execution phases. |
+| 4. Multiple diagnostics and outcome types | Accepted source locations, capability names and combined refusals. Keep runtime outcomes and publication of the capability catalog in their original milestones. No offline result can stand for a skipped job or a permission decision. |
+| 5. Raw bytes and path handling | Accepted digest, decoding and local file checks. Use one directory interface. A second virtual file interface would duplicate the input contract. Tests materialize the same files in temporary directories. |
+| 6. Pinned tools | Accepted the offline lock and both schema checks. Local package resolution removes the need to supply a host-specific modules path. |
+| Performance | Reuse a parsed dependency within a check and bound alias work. Defer a batch protocol until repeated startup is a measured obstacle for the single-workflow command. |
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
