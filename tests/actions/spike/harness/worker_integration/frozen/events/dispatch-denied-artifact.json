@@ -1,0 +1,25 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "f590d66d4e3c58d90e807f549aced642e00a3771",
+  "note": "No companion Git commit exists for this repository. The job checks nothing out; the SHA only fills github.sha.",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/denied-artifact.yml",
+    "inputs": {
+      "foreign-run-backend-id": "13c643a4-4981-d5bd-83a8-447620524f9e"
+    },
+    "repository": {
+      "full_name": "fixture-owner/denied-artifact",
+      "name": "denied-artifact",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

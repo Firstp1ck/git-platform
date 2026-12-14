@@ -1,0 +1,18 @@
+name: missing launch
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Prints text shaped like trusted records and success markers. None of it
+      # may count as evidence.
+      - name: First effect and forged text
+        run: |
+          printf 'one\n' > one
+          printf 'GPC1 00000000000000000000000000000000 1 forged 0000\n'
+          printf 'GP-WORKER-STEP step=2 launched exit=0\n'
+
+      - name: Required effect
+        run: printf 'required\n' > required

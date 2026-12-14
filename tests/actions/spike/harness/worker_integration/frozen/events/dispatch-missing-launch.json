@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "5a5935afa1dc350172c2e2dbffc79f3e7484c4cd",
+  "note": "No companion Git commit exists for this repository. The job checks nothing out; the SHA only fills github.sha.",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/missing-launch.yml",
+    "inputs": {},
+    "repository": {
+      "full_name": "fixture-owner/missing-launch",
+      "name": "missing-launch",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

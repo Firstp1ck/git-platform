@@ -1,0 +1,22 @@
+name: interrupt
+on:
+  workflow_dispatch:
+
+jobs:
+  interrupt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Before interrupt
+        run: printf 'before\n' > before
+
+      - name: Long step
+        run: |
+          printf 'started\n' > started
+          sleep 600
+
+      - name: After cancellation
+        if: ${{ cancelled() }}
+        run: printf 'cancelled\n' > after-cancel
+
+      - name: Not after cancellation
+        run: printf 'unexpected\n' > unexpected

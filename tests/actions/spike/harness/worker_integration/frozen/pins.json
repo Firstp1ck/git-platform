@@ -1,0 +1,64 @@
+{
+ "fixture_id": "worker-integration.pins",
+ "fixture_revision": 1,
+ "frozen": "2026-12-14, before any Worker integration harness code was written",
+ "note": "Inputs reused read-only. The harness re-checks each digest before use. Nothing here is vendored; upstream bundles stay in the verified caches.",
+ "worker": {
+  "distribution": {
+   "asset": "actions-runner-linux-x64-2.339.0.tar.gz",
+   "sha256": "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599",
+   "location": "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps/runner/actions-runner-linux-x64-2.339.0.tar.gz",
+   "use": "stock Runner.Worker spawnclient, no Runner.Listener, no config.sh, no service install"
+  },
+  "source_read": {
+   "repository": "https://github.com/actions/runner",
+   "commit": "75697f7df6b1104a47f8109b276e38f700fd921f",
+   "location": "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps/runner-src",
+   "use": "read only, to derive launch templates and refusal points; not built"
+  },
+  "source_build": "not used. The parent cached dotnet-sdk 8.0.428 and a 150-package feed under /mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/worker-2.339.0/ (see engine-pins/worker-build-2026-12-14.md at 2245d00). That only matters for the fallback source patch."
+ },
+ "node": {
+  "version": "v24.24.0",
+  "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+  "use": "the runner's own externals/node24 executes actions; this separate copy runs the parser and compiler on the host"
+ },
+ "parser": {
+  "package": "@actions/workflow-parser",
+  "version": "0.3.62",
+  "lock_sha256": "103683cefb8fd073e37c50d09c8f18d20bead49c9cf9c2a28d8649d7005cca20"
+ },
+ "actions": {
+  "source": "tests/actions/compatibility/manifest.json action_pins",
+  "manifest_sha256": "58a74d68fabc605b90e627a3826ec7db5b84682b3f4ea1b2e0cb18a76c6f9c15",
+  "ids": [
+   "checkout-v4.4.0",
+   "upload-artifact-v4.6.2",
+   "download-artifact-v5.0.0",
+   "cache-v4.3.0"
+  ],
+  "mirrors": "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions/pins/<commit>.git"
+ },
+ "guest": {
+  "source": "harness/confined/fixture/pins.json",
+  "sha256": "25bbbebd86c81d20ee145bb4cb178311c77bf2f346eac04166a9976f6aedd35e",
+  "use": "same ISO, packages and buildx as the confined clean trial"
+ },
+ "reused_read_only": {
+  "harness/confined/supervisor.py": "c0019d93469c7b8246d46ac97270769d2297467603590e1cefdbd7b6b67cdf1c",
+  "harness/confined/records.py": "99aa95605df7f8c6f9a1ff668419e1cfb7de00f372cf5fc73a776e082ac9a5f7",
+  "harness/confined/policy.py": "bdb280d4ab5b71835bdba056ec8d03c8758dd5830319946404536194c3d6155b",
+  "harness/confined/gp-enter.c": "a6a1882e0c8f3e6acb13930f871b8ab35c212049ac698e8eb0ccb57ef2540936",
+  "harness/confined/gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+  "harness/confined/fixture/pins.json": "25bbbebd86c81d20ee145bb4cb178311c77bf2f346eac04166a9976f6aedd35e",
+  "harness/confined/fixture/profile.json": "db9d0b7b1d8b4470eff8894ef526bd8d8ae540f34d5ca52c4d281712669dd48d",
+  "harness/guest/double.mjs": "3c6e0c4768e53a9963534d0a0c607b68f539cb5f7fe7b68ba41b59d9d38dfd30",
+  "harness/guest/worker-driver.mjs": "9d6ed506bee012f0eed63e7f8d6e78ded4b69f3e775169f5a4fc66cef8834c7b",
+  "harness/runner-job.mjs": "7f1e48fb49543498730f2f7b45acfc4618d339dbdbb46cd2d35aa8c344ebfb15",
+  "harness/admission.mjs": "9f96b07c640e76ef05fee9bc99d52d7d196ae01b239244cba93e8ba37a863296",
+  "harness/parse.mjs": "bd5a064dc01a45b423789a9a8a4e36bb102515cd904b73781034d3ff47879f39",
+  "evidence/pins.json": "f5749d96ca2267c062dcdd242fc54c7792c9daab11d3694bbe72faf00b9df907",
+  "evidence/engine-pins/package-lock.json": "103683cefb8fd073e37c50d09c8f18d20bead49c9cf9c2a28d8649d7005cca20",
+  "../compatibility/manifest.json": "58a74d68fabc605b90e627a3826ec7db5b84682b3f4ea1b2e0cb18a76c6f9c15"
+ }
+}

@@ -1,0 +1,195 @@
+"""Build the read-only seed of one Worker integration case on the host.
+
+The seed becomes the second virtio disk (an ISO image) the guest mounts at
+/mnt. wsupervisor.py is copied as supervisor.py so the confined boot line
+and command-line check apply unchanged. Every input is checked against its
+pin before it is copied, and the copy is checked again:
+
+  runner.tar.gz       the stock actions-runner 2.339.0 distribution (frozen pins)
+  gp-wenter           compiled here, static, from gp-wenter.c
+  *.py, gp-wlaunch    the guest modules of this harness and confined/records.py
+  double.mjs          guest/double.mjs (read-only, reused unchanged)
+  job.json            the compiled, bound job message (compile.py), by digest
+  actions/            pinned action archives from the parent's mirrors; the
+                      mirror commit and tree must match the action manifest
+  git/                the case's companion repositories, rebuilt and verified
+                      by commit (verify_fixtures.build_companion)
+  service-import.tar  for an importing case: the export of its source case,
+                      by the digest the host read from that run's records
+  plan.json           everything the supervisor needs, no secrets but the
+  run.key             per-run record key and
+  gateway.key         per-run gateway key (the supervisor unmounts /mnt
+                      before the Worker starts)
+
+Nothing here starts a process other than gcc, git and the reused fixture
+builders; nothing touches a ledger.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HARNESS = os.path.dirname(HERE)
+SPIKE = os.path.dirname(HARNESS)
+ACTIONS_DIR = os.path.dirname(SPIKE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, HARNESS)
+import gateway  # noqa: E402
+import wbudget  # noqa: E402
+
+CACHE = "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions"
+MODULES = ("wdomain.py", "wexec.py", "wiproto.py", "wserver.py", "cmdfiles.py", "gateway.py", "wjail.py",
+           "gp-wlaunch")
+WORKER_ORIGIN = "http://127.0.0.1:8081/"
+WORKLOAD_ORIGIN = "http://actions.localhost:8080/"
+GIT_SECONDS = 120
+
+
+class SeedError(RuntimeError):
+    pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def copy_checked(source, target, digest=None):
+    """Copy without following links; the copy must have the source's (or the pinned) digest."""
+    if os.path.islink(source) or not os.path.isfile(source):
+        raise SeedError(f"not a regular file: {os.path.basename(source)}")
+    want = digest or sha256_file(source)
+    if digest and sha256_file(source) != digest:
+        raise SeedError(f"pin mismatch: {os.path.basename(source)}")
+    shutil.copyfile(source, target, follow_symlinks=False)
+    if sha256_file(target) != want:
+        raise SeedError(f"copy differs: {os.path.basename(target)}")
+    return want
+
+
+def load(path):
+    with open(path) as handle:
+        return json.load(handle)
+
+
+def node_pins(case):
+    """{entry digest: label} for the launch server: exactly the node entries this case expects."""
+    return {launch["entry_sha256"]: f"{launch['action']}:{launch['entry']}"
+            for launch in case["expected"]["launches"] if launch["kind"] == "node"}
+
+
+def fixture_env(case):
+    """W12 only: the frozen probe script that receives the artifact runtime env (see wsupervisor.setup)."""
+    if case["id"] != "W12":
+        return None
+    probe = [launch for launch in case["expected"]["launches"] if launch["kind"] == "shell"]
+    return {"script_sha256": probe[-1]["script_sha256"]}
+
+
+def plan_document(case, cases, run_id, revision, compiled, budget, service_import_sha256=None):
+    comp = case["compile"]
+    plan = {"format": "worker-integration.plan.v1", "case": case["id"], "run_id": run_id,
+            "authorization": cases["authorization"], "revision": revision, "budget": budget,
+            "compiled": {k: compiled[k] for k in ("job_sha256", "spec_sha256", "run_backend", "job_backend",
+                                                  "readable_jobs", "not_before", "expires")},
+            "repository": f"fixture-owner/{comp['repo']}",
+            "git_repos": [f"fixture-owner/{name}" for name in case.get("git_repos") or []],
+            "worker_origin": WORKER_ORIGIN, "workload_origin": WORKLOAD_ORIGIN, "pins": node_pins(case),
+            "export_service_state": bool(case.get("exports_service_state")),
+            "service_import": service_import_sha256, "cancel": case.get("cancel"),
+            "shim_fault": (case.get("fault") or {}).get("client_suppress_launch"),
+            "fixture_env": fixture_env(case)}
+    return plan
+
+
+def build_gp_wenter(target, scratch):
+    subprocess.run(["gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o", target,
+                    os.path.join(HERE, "gp-wenter.c")], check=True, capture_output=True, timeout=120,
+                   env={"PATH": "/usr/bin", "TMPDIR": scratch})
+    return sha256_file(target)
+
+
+def action_archives(seed, manifest, cache=CACHE):
+    """git archive of each pinned action commit; the mirror's commit tree must equal the manifest tree."""
+    facts = {}
+    for pin_id, pin in sorted(manifest["action_pins"].items()):
+        commit, owner_repo = pin["commit"], pin["repository"].split("github.com/")[1]
+        git_dir = os.path.join(cache, "pins", f"{commit}.git")
+        env = {"PATH": "/usr/bin", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        tree = subprocess.run(["git", "--git-dir", git_dir, "rev-parse", f"{commit}^{{tree}}"], check=True,
+                              capture_output=True, timeout=GIT_SECONDS, env=env).stdout.decode().strip()
+        if tree != pin["tree"]:
+            raise SeedError(f"action tree mismatch: {pin_id}")
+        target_dir = os.path.join(seed, "actions", owner_repo)
+        os.makedirs(target_dir, exist_ok=True)
+        target = os.path.join(target_dir, f"{commit}.tar.gz")
+        prefix = f"{owner_repo.replace('/', '-')}-{commit[:7]}/"
+        with open(target, "xb") as handle:
+            subprocess.run(["git", "--git-dir", git_dir, "archive", "--format=tar.gz", f"--prefix={prefix}", commit],
+                           stdout=handle, check=True, timeout=GIT_SECONDS, env=env)
+        facts[pin_id] = {"commit": commit, "tree": tree, "archive_sha256": sha256_file(target)}
+    return facts
+
+
+def build(case_id, seed, scratch, run_id, revision, run_key, gateway_key, compiled, compile_dir,
+          service_import=None):
+    """Populate seed (an empty directory). Returns the facts for the host record."""
+    import verify_fixtures
+    cases = load(os.path.join(HERE, "frozen", "cases.json"))
+    case = dict(cases["cases"][case_id], id=case_id)
+    pins = load(os.path.join(HERE, "frozen", "pins.json"))
+    budget = wbudget.effective()
+    if compiled.get("case") != case_id or compiled.get("admitted") is not True:
+        raise SeedError("compiled record is not an admitted compile of this case")
+    facts = {"inputs": {}}
+    worker = pins["worker"]["distribution"]
+    facts["inputs"]["runner.tar.gz"] = copy_checked(worker["location"], os.path.join(seed, "runner.tar.gz"),
+                                                    worker["sha256"])
+    facts["inputs"]["gp-wenter"] = build_gp_wenter(os.path.join(seed, "gp-wenter"), scratch)
+    copy_checked(os.path.join(HERE, "wsupervisor.py"), os.path.join(seed, "supervisor.py"))
+    facts["inputs"]["supervisor.py"] = sha256_file(os.path.join(seed, "supervisor.py"))
+    for name in MODULES:
+        facts["inputs"][name] = copy_checked(os.path.join(HERE, name), os.path.join(seed, name))
+    reused = pins["reused_read_only"]
+    facts["inputs"]["records.py"] = copy_checked(os.path.join(HARNESS, "confined", "records.py"),
+                                                 os.path.join(seed, "records.py"),
+                                                 reused["harness/confined/records.py"])
+    facts["inputs"]["double.mjs"] = copy_checked(os.path.join(HARNESS, "guest", "double.mjs"),
+                                                 os.path.join(seed, "double.mjs"),
+                                                 reused.get("harness/guest/double.mjs"))
+    facts["inputs"]["job.json"] = copy_checked(os.path.join(compile_dir, "job.json"),
+                                               os.path.join(seed, "job.json"), compiled["job_sha256"])
+    manifest_path = os.path.join(ACTIONS_DIR, "compatibility", "manifest.json")
+    if sha256_file(manifest_path) != pins["actions"]["manifest_sha256"]:
+        raise SeedError("action manifest digest differs from the pins")
+    facts["actions"] = action_archives(seed, load(manifest_path))
+    facts["git"] = {}
+    for name in case.get("git_repos") or []:
+        os.makedirs(os.path.join(seed, "git", "fixture-owner"), exist_ok=True)
+        facts["git"][name] = verify_fixtures.build_companion(
+            name, os.path.join(seed, "git", "fixture-owner", f"{name}.git"))
+    import_sha = None
+    if case.get("imports_service_state"):
+        if service_import is None:
+            raise SeedError("importing case without the source export")
+        path, import_sha = service_import
+        copy_checked(path, os.path.join(seed, "service-import.tar"), import_sha)
+    plan = plan_document(case, cases, run_id, revision, compiled, budget, import_sha)
+    if plan["fixture_env"]:
+        plan["fixture_token"] = gateway.mint_token(gateway_key, compiled["run_backend"], compiled["job_backend"],
+                                                   compiled["not_before"], compiled["expires"])
+    with open(os.path.join(seed, "plan.json"), "x") as handle:
+        json.dump(plan, handle, indent=1, sort_keys=True)
+    for name, key in (("run.key", run_key), ("gateway.key", gateway_key)):
+        fd = os.open(os.path.join(seed, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(key.hex() + "\n")
+    facts["plan_sha256"] = sha256_file(os.path.join(seed, "plan.json"))
+    return facts

@@ -1,0 +1,21 @@
+{
+ "overlay_id": "worker-integration.effective-budget",
+ "overlay_revision": 1,
+ "base": {
+  "path": "frozen/budget.json",
+  "sha256": "fa68261c81fc264badd5ae947ea1f537407da28ff3fb20dfdf83cef8f493618b"
+ },
+ "why": "frozen/budget.json allows setup 180 s, above the owner's plan maximum of 120 s. The stricter value applies. The frozen file stays byte-identical; every launcher and supervisor reads the effective values from wbudget.effective(), which takes the minimum of the two.",
+ "time_seconds": {
+  "setup": 120,
+  "job_wall": 900,
+  "cleanup": 60,
+  "boot_margin": 180,
+  "step_default": 300,
+  "cancel_grace": 10
+ },
+ "job_pids_max": 512,
+ "worker_pids_max": 128,
+ "retries": 0,
+ "development_boots": 0
+}
