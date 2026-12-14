@@ -409,3 +409,17 @@ test("call inputs carry names, key locations and literal types but no values", a
   const dynamic = await check("name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/w.yml\n    with:\n      ${{ x }}: 1\n");
   assert.equal(dynamic.references[0].with, undefined);
 });
+
+test("aliased profile values are located at the alias, checked by the anchor's value", async () => {
+  const at = (r) => r.diagnostics.map((d) => `${d.code}@${d.line}:${d.column}:${d.path}`);
+  const r = await check("name: AliasLoc\non: push\nenv:\n  ACT: &a ./.github/actions/absent\n  RUNNER: &r macos-latest\n  SH: &s python\n  JOB: &j missing\njobs:\n  build:\n    runs-on: *r\n    needs: *j\n    steps:\n      - uses: *a\n      - run: echo ok\n        shell: *s\n");
+  assert.deepEqual(at(r), ["runner-label@10:14:jobs.build.runs-on", "missing-needs@11:12:jobs.build.needs", "shell@15:16:jobs.build.steps[1].shell"]);
+  assert.deepEqual(r.references.map((x) => `${x.line}:${x.path}`), ["13:jobs.build.steps[0].uses"]);
+  // Supported values behind an alias stay accepted.
+  assert.deepEqual(at(await check("name: t\non: push\nenv:\n  R: &r ubuntu-latest\n  S: &s bash\njobs:\n  a:\n    runs-on: *r\n    steps:\n      - run: echo\n        shell: *s\n")), []);
+  assert.deepEqual(at(await check("name: t\nenv:\n  E: &e schedule\non: *e\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")), ["event@4:5:on"]);
+  assert.deepEqual(at(await check("name: t\nenv:\n  T: &t environment\non:\n  workflow_dispatch:\n    inputs:\n      a:\n        type: *t\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")),
+    ["input-type@8:15:on.workflow_dispatch.inputs.a.type"]);
+  const action = await check("name: a\ndescription: d\nauthor: &u docker\nruns:\n  using: *u\n  image: x\n", "action", "a/action.yml");
+  assert.deepEqual(at(action), ["runtime@5:10:runs.using"]);
+});

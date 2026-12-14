@@ -374,3 +374,18 @@ test('command usage and setup errors exit 2', async (t) => {
     });
   }
 });
+
+test('aliased values are located where the workflow uses them', () => {
+  const workflow = '.github/workflows/ci.yml';
+  const repo = makeRepo({
+    [workflow]: 'name: AliasLoc\non: push\nenv:\n  ACT: &a ./.github/actions/absent\n  RUNNER: &r macos-latest\n  SH: &s python\n  JOB: &j missing\njobs:\n  build:\n    runs-on: *r\n    needs: *j\n    steps:\n      - uses: *a\n      - run: echo ok\n        shell: *s\n',
+  });
+  const { report } = validate(repo, workflow, 'invalid');
+  assert.deepEqual(report.diagnostics.map((d) => `${d.kind}@${d.line}:${d.path}`), [
+    'unsupported@10:jobs.build.runs-on',
+    'invalid@11:jobs.build.needs',
+    'invalid@13:jobs.build.steps[0].uses',
+    'unsupported@15:jobs.build.steps[1].shell',
+  ]);
+  for (const d of report.diagnostics) assertKeyOnLine(repo, d);
+});
