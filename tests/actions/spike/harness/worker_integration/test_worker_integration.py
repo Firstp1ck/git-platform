@@ -21,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -3893,15 +3894,18 @@ class SecondTrialTests(unittest.TestCase):
 
     def test_trial_in_force_is_new_and_keeps_the_frozen_limits(self):
         trial, frozen = wtrial.active(), self.frozen()
-        self.assertEqual(trial["closed"], [frozen])
-        self.assertNotEqual(trial["authorization"], frozen["authorization"])
-        self.assertNotEqual(os.path.realpath(trial["ledger_dir"]), os.path.realpath(frozen["ledger_dir"]))
+        self.assertEqual(trial["closed"][0], frozen)
+        self.assertEqual(trial["worker"], "rust")
+        for closed in trial["closed"]:
+            self.assertNotEqual(trial["authorization"], closed["authorization"])
+            self.assertNotEqual(os.path.realpath(trial["ledger_dir"]), os.path.realpath(closed["ledger_dir"]))
         self.assertEqual(os.path.dirname(trial["ledger_dir"]), os.path.dirname(frozen["ledger_dir"]))
         budget = wbudget.effective()
         self.assertEqual((budget["ledger_dir"], budget["authorization"], budget["cap"]),
                          (trial["ledger_dir"], trial["authorization"], 12))
         self.assertEqual(preflight.live_ledger_dir(), trial["ledger_dir"])
-        self.assertEqual(wtrial.known_authorizations(), [trial["authorization"], frozen["authorization"]])
+        self.assertEqual(wtrial.known_authorizations(),
+                         [trial["authorization"]] + [c["authorization"] for c in trial["closed"]])
         with open(wtrial.FROZEN_CASES) as handle:
             raw = json.load(handle)
         bound = wtrial.load_cases()
@@ -3944,11 +3948,15 @@ class SecondTrialTests(unittest.TestCase):
         paths, closed = self.overlay_files()
         self.assertEqual(wtrial.active(paths["budget"], paths["cases"], paths["overlay"]),
                          {"ledger_dir": self.root + "/reviews/second", "authorization": "second-trial",
-                          "closed": [closed]})
+                          "closed": [closed], "worker": "stock"})
+        paths_rust, _ = self.overlay_files(worker="rust")
+        self.assertEqual(wtrial.active(paths_rust["budget"], paths_rust["cases"], paths_rust["overlay"])["worker"],
+                         "rust")
         os.symlink(closed["ledger_dir"], self.root + "/reviews/link")
         refused = {
             "a raised cap": {"cap": 24},
             "retries": {"retries": 1},
+            "unknown worker": {"worker": "python"},
             "a missing reason": {"why": None},
             "another base": {"base": {"budget_sha256": "0" * 64, "cases_sha256": "0" * 64}},
             "another closed trial": {"supersedes": {"ledger_dir": self.root + "/reviews/other",
@@ -3977,11 +3985,13 @@ class SecondTrialTests(unittest.TestCase):
 
     def test_closed_ledger_is_refused_in_both_modes_and_by_the_launcher(self):
         closed = [c["ledger_dir"] for c in wtrial.active()["closed"]]
-        for synthetic in (True, False):
-            with self.subTest(synthetic=synthetic):
-                with self.assertRaises(wledger.LedgerRefused) as caught:
-                    wledger.Ledger(closed[0], CASES, LIVE_LEDGER, synthetic, closed_dirs=closed)
-                self.assertEqual(caught.exception.reason, "ledger_closed")
+        self.assertGreaterEqual(len(closed), 2)
+        for closed_dir in closed:
+            for synthetic in (True, False):
+                with self.subTest(closed=os.path.basename(closed_dir), synthetic=synthetic):
+                    with self.assertRaises(wledger.LedgerRefused) as caught:
+                        wledger.Ledger(closed_dir, CASES, LIVE_LEDGER, synthetic, closed_dirs=closed)
+                    self.assertEqual(caught.exception.reason, "ledger_closed")
         os.symlink(closed[0], self.root + "/link")
         with self.assertRaises(wledger.LedgerRefused) as caught:
             wledger.Ledger(self.root + "/link", CASES, LIVE_LEDGER, True, closed_dirs=closed)
@@ -3994,6 +4004,38 @@ class SecondTrialTests(unittest.TestCase):
         problems = []
         preflight.check_ledger(self.root + "/link", CASES, "W01", problems)
         self.assertEqual(problems, ["ledger:ledger_closed"])
+
+    def test_rust_runner_archive_contains_only_rust_worker_and_pinned_node(self):
+        fake_rust = os.path.join(self.root, "gp-worker")
+        with open(fake_rust, "wb") as h:
+            h.write(b"\x7fELF-rust-worker")
+        fake_node_dir = os.path.join(self.root, "node-src", "node-v24.24.0-linux-x64", "bin")
+        os.makedirs(fake_node_dir)
+        with open(os.path.join(fake_node_dir, "node"), "wb") as h:
+            h.write(b"\x7fELF-node24")
+        fake_tarball = os.path.join(self.root, "node.tar.xz")
+        subprocess.run(["/usr/bin/tar", "-cJf", fake_tarball, "-C", os.path.join(self.root, "node-src"),
+                        "node-v24.24.0-linux-x64"], check=True)
+        pins = {"node": {"sha256": wseed.sha256_file(fake_tarball)}}
+        out = os.path.join(self.root, "runner.tar.gz")
+        facts = wseed.build_rust_runner_archive(
+            out, self.root, pins,
+            build_rust=lambda _s: (fake_rust, wseed.sha256_file(fake_rust)),
+            node_tarball=fake_tarball,
+        )
+        self.assertEqual(facts["node_tarball_sha256"], pins["node"]["sha256"])
+        with tarfile.open(out, "r:gz") as arc:
+            names = sorted(arc.getnames())
+            self.assertEqual(names, ["bin/Runner.Worker", "externals/node24/bin/node"])
+            for member in arc.getmembers():
+                self.assertEqual(member.mode, 0o755)
+        # Digest mismatch on node tarball is refused.
+        with self.assertRaises(wseed.SeedError):
+            wseed.build_rust_runner_archive(
+                out + ".bad", self.root, {"node": {"sha256": "0" * 64}},
+                build_rust=lambda _s: (fake_rust, wseed.sha256_file(fake_rust)),
+                node_tarball=fake_tarball,
+            )
 
     def test_ledger_of_this_trial_refuses_the_closed_authorization(self):
         frozen = self.frozen()["authorization"]

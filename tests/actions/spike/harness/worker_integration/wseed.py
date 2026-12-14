@@ -32,6 +32,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = os.path.dirname(HERE)
@@ -45,6 +46,10 @@ import wtrial  # noqa: E402
 import wvalidate  # noqa: E402  (the F9 and F10 case tables)
 
 CACHE = "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions"
+RUST_WORKER_MANIFEST = os.path.join(SPIKE, "rust_worker", "Cargo.toml")
+RUST_TARGET_DIR = "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-rust-worker-target"
+NODE_TARBALL = "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps/node/node-v24.24.0-linux-x64.tar.xz"
+NODE_TARBALL_ENTRY = "node-v24.24.0-linux-x64/bin/node"
 MODULES = ("wdomain.py", "wexec.py", "wiproto.py", "wserver.py", "cmdfiles.py", "gateway.py", "wjail.py",
            "gp-wlaunch", "wgitcheck.py")
 # The guest ISO has no Git; these pinned packages (evidence/pins.json guest_packages) provide git for the
@@ -146,6 +151,47 @@ def build_gp_wenter(target, scratch):
     return sha256_file(target)
 
 
+def build_rust_worker_binary(scratch, manifest=RUST_WORKER_MANIFEST, target_dir=RUST_TARGET_DIR):
+    """Build the MIT-licensed Rust Worker replacement completely offline."""
+    env = {"PATH": "/usr/bin", "TMPDIR": scratch, "CARGO_TARGET_DIR": target_dir,
+           "CARGO_BUILD_JOBS": "4", "HOME": os.path.expanduser("~")}
+    subprocess.run(["/usr/bin/cargo", "build", "--release", "--offline", "--manifest-path", manifest],
+                   check=True, capture_output=True, timeout=300, env=env)
+    binary = os.path.join(target_dir, "release", "gp-worker")
+    if not os.path.isfile(binary):
+        raise SeedError(f"rust worker binary missing after build: {binary}")
+    return binary, sha256_file(binary)
+
+
+def build_rust_runner_archive(target, scratch, pins, build_rust=build_rust_worker_binary,
+                              node_tarball=NODE_TARBALL):
+    """Package bin/Runner.Worker (Rust) + externals/node24/bin/node (pinned Node 24) with zero .NET files."""
+    if os.path.islink(node_tarball) or not os.path.isfile(node_tarball):
+        raise SeedError("pinned node tarball missing")
+    node_tarball_sha = sha256_file(node_tarball)
+    if node_tarball_sha != pins["node"]["sha256"]:
+        raise SeedError("node tarball digest mismatch")
+    rust_bin, rust_sha = build_rust(scratch)
+    node_extract = os.path.join(scratch, "node-extract")
+    os.makedirs(node_extract, exist_ok=True)
+    subprocess.run(["/usr/bin/tar", "-xJf", node_tarball, "-C", node_extract, NODE_TARBALL_ENTRY],
+                   check=True, capture_output=True, timeout=120, env={"PATH": "/usr/bin", "TMPDIR": scratch})
+    node_bin = os.path.join(node_extract, NODE_TARBALL_ENTRY)
+    if os.path.islink(node_bin) or not os.path.isfile(node_bin):
+        raise SeedError("extracted node binary missing")
+    node_bin_sha = sha256_file(node_bin)
+    with tarfile.open(target, "w:gz", compresslevel=1) as archive:
+        for src, arcname in ((rust_bin, "bin/Runner.Worker"), (node_bin, "externals/node24/bin/node")):
+            info = archive.gettarinfo(src, arcname=arcname)
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            info.mode = 0o755
+            with open(src, "rb") as handle:
+                archive.addfile(info, handle)
+    return {"runner.tar.gz": sha256_file(target), "rust_worker_sha256": rust_sha,
+            "node_tarball_sha256": node_tarball_sha, "node_bin_sha256": node_bin_sha}
+
+
 def stage_harness(seed, scratch, build_wenter=build_gp_wenter):
     """Copy the supervisor and guest modules, compile gp-wenter, and set the helpers' modes.
 
@@ -203,9 +249,13 @@ def build(case_id, seed, scratch, run_id, revision, run_key, gateway_key, compil
     if compiled.get("case") != case_id or compiled.get("admitted") is not True:
         raise SeedError("compiled record is not an admitted compile of this case")
     facts = {"inputs": {}}
-    worker = pins["worker"]["distribution"]
-    facts["inputs"]["runner.tar.gz"] = copy_checked(worker["location"], os.path.join(seed, "runner.tar.gz"),
-                                                    worker["sha256"])
+    trial = wtrial.active()
+    if trial.get("worker") == "rust":
+        facts["inputs"].update(build_rust_runner_archive(os.path.join(seed, "runner.tar.gz"), scratch, pins))
+    else:
+        worker = pins["worker"]["distribution"]
+        facts["inputs"]["runner.tar.gz"] = copy_checked(worker["location"], os.path.join(seed, "runner.tar.gz"),
+                                                        worker["sha256"])
     facts["inputs"].update(stage_harness(seed, scratch))
     reused = pins["reused_read_only"]
     facts["inputs"]["records.py"] = copy_checked(os.path.join(HARNESS, "confined", "records.py"),

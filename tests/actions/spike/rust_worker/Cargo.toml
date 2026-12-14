@@ -1,0 +1,24 @@
+[package]
+name = "gp-worker"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Drop-in Rust replacement for GitHub Actions Runner.Worker under the confined supervisor"
+
+[[bin]]
+name = "gp-worker"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_norway = "0.9"
+tar = { version = "0.4", default-features = false }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = "symbols"

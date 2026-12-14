@@ -146,11 +146,23 @@ def check_launcher(problems):
     for name, path in sorted(DEPENDENCIES.items()):
         if not os.path.isfile(path) or not os.access(path, os.X_OK):
             problems.append(f"launcher_dependency_missing:{name}")
-    with open(os.path.join(HERE, "frozen", "pins.json")) as handle:
-        pins = json.load(handle)
-    runner = pins["worker"]["distribution"]["location"]
-    if not os.path.isfile(runner):
-        problems.append("launcher_dependency_missing:runner_distribution")
+    trial = wtrial.active()
+    if trial.get("worker") == "rust":
+        cargo = "/usr/bin/cargo"
+        if not os.path.isfile(cargo) or not os.access(cargo, os.X_OK):
+            problems.append("launcher_dependency_missing:cargo")
+        manifest = os.path.join(SPIKE, "rust_worker", "Cargo.toml")
+        if not os.path.isfile(manifest):
+            problems.append("launcher_dependency_missing:rust_worker")
+        node_tarball = "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps/node/node-v24.24.0-linux-x64.tar.xz"
+        if not os.path.isfile(node_tarball):
+            problems.append("launcher_dependency_missing:node_tarball")
+    else:
+        with open(os.path.join(HERE, "frozen", "pins.json")) as handle:
+            pins = json.load(handle)
+        runner = pins["worker"]["distribution"]["location"]
+        if not os.path.isfile(runner):
+            problems.append("launcher_dependency_missing:runner_distribution")
     confined = os.path.join(SPIKE, "harness", "confined", "fixture", "pins.json")
     with open(confined) as handle:
         iso = json.load(handle)["guest_iso"]["path"]
