@@ -550,6 +550,43 @@ describe("validate.mjs command", () => {
     assert.deepEqual([unsupported.code, unsupported.report.status], [1, "unsupported"]);
   });
 
+  test("main reports a missing root workflow as a setup error", async () => {
+    const loadChecker = async () => standIn();
+    const dir = await makeRepo({ [ROOT]: "on: push\n" });
+    const missing = await main([dir, ".github/workflows/absent.yml"], { loadChecker });
+    assert.deepEqual(missing, {
+      code: 2,
+      report: { version: 1, executable: false, error: { code: "root_not_found", reason: ".github/workflows/absent.yml does not exist in the repository" } },
+    });
+    // A file where a directory should be is the same missing path.
+    const blocked = await main([await makeRepo({ ".github": "x" }), ROOT], { loadChecker });
+    assert.deepEqual([blocked.code, blocked.report.error?.code], [2, "root_not_found"]);
+  });
+
+  test("main keeps missing dependencies, invalid data and symlinks as invalid results", async () => {
+    const loadChecker = async () => standIn();
+    const cases = [
+      [{ [ROOT]: stepUses(["./absent"]) }, "action_not_found"],
+      [{ [ROOT]: "on: push\njobs:\n  call:\n    uses: ./.github/workflows/absent.yml\n" }, "workflow_not_found"],
+      [{ [ROOT]: "on: push\njobs:\n  build:\n    bad: 1\n" }, "standin_bad"],
+    ];
+    for (const [files, code] of cases) {
+      const res = await main([await makeRepo(files), ROOT], { loadChecker });
+      assert.deepEqual([res.code, res.report.status, res.report.diagnostics.map((d) => d.code)], [1, "invalid", [code]]);
+    }
+    const dir = await makeRepo({ [ROOT]: stepUses(["./linked"]), "real/action.yml": composite });
+    await symlink(join(dir, "real"), join(dir, "linked"));
+    await symlink("ci.yml", join(dir, ".github/workflows/root.yml"));
+    const linkedDependency = await main([dir, ROOT], { loadChecker });
+    assert.deepEqual([linkedDependency.code, codes(linkedDependency.report)], [1, ["path_symlink"]]);
+    const linkedRoot = await main([dir, ".github/workflows/root.yml"], { loadChecker });
+    assert.deepEqual([linkedRoot.code, codes(linkedRoot.report)], [1, ["path_symlink"]]);
+    const dirRoot = await makeRepo({});
+    await mkdir(join(dirRoot, ROOT), { recursive: true });
+    const directory = await main([dirRoot, ROOT], { loadChecker });
+    assert.deepEqual([directory.code, codes(directory.report)], [1, ["file_not_regular"]]);
+  });
+
   test("main reports a missing or failing checker as a setup error", async () => {
     const dir = await makeRepo({ [ROOT]: "on: push\n" });
     const missing = await main([dir, ROOT], { loadChecker: async () => { throw new ValidationSetupError("checker_missing", "document.mjs is not available"); } });

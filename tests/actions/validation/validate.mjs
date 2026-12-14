@@ -46,6 +46,10 @@ export async function main(argv, { loadChecker: load = loadChecker } = {}) {
     await resolveRepository(repository);
     const checkDocument = await load();
     const report = await validateRepository({ repository, root, checkDocument });
+    // The graph reports a missing root as invalid data so library callers see
+    // a located diagnostic. On the command line the root is an argument, so a
+    // missing root is misuse. A symlinked or nonregular root stays invalid.
+    if (isMissingRoot(report, root)) throw new ValidationSetupError("root_not_found", `${root} does not exist in the repository`);
     return { code: report.status === "valid" ? 0 : 1, report };
   } catch (e) {
     const known = e instanceof ValidationSetupError;
@@ -53,6 +57,12 @@ export async function main(argv, { loadChecker: load = loadChecker } = {}) {
     const error = known ? { code: e.code, reason: e.message } : { code: "internal_error", reason: "validation stopped on an unexpected error" };
     return { code: 2, report: { version: 1, executable: false, error } };
   }
+}
+
+/** True when the report holds only the graph's file_not_found finding for the root itself. */
+function isMissingRoot(report, root) {
+  const [only, ...rest] = report.diagnostics;
+  return report.files.length === 0 && rest.length === 0 && only?.file === root && only.path === "$" && only.code === "file_not_found";
 }
 
 if (import.meta.main) {
