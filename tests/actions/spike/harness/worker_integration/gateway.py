@@ -14,6 +14,13 @@ v1 cache or v3 artifact protocols are refused with a named decision. The
 decisions, not the double's log, are the gateway observations the validator
 compares with the frozen expectations.
 
+Artifact authorization follows expected/transport-r3.json. A job writes
+(CreateArtifact, FinalizeArtifact) only with its own run and job IDs. It
+lists with its own IDs, and the listed artifacts are filtered to the jobs it
+may read: the producer it needs in the same run. A signed URL for another
+job's artifact is issued only for such a producer and only once the double
+reports the artifact finalized. Anything for another run is refused.
+
 Runtime tokens are HS256 JWTs signed with a per-run key the gateway holds.
 The actions toolkit decodes (never verifies) the token to read its run and
 job backend IDs from the Actions.Results scope, so the claim layout matches
@@ -101,8 +108,32 @@ def bearer(headers):
     return None
 
 
-def blob_signature(key, name):
-    return hmac.new(key, f"blob|{name}".encode(), hashlib.sha256).hexdigest()[:32]
+def blob_signature(key, name, op):
+    """Signature for one blob and one direction; a download URL cannot be replayed as an upload."""
+    if op not in ("get", "put"):
+        raise ValueError(op)
+    return hmac.new(key, f"blob|{op}|{name}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+class StateLookup:
+    """Reads the double's state.json to answer whether an artifact is finalized; bounded and read-only."""
+
+    LIMIT = 4 * 1024 * 1024
+
+    def __init__(self, path):
+        self.path = path
+
+    def __call__(self, run, name):
+        try:
+            with open(self.path, "rb") as handle:
+                data = handle.read(self.LIMIT + 1)
+            state = json.loads(data) if len(data) <= self.LIMIT else {}
+        except (OSError, ValueError):
+            return None
+        for item in reversed(state.get("artifacts", []) if isinstance(state, dict) else []):
+            if isinstance(item, dict) and item.get("run") == run and item.get("name") == name:
+                return {"job": item.get("job"), "finalized": item.get("finalized") is True}
+        return None
 
 
 def _wrapped(value):
@@ -113,7 +144,7 @@ class Gateway:
     """Classify, refuse or forward. upstream(method, target, headers, body) -> (status, headers, body)."""
 
     def __init__(self, key, run_backend, job_backend, git_repos, upstream, upstream_origin, public_origin,
-                 clock=time.time):
+                 clock=time.time, readable_jobs=(), artifact_lookup=None, worker_origin=None):
         self.key = key
         self.run_backend = run_backend
         self.job_backend = job_backend
@@ -122,13 +153,20 @@ class Gateway:
         self.upstream_origin = upstream_origin
         self.public_origin = public_origin
         self.clock = clock
+        self.readable_jobs = frozenset(readable_jobs)
+        self.artifact_lookup = artifact_lookup or (lambda run, name: None)
+        self.worker_origin = worker_origin
         self.decisions = []
         self.lock = threading.Lock()
 
-    def record(self, listener, decision, method, path, status):
+    def record(self, listener, decision, method, target, status, **facts):
+        # Query strings carry blob signatures; only the git service name is kept.
+        parts = urlsplit(target)
+        service = parse_qs(parts.query).get("service", [None])[0]
+        path = parts.path + (f"?service={service}" if service in ("git-upload-pack", "git-receive-pack") else "")
         with self.lock:
             self.decisions.append({"seq": len(self.decisions), "listener": listener, "decision": decision,
-                                   "method": method, "path": path[:300], "status": status})
+                                   "method": method, "path": path[:300], "status": status, **facts})
 
     def classify(self, listener, method, target, headers, body):
         """Return (decision, refusal_status or None). Pure: no forwarding, no recording."""
@@ -161,25 +199,19 @@ class Gateway:
                     return "denied:body_invalid", 400
                 if not isinstance(request, dict):
                     return "denied:body_invalid", 400
-                run = _wrapped(request.get("workflow_run_backend_id"))
-                job = _wrapped(request.get("workflow_job_run_backend_id"))
-                # Writes are bound to this job; reads may name any job of this run.
-                if run != self.run_backend or (rpc in ("CreateArtifact", "FinalizeArtifact") and job != self.job_backend):
-                    return "denied:artifact_scope", 403
-                return f"artifact:{rpc}", None
+                return self.artifact_decision(rpc, request)
             if service == CACHE and rpc in CACHE_METHODS:
                 return f"cache:{rpc}", None
             return "denied:rpc", 404
         blob = BLOB_ROUTE.fullmatch(path)
         if blob:
             sig = parse_qs(urlsplit(target).query).get("sig", [""])[0]
-            if not hmac.compare_digest(sig, blob_signature(self.key, blob.group(1))):
+            op = "put" if method == "PUT" else "get" if method in ("GET", "HEAD") else None
+            if op is None:
+                return "denied:method", 405
+            if not hmac.compare_digest(sig, blob_signature(self.key, blob.group(1), op)):
                 return "denied:blob_signature", 403
-            if method == "PUT":
-                return "blob:put", None
-            if method in ("GET", "HEAD"):
-                return "blob:get", None
-            return "denied:method", 405
+            return f"blob:{op}", None
         git = GIT_ROUTE.fullmatch(path)
         if git:
             owner, repo, op = git.groups()
@@ -191,6 +223,25 @@ class Gateway:
                 return "denied:token_invalid", 401
             return ("git:info-refs", None) if op == "info/refs" else ("git:upload-pack", None)
         return "denied:route", 404
+
+    def artifact_decision(self, rpc, request):
+        run = _wrapped(request.get("workflow_run_backend_id"))
+        job = _wrapped(request.get("workflow_job_run_backend_id"))
+        if run != self.run_backend:
+            return "denied:artifact_scope", 403
+        if rpc in ("CreateArtifact", "FinalizeArtifact", "ListArtifacts"):
+            if job != self.job_backend:
+                return "denied:artifact_write_scope" if rpc != "ListArtifacts" else "denied:artifact_job_scope", 403
+            return f"artifact:{rpc}", None
+        if job != self.job_backend and job not in self.readable_jobs:
+            return "denied:artifact_job_scope", 403
+        name = _wrapped(request.get("name"))
+        found = self.artifact_lookup(run, name)
+        if found is None or found["job"] != job:
+            return "denied:artifact_job_scope", 403
+        if not found["finalized"]:
+            return "denied:artifact_not_finalized", 403
+        return f"artifact:{rpc}", None
 
     def handle(self, listener, method, target, headers, body):
         headers = {k.lower(): v for k, v in headers.items()}
@@ -206,7 +257,20 @@ class Gateway:
         status, out_headers, out_body = self.upstream(method, target, forward, body)
         if decision.startswith(("artifact:", "cache:")) and status == 200:
             out_body = self.rewrite_signed_urls(out_body)
-        self.record(listener, decision, method, target, status)
+        if decision == "artifact:ListArtifacts" and status == 200:
+            out_body = self.filter_listing(out_body)
+        if decision == "worker:resolve" and status == 200:
+            out_body = self.rewrite_resolve(out_body)
+        facts = {}
+        if decision == "worker:completejob":
+            # The Worker's job result is bound to these bytes; the claim is checked against them.
+            facts["body_sha256"] = hashlib.sha256(body).hexdigest()
+            try:
+                conclusion = json.loads(body).get("conclusion")
+            except (ValueError, AttributeError):
+                conclusion = None
+            facts["conclusion"] = conclusion if isinstance(conclusion, str) else None
+        self.record(listener, decision, method, target, status, **facts)
         return status, out_headers, out_body
 
     def rewrite_signed_urls(self, body):
@@ -217,7 +281,8 @@ class Gateway:
             return body
         if not isinstance(response, dict):
             return body
-        for field in ("signed_upload_url", "signed_url", "signed_download_url"):
+        for field, op in (("signed_upload_url", "put"), ("signed_url", "get"), ("signed_download_url", "get"),
+                          ("archive_location", "get")):
             url = response.get(field)
             if not isinstance(url, str) or not url.startswith(self.upstream_origin + "/blob/"):
                 continue
@@ -225,8 +290,39 @@ class Gateway:
             if not BLOB_ROUTE.fullmatch("/blob/" + name):
                 response[field] = ""
                 continue
-            response[field] = f"{self.public_origin}/blob/{name}?sig={blob_signature(self.key, name)}"
+            response[field] = f"{self.public_origin}/blob/{name}?sig={blob_signature(self.key, name, op)}"
         return json.dumps(response).encode()
+
+    def filter_listing(self, body):
+        """Keep only this job's own artifacts and those of a producer it needs."""
+        try:
+            response = json.loads(body)
+        except ValueError:
+            return b'{"artifacts": []}'
+        allowed = self.readable_jobs | {self.job_backend}
+        items = response.get("artifacts", []) if isinstance(response, dict) else []
+        kept = [a for a in items if isinstance(a, dict) and a.get("workflow_run_backend_id") == self.run_backend
+                and a.get("workflow_job_run_backend_id") in allowed]
+        return json.dumps({"artifacts": kept}).encode()
+
+    def rewrite_resolve(self, body):
+        """Point the action tarball URLs the double returns at the Worker listener; drop anything else."""
+        try:
+            response = json.loads(body)
+        except ValueError:
+            return b'{"actions": {}}'
+        actions = response.get("actions", {}) if isinstance(response, dict) else {}
+        for info in actions.values() if isinstance(actions, dict) else []:
+            if not isinstance(info, dict):
+                continue
+            for field in ("tar_url", "zip_url"):
+                url = info.get(field)
+                if isinstance(url, str) and url.startswith(self.upstream_origin + "/actions-tarball/") and \
+                        self.worker_origin:
+                    info[field] = self.worker_origin + url[len(self.upstream_origin):]
+                else:
+                    info[field] = ""
+        return json.dumps({"actions": actions if isinstance(actions, dict) else {}}).encode()
 
     def observations(self):
         """Ordered decision labels for the validator."""

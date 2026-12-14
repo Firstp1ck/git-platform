@@ -55,6 +55,10 @@ class LaunchServer:
         self.threads = []
         self.sock = None
         self.faults = {}
+        self.action_roots = set()
+        self.started_at = {}
+        # env_overlay(plan) -> {name: value}; values never reach a record, only the names.
+        self.env_overlay = lambda plan: {}
 
     # ---- lifecycle ----------------------------------------------------
     def start(self):
@@ -66,6 +70,10 @@ class LaunchServer:
         thread = threading.Thread(target=self.accept_loop, name="wlaunch-accept", daemon=True)
         thread.start()
         self.threads.append(thread)
+
+    def launch_started_at(self, index):
+        """Monotonic start time of launch index, or None before it started (W10's cancel timer)."""
+        return self.started_at.get(index)
 
     def stop(self, timeout=5.0):
         """Stop accepting, then wait for connection threads within timeout. Returns joined-all."""
@@ -123,7 +131,8 @@ class LaunchServer:
             if known is not None:
                 kind, entry = known
                 if kind == "replay":
-                    self.emit("launch_replay", request_id=rid, index=entry["index"], replays=entry["replays"])
+                    self.emit("launch_replay", request_id=rid, index=entry["index"], replays=entry["replays"],
+                              digest=digest)
                     link.send(self.result_frame(entry))
                     return
                 entry["link"] = link
@@ -154,14 +163,25 @@ class LaunchServer:
 
     def run(self, entry, plan, link):
         rid = entry["request_id"]
-        public = {k: v for k, v in plan.items() if k not in ("command_files", "kind")}
+        public = {k: v for k, v in plan.items() if k not in wiproto.PRIVATE_PLAN_FIELDS}
         public["launch_kind"] = plan["kind"]
+        if plan["kind"] == "node":
+            # Frozen subset rule: an action's first launch is its main stage, a later one its post stage.
+            root = wiproto.action_root(plan["entry_path"], self.layout)
+            public["stage"] = "post" if root in self.action_roots else "main"
+            self.action_roots.add(root)
+        overlay = self.env_overlay(plan)
+        if overlay:
+            plan = dict(plan, env={**plan["env"], **overlay})
+            public["fixture_env"] = sorted(overlay)
         self.emit("launch_start", index=entry["index"], command_files=sorted(plan["command_files"]), **public)
         started = time.monotonic()
+        self.started_at[entry["index"]] = started
         result = None
         handle = None
         try:
-            handle = self.executor.start(plan, lambda data: self.relay(entry, data))
+            plan = dict(plan, index=entry["index"])
+            handle = self.executor.start(plan, lambda data, fd=1: self.relay(entry, data, fd))
             deadline = started + self.step_seconds
             reader = threading.Thread(target=self.read_control, args=(entry, link, handle), daemon=True)
             reader.start()
@@ -234,14 +254,15 @@ class LaunchServer:
             entry["lost"] = True
             self.emit("launch_cancel", index=entry["index"], request_id=entry["request_id"], signal="SIGTERM",
                       source="client_lost")
-            handle.cancel("SIGTERM")
+            handle.cancel("SIGTERM", "client_lost")
         return entry.get("lost", False)
 
-    def relay(self, entry, data):
+    def relay(self, entry, data, fd=1):
         current = entry.get("link")
         if current is not None:
             for offset in range(0, len(data), 32768):
-                current.send({"type": "stream", "data": base64.b64encode(data[offset:offset + 32768]).decode()})
+                current.send({"type": "stream", "fd": 2 if fd == 2 else 1,
+                              "data": base64.b64encode(data[offset:offset + 32768]).decode()})
 
     @staticmethod
     def result_frame(entry):

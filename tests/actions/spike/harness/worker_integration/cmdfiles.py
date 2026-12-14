@@ -32,7 +32,8 @@ def _open_parent(root, path):
     """Open the parent directory of root+path without following links."""
     parts = [p for p in path.split("/") if p]
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-    fd = os.open(root, flags)
+    # The empty root is the supervisor's own view ("/"): copy_back(wtree, "", ...) targets the Worker's files.
+    fd = os.open(root or "/", flags)
     try:
         for part in parts[:-1]:
             nxt = os.open(part, flags, dir_fd=fd)

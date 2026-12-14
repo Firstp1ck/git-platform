@@ -4,7 +4,7 @@
 In the Worker's mount namespace this file is what the PATH shim named bash
 and externals/node24/bin/node resolve to. It forwards argv, the working
 directory and the environment to the supervisor as one launch request,
-relays the step's output to its own stdout, forwards SIGINT and SIGTERM as
+relays the step's stdout and stderr to its own, forwards SIGINT and SIGTERM as
 cancel frames and exits with the status the supervisor observed.
 
 The client runs in the Worker domain and is not trusted: the supervisor
@@ -89,7 +89,7 @@ def attempt(sock_path, request):
     selector = selectors.DefaultSelector()
     selector.register(sock, selectors.EVENT_READ)
     buffer = bytearray()
-    out = sys.stdout.buffer
+    outs = {1: sys.stdout.buffer, 2: sys.stderr.buffer}
     try:
         sock.sendall(frame(request))
         while True:
@@ -103,6 +103,7 @@ def attempt(sock_path, request):
             buffer += data
             for item in take_frames(buffer):
                 if item.get("type") == "stream":
+                    out = outs.get(item.get("fd"), outs[1])
                     out.write(base64.b64decode(item.get("data", "")))
                     out.flush()
                 elif item.get("type") == "result":

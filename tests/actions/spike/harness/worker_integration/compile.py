@@ -8,7 +8,11 @@ Usage: python3 -IB compile.py <case-id> <out-dir> [--key-file FILE]
 2. Replaces the M0 unsigned token with a gateway-signed HS256 token carrying
    the same Actions.Results scope, points the run service at the Worker
    listener and the results and cache services at the workload listener,
-   and sets actions_uses_cache_service_v2 as the case says.
+   and sets actions_uses_cache_service_v2 as the case says. The token is
+   valid from now - CLOCK_SKEW to now + TOKEN_SECONDS by the injected clock;
+   tests pass a fixed clock, a real start passes time.time. github.server_url,
+   api_url and graphql_url name the workload listener, because steps (checkout)
+   read them and the workload cannot reach the Worker listener.
 3. Runs the second admission gate (admission.py) and refuses to write a job
    message it does not admit.
 
@@ -23,6 +27,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPIKE = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -36,7 +41,10 @@ MODULES = DEPS + "/npm/node_modules"
 WORKER_ORIGIN = "http://actions.localhost:8081/"
 WORKLOAD_ORIGIN = "http://actions.localhost:8080/"
 COMPILE_SECONDS = 60
-NOT_BEFORE, EXPIRES = 1797120000, 1797206400
+# Watchdog 1260 s plus compile-to-boot slack; a token never outlives two hours.
+TOKEN_SECONDS = 7200
+CLOCK_SKEW = 60
+FIXTURE_CLOCK = 1797150000
 PINNED_ACTIONS = {
     "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
     "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830",
@@ -71,6 +79,7 @@ def build_spec(case):
             "eventName": event["event_name"], "event": payload,
             "repository": f"fixture-owner/{comp['repo']}", "sha": event.get("sha") or payload["after"],
             "ref": payload.get("ref", "refs/heads/main"), "serviceUrl": WORKER_ORIGIN,
+            "serverUrl": WORKLOAD_ORIGIN.rstrip("/"),
             "inputs": comp.get("inputs") or payload.get("inputs") or {}, "needs": comp.get("needs", {}),
             "runId": comp["run_id"]}
     if "matrix" in comp:
@@ -91,9 +100,55 @@ def backend_ids(message):
     raise ValueError("no Actions.Results scope in the compiled token")
 
 
-def bind(message, key, cache_v2):
+def guid(run_id, label):
+    """runner-job.mjs guid(): sha256("gp-m0:<runId>:<label>") formatted as a UUID."""
+    h = hashlib.sha256(f"gp-m0:{run_id}:{label}".encode()).hexdigest()
+    return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+def job_backend_of(case):
+    comp = case["compile"]
+    matrix = json.dumps(comp.get("matrix"), separators=(",", ":"))
+    return guid(comp["run_id"], f"job:{comp['job']}:{matrix}")
+
+
+def readable_jobs(case, cases):
+    """Job backends whose artifacts this job may read (expected/transport-r3.json actor B).
+
+    Only the source named by imports_service_state counts, and only when it
+    ran in the same run and this job lists it under needs. A job in another
+    run (W12) or without needs (actor C) reads nothing.
+    """
+    source_id = case.get("imports_service_state")
+    if not source_id:
+        return []
+    source = cases["cases"][source_id]
+    if source["compile"]["run_id"] != case["compile"]["run_id"]:
+        return []
+    if source["compile"]["job"] not in case["compile"].get("needs", {}):
+        return []
+    return [job_backend_of(source)]
+
+
+def _set_github(message, key, value):
+    for item in message["contextData"]["github"]["d"]:
+        if item["k"] == key:
+            item["v"] = value
+            return
+    raise ValueError(f"github.{key} missing from the compiled context")
+
+
+def token_window(clock):
+    now = int(clock())
+    return now - CLOCK_SKEW, now + TOKEN_SECONDS
+
+
+def bind(message, key, cache_v2, clock=time.time):
     run_backend, job_backend = backend_ids(message)
-    token = gateway.mint_token(key, run_backend, job_backend, NOT_BEFORE, EXPIRES)
+    not_before, expires = token_window(clock)
+    token = gateway.mint_token(key, run_backend, job_backend, not_before, expires)
+    _set_github(message, "api_url", WORKLOAD_ORIGIN + "api")
+    _set_github(message, "graphql_url", WORKLOAD_ORIGIN + "graphql")
     endpoint = message["resources"]["endpoints"][0]
     endpoint["url"] = WORKER_ORIGIN + "run/"
     endpoint["authorization"]["parameters"]["AccessToken"] = token
@@ -103,10 +158,10 @@ def bind(message, key, cache_v2):
         message["variables"]["actions_uses_cache_service_v2"] = {"value": "true"}
     else:
         message["variables"].pop("actions_uses_cache_service_v2", None)
-    return run_backend, job_backend
+    return run_backend, job_backend, not_before, expires
 
 
-def compile_case(case_id, out_dir, key):
+def compile_case(case_id, out_dir, key, clock=time.time):
     cases = load_cases()
     case = cases["cases"][case_id]
     os.makedirs(out_dir)
@@ -119,11 +174,15 @@ def compile_case(case_id, out_dir, key):
     if done.returncode != 0:
         raise SystemExit(f"runner-job.mjs failed: {done.stderr.decode(errors='replace')[-2000:]}")
     message = json.loads(done.stdout)
-    run_backend, job_backend = bind(message, key, case["compile"].get("cache_service_v2", True))
+    run_backend, job_backend, not_before, expires = bind(message, key,
+                                                         case["compile"].get("cache_service_v2", True), clock)
+    if job_backend != job_backend_of(case):
+        raise SystemExit("compiled job backend differs from the derived one")
     refusals = admission.scan(message, repo_dir(case), PINNED_ACTIONS)
     record = {"case": case_id, "spec_sha256": sha256_file(spec_path),
               "workflow_sha256": sha256_file(spec["workflow"]), "run_backend": run_backend,
-              "job_backend": job_backend, "admission": refusals,
+              "job_backend": job_backend, "admission": refusals, "not_before": not_before,
+              "expires": expires, "readable_jobs": readable_jobs(case, cases),
               "runner_job_sha256": sha256_file(os.path.join(SPIKE, "harness", "runner-job.mjs"))}
     if refusals:
         record["admitted"] = False

@@ -1,6 +1,10 @@
 """Preflight for one Worker integration start. Refuses unless every gate holds.
 
-Usage: python3 -IB preflight.py <case-id> [--ledger-dir DIR]
+Usage: python3 -IB preflight.py <case-id>
+
+The ledger is always the frozen live directory (budget.json starts.ledger_dir);
+there is no override. preflight() takes another directory only for the
+offline tests, and then refuses the live one (wledger synthetic mode).
 
 Gates, all checked before any guest exists:
 
@@ -11,13 +15,14 @@ Gates, all checked before any guest exists:
 3. the ledger is readable, fresh or consistent, and names this case as next;
 4. the start is offline: the launcher must attach no network device, and no
    proxy or remote endpoint may be configured in the environment;
-5. a guest launcher exists for this revision.
+5. the guest launcher (whost.py) and everything it executes exist: QEMU,
+   systemd-run, virsh, t3-vm-check, bsdtar, xorriso, gcc, git, the pinned
+   runner distribution and the confined guest ISO.
 
-Gate 5 always fails in this revision: the KVM launcher, the guest image with
-the Worker files and the guest executor are not implemented (see
-evidence/worker_integration/decision.md). Preflight reports every failing
-gate, never only the first, and makes no change anywhere; reservation is a
-separate step that only a passing preflight may take.
+Preflight reports every failing gate, never only the first, and makes no
+change anywhere: it opens the ledger read-only, never creates approval.json
+or the ledger, and never takes the ledger lock. Reservation is a separate
+step (whost.py) that only a passing preflight may take.
 """
 
 import argparse
@@ -35,7 +40,13 @@ import wledger  # noqa: E402
 
 GIT_SECONDS = 20
 PROXY_VARS = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
-LAUNCHER = None  # set when a reviewed guest launcher exists; see the module docstring
+LAUNCHER = os.path.join(HERE, "whost.py")
+# Executables and inputs the launcher uses; each must exist before a start can be reserved.
+DEPENDENCIES = {
+    "qemu": "/usr/bin/qemu-system-x86_64", "systemd-run": "/usr/bin/systemd-run", "virsh": "/usr/bin/virsh",
+    "t3-vm-check": os.path.expanduser("~/.local/bin/t3-vm-check"), "bsdtar": "/usr/bin/bsdtar",
+    "xorriso": "/usr/bin/xorriso", "gcc": "/usr/bin/gcc", "git": "/usr/bin/git",
+}
 
 
 def sha256_file(path):
@@ -89,11 +100,21 @@ def check_revision(ledger_dir, authorization, problems):
     return head
 
 
+def live_ledger_dir():
+    with open(os.path.join(HERE, "frozen", "budget.json")) as handle:
+        return json.load(handle)["starts"]["ledger_dir"]
+
+
 def check_ledger(ledger_dir, cases, case_id, problems):
     if not os.path.isdir(ledger_dir):
         problems.append("ledger_dir_missing")
         return
-    ledger = wledger.Ledger(ledger_dir, cases)
+    live = live_ledger_dir()
+    try:
+        ledger = wledger.Ledger(ledger_dir, cases, live, synthetic=ledger_dir != live)
+    except wledger.LedgerRefused as refusal:
+        problems.append(f"ledger:{refusal.reason}")
+        return
     if not os.path.exists(os.path.join(ledger_dir, "ledger.json")):
         extra = set(os.listdir(ledger_dir)) - wledger.ALLOWED_AT_INIT
         if extra:
@@ -114,8 +135,24 @@ def check_offline(problems):
     for name in PROXY_VARS:
         if os.environ.get(name):
             problems.append(f"proxy_configured:{name}")
-    if LAUNCHER is None:
-        problems.append("launcher_not_implemented")
+
+
+def check_launcher(problems):
+    if not LAUNCHER or not os.path.isfile(LAUNCHER) or os.path.islink(LAUNCHER):
+        problems.append("launcher_missing")
+    for name, path in sorted(DEPENDENCIES.items()):
+        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+            problems.append(f"launcher_dependency_missing:{name}")
+    with open(os.path.join(HERE, "frozen", "pins.json")) as handle:
+        pins = json.load(handle)
+    runner = pins["worker"]["distribution"]["location"]
+    if not os.path.isfile(runner):
+        problems.append("launcher_dependency_missing:runner_distribution")
+    confined = os.path.join(SPIKE, "harness", "confined", "fixture", "pins.json")
+    with open(confined) as handle:
+        iso = json.load(handle)["guest_iso"]["path"]
+    if not os.path.isfile(os.path.join("/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions", iso)):
+        problems.append("launcher_dependency_missing:guest_iso")
 
 
 def preflight(case_id, ledger_dir):
@@ -128,17 +165,15 @@ def preflight(case_id, ledger_dir):
     head = check_revision(ledger_dir, cases["authorization"], problems)
     check_ledger(ledger_dir, cases, case_id, problems)
     check_offline(problems)
+    check_launcher(problems)
     return {"case": case_id, "revision": head, "ledger_dir": ledger_dir, "ok": not problems, "problems": problems}
 
 
 def main():
-    with open(os.path.join(HERE, "frozen", "budget.json")) as handle:
-        default_dir = json.load(handle)["starts"]["ledger_dir"]
     parser = argparse.ArgumentParser()
     parser.add_argument("case")
-    parser.add_argument("--ledger-dir", default=default_dir)
     args = parser.parse_args()
-    result = preflight(args.case, args.ledger_dir)
+    result = preflight(args.case, live_ledger_dir())
     print(json.dumps(result, indent=1, sort_keys=True))
     return 0 if result["ok"] else 4
 

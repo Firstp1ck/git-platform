@@ -1,14 +1,16 @@
 # Worker integration: offline decision record
 
-Date: 2026-12-14. Branch `t3/integrate-protected-worker`, based on `64df010` (feat/actions-runtime).
+Date: 2026-12-14. Branch `t3/integrate-protected-worker`. Design and frozen cases at `64df010` and `0c4ea5f`; first offline layers at `b126959`; the complete launch path in the commit that adds this revision of the record.
 
 ## Answer
 
-We can adapt the stock `Runner.Worker` 2.339.0 to the protected supervisor without a deep fork. Every step launch the Worker makes for a supported handler becomes a request to the supervisor. The Worker binary, its scheduler and its handler stack are unchanged. The offline layers are implemented and pass 41 offline tests, including negative controls. They are the launch protocol and client, the supervisor's decision logic, the gateway, the second admission gate, the ledger, preflight, the validator and the Landlock exec allowlist.
+We can adapt the stock `Runner.Worker` 2.339.0 to the protected supervisor without a deep fork. Every step launch the Worker makes for a supported handler becomes a request to the supervisor. The Worker binary, its scheduler and its handler stack are unchanged. No source hook was needed.
 
-**We are not ready to start the 12 guest runs.** The guest-side executor, the Worker-domain setup and the KVM launcher are not written. `preflight.py` refuses every start with `launcher_not_implemented`. No guest, Worker job, workflow step or action was run for this record.
+All five engineering items of the earlier "Remaining work" list are now implemented: the guest executor, `gp-wenter` with the runner's tree, the Worker domain and its driver, the gateway listeners in separate network namespaces, and the seed builder and KVM launcher on the new ledger. They pass 87 offline tests with 0 skipped. The reused confined suite still passes its 115 tests.
 
-Confidence: 75/100 that the adapter will run the frozen cases as expected once the guest pieces exist. Confidence: 90/100 that it needs no deep fork. The risks are listed under "Not established".
+**No guest has started.** Guest start count for this work: 0. No QEMU, virsh, Worker, workflow step, action, network or real ledger was used. Everything below "Verified offline" was checked with synthetic data, scripted layers, a stub QEMU and temporary ledgers. The first real evidence will come from the parent's guest trials (item 6).
+
+Confidence: 65/100 that the first guest runs of the frozen cases pass as expected without code changes. The privileged guest operations (`GuestOps`, `HostOps` and the non-dry `gp-wenter` modes) have never run, and the first boot usually finds environment gaps. Confidence: 85/100 that whatever fails can be fixed inside the harness, without a Worker fork. Confidence: 90/100 that the offline checks described here are accurate, because each was run in this revision.
 
 ## Source evidence (runner 2.339.0, source at `75697f7`)
 
@@ -36,7 +38,7 @@ Confidence: 75/100 that the adapter will run the frozen cases as expected once t
 
 - The .NET SDK is no longer missing. The parent cached the SDK and NuGet feed, so the source-patch fallback can now be built. The stock adapter needs no source build, so we did not use the cache.
 - The pinned parser and Node cache are present. All 12 frozen cases compile and pass both admission gates (see "Verified offline").
-- What remains is engineering, not a design limit. It is listed under "Remaining work".
+- Nothing in the build is missing. What remains is the parent's review and the guest trials, listed under "Remaining work".
 
 ## Unsupported, refused before execution
 
@@ -54,76 +56,56 @@ These are refused before execution:
 - legacy cache v1 and artifact v3 protocols;
 - the `--no-maglev` node form.
 
+## Implemented launch path
+
+One start, in order:
+
+1. **Host, before any start is used.** `whost.py` runs preflight. Preflight is read-only and requires the parent's `approval.json`, HEAD equal to the approved revision, a clean checkout, the frozen set and pins, the ledger naming this case next, and the launcher with its tools. If preflight fails, nothing is created. Then the host compiles the case with a fresh gateway key and token interval (from the injected clock; the fixture clock remains only for frozen digests) and builds the seed (`wseed.py`).
+2. **Reservation.** The ledger accepts a reservation only with its own revision and authorization and the exact run-ID prefix. There is one live ledger path and no override. From here on every path writes exactly one outcome. There are no retries and no development boots.
+3. **Guest boot.** QEMU starts paused in a `t3build.slice` scope with the effective budget (setup 120 s, job 900 s, cleanup 60 s, watchdog 1260 s). W01 must observe the exact gate refusal (`host_cgroup`) and is quit while paused; any other gate result is a host error.
+4. **Supervisor setup.** It copies the seed to private storage and unmounts it, so the Worker never sees the run or gateway keys. It formats the job disk, prepares the step's own `/etc` (with `actions.localhost`), `/root`, `/var` and the other roots shifted to the step's ID range, and creates cgroups (job 512 pids and 2560 MiB; Worker 128 pids and 640 MiB) and the `gpw-worker` and `gpw-job` network namespaces. It starts the pinned double on the outer loopback, then the gateway with a Worker listener on 8081 and a workload listener on 8080, each created inside its own namespace. Finally it starts the launch server and the shims.
+5. **Worker.** `gp-wenter worker` builds the Worker's mount namespace, drops to UID 1001, applies Landlock and execs `Runner.Worker spawnclient 7 8`. The supervisor verifies that exec with ptrace (by inode) and sends the job frame. For W10 it also sends the cancel frame at the frozen time. The `.runner` server URL, and with it checkout's `GITHUB_SERVER_URL`, is the Worker listener. Step-visible service URLs are the workload listener.
+6. **Steps.** Each launch request is checked against the templates (`wiproto`). It runs through `gp-wenter step` in its own cgroup, with its exec verified, and stdout and stderr relayed separately within the log budget. Command files are copied back only after verified cleanup.
+7. **Observation and teardown.** The supervisor records the workspace manifest, gateway decisions, double state (artifacts with zip-member digests), an optional service export, and the Worker's result as a claim. Then it tears down and signs `teardown` and `end`. The host checks affirmative absence of process, scope, domain and owned files, copies the channels within limits, validates and writes the host record, verdict and outcome.
+
+W12 alone gets `ACTIONS_RESULTS_URL` and `ACTIONS_RUNTIME_TOKEN`, injected by the supervisor because the pinned ScriptHandler does not pass them to a run step. The injection is keyed on the frozen probe script's digest. The token is minted for that run and job, and records carry only the variable names. The artifact policy mirrors `expected/transport-r3.json`: reads within the run, writes within the job.
+
 ## Verified offline (this revision)
 
-Run: `t3-build timeout 300s python3 -IB -W error::ResourceWarning tests/actions/spike/harness/worker_integration/test_worker_integration.py`. Result: 41 tests, OK, 0 skipped. Three repeat runs also passed.
+Run: `t3-build timeout 600s python3 -IB -W error::ResourceWarning tests/actions/spike/harness/worker_integration/test_worker_integration.py`. Result: 87 tests, OK, 0 skipped, with no unclosed resources. Three repeat runs also passed. `tests/actions/spike/harness/confined/test_confined.py`: 115 tests, OK. `git diff --stat` on `frozen/` is empty.
 
-- **Protocol.** Both shell templates and node entries are accepted. These are refused: extra arguments, a wrong launcher path, a script outside temp, dot segments, a bad script name, a missing file, a symlinked script, a FIFO, an oversize script, a symlinked action directory, an unpinned entry, `-e` before the entry, a cwd outside the workspace, misplaced command files, and bad env (NUL, bad names, oversize). The tests also cover frame limits, exit-status mapping and the launch table.
-- **Client and server over a real Unix socket.** The client is exec'd through its shebang and nothing is executed. Covered:
-  - output relay and exit status;
-  - a lost response answered with no second execution;
-  - replayed and conflicting raw frames;
-  - a busy refusal;
-  - SIGINT turned into a cancel and status 130;
-  - a killed client cancelled after the grace period;
-  - a refused template failing the step with nothing run;
-  - env unable to redirect the client;
-  - the W11 suppression fault never reaching the supervisor.
-- **Command files.** Covered: staging, copy-back with digest, a planted symlink refused at staging, and a symlink, an oversize file or a FIFO refused at copy-back.
-- **Gateway.**
-  - Token checks: wrong key, expiry, a forged scope and `alg: none` are all refused.
-  - Artifact scope: reads are allowed within the run and writes within the job.
-  - Listener separation, legacy refusals, git read/write/repo/token checks, and blob URL signing are covered.
-  - W12's probe gives exactly `403\n401\n`, matching the frozen probe-status digest.
-- **Admission.**
-  - Ten synthetic refusals and four local-action refusals are covered.
-  - W02, W09 and W12 compile, bind and verify. In a separate compile run, all 12 cases compiled and were admitted, and W04 and W05 derive the frozen foreign-run ID `13c643a4…`.
-  - The custom-shell workflow `process-outcomes/launch-failure` is refused as `shell_unsupported`.
-- **Ledger.** Covered: fixed order, the cap of 12 with no retries, an outcome required before the next start, the stop flag, an unexpected file, a non-fresh directory, the exclusive lock, and a dependency skip that consumes no start.
-- **Preflight.**
-  - The frozen manifest and all reused-file pins verify.
-  - An approved HEAD still fails with `launcher_not_implemented`.
-  - Out-of-order and revision-mismatch problems are reported.
-- **Validator.**
-  - All 12 cases match their expectations when fed ideal signed observations.
-  - 17 negative controls each produce the named reason: script, template, entry, outcome, command file, missing cancel source, extra launch, teardown, claim mismatch, workspace present and absent, gateway missing, forbidden, legacy, service state, refusal and conflict.
-  - Forged `GPC1` lines and a wrong key are channel problems.
-  - W11 stays `missing_launch:2` despite the success text.
-- **Landlock.** Checked on the host kernel (Linux 7.3), with no privilege. In a forked child, a restricted exec of an allowed copy of `true` succeeds, and exec of `/usr/bin/true` fails with EACCES.
+Everything verified at `b126959` still holds and is still tested: protocol, client and server, command files, gateway, admission, ledger, validator, Landlock. That earlier list is in Git history. New in this revision:
+
+- **Executor** (real `gp-wenter --traceme` in `landlock-exec` mode, without privilege): separate stdout and stderr; a leftover process killed through the cgroup; cancel giving exit 9 after the grace period; timeout escalating from TERM to KILL; an exec of the wrong binary withholding all effects; read errors reported.
+- **Supervisor** (fake privileged operations, a fake double and a fake Worker): the complete record sequence; the Worker's claim bound to its CompleteJob and exit; a setup over budget giving `budget_exceeded:setup` and no Worker; a failed step exec or Worker failure still ending in kill, `teardown` and `end` with success blocked; W10's cancel frame sent only after the named launch and never after the deadline.
+- **Domain.** Covered: frame encoding, the `.runner` and shim config, the allowlist, the gateway served over real HTTP on a pre-bound socket (chunked and oversize bodies refused before the gateway and the connection closed), the workspace manifest never following links, and the service summary.
+- **Seed.** Covered: pinned inputs copied and checked, links and mismatches refused, keys at mode 0600, the plan carrying fixture env names only for W12. A manual W02 seed build (144 MB, all four action trees and the checkout companion verified) was also run and deleted.
+- **Host** (a stub QEMU that speaks HMP, real confined monitor, paused quit, watchdog, serial copy and owned-file removal, synthetic ledger):
+  - W01's paused refusal, and a wrong gate result failing;
+  - a withheld refusal, then an approved stub run with its outcome;
+  - forged guest records stopping the sequence;
+  - a failed preflight creating nothing;
+  - the live ledger unreachable from the test seam.
+- **Validator.** These negative controls are added: an unproved Worker exec, a mismatched wait or exit, wrong frames, host facts overriding guest claims, a launch chain without positive evidence, and the parent's reproduced record attacks (a prior conflicting `launch_end`, an end before its start, a duplicate end). W01 requires the exact paused refusal.
+- **Preflight.** These cases are covered: a missing launcher (mocked), a present launcher leaving only the checkout, runner and ISO gates, the revision gate, and the fixed live directory. Preflight was never run against the live ledger.
 
 ## Not established
 
-- **End to end.** No Worker has run under this adapter. Every claim about how the Worker behaves with the shim comes from source reading.
-- **Checkout (W02).** Checkout has never succeeded in any earlier trial. The gateway requires the runtime token on git requests. We expect checkout to send it as `x-access-token` basic auth through its extraheader, but we have not observed this.
-- **`actions.localhost` resolution** inside the workload needs a hosts entry, and possibly an `::1` listener. Not built.
+- **End to end.** No guest, Worker or step has run under this adapter. `GuestOps` (mkfs, mounts, cgroups, `ip netns`, runner install, double via `unshare`), `HostOps` against real QEMU, and the non-dry `step` and `worker` modes of `gp-wenter` are untested. The step's workload root (copied `/etc` and the ID shift) is new and untested.
+- **Guest image.** The guest ISO must contain `unshare`, `git-http-backend`, `mkfs.ext4` and `ip`. This has not been checked.
+- **Checkout (W02).** We expect checkout to send the runtime token as `x-access-token` basic auth to the Worker listener, but we have not observed it.
 - **Interrupt (W10).** The outcome depends on shell timing. The frozen case accepts four outcomes.
-- **Streams.** stdout and stderr are merged into one stream. This is a declared deviation from upstream.
-- **Step stage.** The validator checks main and post only by launch order. The supervisor cannot see which stage a node launch is.
-- **Client interpreter.** The client is a Python script, so `/usr/bin/python3` must be on the Worker's exec allowlist. That gives the Worker domain (not the workload) an interpreter. A static C client would remove it; this is a follow-up.
-- **Memory.** The memory split (job 2560 MiB, Worker 640 MiB) is from the budget and has not been measured.
+- **Step stage.** `pre:` is unsupported and refused. Main and post come from the action root, not from a supervisor observation of the stage.
+- **Client interpreter.** The launch client is Python, so `/usr/bin/python3` is on the Worker's exec allowlist. That gives the Worker domain (not the workload) an interpreter.
+- **Double.** It runs as root in the outer namespace, reachable only through the gateway.
+- **Caches.** Only key and finalized state are summarized. Cache members are not, because `zstd` is not in the guest.
+- **Service export and import** (W04 to W05). The host stores the export by the digest in the signed record, and the seed carries it by that digest. Neither path has an offline test of its own.
+- **Guest seconds.** Setup and job seconds come from the signed supervisor record. The host measures total and cleanup.
+- **Memory.** The split (job 2560 MiB, Worker 640 MiB) is from the budget and has not been measured.
 
-## Remaining work before any start (estimate about 2 engineering days)
+## Remaining work
 
-1. A guest executor that implements `wserver.Executor` by subclassing the confined `Supervisor`. It needs to:
-   - serve requests dynamically instead of following a plan;
-   - tee step output to the log and the relay;
-   - stage the workload `RUNNER_TEMP` and run the script copy;
-   - map `_actions` and `externals/node24` read-only;
-   - hash the workspace after the job;
-   - export and import double state, with zip-member digests;
-   - write the `worker_result` claim record.
-2. A `gp-wenter` variant with the runner's mount tree.
-3. Worker-domain setup:
-   - a mount namespace with the shim and the node bind mount;
-   - a read-only, noexec, nosymfollow workspace view;
-   - the Landlock allowlist from `wjail.worker_allowlist`;
-   - a Worker cgroup of 640 MiB and 128 pids;
-   - driving the spawnclient pipe, including CancelRequest for W10.
-4. Gateway plumbing: bind the workload listener inside the job network namespace, proxy to the double on the outer loopback, and sign the decisions into records.
-5. A seed builder and KVM launcher that use the new ledger. They must check the approval, order, cap and offline-only rule (no NIC) before every start, with zero retries and no extra boots.
-6. An offline review of all of the above. After it, the parent writes `approval.json` naming the reviewed revision. Only then can preflight pass.
-
-This stays inside the 5-day experiment budget. If item 1 turns out to need changes to the Worker's own scheduling or handler code, that triggers the stop rule.
+Item 6 belongs to the parent alone: an offline review of this revision, `approval.json` naming the reviewed revision, then the guest trials in ledger order. This worker did not start any of it. The implementation used about 3.5 of the 5 engineering days. If a guest trial shows that the Worker's own scheduling or handler code must change, that triggers the stop rule.
 
 ## Alternatives and costs
 

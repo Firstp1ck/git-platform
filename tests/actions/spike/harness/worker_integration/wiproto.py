@@ -266,8 +266,20 @@ def decide(request, layout, pinned_entries, open_fn=os.open):
         plan = {"kind": "node", "entry_path": match["entry_path"], "entry_sha256": digest,
                 "entry_label": pinned_entries[digest]}
     plan.update(request_id=request["request_id"], digest=request_digest(request), workload_argv=argv,
-                cwd=request["cwd"], command_files=files)
+                cwd=request["cwd"], command_files=files, env=dict(request["env"]))
     return plan
+
+
+def action_root(entry_path, layout):
+    """The directory that identifies one action: _actions/<owner>/<repo>/<ref>, or a local action's directory."""
+    if _inside(entry_path, layout.actions):
+        parts = entry_path[len(layout.actions) + 1:].split("/")
+        return layout.actions + "/" + "/".join(parts[:3])
+    return os.path.dirname(entry_path)
+
+
+# Fields that never enter a record: the environment carries runtime tokens.
+PRIVATE_PLAN_FIELDS = ("command_files", "kind", "env")
 
 
 def exit_status(outcome):

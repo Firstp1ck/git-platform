@@ -13,9 +13,18 @@ Rules (frozen/budget.json "starts"):
   withheld permit, a failed start and an interruption; there are no retries;
 * a dependent case whose source case did not pass is skipped before
   reservation and consumes nothing;
-* a reservation without an outcome, an outcome that asks to stop, or an
-  unreadable entry stops the sequence; nothing further can be reserved.
+* a reservation without an outcome, an outcome that asks to stop, an outcome
+  without affirmative host cleanup and verified teardown, or an unreadable
+  entry stops the sequence; nothing further can be reserved.
 
+state() parses the whole directory and refuses anything that is not the
+exact prefix the rules allow: sequence numbers 0..n-1 without gaps, in the
+frozen order, one reserve or skip per case, an outcome only directly after
+its own reservation, a skip only when the source's recorded verdict was not
+pass, and every reservation naming the header's revision and authorization.
+
+The live ledger directory (frozen/budget.json) is reachable only with
+synthetic=False; synthetic ledgers, used by tests, refuse that directory.
 All writers hold an exclusive flock on the ledger's lock file, so two
 launchers cannot interleave.
 """
@@ -28,6 +37,9 @@ import time
 
 ENTRY = re.compile(r"(\d{2})-(W\d{2})-(reserve|outcome|skip)\.json")
 ALLOWED_AT_INIT = {"approval.json"}
+# Per-start evidence (host record, channel, verdict) lives beside the entries, never inside an entry.
+RUNS = "runs"
+HEADER_KEYS = {"authorization", "order", "cap", "retries", "revision", "created"}
 
 
 class LedgerRefused(Exception):
@@ -54,9 +66,25 @@ def _write_exclusive(directory, name, obj):
         os.close(dfd)
 
 
+def _read_json(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(65537)
+    if len(data) > 65536:
+        raise ValueError("entry too large")
+    return json.loads(data)
+
+
 class Ledger:
-    def __init__(self, directory, cases):
+    def __init__(self, directory, cases, live_dir, synthetic):
+        """live_dir: the frozen ledger directory. synthetic=True refuses it; False requires it."""
+        real = os.path.realpath(directory)
+        if synthetic and real == os.path.realpath(live_dir):
+            raise LedgerRefused("live_ledger_in_synthetic_mode")
+        if not synthetic and directory != live_dir:
+            raise LedgerRefused("ledger_override_refused", directory[:200])
         self.directory = directory
+        self.synthetic = synthetic
         self.order = list(cases["order"])
         self.cap = cases["start_cap"]
         self.dependencies = dict(cases["dependencies"])
@@ -80,76 +108,134 @@ class Ledger:
             os.close(self.lock_fd)
             self.lock_fd = None
 
+    def _locked(self):
+        if self.lock_fd is None:
+            raise LedgerRefused("ledger_not_locked")
+
     # ---- setup ---------------------------------------------------------
     def init(self, revision):
         """Create the header once. Refuses a directory holding anything but approval.json."""
+        self._locked()
         present = set(os.listdir(self.directory)) - {"lock"}
         if present - ALLOWED_AT_INIT:
             raise LedgerRefused("ledger_not_fresh", ",".join(sorted(present - ALLOWED_AT_INIT))[:200])
+        pattern = r"[0-9a-f]{40}|rev[0-9A-Za-z-]*" if self.synthetic else r"[0-9a-f]{40}"
+        if not isinstance(revision, str) or not re.fullmatch(pattern, revision):
+            raise LedgerRefused("revision_invalid")
         _write_exclusive(self.directory, "ledger.json", {
             "authorization": self.authorization, "order": self.order, "cap": self.cap, "retries": 0,
             "revision": revision, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
 
     # ---- state ---------------------------------------------------------
     def state(self):
-        """Parse every entry; raise LedgerRefused on anything unexpected."""
+        """Parse and check every entry; raise LedgerRefused on anything but an allowed exact prefix.
+
+        Returns (header, reserved, outcomes, skipped), each a dict keyed by case.
+        """
         try:
-            with open(os.path.join(self.directory, "ledger.json")) as handle:
-                header = json.load(handle)
+            header = _read_json(os.path.join(self.directory, "ledger.json"))
         except (OSError, ValueError) as error:
             raise LedgerRefused("ledger_unreadable", str(error)[:200]) from None
-        if header.get("authorization") != self.authorization or header.get("order") != self.order or \
-                header.get("cap") != self.cap:
+        if not isinstance(header, dict) or set(header) != HEADER_KEYS or \
+                header["authorization"] != self.authorization or header["order"] != self.order or \
+                header["cap"] != self.cap or header["retries"] != 0:
             raise LedgerRefused("ledger_header_mismatch")
-        reserved, outcomes, skipped = {}, {}, {}
-        for name in sorted(os.listdir(self.directory)):
+        entries = []
+        for name in os.listdir(self.directory):
             if name in ("ledger.json", "lock", "approval.json"):
+                continue
+            if name == RUNS:
+                if os.path.islink(os.path.join(self.directory, name)) or \
+                        not os.path.isdir(os.path.join(self.directory, name)):
+                    raise LedgerRefused("ledger_unexpected_file", name)
                 continue
             match = ENTRY.fullmatch(name)
             if not match:
                 raise LedgerRefused("ledger_unexpected_file", name[:100])
             seq, case, kind = int(match.group(1)), match.group(2), match.group(3)
             try:
-                with open(os.path.join(self.directory, name)) as handle:
-                    entry = json.load(handle)
+                entry = _read_json(os.path.join(self.directory, name))
             except (OSError, ValueError):
                 raise LedgerRefused("ledger_unreadable", name) from None
-            if entry.get("case") != case or entry.get("seq") != seq:
+            if not isinstance(entry, dict) or entry.get("case") != case or entry.get("seq") != seq:
                 raise LedgerRefused("ledger_entry_mismatch", name)
-            {"reserve": reserved, "outcome": outcomes, "skip": skipped}[kind][case] = entry
+            entries.append((seq, 0 if kind != "outcome" else 1, case, kind, entry))
+        entries.sort(key=lambda e: (e[0], e[1]))
+        reserved, outcomes, skipped = {}, {}, {}
+        position = 0
+        for seq, _, case, kind, entry in entries:
+            if kind == "outcome":
+                if case not in reserved or reserved[case]["seq"] != seq or case in outcomes:
+                    raise LedgerRefused("ledger_outcome_out_of_place", case)
+                if not isinstance(entry.get("host_cleanup"), bool) or \
+                        not isinstance(entry.get("teardown_verified"), bool) or \
+                        not isinstance(entry.get("stop"), bool) or not isinstance(entry.get("verdict"), str):
+                    raise LedgerRefused("ledger_outcome_malformed", case)
+                outcomes[case] = entry
+                continue
+            if seq != position or position >= len(self.order) or self.order[position] != case:
+                raise LedgerRefused("ledger_sequence_gap", f"{seq:02d}-{case}")
+            if case in reserved or case in skipped:
+                raise LedgerRefused("ledger_duplicate", case)
+            prior = self.order[:position]
+            for earlier in prior:
+                if earlier in reserved and self._blocking(earlier, outcomes):
+                    raise LedgerRefused("ledger_entry_after_stop", case)
+            if kind == "reserve":
+                if entry.get("revision") != header["revision"] or entry.get("authorization") != self.authorization:
+                    raise LedgerRefused("ledger_reservation_mismatch", case)
+                if entry.get("start") != len(reserved) + 1 or len(reserved) >= self.cap:
+                    raise LedgerRefused("ledger_start_count", case)
+                reserved[case] = entry
+            else:
+                source = self.dependencies.get(case)
+                if source is None or entry.get("source") != source:
+                    raise LedgerRefused("ledger_skip_invalid", case)
+                source_verdict = outcomes.get(source, {}).get("verdict") if source in reserved else None
+                if source in reserved and source not in outcomes:
+                    raise LedgerRefused("ledger_skip_invalid", case)
+                if source_verdict == "pass" or entry.get("source_verdict") != source_verdict:
+                    raise LedgerRefused("ledger_skip_contradicts_source", case)
+                skipped[case] = entry
+            position += 1
         return header, reserved, outcomes, skipped
 
+    @staticmethod
+    def _blocking(case, outcomes):
+        """A reservation stops the sequence unless its outcome affirms cleanup and does not ask to stop."""
+        outcome = outcomes.get(case)
+        return outcome is None or outcome["stop"] or not outcome["host_cleanup"] or not outcome["teardown_verified"]
+
     def next_case(self):
-        """The next case to reserve or skip, or None when the sequence is complete or stopped."""
+        """The next case to reserve or skip, or None when the sequence is complete."""
         _, reserved, outcomes, skipped = self.state()
         for case in reserved:
             if case not in outcomes:
                 raise LedgerRefused("outcome_missing", case)
-            if outcomes[case].get("stop"):
+            if self._blocking(case, outcomes):
                 raise LedgerRefused("sequence_stopped", case)
         for case in self.order:
             if case not in reserved and case not in skipped:
                 return case
         return None
 
-    def _seq(self):
-        _, reserved, outcomes, skipped = self.state()
-        return len(reserved) + len(skipped)
-
-    def reserve(self, case, revision):
+    def reserve(self, case, revision, authorization):
         """Reserve the next start, or record a dependency skip. Returns "reserved" or "skipped"."""
-        if self.lock_fd is None:
-            raise LedgerRefused("ledger_not_locked")
+        self._locked()
+        header, reserved, outcomes, skipped = self.state()
+        if revision != header["revision"]:
+            raise LedgerRefused("revision_mismatch")
+        if authorization != self.authorization:
+            raise LedgerRefused("authorization_mismatch")
         want = self.next_case()
         if want is None:
             raise LedgerRefused("sequence_complete")
         if case != want:
             raise LedgerRefused("out_of_order", f"next is {want}, asked {case}")
-        _, reserved, outcomes, _ = self.state()
-        seq = self._seq()
+        seq = len(reserved) + len(skipped)
         source = self.dependencies.get(case)
         if source is not None:
-            verdict = outcomes.get(source, {}).get("verdict")
+            verdict = outcomes.get(source, {}).get("verdict") if source in reserved else None
             if verdict != "pass":
                 _write_exclusive(self.directory, f"{seq:02d}-{case}-skip.json",
                                  {"case": case, "seq": seq, "source": source, "source_verdict": verdict})
@@ -158,18 +244,47 @@ class Ledger:
             raise LedgerRefused("start_cap_reached", str(self.cap))
         _write_exclusive(self.directory, f"{seq:02d}-{case}-reserve.json",
                          {"case": case, "seq": seq, "start": len(reserved) + 1, "revision": revision,
+                          "authorization": authorization,
                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         return "reserved"
 
-    def record_outcome(self, case, verdict, stop, detail):
-        """Record the outcome of a reserved start. stop=True ends the sequence."""
-        if self.lock_fd is None:
-            raise LedgerRefused("ledger_not_locked")
+    def run_dir(self, case, run_id):
+        """Create the evidence directory of a reserved start: runs/<seq>-<case>-<run_id>."""
+        self._locked()
+        _, reserved, _, _ = self.state()
+        if case not in reserved:
+            raise LedgerRefused("not_reserved", case)
+        runs = os.path.join(self.directory, RUNS)
+        os.makedirs(runs, mode=0o700, exist_ok=True)
+        path = os.path.join(runs, f"{reserved[case]['seq']:02d}-{case}-{run_id}")
+        os.mkdir(path, 0o700)
+        return path
+
+    def reservation(self, case):
+        self._locked()
+        return self.state()[1].get(case)
+
+    def outcome(self, case):
+        self._locked()
+        return self.state()[2].get(case)
+
+    def record_outcome(self, case, verdict, stop, detail, *, host_cleanup, teardown_verified):
+        """Record the outcome of a reserved start.
+
+        stop=True, host_cleanup=False or teardown_verified=False each end the
+        sequence; the stop flag is stored as given and the gate is applied by
+        next_case(), so a contradictory record can never let the next case run.
+        """
+        self._locked()
         _, reserved, outcomes, _ = self.state()
         if case not in reserved:
             raise LedgerRefused("not_reserved", case)
         if case in outcomes:
             raise LedgerRefused("outcome_exists", case)
+        for flag in (stop, host_cleanup, teardown_verified):
+            if not isinstance(flag, bool):
+                raise LedgerRefused("outcome_flag_not_bool")
         seq = reserved[case]["seq"]
         _write_exclusive(self.directory, f"{seq:02d}-{case}-outcome.json",
-                         {"case": case, "seq": seq, "verdict": verdict, "stop": bool(stop), "detail": detail})
+                         {"case": case, "seq": seq, "verdict": verdict, "stop": stop, "host_cleanup": host_cleanup,
+                          "teardown_verified": teardown_verified, "detail": detail})
