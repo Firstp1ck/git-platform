@@ -52,6 +52,17 @@ test("combined anchors count nested aliases and mapping keys in UTF-8 bytes", ()
   assert.deepEqual(codes(guard(doc(LIMIT + 1))), ["expanded-scalar-limit"]);
 });
 
+test("invalid UTF-8 points to the start of the bad sequence", () => {
+  const at = (...parts) => located(guardDocument(Buffer.concat(parts.map((p) => Buffer.from(p)))));
+  assert.deepEqual(at([0xc3, 0x28], "\n"), ["invalid-utf8@1:1"]);
+  assert.deepEqual(at([0xf0, 0x9f, 0x98]), ["invalid-utf8@1:1"]);
+  assert.deepEqual(at([0xf0, 0x9f, 0x98, 0x28], "\n"), ["invalid-utf8@1:1"]);
+  assert.deepEqual(at([0xff], "\n"), ["invalid-utf8@1:1"]);
+  assert.deepEqual(at("a: ", [0xe2, 0x82, 0x28], "\n"), ["invalid-utf8@1:4"]);
+  assert.deepEqual(at("a: b\nc: é", [0xf0, 0x9f, 0x98, 0x28], "\n"), ["invalid-utf8@2:6"]);
+  assert.deepEqual(at("a: b\n", [0xe2, 0x82]), ["invalid-utf8@2:1"]);
+});
+
 test("deep nesting within the raw size limit is a located invalid result", () => {
   const n = LIMITS.bytes;
   const docs = {

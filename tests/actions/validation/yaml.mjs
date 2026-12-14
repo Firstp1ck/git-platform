@@ -65,8 +65,9 @@ function firstInvalidUtf8(bytes) {
   }
   const failing = Math.min(lo, bytes.length - 1);
   // Report the start of the bad sequence: the last character boundary at
-  // or before the failing byte.
-  for (let start = failing; start > Math.max(0, failing - 4); start--) {
+  // or before the failing byte. A sequence starts at most three bytes
+  // earlier, and offset zero is always a boundary.
+  for (let start = failing; start >= Math.max(0, failing - 3); start--) {
     try {
       decoder().decode(bytes.subarray(0, start));
       return start;
