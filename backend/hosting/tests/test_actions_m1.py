@@ -685,6 +685,83 @@ class ActionsM1Tests(ActionsM1Case):
         self.assertEqual(p5["status"], "invalid")
         self.assertTrue(any(d["code"] == "action_entry_escape" for d in p5["diagnostics"]))
 
+        # Local Node action placed beneath .github/workflows/ is still classified as local_action
+        # and has its full Git tree hashed so changing its index.js breaks approval!
+        sub_wf = """name: Sub Node CI
+on:
+  push:
+jobs:
+  run-sub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/workflows/helper-action
+"""
+        c6 = self.commit_files(
+            {
+                ".github/workflows/subnode.yml": sub_wf,
+                ".github/workflows/helper-action/action.yml": NODE_ACTION_YML,
+                ".github/workflows/helper-action/index.js": "console.log('sub-v1');\n",
+            },
+            "add local action under .github/workflows/",
+        )
+        pol_sub = self.approve_req(".github/workflows/subnode.yml", c6, 0)
+        self.assertEqual(pol_sub.status_code, 200, pol_sub.content)
+        fp_sub1 = pol_sub.json()["approval_fingerprint"]
+
+        c7 = self.commit_files(
+            {".github/workflows/helper-action/index.js": "console.log('sub-v2');\n"},
+            "modify helper-action index.js",
+        )
+        p7 = self.validate_req(".github/workflows/subnode.yml", c7).json()
+        self.assertEqual(p7["status"], "valid")
+        self.assertNotEqual(p7["approval_fingerprint"], fp_sub1)
+        self.assertFalse(p7["current_policy"]["matches_active_approval"])
+        self.assertEqual(
+            p7["changed_pins"]["files_modified"], [".github/workflows/helper-action/action.yml"]
+        )
+
+    def test_staged_deployment_validator_closure_loads_cleanly(self):
+        """Verify the exact file list copied by Dockerfile and start.sh loads and validates."""
+        import shutil
+
+        repo_root = actions_validator.REPO_ROOT
+        with tempfile.TemporaryDirectory() as stage_raw:
+            stage = Path(stage_raw)
+            val_dir = stage / "tests" / "actions" / "validation"
+            val_dir.mkdir(parents=True)
+            for name in (
+                "package.json",
+                "package-lock.json",
+                "preview.mjs",
+                "validate.mjs",
+                "graph.mjs",
+                "document.mjs",
+                "profile.mjs",
+                "yaml.mjs",
+            ):
+                shutil.copy2(repo_root / "tests" / "actions" / "validation" / name, val_dir / name)
+            os.symlink(
+                repo_root / "tests" / "actions" / "validation" / "node_modules",
+                val_dir / "node_modules",
+            )
+            harness_dir = stage / "tests" / "actions" / "spike" / "harness"
+            harness_dir.mkdir(parents=True)
+            shutil.copy2(
+                repo_root / "tests" / "actions" / "spike" / "harness" / "admission.mjs",
+                harness_dir / "admission.mjs",
+            )
+            c1 = self.commit_files(
+                {
+                    ".github/workflows/ci.yml": VALID_WORKFLOW,
+                    ".github/actions/greet/action.yml": LOCAL_ACTION_V1,
+                },
+                "add workflow for staged closure test",
+            )
+            with self.settings(ACTIONS_VALIDATOR_SCRIPT=val_dir / "preview.mjs"):
+                resp = self.validate_req(".github/workflows/ci.yml", c1)
+            self.assertEqual(resp.status_code, 200, resp.content)
+            self.assertEqual(resp.json()["status"], "valid")
+
     def test_reusable_workflow_aggregates_runner_pools_and_ignores_unrelated_github_files(self):
         # Include 140 unrelated .github files and 140 unrelated symlinks alongside a reusable workflow
         files = {

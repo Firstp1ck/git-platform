@@ -129,32 +129,17 @@ function inspectLocalAction(file, bytes, extraDiagnostics) {
   return { using };
 }
 
-async function buildPreview(repoDir, rootPath, report, checkDocument) {
+async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checkedActions, localRefMap) {
   const triggers = new Set();
   const runnerPools = new Set();
   const jobs = [];
-  const localRefMap = new Map();
   const localDeps = [];
   const extraDiagnostics = [];
 
   for (const entry of report.files) {
-    const isWorkflow = entry.file.startsWith(".github/workflows/");
-    const kind = isWorkflow ? "workflow" : "action";
+    const isWorkflow = checkedWorkflows.has(entry.file);
+    const isAction = checkedActions.has(entry.file);
     const bytes = await readFile(join(repoDir, ...entry.file.split("/")));
-
-    try {
-      const checked = await checkDocument(entry.file, bytes, kind);
-      for (const ref of checked.references || []) {
-        if (typeof ref.ref === "string" && ref.ref.startsWith("./")) {
-          const dedupeKey = `${ref.kind}\0${ref.ref}`;
-          if (!localRefMap.has(dedupeKey)) {
-            localRefMap.set(dedupeKey, { kind: ref.kind, ref: ref.ref });
-          }
-        }
-      }
-    } catch {
-      // graph.mjs already validated every loaded document.
-    }
 
     if (isWorkflow) {
       parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs);
@@ -166,7 +151,8 @@ async function buildPreview(repoDir, rootPath, report, checkDocument) {
           kind: "local_workflow",
         });
       }
-    } else {
+    }
+    if (isAction) {
       const meta = inspectLocalAction(entry.file, bytes, extraDiagnostics);
       localDeps.push({
         file: entry.file,
@@ -217,8 +203,27 @@ async function run(argv) {
     const [repository, root] = argv;
     checkRootSpelling(root);
     const repoDir = await resolveRepository(repository);
-    const checkDocument = await loadChecker();
-    const report = await validateRepository({ repository: repoDir, root, checkDocument });
+    const baseChecker = await loadChecker();
+    const checkedWorkflows = new Set();
+    const checkedActions = new Set();
+    const localRefMap = new Map();
+
+    const recordingChecker = async (file, bytes, kind) => {
+      if (kind === "workflow") checkedWorkflows.add(file);
+      else if (kind === "action") checkedActions.add(file);
+      const checked = await baseChecker(file, bytes, kind);
+      for (const ref of checked?.references || []) {
+        if (typeof ref.ref === "string" && ref.ref.startsWith("./")) {
+          const dedupeKey = `${ref.kind}\0${ref.ref}`;
+          if (!localRefMap.has(dedupeKey)) {
+            localRefMap.set(dedupeKey, { kind: ref.kind, ref: ref.ref });
+          }
+        }
+      }
+      return checked;
+    };
+
+    const report = await validateRepository({ repository: repoDir, root, checkDocument: recordingChecker });
     const isMissingRoot =
       report.files.length === 0 &&
       report.diagnostics.length === 1 &&
@@ -228,7 +233,14 @@ async function run(argv) {
     if (isMissingRoot) {
       throw new ValidationSetupError("root_not_found", `${root} does not exist in the repository`);
     }
-    const { preview, extraDiagnostics } = await buildPreview(repoDir, root, report, checkDocument);
+    const { preview, extraDiagnostics } = await buildPreview(
+      repoDir,
+      root,
+      report,
+      checkedWorkflows,
+      checkedActions,
+      localRefMap,
+    );
     const diagnostics = extraDiagnostics.length > 0 ? [...report.diagnostics, ...extraDiagnostics] : report.diagnostics;
     const status =
       extraDiagnostics.length > 0 && report.status !== "invalid"

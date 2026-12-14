@@ -55,7 +55,7 @@ rsync -a --delete --exclude=__pycache__ --exclude=tests backend/hosting/ "$app/b
 rsync -a --delete frontend/src/ "$app/frontend/src/"
 if [[ -f tests/actions/validation/preview.mjs ]]; then
     mkdir -p -- "$app/tests/actions/validation" "$app/tests/actions/spike/harness"
-    cp tests/actions/validation/{package.json,package-lock.json,preview.mjs,validate.mjs,graph.mjs,document.mjs,yaml.mjs} \
+    cp tests/actions/validation/{package.json,package-lock.json,preview.mjs,validate.mjs,graph.mjs,document.mjs,profile.mjs,yaml.mjs} \
         "$app/tests/actions/validation/"
     cp tests/actions/spike/harness/admission.mjs "$app/tests/actions/spike/harness/"
 fi

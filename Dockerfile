@@ -16,6 +16,7 @@ COPY tests/actions/validation/preview.mjs \
      tests/actions/validation/validate.mjs \
      tests/actions/validation/graph.mjs \
      tests/actions/validation/document.mjs \
+     tests/actions/validation/profile.mjs \
      tests/actions/validation/yaml.mjs ./
 
 FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
