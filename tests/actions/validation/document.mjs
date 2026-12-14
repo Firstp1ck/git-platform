@@ -8,6 +8,10 @@ import { registerHooks } from "node:module";
 import { checkProfile } from "./profile.mjs";
 import { guardDocument, keyOfPath, locate, parentPath } from "./yaml.mjs";
 
+// Messages for a mapping without the keys that identify its form: the
+// parser's ambiguity between forms, and conversion's step check.
+const FORM = /^(There's not enough info to determine what you meant\. |Expected one of uses or run to be defined$)/;
+
 export const PARSER = "@actions/workflow-parser@0.3.62";
 export const MAX_DIAGNOSTICS = 100;
 const MAX_PARSER_ERRORS = 500;
@@ -54,6 +58,9 @@ function classify(raw, isKey, kind) {
   if (/ is already defined$/.test(raw)) return ["duplicate-key", "key is already defined in this mapping (keys compare case-insensitively)", schema];
   if (raw.startsWith("Unexpected value '"))
     return isKey ? ["unknown-key", "key is not defined by the schema at this position", schema] : ["invalid-value", "value is not allowed by the schema at this position", schema];
+  // The ambiguity message lists distinguishing keys that depend on parser
+  // flags, so the reason names the forms instead (see formReason).
+  if (FORM.test(raw)) return ["missing-key", "mapping lacks the keys that identify its form", schema];
   const missing = /^Required property is missing: ([A-Za-z0-9_-]{1,64})$/.exec(raw);
   if (missing) return ["missing-key", `required key ${missing[1]} is missing`, schema];
   if (raw.startsWith("Unrecognized named-value")) {
@@ -70,6 +77,14 @@ function classify(raw, isKey, kind) {
   if (/was not expected|^Unexpected type|^Expected a /.test(raw)) return ["invalid-type", "value has the wrong YAML type for this position", schema];
   if (/^Step references unknown step ID|cannot reference itself/.test(raw)) return ["unknown-step", "expression refers to a step that is not defined before it", "expression.steps"];
   return ["schema", "document does not match the schema at this position", schema];
+}
+
+/** Fixed reason for a mapping whose form the parser could not identify, by position. */
+function formReason(path) {
+  const parent = parentPath(path);
+  if (parent === "jobs") return "job needs runs-on and steps, or uses";
+  if (/\[\d+\]$/.test(path) && keyOfPath(parent) === "steps") return "step needs run or uses";
+  return undefined;
 }
 
 const LOCATED = /\(Line: (\d+), Col: (\d+)\): ([\s\S]*)$/;
@@ -109,7 +124,9 @@ async function runParser(file, guard, kind) {
     if (!c) continue;
     // A missing property belongs to the mapping, which starts where its first key does.
     const path = c[0] === "missing-key" && where.isKey ? parentPath(where.path) : where.path;
-    out.push({ line: r.line || 1, column: r.column || 1, path, kind: "invalid", code: c[0], reason: c[1], capability: c[2], unlocated: !r.line });
+    const ambiguous = FORM.test(r.message);
+    const reason = ambiguous ? formReason(path) ?? c[1] : c[1];
+    out.push({ line: r.line || 1, column: r.column || 1, path, kind: "invalid", code: c[0], reason, capability: c[2], unlocated: !r.line, ambiguous });
   }
   // A message without a location is only useful when nothing else explains the failure.
   return out.some((d) => !d.unlocated) ? out.filter((d) => !d.unlocated) : out;
@@ -142,9 +159,13 @@ export async function checkDocument(file, bytes, kind) {
   const parserRuns = guard.safe && !guard.diagnostics.some((d) => d.kind === "invalid");
   const parserDiagnostics = parserRuns ? await runParser(file, guard, kind) : [];
 
-  const invalidPaths = new Set([...guard.diagnostics, ...parserDiagnostics, ...profile.diagnostics].filter((d) => d.kind === "invalid").map((d) => d.path));
+  // The parser's report of a mapping without an identifiable form already
+  // covers the profile's missing steps on that mapping.
+  const ambiguousPaths = new Set(parserDiagnostics.filter((d) => d.ambiguous).map((d) => d.path));
+  const profileDiagnostics = profile.diagnostics.filter((d) => !(d.code === "missing-key" && ambiguousPaths.has(d.path)));
+  const invalidPaths = new Set([...guard.diagnostics, ...parserDiagnostics, ...profileDiagnostics].filter((d) => d.kind === "invalid").map((d) => d.path));
   const all = [];
-  for (const d of [...guard.diagnostics, ...parserDiagnostics, ...profile.diagnostics]) {
+  for (const d of [...guard.diagnostics, ...parserDiagnostics, ...profileDiagnostics]) {
     // Without the parser, an unlisted key may be invalid rather than merely
     // unsupported, so only keys known to the GitHub schema are named.
     if (d.known === false && !parserRuns) continue;

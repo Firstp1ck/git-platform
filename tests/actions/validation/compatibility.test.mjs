@@ -389,3 +389,19 @@ test('aliased values are located where the workflow uses them', () => {
   ]);
   for (const d of report.diagnostics) assertKeyOnLine(repo, d);
 });
+
+test('an incomplete job or step gets one mapping error and keeps its unsupported keys', () => {
+  const workflow = '.github/workflows/ci.yml';
+  const locations = (text) => validate(makeRepo({ [workflow]: text }), workflow, 'invalid').report.diagnostics.map((d) => `${d.kind}@${d.line}:${d.path}`).sort();
+  assert.deepEqual(locations('name: Bad\non: push\njobs:\n  never:\n    permissions: {}\n    if: false\n'),
+    ['invalid@5:jobs.never', 'unsupported@5:jobs.never.permissions']);
+  assert.deepEqual(locations('name: Bad\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - if: false\n        name: x\n'),
+    ['invalid@7:jobs.test.steps[0]']);
+  const action = '.github/actions/incomplete/action.yml';
+  const repo = makeRepo({
+    [workflow]: 'name: Uses\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/incomplete\n',
+    [action]: 'name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - if: false\n      name: x\n',
+  });
+  const { report } = validate(repo, workflow, 'invalid');
+  assert.deepEqual(report.diagnostics.map((d) => `${d.file}:${d.kind}@${d.line}:${d.path}`), [`${action}:invalid@6:runs.steps[0]`]);
+});
