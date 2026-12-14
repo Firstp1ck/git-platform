@@ -145,6 +145,22 @@ class StateLookup:
         return {"job": chosen.get("job"), "finalized": bool(finalized), "ambiguous": len(finalized) > 1}
 
 
+def origin_base(origin):
+    """An origin without its trailing slash, the form every slash-prefixed route is appended to.
+
+    The seed names its origins with a final slash (wseed.WORKLOAD_ORIGIN), as ACTIONS_RESULTS_URL takes
+    them; appending "/blob/..." to that form gave "//blob/...", whose empty first component the pinned
+    Azure blob client rejects as a container name. Only a bare scheme://host[:port] with an optional
+    single trailing slash is accepted, so nothing else is silently trimmed.
+    """
+    base = origin[:-1] if isinstance(origin, str) and origin.endswith("/") else origin
+    parts = urlsplit(base) if isinstance(base, str) else None
+    if parts is None or parts.scheme not in ("http", "https") or not parts.netloc or \
+            parts.path or parts.query or parts.fragment or base != f"{parts.scheme}://{parts.netloc}":
+        raise ValueError(f"origin must be scheme://host[:port]: {origin!r}")
+    return base
+
+
 def _wrapped(value):
     return value.get("value") if isinstance(value, dict) else value
 
@@ -159,12 +175,12 @@ class Gateway:
         self.job_backend = job_backend
         self.git_repos = set(git_repos)
         self.upstream = upstream
-        self.upstream_origin = upstream_origin
-        self.public_origin = public_origin
+        self.upstream_origin = origin_base(upstream_origin)
+        self.public_origin = origin_base(public_origin)
         self.clock = clock
         self.readable_jobs = frozenset(readable_jobs)
         self.artifact_lookup = artifact_lookup or (lambda run, name: None)
-        self.worker_origin = worker_origin
+        self.worker_origin = origin_base(worker_origin) if worker_origin else worker_origin
         self.decisions = []
         self.lock = threading.Lock()
 

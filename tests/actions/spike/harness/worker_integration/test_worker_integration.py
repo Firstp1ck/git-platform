@@ -26,6 +26,7 @@ import threading
 import time
 import unittest
 import uuid
+from urllib import parse as urllib_parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -3713,6 +3714,129 @@ class TrialW03LocalEntryTests(unittest.TestCase):
             wiproto.decide(self.t.request([self.layout.node, self.dotted("main.js")], mode="node"), self.layout,
                            wseed.node_pins(CASES["cases"]["W02"]))
         self.assertEqual(caught.exception.reason, "entry_not_pinned")
+
+
+class TrialW04OriginTests(unittest.TestCase):
+    """W04: the seed origins end in a slash; signed URLs and archive URLs must keep one slash before the route."""
+
+    PORT = 18123
+
+    def setUp(self):
+        self.calls = []
+        self.finalized = {"job": PRODUCER, "finalized": True, "ambiguous": False}
+
+    def gateway(self, public=wseed.WORKLOAD_ORIGIN, worker=wseed.WORKER_ORIGIN, upstream_origin=None):
+        upstream_origin = upstream_origin or wsupervisor.double_origin(self.PORT)
+        blob = upstream_origin.rstrip("/") + "/blob/"
+        responses = {
+            "CreateArtifact": {"ok": True, "signed_upload_url": blob + "artifact-1"},
+            "GetSignedArtifactURL": {"name": "green", "signed_url": blob + "artifact-1"},
+            "CreateCacheEntry": {"ok": True, "signed_upload_url": blob + "cache-2"},
+            "GetCacheEntryDownloadURL": {"ok": True, "signed_download_url": blob + "cache-2",
+                                         "matched_key": "k"},
+            "resolve": {"actions": {"actions/checkout@v4": {
+                "tar_url": upstream_origin.rstrip("/") + "/actions-tarball/actions/checkout/" + "b" * 40 + ".tar.gz",
+                "zip_url": ""}}},
+        }
+
+        def upstream(method, target, headers, body):
+            self.calls.append((method, target))
+            for key, value in responses.items():
+                if target.endswith("/" + key) or (key == "resolve" and "runnerresolve" in target):
+                    return 200, {}, json.dumps(value).encode()
+            return 201 if method == "PUT" else 200, {}, b"payload" if method == "GET" else b""
+
+        return gateway.Gateway(KEY, RUN, JOB, [], upstream, upstream_origin, public, clock=lambda: 1797150000,
+                               readable_jobs=[PRODUCER], artifact_lookup=lambda run, name: self.finalized,
+                               worker_origin=worker)
+
+    def twirp(self, gw, service, rpc, body):
+        token = gateway.mint_token(KEY, RUN, JOB, 1797120000, 1797206400)
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        status, _, out = gw.handle("workload", "POST", f"/twirp/{service}/{rpc}", headers, json.dumps(body).encode())
+        self.assertEqual(status, 200)
+        return json.loads(out)
+
+    def signed(self, gw):
+        own = {"workflow_run_backend_id": RUN, "workflow_job_run_backend_id": JOB}
+        return [
+            ("artifact upload", "put", "artifact-1", self.twirp(gw, gateway.ARTIFACT, "CreateArtifact",
+                                                                  dict(own, name="green"))["signed_upload_url"]),
+            ("artifact download", "get", "artifact-1",
+             self.twirp(gw, gateway.ARTIFACT, "GetSignedArtifactURL",
+                        dict(own, workflow_job_run_backend_id=PRODUCER, name="green"))["signed_url"]),
+            ("cache upload", "put", "cache-2", self.twirp(gw, gateway.CACHE, "CreateCacheEntry",
+                                                            {"key": "k", "version": "v"})["signed_upload_url"]),
+            ("cache download", "get", "cache-2",
+             self.twirp(gw, gateway.CACHE, "GetCacheEntryDownloadURL",
+                        {"key": "k", "version": "v", "restore_keys": []})["signed_download_url"]),
+        ]
+
+    def test_seed_origins_are_the_trial_values(self):
+        self.assertEqual((wseed.WORKLOAD_ORIGIN, wseed.WORKER_ORIGIN),
+                         ("http://actions.localhost:8080/", "http://127.0.0.1:8081/"))
+
+    def test_signed_transfer_urls_have_one_slash_with_and_without_trailing_slash(self):
+        seen = []
+        for public in (wseed.WORKLOAD_ORIGIN, wseed.WORKLOAD_ORIGIN.rstrip("/")):
+            for upstream_origin in (wsupervisor.double_origin(self.PORT), wsupervisor.double_origin(self.PORT) + "/"):
+                gw = self.gateway(public=public, upstream_origin=upstream_origin)
+                urls = self.signed(gw)
+                seen.append([u for *_, u in urls])
+                for label, op, name, url in urls:
+                    with self.subTest(public=public, upstream=upstream_origin, url=label):
+                        parts = urllib_parse.urlsplit(url)
+                        self.assertEqual(f"{parts.scheme}://{parts.netloc}", "http://actions.localhost:8080")
+                        self.assertEqual(parts.path, "/blob/" + name)
+                        self.assertNotIn("//blob", url)
+                        target = parts.path + "?" + parts.query
+                        method = "PUT" if op == "put" else "GET"
+                        status, _, _ = gw.handle("workload", method, target, {}, b"x" if op == "put" else b"")
+                        self.assertEqual(status, 201 if op == "put" else 200)
+                        self.assertEqual(gw.observations()[-1]["decision"], "blob:" + op)
+                        self.assertEqual(self.calls[-1], (method, target))
+                        # Direction and signature rules are unchanged: the other method is refused.
+                        other = "GET" if op == "put" else "PUT"
+                        self.assertEqual(gw.handle("workload", other, target, {}, b"")[0], 403)
+                        self.assertEqual(gw.handle("workload", method, parts.path + "?sig=" + "0" * 32, {}, b"")[0],
+                                         403)
+        self.assertEqual(len({json.dumps(s) for s in seen}), 1)
+
+    def test_action_archive_resolves_to_the_worker_listener(self):
+        for worker in (wseed.WORKER_ORIGIN, wseed.WORKER_ORIGIN.rstrip("/")):
+            with self.subTest(worker=worker):
+                gw = self.gateway(worker=worker)
+                status, _, out = gw.handle("worker", "POST", "/actions/build/s/jobs/j/runnerresolve/actions", {},
+                                           b"{}")
+                self.assertEqual(status, 200)
+                url = json.loads(out)["actions"]["actions/checkout@v4"]["tar_url"]
+                self.assertEqual(url, "http://127.0.0.1:8081/actions-tarball/actions/checkout/" + "b" * 40 + ".tar.gz")
+                path = urllib_parse.urlsplit(url).path
+                self.assertEqual(gw.handle("worker", "GET", path, {}, b"")[0], 200)
+                self.assertEqual(gw.observations()[-1]["decision"], "worker:action-tarball")
+                self.assertEqual(gw.handle("workload", "GET", path, {}, b"")[0], 404)
+
+    def test_foreign_and_malformed_urls_are_still_blanked(self):
+        gw = self.gateway()
+        archive = wsupervisor.double_origin(self.PORT) + "/blob/cache-4"
+        out = json.loads(gw.rewrite_signed_urls(json.dumps({"archive_location": archive}).encode()))
+        self.assertEqual(out["archive_location"], "http://actions.localhost:8080/blob/cache-4?sig=" +
+                         gateway.blob_signature(KEY, "cache-4", "get"))
+        for url in ("http://actions.localhost:8080/blob/artifact-1", "http://evil.example/blob/artifact-1",
+                    wsupervisor.double_origin(self.PORT) + "//blob/artifact-1",
+                    wsupervisor.double_origin(self.PORT) + "/blob/artifact-1/x", 7):
+            with self.subTest(url=url):
+                out = json.loads(gw.rewrite_signed_urls(json.dumps({"archive_location": url, "x": 1}).encode()))
+                self.assertEqual(out, {"archive_location": "", "x": 1})
+
+    def test_only_bare_origins_are_accepted(self):
+        self.assertEqual(gateway.origin_base("http://u"), "http://u")
+        self.assertEqual(gateway.origin_base(wseed.WORKLOAD_ORIGIN), "http://actions.localhost:8080")
+        for origin in ("http://h//", "http://h/x", "http://h/x/", "http://h?q", "http://h/#f", "ftp://h", "h",
+                       "", "/", None, 7, "http://"):
+            with self.subTest(origin=origin):
+                with self.assertRaises(ValueError):
+                    gateway.origin_base(origin)
 
 
 if __name__ == "__main__":
