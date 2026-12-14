@@ -65,6 +65,17 @@ The checker recognizes `bash` and `sh` steps, composite actions and
 `node20` or `node24` metadata. Permissions, concurrency, job timeouts,
 environments, services and other runner pools fall outside this profile.
 
+Use job-level `uses` to call a reusable workflow. Use step-level `uses` to
+run an action. For example, `actions/upload-artifact@v4` in a job's `uses`
+field is invalid because it lacks a workflow path. A complete remote call
+such as `org/repo/.github/workflows/build.yml@v1` is unsupported.
+
+For each local workflow call, the checker matches input names without
+regard to case. It reports missing required inputs at `uses`, and unknown
+names or mismatched boolean and number literals at the caller's `with` key
+for that input. It leaves expression results and conversions to strings
+unchecked. A skipped job still gets these checks.
+
 The `files` array records byte counts and SHA-256 digests of the YAML sources.
 It excludes scripts and other runtime files. The `pins` array records exact
 matches in the [reviewed action list](../spike/harness/admission.mjs).

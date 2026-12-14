@@ -709,9 +709,21 @@ This is a complex change because several modules share the diagnostic format, fi
 | Finding | Decision |
 | --- | --- |
 | Sol and Astra found that callers could omit required inputs or pass unknown names to a local reusable workflow. | Accepted. Compare each caller with the cached declarations, including skipped and nested calls. Keep expression values deferred. |
-| Astra found that numeric and boolean references vanished and empty `uses` caused a setup error. | Accepted. Reject malformed `uses` and `needs` in the source document and preserve the caller's location for aliases. |
+| Astra and Neon found that numeric and boolean references vanished and aliases pointed to their definitions. Empty `uses` caused a setup error. | Accepted. Reject malformed `uses` and `needs` in the source document. Report scalar alias errors at the point of use, including runner and shell selection. |
 | Empty trigger collections passed. Additional checks reproduced ordinary jobs with missing or empty steps and blank commands. | Accepted. Require a trigger and a nonempty step list for ordinary jobs and composite actions. Check reusable job calls separately. |
 | The expansion check counted UTF-16 units. A repeated scalar containing 2,440,000 UTF-8 bytes passed. An incomplete first character pointed to column 2. | Accepted. Count UTF-8 bytes for each expanded scalar and report the start of malformed sequences. |
+| Neon found that an incomplete job or step blamed the first child key. A generic schema error hid the warning on `permissions` in a skipped job. | Accepted. Diagnose the containing job or step and keep independent capability diagnostics. |
+| Astra found that job-level `uses: actions/upload-artifact@v4` looked like an unavailable remote workflow. | Accepted. A maintainer moving an action from a step to a job needs to correct the path. The original test expected the wrong kind of refusal. Require a workflow path before checking availability. |
+
+**Corrections.** At `2d37287`, the command accepted exactly 2 MiB of expanded text and rejected one extra byte for ASCII, Chinese, accented characters and emoji. Three malformed initial sequences all pointed to line 1, column 1. At `8c21476`, the checker validated every static call against the cached input declarations. It matched names case-insensitively, checked boolean and number literals, and left expression results and string conversions open. At `a2c5825`, three incorrect remote paths changed from unsupported to invalid. A complete path with `@feature/ci` stayed unsupported, and the artifact action still resolved in a step.
+
+**Performance observations.** The following measurements used Node 24.24.0 on one Linux host at `2d37287`, with external networking disabled. Each case ran twice to warm up and then 20 times in the same process. They describe checker cost on synthetic inputs. They say nothing about runner speed.
+
+| Neon suggestion | Measurement and decision |
+| --- | --- |
+| Cache resolved aliases | Median document time for 9,498 indexed nodes was 50.1 ms without aliases and 297.4 ms with 128 aliases. Repeated tree walks cost time at the limit. Defer a second anchor index for the single-workflow command. Revisit before batch checks, preserving anchor order, redefinition and cycle checks. |
+| Index diagnostic locations | Looking up 200 locations took 1.5 ms at the median. Checking the entire document with 200 bad expressions took 54.5 ms. Keep the scan. A second sorted index would complicate overlapping range selection for little benefit. |
+| Cache file inspections across references | Two calls to local actions took 1.7 ms and 25 file status checks. Alternating between the same two actions 256 times took 20.3 ms and 2,819 checks. Both paths parsed three files once apiece. Keep the per-reference checks until a slower filesystem or batch workload justifies caching successful and refused lookups. |
 
 ### Decisions and evidence
 
