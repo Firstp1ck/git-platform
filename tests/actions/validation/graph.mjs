@@ -39,6 +39,10 @@ const FILE_PATH = "$";
 const WORKFLOW_NAME = /^[^/\\$@\0]+\.(?:yml|yaml)$/;
 const REMOTE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?@[^@\s]+$/;
 
+function isWorkflowPath(parts) {
+  return parts.length === 3 && parts[0] === ".github" && parts[1] === "workflows" && WORKFLOW_NAME.test(parts[2]);
+}
+
 /** Command or setup failure; maps to exit code 2. Messages never carry host paths. */
 export class ValidationSetupError extends Error {
   constructor(code, reason) {
@@ -54,8 +58,7 @@ export class ValidationSetupError extends Error {
  */
 export function checkRootSpelling(root) {
   const parts = typeof root === "string" ? root.split("/") : [];
-  const ok = parts.length === 3 && parts[0] === ".github" && parts[1] === "workflows" && WORKFLOW_NAME.test(parts[2]) && parts[2] !== "..";
-  if (!ok) throw new ValidationSetupError("root_invalid", "root must be .github/workflows/NAME.yml or .yaml relative to the repository");
+  if (!isWorkflowPath(parts)) throw new ValidationSetupError("root_invalid", "root must be .github/workflows/NAME.yml or .yaml relative to the repository");
 }
 
 /** Resolve the repository to a real directory or throw repository_invalid. */
@@ -323,7 +326,11 @@ function classify({ kind, ref }) {
   if (ref.startsWith("./")) return localTarget(kind, ref, invalid);
   if (ref.startsWith(".")) return invalid("path_escape", `${ref} is not a ./ path below the repository root`);
   if (REMOTE.test(ref)) {
-    if (kind === "workflow") return { diagnostic: ["unsupported", "workflow_remote", `${ref} is a remote reusable workflow`, "workflows.remote-reusable"] };
+    if (kind === "workflow") {
+      const path = ref.slice(0, ref.indexOf("@")).split("/").slice(2);
+      if (!isWorkflowPath(path)) return invalid("workflow_path_invalid", "job uses must name OWNER/REPO/.github/workflows/NAME.yml or .yaml followed by @REF");
+      return { diagnostic: ["unsupported", "workflow_remote", `${ref} is a remote reusable workflow`, "workflows.remote-reusable"] };
+    }
     const pin = REVIEWED_ACTIONS.get(ref);
     if (pin) return { pin };
     return { diagnostic: ["unsupported", "action_unreviewed", `${ref} has no reviewed pin and no network lookup is allowed`, "actions.remote.unreviewed"] };
@@ -339,10 +346,8 @@ function localTarget(kind, ref, invalid) {
   const segments = rest === "" ? [] : rest.split("/");
   if (segments.includes("..")) return invalid("path_escape", `${ref} contains ..`);
   if (segments.some((s) => s === "" || s === ".")) return invalid("path_empty_segment", `${ref} contains an empty or . path segment`);
-  if (kind === "workflow") {
-    const ok = segments.length === 3 && segments[0] === ".github" && segments[1] === "workflows" && WORKFLOW_NAME.test(segments[2]);
-    if (!ok) return invalid("workflow_path_invalid", `${ref} is not ./.github/workflows/NAME.yml or .yaml`);
-  }
+  if (kind === "workflow" && !isWorkflowPath(segments))
+    return invalid("workflow_path_invalid", `${ref} is not ./.github/workflows/NAME.yml or .yaml`);
   return { segments };
 }
 

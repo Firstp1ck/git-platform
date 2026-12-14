@@ -224,7 +224,10 @@ describe("reference destinations", () => {
     ["./.github/workflows/../workflows/r.yml", "invalid", "path_escape"],
     ["./.github/workflows/absent.yml", "invalid", "workflow_not_found"],
     ["octo/repo/.github/workflows/r.yml@v1", "unsupported", "workflow_remote"],
-    ["actions/upload-artifact@v4", "unsupported", "workflow_remote"],
+    ["octo/repo/.github/workflows/r.yaml@feature/ci", "unsupported", "workflow_remote"],
+    ["actions/upload-artifact@v4", "invalid", "workflow_path_invalid"],
+    ["octo/repo/.github/workflows/sub/r.yml@v1", "invalid", "workflow_path_invalid"],
+    ["octo/repo/.github/workflows/r.json@v1", "invalid", "workflow_path_invalid"],
     ["docker://alpine:3.20", "invalid", "uses_malformed"],
   ];
   for (const [ref, status, code] of workflowCases) {
