@@ -41,6 +41,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, HARNESS)
 import gateway  # noqa: E402
 import wbudget  # noqa: E402
+import wtrial  # noqa: E402
 import wvalidate  # noqa: E402  (the F9 and F10 case tables)
 
 CACHE = "/mnt/SSD_NVME_4TB/Development/Caches/git-platform-actions"
@@ -195,7 +196,7 @@ def build(case_id, seed, scratch, run_id, revision, run_key, gateway_key, compil
           service_import=None):
     """Populate seed (an empty directory). Returns the facts for the host record."""
     import verify_fixtures
-    cases = load(os.path.join(HERE, "frozen", "cases.json"))
+    cases = wtrial.load_cases()
     case = dict(cases["cases"][case_id], id=case_id)
     pins = load(os.path.join(HERE, "frozen", "pins.json"))
     budget = wbudget.effective()

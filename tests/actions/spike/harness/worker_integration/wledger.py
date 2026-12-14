@@ -1,8 +1,8 @@
 """Durable exclusive ledger for the twelve Worker integration starts.
 
 A fresh ledger, separate from every earlier trial record: the directory is
-named in frozen/budget.json and must contain nothing but the parent's
-approval.json when it is initialised. Every entry is its own file, created
+named by the trial in force (wtrial.py) and must contain nothing but the
+parent's approval.json when it is initialised. Every entry is its own file, created
 with O_EXCL and fsynced together with the directory, so a reservation can
 never be rewritten, repeated or forgotten after a crash.
 
@@ -23,8 +23,9 @@ frozen order, one reserve or skip per case, an outcome only directly after
 its own reservation, a skip only when the source's recorded verdict was not
 pass, and every reservation naming the header's revision and authorization.
 
-The live ledger directory (frozen/budget.json) is reachable only with
+The live ledger directory (wtrial.active()) is reachable only with
 synthetic=False; synthetic ledgers, used by tests, refuse that directory.
+The directory of a closed earlier trial is refused in both modes.
 All writers hold an exclusive flock on the ledger's lock file, so two
 launchers cannot interleave.
 """
@@ -91,9 +92,15 @@ def _read_json(path):
 
 
 class Ledger:
-    def __init__(self, directory, cases, live_dir, synthetic):
-        """live_dir: the frozen ledger directory. synthetic=True refuses it; False requires it."""
+    def __init__(self, directory, cases, live_dir, synthetic, closed_dirs=()):
+        """live_dir: the ledger directory of the trial in force. synthetic=True refuses it; False requires it.
+
+        closed_dirs: ledger directories of earlier trials. They are refused
+        in both modes, so neither a start nor a test can open a closed ledger.
+        """
         real = os.path.realpath(directory)
+        if real in {os.path.realpath(closed) for closed in closed_dirs}:
+            raise LedgerRefused("ledger_closed", directory[:200])
         if synthetic and real == os.path.realpath(live_dir):
             raise LedgerRefused("live_ledger_in_synthetic_mode")
         if not synthetic and directory != live_dir:

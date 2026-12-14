@@ -49,6 +49,7 @@ import wexec  # noqa: E402
 import wsupervisor  # noqa: E402
 import wbudget  # noqa: E402
 import wgitcheck  # noqa: E402
+import wtrial  # noqa: E402
 import wvalidate  # noqa: E402
 from wiproto import Refused  # noqa: E402
 
@@ -3873,6 +3874,177 @@ class TrialW04OriginTests(unittest.TestCase):
             with self.subTest(origin=origin):
                 with self.assertRaises(ValueError):
                     gateway.origin_base(origin)
+
+
+class SecondTrialTests(unittest.TestCase):
+    """The fresh trial: trial.json names a new ledger and authorization and can change nothing else."""
+
+    setUp = HostStubTests.setUp
+    tearDown = HostStubTests.tearDown
+    seed_fn = HostStubTests.seed_fn
+    compile_fn = HostStubTests.compile_fn
+    start = HostStubTests.start
+    mutate = HostStubTests.mutate
+
+    def frozen(self):
+        with open(wtrial.FROZEN_BUDGET) as handle:
+            starts = json.load(handle)["starts"]
+        return {"ledger_dir": starts["ledger_dir"], "authorization": starts["authorization"]}
+
+    def test_trial_in_force_is_new_and_keeps_the_frozen_limits(self):
+        trial, frozen = wtrial.active(), self.frozen()
+        self.assertEqual(trial["closed"], [frozen])
+        self.assertNotEqual(trial["authorization"], frozen["authorization"])
+        self.assertNotEqual(os.path.realpath(trial["ledger_dir"]), os.path.realpath(frozen["ledger_dir"]))
+        self.assertEqual(os.path.dirname(trial["ledger_dir"]), os.path.dirname(frozen["ledger_dir"]))
+        budget = wbudget.effective()
+        self.assertEqual((budget["ledger_dir"], budget["authorization"], budget["cap"]),
+                         (trial["ledger_dir"], trial["authorization"], 12))
+        self.assertEqual(preflight.live_ledger_dir(), trial["ledger_dir"])
+        self.assertEqual(wtrial.known_authorizations(), [trial["authorization"], frozen["authorization"]])
+        with open(wtrial.FROZEN_CASES) as handle:
+            raw = json.load(handle)
+        bound = wtrial.load_cases()
+        self.assertEqual(raw["authorization"], frozen["authorization"])
+        self.assertEqual({k: v for k, v in bound.items() if k != "authorization"},
+                         {k: v for k, v in raw.items() if k != "authorization"})
+
+    def test_every_reader_of_the_cases_names_the_trial_authorization(self):
+        want = wtrial.active()["authorization"]
+        self.assertEqual(wcompile.load_cases()["authorization"], want)
+        self.assertEqual(wvalidate.load_cases()["authorization"], want)
+        self.assertEqual(SeedTests.plan(self, "W02")["authorization"], want)
+        # A module that opened the frozen file itself would bind the closed trial's authorization into
+        # the ledger, the plan or the verdict while the others name the new one.
+        for name in sorted(os.listdir(HERE)):
+            if name.endswith(".py") and name not in ("wtrial.py", os.path.basename(__file__)):
+                with open(os.path.join(HERE, name)) as handle:
+                    self.assertNotIn('"cases.json"', handle.read(), name)
+
+    def overlay_files(self, **changes):
+        """A synthetic frozen budget and cases with a matching overlay; changes replace overlay keys."""
+        closed = {"ledger_dir": self.root + "/reviews/closed", "authorization": "first-trial"}
+        os.makedirs(closed["ledger_dir"], exist_ok=True)
+        paths = {name: f"{self.root}/{name}.json" for name in ("budget", "cases", "overlay")}
+        with open(paths["budget"], "w") as handle:
+            json.dump({"starts": closed}, handle)
+        with open(paths["cases"], "w") as handle:
+            json.dump({"authorization": closed["authorization"]}, handle)
+        overlay = {"overlay_id": "worker-integration.trial", "overlay_revision": 1, "trial": 2, "why": "test",
+                   "base": {"budget_sha256": preflight.sha256_file(paths["budget"]),
+                            "cases_sha256": preflight.sha256_file(paths["cases"])},
+                   "supersedes": dict(closed), "ledger_dir": self.root + "/reviews/second",
+                   "authorization": "second-trial"}
+        overlay.update(changes)
+        with open(paths["overlay"], "w") as handle:
+            json.dump({k: v for k, v in overlay.items() if v is not None}, handle)
+        return paths, closed
+
+    def test_overlay_can_only_name_a_new_ledger_and_authorization(self):
+        paths, closed = self.overlay_files()
+        self.assertEqual(wtrial.active(paths["budget"], paths["cases"], paths["overlay"]),
+                         {"ledger_dir": self.root + "/reviews/second", "authorization": "second-trial",
+                          "closed": [closed]})
+        os.symlink(closed["ledger_dir"], self.root + "/reviews/link")
+        refused = {
+            "a raised cap": {"cap": 24},
+            "retries": {"retries": 1},
+            "a missing reason": {"why": None},
+            "another base": {"base": {"budget_sha256": "0" * 64, "cases_sha256": "0" * 64}},
+            "another closed trial": {"supersedes": {"ledger_dir": self.root + "/reviews/other",
+                                                    "authorization": "first-trial"}},
+            "the closed authorization": {"authorization": "first-trial"},
+            "a malformed authorization": {"authorization": "Second Trial"},
+            "a missing authorization": {"authorization": 7},
+            "the closed ledger": {"ledger_dir": closed["ledger_dir"]},
+            "a link to the closed ledger": {"ledger_dir": self.root + "/reviews/link"},
+            "an unnormalised path": {"ledger_dir": self.root + "/reviews/x/../closed"},
+            "another parent": {"ledger_dir": self.root + "/elsewhere/second"},
+            "a relative path": {"ledger_dir": "reviews/second"},
+        }
+        for label, changes in refused.items():
+            with self.subTest(overlay=label):
+                paths, _ = self.overlay_files(**changes)
+                with self.assertRaises(wtrial.TrialError):
+                    wtrial.active(paths["budget"], paths["cases"], paths["overlay"])
+
+    def test_overlay_written_for_other_frozen_cases_is_refused(self):
+        paths, _ = self.overlay_files()
+        with open(paths["cases"], "w") as handle:
+            json.dump({"authorization": "first-trial", "start_cap": 13}, handle)
+        with self.assertRaises(wtrial.TrialError):
+            wtrial.active(paths["budget"], paths["cases"], paths["overlay"])
+
+    def test_closed_ledger_is_refused_in_both_modes_and_by_the_launcher(self):
+        closed = [c["ledger_dir"] for c in wtrial.active()["closed"]]
+        for synthetic in (True, False):
+            with self.subTest(synthetic=synthetic):
+                with self.assertRaises(wledger.LedgerRefused) as caught:
+                    wledger.Ledger(closed[0], CASES, LIVE_LEDGER, synthetic, closed_dirs=closed)
+                self.assertEqual(caught.exception.reason, "ledger_closed")
+        os.symlink(closed[0], self.root + "/link")
+        with self.assertRaises(wledger.LedgerRefused) as caught:
+            wledger.Ledger(self.root + "/link", CASES, LIVE_LEDGER, True, closed_dirs=closed)
+        self.assertEqual(caught.exception.reason, "ledger_closed")
+        with self.assertRaises(wledger.LedgerRefused) as caught:
+            whost.start("W01", ops=self.ops, ledger_dir=closed[0], synthetic=True,
+                        preflight_fn=lambda case, directory: {"ok": True, "revision": "rev"})
+        self.assertEqual(caught.exception.reason, "ledger_closed")
+        self.assertEqual(self.ops.calls, [])
+        problems = []
+        preflight.check_ledger(self.root + "/link", CASES, "W01", problems)
+        self.assertEqual(problems, ["ledger:ledger_closed"])
+
+    def test_ledger_of_this_trial_refuses_the_closed_authorization(self):
+        frozen = self.frozen()["authorization"]
+        with synthetic_ledger(self.ledger_dir) as led:
+            led.init("rev")
+            with self.assertRaises(wledger.LedgerRefused) as caught:
+                led.reserve("W01", "rev", frozen)
+            self.assertEqual(caught.exception.reason, "authorization_mismatch")
+        with open(self.ledger_dir + "/ledger.json") as handle:
+            self.assertEqual(json.load(handle)["authorization"], wtrial.active()["authorization"])
+
+    def rewrite(self, run_dir, record_authorization, bind_authorization):
+        """Rewrite a saved synthetic W02 run as if another authorization had recorded it."""
+        with open(run_dir + "/run.key.json") as handle:
+            key = bytes.fromhex(json.load(handle)["key"])
+        with open(run_dir + "/host-record.json") as handle:
+            record = json.load(handle)
+        record["authorization"] = record_authorization
+        record["reservation"]["authorization"] = record_authorization
+        recs = ideal_records(CASES["cases"]["W02"])
+        recs[0] = dict(recs[0], authorization=bind_authorization)
+        recs[-1] = dict(recs[-1], seconds={"setup": 40.0, "job": 300.0})
+        for name, data in (("host-record.json", json.dumps(record).encode()),
+                           ("channel.bin", sign(recs, key, record["run_id"]))):
+            os.chmod(os.path.join(run_dir, name), 0o600)
+            with open(os.path.join(run_dir, name), "wb") as handle:
+                handle.write(data)
+
+    def test_saved_run_replays_under_the_authorization_its_host_record_names(self):
+        self.ops.cgroup_values["pids.max"] = "512"
+        self.start("W01")
+        run_dir = self.start("W02")["run_dir"]
+        trial, frozen = wtrial.active()["authorization"], self.frozen()["authorization"]
+        with open(run_dir + "/host-record.json") as handle:
+            self.assertEqual(json.load(handle)["authorization"], trial)
+        self.assertEqual(wvalidate.revalidate_run(run_dir, "W02")["verdict"], "pass")
+        # A capture of the closed first trial names the frozen authorization in its host record and in the
+        # guest's signed binding record, and still replays.
+        self.rewrite(run_dir, frozen, frozen)
+        verdict = wvalidate.revalidate_run(run_dir, "W02")
+        self.assertEqual((verdict["verdict"], verdict["as_expected"]), ("pass", True), verdict)
+        # The host record selects the authorization; the signed binding must agree with it.
+        self.rewrite(run_dir, frozen, trial)
+        self.assertIn("binding_mismatch", wvalidate.revalidate_run(run_dir, "W02")["reasons"])
+        self.rewrite(run_dir, trial, frozen)
+        self.assertIn("binding_mismatch", wvalidate.revalidate_run(run_dir, "W02")["reasons"])
+        for unknown in ("some-other-trial", None):
+            with self.subTest(authorization=unknown):
+                self.rewrite(run_dir, unknown, frozen)
+                with self.assertRaises(wvalidate.SavedRunError):
+                    wvalidate.revalidate_run(run_dir, "W02")
 
 
 if __name__ == "__main__":

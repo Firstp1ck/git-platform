@@ -2,8 +2,9 @@
 
 Usage: python3 -IB preflight.py <case-id>
 
-The ledger is always the frozen live directory (budget.json starts.ledger_dir);
-there is no override. preflight() takes another directory only for the
+The ledger is always the live directory of the trial in force (wtrial.py:
+trial.json over the frozen budget); there is no override, and the closed
+first ledger is refused. preflight() takes another directory only for the
 offline tests, and then refuses the live one (wledger synthetic mode).
 
 Gates, all checked before any guest exists:
@@ -37,6 +38,7 @@ SPIKE = os.path.abspath(os.path.join(HERE, "..", ".."))
 REPO = os.path.abspath(os.path.join(SPIKE, "..", "..", ".."))
 sys.path.insert(0, HERE)
 import wledger  # noqa: E402
+import wtrial  # noqa: E402
 
 GIT_SECONDS = 20
 PROXY_VARS = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
@@ -101,17 +103,18 @@ def check_revision(ledger_dir, authorization, problems):
 
 
 def live_ledger_dir():
-    with open(os.path.join(HERE, "frozen", "budget.json")) as handle:
-        return json.load(handle)["starts"]["ledger_dir"]
+    return wtrial.active()["ledger_dir"]
 
 
 def check_ledger(ledger_dir, cases, case_id, problems):
     if not os.path.isdir(ledger_dir):
         problems.append("ledger_dir_missing")
         return
-    live = live_ledger_dir()
+    trial = wtrial.active()
+    live = trial["ledger_dir"]
     try:
-        ledger = wledger.Ledger(ledger_dir, cases, live, synthetic=ledger_dir != live)
+        ledger = wledger.Ledger(ledger_dir, cases, live, synthetic=ledger_dir != live,
+                                closed_dirs=[closed["ledger_dir"] for closed in trial["closed"]])
     except wledger.LedgerRefused as refusal:
         problems.append(f"ledger:{refusal.reason}")
         return
@@ -156,8 +159,10 @@ def check_launcher(problems):
 
 
 def preflight(case_id, ledger_dir):
-    with open(os.path.join(HERE, "frozen", "cases.json")) as handle:
-        cases = json.load(handle)
+    try:
+        cases = wtrial.load_cases()
+    except (wtrial.TrialError, OSError, ValueError, KeyError) as error:
+        return {"case": case_id, "ok": False, "problems": [f"trial_overlay:{type(error).__name__}"]}
     problems = []
     if case_id not in cases["cases"]:
         return {"case": case_id, "ok": False, "problems": ["case_unknown"]}
@@ -173,7 +178,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("case")
     args = parser.parse_args()
-    result = preflight(args.case, live_ledger_dir())
+    try:
+        ledger_dir = live_ledger_dir()
+    except (wtrial.TrialError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({"case": args.case, "ok": False, "problems": [f"trial_overlay:{type(error).__name__}"]}))
+        return 4
+    result = preflight(args.case, ledger_dir)
     print(json.dumps(result, indent=1, sort_keys=True))
     return 0 if result["ok"] else 4
 

@@ -9,8 +9,12 @@ not match the frozen file and never lets the overlay loosen a frozen value.
 import hashlib
 import json
 import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import wtrial  # noqa: E402
+
 FROZEN = os.path.join(HERE, "frozen", "budget.json")
 OVERLAY = os.path.join(HERE, "effective_budget.json")
 TIME_KEYS = ("setup", "job_wall", "cleanup", "boot_margin", "step_default", "cancel_grace")
@@ -49,10 +53,16 @@ def effective(frozen_path=FROZEN, overlay_path=OVERLAY):
             frozen["starts"]["retries"] != 0 or frozen["starts"]["development_boots"] != 0:
         raise BudgetError("retries and development boots must stay zero")
     watchdog = times["setup"] + times["job_wall"] + times["cleanup"] + times["boot_margin"]
+    # The ledger and authorization are the trial's in force (wtrial.py); the frozen ones belong to the closed
+    # first trial. The cap stays the frozen one: a later trial gets a fresh ledger, never more starts in it.
+    try:
+        trial = wtrial.active(budget_path=frozen_path)
+    except wtrial.TrialError as error:
+        raise BudgetError(f"trial overlay refused: {error}") from None
     return {**times, "watchdog": watchdog, "job_pids_max": job_pids, "worker_pids_max": worker_pids,
             "job_memory_mib": frozen["guest"]["job_cgroup"]["memory_max_mib"],
             "worker_memory_mib": frozen["guest"]["worker_cgroup"]["memory_max_mib"],
             "guest_ram_mib": frozen["guest"]["ram_mib"], "vcpus": frozen["guest"]["vcpus"],
             "job_disk_gib": frozen["guest"]["job_disk_gib"], "bytes": dict(frozen["bytes"]),
-            "cap": frozen["starts"]["cap"], "ledger_dir": frozen["starts"]["ledger_dir"],
-            "authorization": frozen["starts"]["authorization"]}
+            "cap": frozen["starts"]["cap"], "ledger_dir": trial["ledger_dir"],
+            "authorization": trial["authorization"]}

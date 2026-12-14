@@ -34,6 +34,7 @@ SPIKE = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import admission  # noqa: E402
 import gateway  # noqa: E402
+import wtrial  # noqa: E402
 
 DEPS = "/mnt/SSD_NVME_4TB/Development/Build/tmp/gp-m0-deps"
 NODE = DEPS + "/node/node-v24.24.0-linux-x64/bin/node"
@@ -59,8 +60,7 @@ def sha256_file(path):
 
 
 def load_cases():
-    with open(os.path.join(HERE, "frozen", "cases.json")) as handle:
-        return json.load(handle)
+    return wtrial.load_cases()
 
 
 def repo_dir(case):

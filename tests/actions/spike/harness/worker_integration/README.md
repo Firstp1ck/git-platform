@@ -4,7 +4,9 @@ This harness adapts the stock GitHub `Runner.Worker` 2.339.0 so that every step 
 
 The [first KVM trial](../../evidence/worker_integration/trial-2026-12-14.md) at `55c8f1b` passed permit refusal and checkout with a composite action. The supervisor refused both local Node entries in W03. The ledger stopped at W04 after the artifact upload failed. The eight remaining cases did not run. Use the saved-run command below to replay the evidence. The original ledger is closed.
 
-The [offline review](../../../../../plans/planned/github-actions.md#offline-worker-corrections-after-w04) verified the Worker's local action paths and the gateway's artifact, cache and archive URLs. Neither repaired case has run in a guest. The original upload exception was unavailable.
+The [offline review](../../../../../plans/planned/github-actions.md#offline-worker-corrections-after-w04) verified the Worker's local action paths and the gateway's artifact, cache and archive URLs. The original upload exception was unavailable.
+
+On 14 December the owner authorized a [second trial](../../../../../plans/planned/github-actions.md#second-worker-trial) of the same 12 frozen cases in a fresh ledger. `trial.json` names that ledger and its authorization. The frozen files are unchanged and the first ledger cannot be opened again.
 
 ## Components
 
@@ -25,7 +27,8 @@ The [offline review](../../../../../plans/planned/github-actions.md#offline-work
 | `wseed.py` | host | Builds the seed: pinned runner distribution, `gp-wenter`, supervisor modules, the reused `records.py` and double, the compiled job, action archives checked against the mirror manifest, companion repos, a dependency's service export by digest, the plan and per-run keys (mode 0600). |
 | `whost.py` | host | Launcher of one start. It reuses the confined trial's host pieces (`confined/host.py`) unchanged and adds the ledger, the effective budget and the validator. |
 | `wbudget.py`, `effective_budget.json` | host | Overlay on `frozen/budget.json` that applies the owner's stricter limits (setup 120 s) without changing the frozen file. |
-| `wledger.py` | host | Fresh exclusive ledger for the 12 starts. It enforces fixed order, the cap of 12, no retries, dependency skips and stop rules. A reservation must carry the ledger's revision and authorization; the live directory is fixed and cannot be overridden. |
+| `wtrial.py`, `trial.json` | host | The trial in force. The overlay names the second trial's ledger directory and authorization over the frozen budget and cases, checked by digest. It cannot change the cap, order, retries or any case. Every reader of the frozen cases loads them through `wtrial.load_cases()`, so the ledger, plan, guest binding and verdict name one authorization. |
+| `wledger.py` | host | Fresh exclusive ledger for the 12 starts. It enforces fixed order, the cap of 12, no retries, dependency skips and stop rules. A reservation must carry the ledger's revision and authorization; the live directory is the trial's and cannot be overridden. A closed trial's directory is refused. |
 | `preflight.py` | host | Read-only. Verifies the frozen set and pins, checks for a clean checkout, checks that HEAD matches the revision in the parent's `approval.json`, checks ledger order and the offline-only rule, and checks that the launcher and its dependencies exist. It never creates an approval or a ledger. |
 | `wgitcheck.py` | guest | F9 checkout facts from plain reads of `.git` (HEAD, commit tree, index, config) and the worktree, without running `git`. Records only booleans, counts and object IDs, never the token. |
 | `wvalidate.py` | host | Verdict from verified signed records and the host record only, compared with the frozen expectation. It refuses host errors, an exceeded budget and unproved teardown, and binds the Worker's claim to the observed exec, exit and frames. |
@@ -35,7 +38,7 @@ The [offline review](../../../../../plans/planned/github-actions.md#offline-work
 Run these from the repository root. Each is bounded by `timeout`.
 
 ```sh
-# All offline tests (157, 0 skipped with the dependency cache present). They use
+# All offline tests (164, 0 skipped with the dependency cache present). They use
 # scripted and stub layers, a real Unix socket, real gp-wenter dry runs, a stub
 # QEMU that speaks HMP, synthetic ledgers and a synthetic local Git repository
 # in temporary directories.
@@ -46,6 +49,8 @@ t3-build timeout 600s python3 -IB -W error::ResourceWarning \
 t3-build timeout 600s python3 -IB tests/actions/spike/harness/confined/test_confined.py
 
 # Recheck a saved run from its files. Exit 0 as expected, 1 not, 2 bad input.
+# A run replays under the authorization its host record names, so captures of
+# the closed first trial and of the second trial both replay.
 python3 -IB tests/actions/spike/harness/worker_integration/wvalidate.py W02 <run-dir>
 
 # Compile and admit one frozen case. out-dir must not exist.
@@ -53,7 +58,7 @@ t3-build timeout 90s python3 -IB tests/actions/spike/harness/worker_integration/
   W02 /mnt/SSD_NVME_4TB/Development/Build/tmp/gp-wi-scratch/compile-W02
 ```
 
-The integration owner used these commands at the approved revision. They require a fresh authorization for a new trial. Do not reset the existing ledger.
+The integration owner uses these commands at the approved revision, once per case in order. They act on the ledger of the trial in force and need the parent's `approval.json` there, naming the reviewed revision. A further trial needs a new owner decision and a new overlay. Never reset or reuse a ledger.
 
 ```sh
 # Read-only check of the next start against the live ledger.

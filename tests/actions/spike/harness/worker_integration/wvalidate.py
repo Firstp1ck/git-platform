@@ -59,6 +59,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "confined"))
 sys.path.insert(0, HERE)
 import records  # noqa: E402
 import wbudget  # noqa: E402
+import wtrial  # noqa: E402
 from gateway import decision_matches  # noqa: E402
 
 REASON_KINDS = {"launch_refused": "launch_refused", "launch_conflict": "request_conflict",
@@ -129,8 +130,7 @@ def manifest_digest(files):
 
 
 def load_cases():
-    with open(os.path.join(HERE, "frozen", "cases.json")) as handle:
-        return json.load(handle)
+    return wtrial.load_cases()
 
 
 def signal_name(number):
@@ -887,8 +887,11 @@ def read_channel(run_dir, key, run_id):
 def revalidate_run(run_dir, case_id, cases=None):
     """Recheck a saved run from its files alone: the hex key file, the channel, host record and reservation.
 
-    W01 has no compile.json. Returns the verdict document; raises OSError,
-    ValueError or SavedRunError when an input is missing or malformed.
+    W01 has no compile.json. The run is checked against the authorization
+    its host record names, which must be the trial in force or a closed one,
+    so the first trial's captures still replay after a later trial began.
+    Returns the verdict document; raises OSError, ValueError or
+    SavedRunError when an input is missing or malformed.
     """
     cases = cases or load_cases()
     if case_id not in cases["cases"]:
@@ -898,12 +901,15 @@ def revalidate_run(run_dir, case_id, cases=None):
     record = load_json(os.path.join(run_dir, "host-record.json"))
     if not isinstance(record, dict) or not isinstance(record.get("run_id"), str):
         raise SavedRunError("host-record.json names no run")
+    authorization = record.get("authorization")
+    if authorization not in wtrial.known_authorizations():
+        raise SavedRunError("host-record.json names no known trial authorization")
     compiled = None
     if case.get("permit") != "withhold":
         compiled = load_json(os.path.join(run_dir, "compile.json"))
     verified, problems = read_channel(run_dir, key, record["run_id"])
     return validate(case, verified, problems, record, compiled, record.get("reservation"), record["run_id"],
-                    wbudget.effective(), cases["authorization"])
+                    wbudget.effective(), authorization)
 
 
 def main(argv=None):

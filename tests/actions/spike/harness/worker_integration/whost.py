@@ -6,7 +6,8 @@ Reuses the confined trial's verified host pieces unchanged (confined/host.py:
 the domain XML for t3-vm-check, the QEMU command line and its check, the
 systemd scope, the HMP monitor, the gate checks, the watchdog, the paused
 quit and the affirmative-absence teardown). What differs is the seed
-(wseed.py), the ledger (wledger.py, live mode only), the budget
+(wseed.py), the ledger (wledger.py, live mode only, in the directory and
+under the authorization of the trial in force, wtrial.py), the budget
 (wbudget.py: setup 120 s, job 900 s, cleanup 60 s, watchdog 1260 s) and the
 validator (wvalidate.py), which receives the host record built here.
 
@@ -63,6 +64,7 @@ import wbudget  # noqa: E402
 import wdomain  # noqa: E402  (the ProcessChannel frame the supervisor sends)
 import wledger  # noqa: E402
 import wseed  # noqa: E402
+import wtrial  # noqa: E402
 import wvalidate  # noqa: E402
 
 PREFIX = "gp-wi-"
@@ -488,16 +490,18 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
 
     The keyword arguments are test seams: the offline stub test passes a
     synthetic ledger directory, stub operations and fake compile and seed
-    steps. Production passes none of them: the ledger is the frozen live
-    directory and preflight must pass.
+    steps. Production passes none of them: the ledger is the live directory
+    of the trial in force (wtrial.py) and preflight must pass.
     """
     ops = ops or HostOps()
     cases = wcompile.load_cases()
     case = dict(cases["cases"][case_id], id=case_id)
     budget = wbudget.effective()
-    live = budget["ledger_dir"]
+    trial = wtrial.active()
+    live = trial["ledger_dir"]
     ledger_dir = ledger_dir or live
-    ledger = wledger.Ledger(ledger_dir, cases, live, synthetic)
+    ledger = wledger.Ledger(ledger_dir, cases, live, synthetic,
+                            closed_dirs=[closed["ledger_dir"] for closed in trial["closed"]])
     check = (preflight_fn or preflight.preflight)(case_id, ledger_dir)
     if not check.get("ok"):
         return {"case": case_id, "refused": "preflight", "problems": check.get("problems")}
