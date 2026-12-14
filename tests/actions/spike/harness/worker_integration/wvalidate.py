@@ -1,7 +1,12 @@
 """Validate one Worker integration case from verified supervisor records and the host record.
 
-Usage: python3 -IB wvalidate.py <case-id> <channel-file> <key-file> <run-id> <host-record> <compile-record>
-                               <reservation>
+Usage: python3 -IB wvalidate.py <case-id> <run-dir>
+
+Rechecks a saved run from its files alone (revalidate_run): run.key.json
+(the hex key the host wrote), channel.bin, host-record.json, the
+reservation inside it and, except for W01, compile.json. Prints the verdict
+and exits 0 only when it matches the frozen expectation, 1 when it does
+not and 2 when an input is missing or malformed.
 
 Only records whose HMAC verifies with the per-run key count (records.py,
 read-only). Step output, the Worker's log, its job result and anything a
@@ -42,8 +47,10 @@ verdict and the exact reason set equal the frozen ones.
 """
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import signal
 import sys
 
@@ -71,9 +78,10 @@ CONFINEMENT = {"uid_map": "0 100000 65536", "gid_map": "0 100000 65536", "no_new
 UNSHARED = ("user", "mnt", "uts", "ipc", "cgroup")
 # CancelRequest frame: int32 type 2, int32 length 0, empty body (wdomain.frame).
 CANCEL_FRAME = {"type": 2, "bytes": 8, "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4"}
-# Ceilings from frozen/budget.json host_limits (100 MB/s read, 50 MB/s write), read in the more permissive
-# binary sense so either way systemd renders the setting passes, while "max" or a higher value does not.
-IO_CEILING = {"rbps": 100 * 1024 * 1024, "wbps": 50 * 1024 * 1024}
+# Ceilings from frozen/budget.json host_limits: "100 MB/s" read and "50 MB/s" write, decimal megabytes. Both
+# must be set, finite and positive; "max", a missing key or a binary reading such as 104857600 fails.
+IO_CEILING = {"rbps": 100_000_000, "wbps": 50_000_000}
+DECIMAL = re.compile(r"[1-9][0-9]{0,18}")
 SUCCESS_STATUS = (200, 201, 206)
 # F9 (expected/checkout-composite-r3.json): after launch 1 (checkout main) and launch 5 (checkout post).
 CHECKOUT_CASES = ("W02",)
@@ -89,6 +97,15 @@ def _load(*parts):
 
 
 GIT_AFTER_CHECKOUT = _load("..", "..", "expected", "checkout-composite.json")["git_after_checkout"]
+
+
+def checkout_index():
+    """{path: {mode, git_blob}} of the checkout-composite commit (compatibility/manifest.json), for F9."""
+    files = _load("..", "..", "..", "compatibility", "manifest.json")["companion_repositories"]["repositories"][
+        "checkout-composite"]["files"]
+    return {path: {"mode": entry["mode"], "git_blob": entry["git_blob"]} for path, entry in sorted(files.items())}
+
+
 # The emulator limits the gate reads, from the confined profile the budget names as unchanged.
 HOST_ACTUAL = {k: v for k, v in _load("..", "confined", "fixture", "profile.json")["host_checks"][0]["expect"].items()
                if k != "slice"}
@@ -96,6 +113,19 @@ HOST_ACTUAL = {k: v for k, v in _load("..", "confined", "fixture", "profile.json
 
 def strict_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def strict_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def manifest_digest(files):
+    """The digest wexec.ConfinedExecutor.workspace_digest computes over a workspace manifest."""
+    text = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(text).hexdigest()
 
 
 def load_cases():
@@ -406,10 +436,11 @@ def validate(case, records_list, problems, host=None, compiled=None, reservation
             if got.get(key, {}).get("sha256") != want["sha256"] or got.get(key, {}).get("size") != want["size"]:
                 reasons.append(f"command_file:{index}:{key}")
     workspace = single(records_list, "workspace", reasons)
-    if workspace is None or workspace.get("complete") is not True:
+    if workspace is None or workspace.get("complete") is not True or not isinstance(workspace.get("files"), dict):
         reasons.append("workspace_unobserved")
     else:
         check_files(expected.get("workspace_after", {}), workspace.get("files", {}), "workspace", reasons)
+        check_final_workspace(records_list, workspace, ends, reasons)
     gateway = single(records_list, "gateway", reasons)
     decisions = gateway.get("decisions", []) if gateway else []
     if gateway is None or [d.get("seq") for d in decisions] != list(range(len(decisions))):
@@ -445,6 +476,25 @@ def validate(case, records_list, problems, host=None, compiled=None, reservation
                   observed_launches=len(starts))
     result["as_expected"] = result["verdict"] == expected["verdict"] and reasons == sorted(expected["reasons"])
     return result
+
+
+def check_final_workspace(records_list, workspace, ends, reasons):
+    """The final manifest follows the last launch end and the Worker's wait, and equals the last effects.
+
+    The Worker's workspace view is read-only, so nothing may change the
+    workspace between the last step's effects and the final observation.
+    """
+    at = next(i for i, r in enumerate(records_list) if r is workspace)
+    last = max((i for i, r in enumerate(records_list) if r.get("kind") in ("launch_end", "worker_wait")),
+               default=None)
+    if last is None or at < last:
+        reasons.append("workspace_order")
+    observed = [ends[i]["effects"] for i in sorted(ends)
+                if ends[i].get("effects_withheld") is None and isinstance(ends[i].get("effects"), dict)]
+    files = workspace["files"]
+    if observed and (observed[-1].get("workspace_sha256") != manifest_digest(files) or
+                     observed[-1].get("workspace_files") != len(files)):
+        reasons.append("workspace_inconsistent")
 
 
 def first_index(records_list, predicate):
@@ -514,18 +564,28 @@ def check_steps(case, records_list, starts, ends, reasons):
                 not isinstance(worker, list) or worker[1:] != workload[1:]:
             reasons.append(f"launch_template_argv:{index}")
         facts = (execs.get(index) or {}).get("confinement")
+        # The step enters the job network namespace by setns; the executor compares it with that namespace.
         if not isinstance(facts, dict) or any(facts.get(k) != v for k, v in CONFINEMENT.items()) or \
-                not set(UNSHARED) <= set(facts.get("ns_differs") or ()) or facts.get("ns_unreadable") != [] or \
+                not {*UNSHARED, "net"} <= set(facts.get("ns_differs") or ()) or facts.get("ns_unreadable") != [] or \
+                facts.get("net_is_job") is not True or \
                 not str(facts.get("cgroup") or "").endswith(f"/launch-{index}"):
             reasons.append(f"launch_confinement:{index}")
         end = ends.get(index)
         if end is not None and end.get("effects_withheld") is None:
             effects = end.get("effects")
             if not isinstance(effects, dict) or effects.get("workspace_complete") is not True or \
-                    not isinstance(effects.get("workspace_sha256"), str):
+                    not HEX64.fullmatch(str(effects.get("workspace_sha256"))) or \
+                    not isinstance(effects.get("workspace_sha256"), str) or \
+                    not strict_int(effects.get("workspace_files")):
                 reasons.append(f"launch_effects_unrecorded:{index}")
+            copied = end.get("command_files_copied")
+            if not isinstance(copied, dict) or any(
+                    not isinstance(v, dict) or set(v) != {"size", "sha256"} or not strict_int(v["size"]) or
+                    not isinstance(v["sha256"], str) or not HEX64.fullmatch(v["sha256"]) for v in copied.values()):
+                reasons.append(f"launch_command_files:{index}")
         log = (end or {}).get("log")
-        if end is not None and (not isinstance(log, dict) or log.get("job_dropped") != 0):
+        if end is not None and (not isinstance(log, dict) or not strict_int(log.get("job_dropped")) or
+                                log.get("job_dropped") != 0):
             reasons.append(f"log_budget:{index}")
     if any(r.get("kind") == "log_overflow" for r in records_list):
         reasons.append("log_overflow")
@@ -560,7 +620,8 @@ def check_checkout(case, records_list, reasons):
             first.get("tree") != GIT_AFTER_CHECKOUT["tree"] or \
             any(first.get(k) is not True for k in ("status_clean", "repo_present", "config_read")) or \
             first.get("extraheader") is not False or first.get("credential") is not False or \
-            first.get("untracked") != 0:
+            not strict_int(first.get("untracked")) or first.get("untracked") != 0 or \
+            first.get("index_matches") is not True:
         reasons.append("checkout_unclean:after_checkout")
     for point in (("launch", CHECKOUT_AFTER[1]), ("post_job", None)):
         if CHECKOUT_AFTER[1] not in completed:
@@ -588,10 +649,15 @@ def check_cancel(case, records_list, budget, reasons):
         reasons.append("cancel_unproved")
         return
     facts = (single(records_list, "worker_wait", []) or {}).get("cancel")
+    times = ("exec_proved_at", "sent_at", "waited", "deadline")
     if not isinstance(facts, dict) or facts.get("after_launch") != cancel["after_launch"] or \
-            not isinstance(facts.get("waited"), (int, float)) or facts["waited"] < cancel["delay_seconds"] or \
-            facts["waited"] > cancel["delay_seconds"] + 2 or \
-            not facts.get("sent_at", float("inf")) < facts.get("deadline", float("-inf")):
+            any(not strict_number(facts.get(k)) for k in times):
+        reasons.append("cancel_timing")
+        return
+    # waited must be the difference of the two clock readings, not a value restated beside them.
+    if facts["waited"] < cancel["delay_seconds"] or facts["waited"] > cancel["delay_seconds"] + 2 or \
+            abs(facts["sent_at"] - facts["exec_proved_at"] - facts["waited"]) > 0.002 or \
+            not facts["sent_at"] < facts["deadline"]:
         reasons.append("cancel_timing")
 
 
@@ -626,16 +692,19 @@ def check_transfers(case, decisions, records_list, reasons):
     state = (single(records_list, "service_state", []) or {}).get("summary") or {}
     if any(r.get("kind") == "service_state" for r in records_list) and state.get("complete") is not True:
         reasons.append("service_state_incomplete")
-    stored = {a.get("name"): a for a in state.get("artifacts", []) if a.get("finalized")}
+    stored = {item.get("blob"): item for item in state.get("artifacts", []) + state.get("caches", [])
+              if isinstance(item, dict) and item.get("finalized") and isinstance(item.get("blob"), str)}
+    puts = [d for d in decisions if d.get("decision") == "blob:put"]
+    # Only a successful GET carries downloaded bytes; a HEAD or a failed GET never counts as the download.
+    gets = [d for d in decisions if d.get("decision") == "blob:get" and d.get("method") == "GET" and
+            d.get("status") == 200]
     if "artifact:FinalizeArtifact" in required:
         order = [lab for lab in labels if lab in ("artifact:CreateArtifact", "blob:put", "artifact:FinalizeArtifact")]
         if not order or order[0] != "artifact:CreateArtifact" or order[-1] != "artifact:FinalizeArtifact" or \
                 "blob:put" not in order[1:-1]:
             reasons.append("transfer_order:artifact_upload")
         final = next((d for d in decisions if d.get("decision") == "artifact:FinalizeArtifact"), {})
-        match = [a for a in stored.values() if a.get("hash") == final.get("hash")]
-        if len(match) != 1 or final.get("hash") != f"sha256:{match[0].get('blob_sha256')}" or \
-                str(final.get("size")) != str(match[0].get("blob_size")):
+        if not artifact_upload_proved(puts, stored, final):
             reasons.append("transfer_bytes:artifact_upload")
     if "artifact:GetSignedArtifactURL" in required:
         lists = [d for d in decisions if d.get("decision") == "artifact:ListArtifacts"]
@@ -644,9 +713,9 @@ def check_transfers(case, decisions, records_list, reasons):
         order = [lab for lab in labels if lab in ("artifact:ListArtifacts", "artifact:GetSignedArtifactURL", "blob:get")]
         if order[-2:] != ["artifact:GetSignedArtifactURL", "blob:get"] or order[:2] != ["artifact:ListArtifacts"] * 2:
             reasons.append("transfer_order:artifact_download")
-        got = next((d for d in decisions if d.get("decision") == "blob:get"), {})
-        if not any(a.get("blob_sha256") == got.get("sha256") and a.get("blob_size") == got.get("bytes") and
-                   a.get("hash") == f"sha256:{got.get('sha256')}" for a in stored.values()):
+        item = stored.get(gets[0].get("blob")) if len(gets) == 1 else None
+        if item is None or not str(gets[0]["blob"]).startswith("artifact-") or not same_bytes(gets[0], item) or \
+                item.get("hash") != f"sha256:{item.get('blob_sha256')}":
             reasons.append("transfer_bytes:artifact_download")
     cache = [d for d in decisions if str(d.get("decision", "")).startswith("cache:")]
     if cache:
@@ -663,9 +732,45 @@ def check_transfers(case, decisions, records_list, reasons):
                                                        "cache:FinalizeCacheEntryUpload")]
             if order[:1] != ["cache:CreateCacheEntry"] or order[-1:] != ["cache:FinalizeCacheEntryUpload"]:
                 reasons.append("transfer_order:cache_upload")
-            if not any(str(c.get("size")) == str(final.get("size")) == str(c.get("blob_size")) and
-                       c.get("blob_sha256") for c in state.get("caches", []) if c.get("finalized")):
+            # actions/cache uploads its archive with one plain Put Blob (runner-cache-1, runner-cache-3).
+            item = stored.get(puts[0].get("blob")) if len(puts) == 1 else None
+            if item is None or puts[0].get("comp") is not None or puts[0].get("status") != 201 or \
+                    not str(puts[0]["blob"]).startswith("cache-") or not same_bytes(puts[0], item) or \
+                    str(final.get("size")) != str(item.get("blob_size")):
                 reasons.append("transfer_bytes:cache_upload")
+        if "blob:get" in required:
+            # The restore reads an entry that existed before this job: a different blob from any new upload,
+            # fetched before the new entry is created (W07, W08).
+            item = stored.get(gets[0].get("blob")) if len(gets) == 1 else None
+            create = first_index(decisions, lambda d: d.get("decision") == "cache:CreateCacheEntry")
+            if item is None or not str(gets[0]["blob"]).startswith("cache-") or not same_bytes(gets[0], item) or \
+                    any(p.get("blob") == gets[0]["blob"] for p in puts) or \
+                    (create is not None and decisions.index(gets[0]) > create):
+                reasons.append("transfer_bytes:cache_download")
+
+
+def same_bytes(decision, item):
+    """The transferred byte count and SHA-256 equal the stored blob's (strict types, hex digest)."""
+    return strict_int(decision.get("bytes")) and decision["bytes"] == item.get("blob_size") and \
+        isinstance(decision.get("sha256"), str) and HEX64.fullmatch(decision["sha256"]) is not None and \
+        decision["sha256"] == item.get("blob_sha256")
+
+
+def artifact_upload_proved(puts, stored, final):
+    """@actions/artifact's upload: one Put Block, then one Put Block List, on one artifact blob.
+
+    The stored blob is the concatenation of the listed blocks, and the
+    gateway records only each body's digest, so with one block the block's
+    bytes must be the stored blob; more blocks cannot be proved and fail. The
+    block list body is XML naming the blocks, never artifact data.
+    """
+    if [p.get("comp") for p in puts] != ["block", "blocklist"] or \
+            any(p.get("status") != 201 for p in puts) or puts[0].get("blob") != puts[1].get("blob"):
+        return False
+    item = stored.get(puts[0].get("blob"))
+    return item is not None and str(puts[0]["blob"]).startswith("artifact-") and same_bytes(puts[0], item) and \
+        final.get("hash") == item.get("hash") == f"sha256:{item.get('blob_sha256')}" and \
+        str(final.get("size")) == str(item.get("blob_size"))
 
 
 def check_export(case, records_list, host, reasons):
@@ -675,8 +780,8 @@ def check_export(case, records_list, host, reasons):
     if not case.get("exports_service_state"):
         return
     if len(exports) != 1 or [c.get("index") for c in chunks] != list(range(len(chunks))) or \
-            exports[0].get("chunks") != len(chunks) or \
-            sum(c.get("size", 0) for c in chunks) != exports[0].get("size"):
+            exports[0].get("chunks") != len(chunks) or any(not strict_int(c.get("size")) for c in chunks) or \
+            sum(c["size"] for c in chunks) != exports[0].get("size"):
         reasons.append("service_export_incomplete")
         return
     stored = (host or {}).get("service_export") if isinstance(host, dict) else None
@@ -685,8 +790,29 @@ def check_export(case, records_list, host, reasons):
         reasons.append("service_export_not_durable")
 
 
+def io_ceiling_problems(limits):
+    """Keys of IO_CEILING whose io.max value is missing, not a decimal integer, zero or above the ceiling.
+
+    whost applies this before the permit; the validator applies it again to the saved record.
+    """
+    problems = []
+    for key, ceiling in IO_CEILING.items():
+        value = limits.get(key) if isinstance(limits, dict) else None
+        if not isinstance(value, str) or not DECIMAL.fullmatch(value) or int(value) > ceiling:
+            problems.append(key)
+    return problems
+
+
+GATE_CHECKS = ("vm_check", "qemu_binary", "qemu_devices", "host_cgroup", "host_parent_io", "vm_state_location",
+               "qemu_paused")
+
+
 def check_host_gate(case, host, reasons):
-    """The emulator's limits read before the permit, the permit acknowledged, a normal exit, complete channels."""
+    """The emulator's limits read before the permit, the permit acknowledged, a normal exit, complete channels.
+
+    Every gate is owed for W01 too: only host_cgroup may fail there, through the deliberate task-limit
+    override, while the observed values, the slice, the disk ceilings and the empty serial files hold.
+    """
     if not isinstance(host, dict):
         return
     checks = host.get("checks") if isinstance(host.get("checks"), dict) else {}
@@ -694,19 +820,17 @@ def check_host_gate(case, host, reasons):
     if cgroup.get("values") != HOST_ACTUAL or \
             cgroup.get("in_t3build_slice") is not True:
         reasons.append("host_limits_unproved")
-    limits = (checks.get("host_parent_io") or {}).get("limits")
-    for key, ceiling in IO_CEILING.items():
-        value = limits.get(key) if isinstance(limits, dict) else None
-        if not isinstance(value, str) or not value.isdigit() or not 0 < int(value) <= ceiling:
-            reasons.append(f"host_io_unproved:{key}")
-    if case.get("permit") == "withhold":
-        return
-    for name in ("vm_check", "qemu_binary", "qemu_devices", "host_cgroup", "host_parent_io",
-                 "vm_state_location", "qemu_paused"):
-        if (checks.get(name) or {}).get("pass") is not True:
+    for key in io_ceiling_problems((checks.get("host_parent_io") or {}).get("limits")):
+        reasons.append(f"host_io_unproved:{key}")
+    withheld = case.get("permit") == "withhold"
+    for name in GATE_CHECKS:
+        want = not (withheld and name == "host_cgroup")
+        if not isinstance(checks.get(name), dict) or checks[name].get("pass") is not want:
             reasons.append(f"host_gate:{name}")
     if checks.get("serial_before_permit") != {"console": 0, "channel": 0}:
         reasons.append("host_gate:serial_before_permit")
+    if withheld:
+        return
     if host.get("permit") != "sent" or host.get("permit_ack") is not True:
         reasons.append("permit_unacknowledged")
     if host.get("launcher_exit") != 0 or not strict_int(host.get("launcher_exit")):
@@ -738,26 +862,62 @@ def load_json(path):
         return json.load(handle)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("case")
-    parser.add_argument("channel")
-    parser.add_argument("key_file")
-    parser.add_argument("run_id")
-    parser.add_argument("host_record")
-    parser.add_argument("compile_record")
-    parser.add_argument("reservation")
-    args = parser.parse_args()
-    case = load_cases()["cases"][args.case]
-    with open(args.channel, "rb") as handle:
+class SavedRunError(ValueError):
+    pass
+
+
+def read_key_file(path):
+    """The per-run key from the host's run.key.json: {"key": <64 hex characters>}."""
+    doc = load_json(path)
+    text = doc.get("key") if isinstance(doc, dict) else None
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise SavedRunError("run.key.json does not hold a 32-byte hex key")
+    return bytes.fromhex(text)
+
+
+def read_channel(run_dir, key, run_id):
+    path = os.path.join(run_dir, "channel.bin")
+    if not os.path.exists(path):
+        return [], []
+    with open(path, "rb") as handle:
         data = handle.read(records.MAX_CHANNEL_BYTES + 1)
-    with open(args.key_file, "rb") as handle:
-        key = handle.read()
-    verified, problems = records.verify(data, key, args.run_id) if data else ([], [])
-    result = validate(case, verified, problems, load_json(args.host_record), load_json(args.compile_record),
-                      load_json(args.reservation), args.run_id)
+    return records.verify(data, key, run_id) if data else ([], [])
+
+
+def revalidate_run(run_dir, case_id, cases=None):
+    """Recheck a saved run from its files alone: the hex key file, the channel, host record and reservation.
+
+    W01 has no compile.json. Returns the verdict document; raises OSError,
+    ValueError or SavedRunError when an input is missing or malformed.
+    """
+    cases = cases or load_cases()
+    if case_id not in cases["cases"]:
+        raise SavedRunError(f"unknown case {case_id}")
+    case = dict(cases["cases"][case_id], id=case_id)
+    key = read_key_file(os.path.join(run_dir, "run.key.json"))
+    record = load_json(os.path.join(run_dir, "host-record.json"))
+    if not isinstance(record, dict) or not isinstance(record.get("run_id"), str):
+        raise SavedRunError("host-record.json names no run")
+    compiled = None
+    if case.get("permit") != "withhold":
+        compiled = load_json(os.path.join(run_dir, "compile.json"))
+    verified, problems = read_channel(run_dir, key, record["run_id"])
+    return validate(case, verified, problems, record, compiled, record.get("reservation"), record["run_id"],
+                    wbudget.effective(), cases["authorization"])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Recheck a saved Worker integration run.")
+    parser.add_argument("case")
+    parser.add_argument("run_dir")
+    args = parser.parse_args(argv)
+    try:
+        result = revalidate_run(args.run_dir, args.case)
+    except (OSError, ValueError) as error:
+        print(json.dumps({"case": args.case, "error": f"{type(error).__name__}: {error}"[:300]}))
+        return 2
     print(json.dumps(result, indent=1, sort_keys=True))
-    return 0
+    return 0 if result["as_expected"] else 1
 
 
 if __name__ == "__main__":

@@ -357,8 +357,9 @@ def transfer_facts(decision, target, body, status, out_body):
 
     Twirp requests record which optional fields were present and the size,
     hash, cache key digest and version the client sent; blob transfers record
-    the Azure operation and the byte count and SHA-256 of the body that
-    crossed the gateway (request body for PUT, response body for GET).
+    the blob name, the Azure operation and the byte count and SHA-256 of the
+    body that crossed the gateway (request body for PUT, response body for
+    GET; a HEAD carries none).
     """
     facts = {}
     if decision.startswith(("artifact:", "cache:")):
@@ -394,7 +395,9 @@ def transfer_facts(decision, target, body, status, out_body):
     elif decision.startswith("blob:"):
         comp = parse_qs(urlsplit(target).query).get("comp", [None])[0]
         payload = body if decision == "blob:put" else out_body
-        facts.update(comp=comp if comp in ("block", "blocklist") else None, bytes=len(payload or b""),
+        route = BLOB_ROUTE.fullmatch(urlsplit(target).path)
+        facts.update(blob=route.group(1) if route else None,
+                     comp=comp if comp in ("block", "blocklist") else None, bytes=len(payload or b""),
                      sha256=hashlib.sha256(payload or b"").hexdigest())
     return facts
 

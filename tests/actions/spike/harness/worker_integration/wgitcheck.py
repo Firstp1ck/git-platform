@@ -11,6 +11,9 @@ the files Git itself would read and recomputes the answers:
   commit is reported as None, which never matches;
 * clean status: every index (v2/v3) entry's blob SHA-1 equals the SHA-1 of
   the work-tree file and the work tree holds no file the index does not;
+* staged changes: the index's paths, modes and blob IDs equal the frozen
+  commit's files (compatibility/manifest.json), passed in by the supervisor
+  from its plan, so a change staged with git add cannot look clean;
 * credentials: the local config has no http.<url>.extraheader and no
   credential section or key;
 * token: the synthetic token's bytes occur in no workspace file and not in
@@ -89,8 +92,11 @@ def commit_tree(git, oid):
     return first[5:] if first.startswith("tree ") and OID.fullmatch(first[5:]) else None
 
 
-def index_entries(git):
-    """{path: blob oid} from a version 2 or 3 index, or None when it cannot be read in full."""
+def index_entries(git, modes=None):
+    """{path: blob oid} from a version 2 or 3 index, or None when it cannot be read in full.
+
+    modes: a dict that receives {path: octal mode string} for the same entries.
+    """
     data = _read(os.path.join(git, "index"), FILE_MAX)
     if data is None or len(data) < 32 or data[:4] != b"DIRC":
         return None
@@ -104,12 +110,16 @@ def index_entries(git):
         if offset + 62 > len(data) - 20:
             return None
         oid = data[offset + 40:offset + 60].hex()
+        mode = struct.unpack(">I", data[offset + 24:offset + 28])[0]
         flags = struct.unpack(">H", data[offset + 60:offset + 62])[0]
         start = offset + 62 + (2 if version == 3 and flags & 0x4000 else 0)
         end = data.find(b"\0", start)
         if end < 0:
             return None
-        entries[data[start:end].decode(errors="replace")] = oid
+        path = data[start:end].decode(errors="replace")
+        entries[path] = oid
+        if modes is not None:
+            modes[path] = f"{mode:o}"
         offset += ((end - offset) // 8 + 1) * 8
     return entries
 
@@ -165,8 +175,12 @@ def token_present(token, files, config):
     return False
 
 
-def check(repo, token, expect_head=None, expect_tree=None):
-    """F9 facts for the repository at repo (a workspace checkout). Never raises on workload content."""
+def check(repo, token, expect_head=None, expect_tree=None, expect_index=None):
+    """F9 facts for the repository at repo (a workspace checkout). Never raises on workload content.
+
+    expect_index: {path: {"mode", "git_blob"}} of the frozen commit; index_matches is True only when the
+    index holds exactly those entries. Without it index_matches is None.
+    """
     git = os.path.join(repo, ".git")
     config = _read(os.path.join(git, "config"), CONFIG_MAX)
     files, complete = worktree_files(repo) if os.path.isdir(repo) else ({}, False)
@@ -180,7 +194,11 @@ def check(repo, token, expect_head=None, expect_tree=None):
     tree = commit_tree(git, head)
     facts.update(head=head, tree=tree, head_matches=expect_head is not None and head == expect_head,
                  tree_matches=expect_tree is not None and tree == expect_tree)
-    entries = index_entries(git)
+    modes = {}
+    entries = index_entries(git, modes)
+    facts["index_matches"] = None if expect_index is None else entries is not None and {
+        p: (modes[p], oid) for p, oid in entries.items()} == {
+        p: (e.get("mode"), e.get("git_blob")) for p, e in expect_index.items()}
     if entries is None or not complete:
         facts.update(index_read=entries is not None, status_clean=False, untracked=None)
         return facts

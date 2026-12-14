@@ -34,6 +34,7 @@ import http.client
 import http.server
 import json
 import os
+import select
 import socket
 import socketserver
 import stat
@@ -46,6 +47,8 @@ import zipfile
 MESSAGE_JOB, MESSAGE_CANCEL = 1, 2
 WORKER_PORT, WORKLOAD_PORT = 8081, 8080
 WORKER_IN_FD, WORKER_OUT_FD = 7, 8
+# Bound on one frame write to the Worker's spawnclient pipe.
+SEND_SECONDS = 10
 NETNS_FD = 9
 HOSTS_TEXT = "127.0.0.1 localhost actions.localhost\n::1 localhost\n"
 REQUEST_BODY_MAX = 64 * 1024 * 1024
@@ -250,6 +253,7 @@ class WorkerProcess:
         self.to_worker = None
         self.from_worker = None
         self.sent = []
+        self.lock = threading.Lock()
 
     def start(self, out_fd, err_fd):
         job_r, job_w = os.pipe2(os.O_CLOEXEC)
@@ -267,17 +271,36 @@ class WorkerProcess:
         self.to_worker, self.from_worker = job_w, rep_r
         return self.pid
 
-    def send(self, message_type, body):
+    def send(self, message_type, body, timeout=SEND_SECONDS):
+        """Write one frame within timeout; a Worker that stops reading raises TimeoutError, never blocks.
+
+        Serialised with close_input, so a frame is never written to a closed or reused descriptor.
+        """
         data = frame(message_type, body)
         view = memoryview(data)
-        while view:
-            view = view[os.write(self.to_worker, view):]
-        self.sent.append({"type": message_type, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        deadline = time.monotonic() + timeout
+        with self.lock:
+            if self.to_worker is None:
+                raise OSError("Worker input already closed")
+            os.set_blocking(self.to_worker, False)
+            while view:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(f"Worker did not read the frame within {timeout} s")
+                _, writable, _ = select.select([], [self.to_worker], [], min(left, 0.2))
+                if writable:
+                    try:
+                        view = view[os.write(self.to_worker, view):]
+                    except BlockingIOError:
+                        continue
+            self.sent.append({"type": message_type, "bytes": len(data),
+                              "sha256": hashlib.sha256(data).hexdigest()})
 
     def close_input(self):
-        if self.to_worker is not None:
-            os.close(self.to_worker)
-            self.to_worker = None
+        with self.lock:
+            if self.to_worker is not None:
+                os.close(self.to_worker)
+                self.to_worker = None
 
     def close(self):
         """Close both pipe ends the supervisor still holds; the reply end may belong to a drain thread."""
@@ -397,6 +420,7 @@ def service_summary(state_dir):
                 "errors": [f"state: {type(error).__name__}: {error}"[:200]]}
 
     def blob_facts(entry, name):
+        entry["blob"] = name
         path = os.path.join(state_dir, "blobs", name)
         if not os.path.isfile(path) or os.path.islink(path):
             errors.append(f"{name}: blob missing")

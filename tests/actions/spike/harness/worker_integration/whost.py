@@ -44,6 +44,7 @@ import hashlib
 import json
 import os
 import secrets
+import select
 import shutil
 import subprocess
 import sys
@@ -65,6 +66,8 @@ import wseed  # noqa: E402
 import wvalidate  # noqa: E402
 
 PREFIX = "gp-wi-"
+# Bounded joins for the launcher's stderr drain and the monitor drain in teardown.
+DRAIN_JOIN = 5
 BUILD_TMP = "/mnt/SSD_NVME_4TB/Development/Build/tmp"
 QUIT_STATUS = "paused (prelaunch)"
 
@@ -217,6 +220,7 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
     scope = f"{name}.scope"
     iso, iso_sha = ops.iso()
     proc = monitor = pid = dog = None
+    drains = {}
     vm_created = defined = False
     launched = None
     try:
@@ -230,9 +234,11 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
             raise HostError("t3-vm-check did not pass; QEMU was not invoked")
         proc = ops.launch(scope, budget["watchdog"], name, vm, kernel, initrd, iso)
         launched = time.monotonic()
+        # A monitor command must never block on a full stdin pipe; a refused write becomes an error.
+        os.set_blocking(proc.stdin.fileno(), False)
         # QEMU's stderr is drained so a chatty launcher can never block; only the byte count is kept.
-        drain = threading.Thread(target=drain_count, args=(proc.stderr, record), daemon=True)
-        drain.start()
+        drains["stderr"] = CountDrain(proc.stderr, record)
+        drains["stderr"].start()
         monitor = ops.monitor(proc)
         if monitor.read_until(rb"\(qemu\) ", 20) is None:
             raise HostError("QEMU monitor missing")
@@ -245,7 +251,11 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
         failed = [c for c in confined_validate.GATE if checks.get(c, {}).get("pass") is not True]
         serial = checks.get("serial_before_permit")
         withhold = case.get("permit") == "withhold"
-        if withhold or failed or serial != {"console": 0, "channel": 0}:
+        # The confined gate passes when either disk limit is finite; this harness needs both decimal ceilings.
+        io_problems = wvalidate.io_ceiling_problems((checks.get("host_parent_io") or {}).get("limits"))
+        if io_problems:
+            errors.append(f"host_io_unproved: {','.join(io_problems)}")
+        if withhold or failed or io_problems or serial != {"console": 0, "channel": 0}:
             record["permit"] = "withheld"
             shutdown = ops.quit_paused(proc, monitor)
             record["shutdown"] = shutdown
@@ -253,7 +263,7 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
                 record["paused_refusal"] = paused_refusal(case, checks, shutdown)
                 if failed != ["host_cgroup"]:
                     errors.append(f"unexpected gate result: {failed}")
-            else:
+            elif failed or serial != {"console": 0, "channel": 0}:
                 errors.append(f"gate refused: {failed or 'serial output before permit'}")
         else:
             ack = monitor.command("cont")
@@ -262,8 +272,15 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
             if ack is None:
                 raise HostError("QEMU did not acknowledge cont")
             dog = ops.watchdog(launched + budget["watchdog"], vm, scope)
+            if hasattr(monitor, "drain"):
+                # Nothing reads QEMU's stdout while the guest runs; the drain keeps it from filling.
+                drains["monitor_stop"] = threading.Event()
+                drains["monitor"] = threading.Thread(target=monitor.drain, args=(drains["monitor_stop"],),
+                                                     daemon=True)
+                drains["monitor"].start()
             try:
-                record["launcher_exit"] = proc.wait(timeout=budget["watchdog"] + 60)
+                record["launcher_exit"] = proc.wait(timeout=max(1.0, launched + budget["watchdog"] + 60 -
+                                                                time.monotonic()))
             except subprocess.TimeoutExpired:
                 errors.append("guest exceeded its runtime")
             dog.stop.set()
@@ -276,27 +293,62 @@ def run_guest(ops, case, record, run_dir, seed, budget, name):
     finally:
         if dog is not None:
             dog.stop.set()
-        teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_created, defined, iso, iso_sha)
+        if "monitor" in drains:
+            drains["monitor_stop"].set()
+            drains["monitor"].join(DRAIN_JOIN)
+            if drains["monitor"].is_alive():
+                # Two readers could split a reply: teardown stops the scope instead of using the monitor.
+                errors.append(f"monitor drain did not stop within {DRAIN_JOIN} s")
+                monitor = None
+        teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_created, defined, iso, iso_sha,
+                 drains.get("stderr"))
     if launched is not None:
         record["guest_wall_seconds"] = round(time.monotonic() - launched, 3)
 
 
-def drain_count(stream, record):
-    record["launcher_stderr_bytes"] = 0
-    try:
-        while chunk := os.read(stream.fileno(), 65536):
-            record["launcher_stderr_bytes"] += len(chunk)
-    except (OSError, ValueError):
-        pass
+class CountDrain(threading.Thread):
+    """Counts and discards the launcher's stderr; polls a stop event so teardown can always end it.
+
+    It never closes the stream: teardown closes it only after the join, so
+    the descriptor cannot be reused while this thread may still read it.
+    """
+
+    def __init__(self, stream, record):
+        super().__init__(daemon=True)
+        self.fd = stream.fileno()
+        self.record = record
+        self.stop = threading.Event()
+        record["launcher_stderr_bytes"] = 0
+
+    def run(self):
+        try:
+            while not self.stop.is_set():
+                ready, _, _ = select.select([self.fd], [], [], 0.2)
+                if not ready:
+                    continue
+                chunk = os.read(self.fd, 65536)
+                if not chunk:
+                    return
+                self.record["launcher_stderr_bytes"] += len(chunk)
+        except (OSError, ValueError):
+            return
 
 
-def teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_created, defined, iso, iso_sha):
+def teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_created, defined, iso, iso_sha,
+             stderr_drain=None):
     begin = time.monotonic()
     steps = Steps()
     facts = {}
     steps.attempt("stop_launcher", lambda: ops.stop_launcher(proc, scope, monitor, steps))
+    stderr_open = False
+    if stderr_drain is not None:
+        stderr_drain.stop.set()
+        stderr_drain.join(DRAIN_JOIN)
+        if stderr_drain.is_alive():
+            steps.errors["stderr_drain"] = f"did not stop within {DRAIN_JOIN} s"
+            stderr_open = True
     if proc is not None:
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
+        for stream in (proc.stdin, proc.stdout, None if stderr_open else proc.stderr):
             steps.attempt("close_pipes", lambda s=stream: s and s.close())
     if pid is None and proc is not None:
         pid = proc.pid
@@ -338,12 +390,7 @@ def teardown(ops, record, run_dir, proc, monitor, pid, name, scope, vm, vm_creat
 
 
 def read_channel(run_dir, key, run_id):
-    path = os.path.join(run_dir, "channel.bin")
-    if not os.path.exists(path):
-        return [], []
-    with open(path, "rb") as handle:
-        data = handle.read(records.MAX_CHANNEL_BYTES + 1)
-    return records.verify(data, key, run_id) if data else ([], [])
+    return wvalidate.read_channel(run_dir, key, run_id)
 
 
 def store_export(verified, run_dir):
@@ -394,20 +441,21 @@ def job_frame(seed):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-# Reasons that mean the evidence or the environment cannot be trusted. Any of them, a host error, a missing
-# verdict or unverified cleanup stops the sequence; a clean semantic mismatch is recorded and it continues.
-INTEGRITY_PREFIXES = ("channel:", "host_", "binding_", "launch_record_", "launch_exec_unproved",
-                      "launch_pid_mismatch", "launch_cleanup_unverified", "launch_confinement",
-                      "guest_teardown_unverified", "teardown_unverified", "supervisor_error", "record_",
-                      "budget_", "serial_", "permit_", "launcher_exit", "worker_exec_unproved", "worker_order",
-                      "job_frame_unbound", "seed_not_unmounted", "service_export_", "started", "paused_refusal",
-                      "replay_mismatch", "request_conflict", "protocol_error", "log_")
+# Reasons that describe what the workload or the services did, observed with complete evidence: a clean
+# semantic mismatch, recorded while the sequence continues (W09's legacy protocol and W11's missing launch
+# are expected ones). Every other reason means missing or contradictory proof, and it stops the sequence,
+# as do a host error, a missing verdict and unverified cleanup.
+SEMANTIC_PREFIXES = ("launch_outcome:", "launch_kind:", "launch_template:", "launch_script:", "launch_entry:",
+                     "launch_entry_path:", "launch_stage:", "missing_launch:", "unexpected_launch:",
+                     "command_file:", "workspace:", "workspace_present:", "gateway_missing:", "gateway_forbidden:",
+                     "legacy_protocol:", "launch_refused:", "transfer_failed:", "checkout_credentials:")
+SEMANTIC_REASONS = {"service_state", "job_result_mismatch", "cache_lookup_result"}
 
 
 def integrity_fault(verdict, record):
     if verdict is None or record["errors"]:
         return True
-    return any(r.startswith(INTEGRITY_PREFIXES) for r in verdict["reasons"])
+    return any(not (r in SEMANTIC_REASONS or r.startswith(SEMANTIC_PREFIXES)) for r in verdict["reasons"])
 
 
 def write_exclusive(path, doc):
@@ -465,20 +513,25 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
         raise HostError("guest ISO digest differs from its pin; nothing reserved")
     scratch = ops.scratch()
     with ledger:
-        if not os.path.exists(os.path.join(ledger_dir, "ledger.json")):
-            ledger.init(revision)
+        # A fresh ledger gets its header only when an entry follows, so a preparation that fails before the
+        # reservation leaves the directory as it was.
+        fresh = not os.path.exists(os.path.join(ledger_dir, "ledger.json"))
+        if not fresh:
+            ledger.next_case()
         source = cases["dependencies"].get(case_id)
-        if source and (ledger.outcome(source) or {}).get("verdict") != "pass":
+        if source and (fresh or (ledger.outcome(source) or {}).get("verdict") != "pass"):
             # The skip is recorded before anything is compiled or imported; it consumes no start.
             ops.remove_owned(scratch)
-            status = ledger.reserve(case_id, revision, cases["authorization"])
+            if fresh:
+                ledger.init(revision)
+            status = ledger.reserve(case_id, revision, cases["authorization"], run_id=run_id)
             if status != "skipped":
                 raise HostError(f"dependency {source} did not pass but the ledger did not skip {case_id}")
             return {"case": case_id, "skipped": True}
         try:
             withheld = case.get("permit") == "withhold"
             compiled = compile_dir = None
-            source_import = import_source(ledger, cases, case)
+            source_import = None if fresh else import_source(ledger, cases, case)
             seed = os.path.join(scratch, "seed")
             os.mkdir(seed, 0o700)
             if not withheld:
@@ -491,7 +544,9 @@ def start(case_id, ops=None, ledger_dir=None, synthetic=False, preflight_fn=None
             else:
                 # W01 never boots past the paused gate; the seed carries only the boot entry point.
                 seed_facts = (seed_fn or withheld_seed)(case_id, seed, run_key)
-            status = ledger.reserve(case_id, revision, cases["authorization"])
+            if fresh:
+                ledger.init(revision)
+            status = ledger.reserve(case_id, revision, cases["authorization"], run_id=run_id)
         except BaseException:
             ops.remove_owned(scratch)
             raise
@@ -590,23 +645,8 @@ def run_reserved(ops, ledger, case, cases, budget, run_id, run_key, compiled, se
 
 
 def revalidate_run(run_dir, case_id, cases=None):
-    """Recheck a saved run from its files alone: the hex key file, the channel, host record and reservation.
-
-    W01 has no compile.json. Returns the verdict document; raises when an input is missing or malformed.
-    """
-    cases = cases or wcompile.load_cases()
-    case = dict(cases["cases"][case_id], id=case_id)
-    with open(os.path.join(run_dir, "run.key.json")) as handle:
-        key = bytes.fromhex(json.load(handle)["key"])
-    with open(os.path.join(run_dir, "host-record.json")) as handle:
-        record = json.load(handle)
-    compiled = None
-    if case.get("permit") != "withhold":
-        with open(os.path.join(run_dir, "compile.json")) as handle:
-            compiled = json.load(handle)
-    verified, problems = read_channel(run_dir, key, record["run_id"])
-    return wvalidate.validate(case, verified, problems, record, compiled, record.get("reservation"),
-                              record["run_id"], wbudget.effective(), cases["authorization"])
+    """Recheck a saved run from its files alone (wvalidate.revalidate_run owns it; kept for callers)."""
+    return wvalidate.revalidate_run(run_dir, case_id, cases)
 
 
 def main(argv=None):

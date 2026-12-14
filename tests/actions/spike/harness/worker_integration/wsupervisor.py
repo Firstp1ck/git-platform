@@ -101,9 +101,17 @@ class Recorder:
         self.key, self.run_id, self.write = key, run_id, write
         self.seq = 0
         self.lock = threading.Lock()
+        self.ended = False
+        self.dropped = 0
 
     def emit(self, kind, **fields):
         with self.lock:
+            if self.ended:
+                # A thread that outlived teardown cannot add evidence after the end record; teardown already
+                # reported it as unjoined, so the run is not verified.
+                self.dropped += 1
+                return
+            self.ended = kind == "end"
             record = {"kind": kind, "seq": self.seq, "run_id": self.run_id, "t": round(time.monotonic(), 3),
                       **fields}
             if kind == "end":
@@ -138,6 +146,7 @@ class Supervisor:
         self.drain = None
         self.cancel_thread = None
         self.cancel_stop = threading.Event()
+        self.cancel_lock = threading.Lock()
         self.cancel_facts = None
 
     # ---- phases -------------------------------------------------------------
@@ -161,6 +170,8 @@ class Supervisor:
 
     def timed(self, name, limit, action, raise_late=True):
         begin = self.clock()
+        # Every privileged command of the phase gets at most the time the phase has left (GuestOps.bounded).
+        self.ops.phase_deadline = begin + limit
         try:
             return action(begin + limit)
         finally:
@@ -229,6 +240,8 @@ class Supervisor:
     def job(self, deadline):
         ops, p = self.ops, self.plan
         self.emit("phase", name="job")
+        # No launch is admitted past the job deadline, and none gets step time beyond it.
+        self.server.job_deadline = time.monotonic() + max(0.0, deadline - self.clock())
         self.worker, exec_facts = ops.spawn_worker(self.cgroups, self.netns)
         self.emit("worker_exec", **exec_facts)
         if exec_facts.get("exe_match") is not True:
@@ -245,7 +258,8 @@ class Supervisor:
         exit_code, initiated = ops.wait_worker(self.worker, deadline, self.budget["cancel_grace"])
         self.worker_exit = exit_code
         if self.cancel_thread is not None:
-            self.cancel_stop.set()
+            with self.cancel_lock:
+                self.cancel_stop.set()
             if not join_bounded(self.cancel_thread, JOIN_SECONDS):
                 self.errors.append("cancel thread did not stop")
         self.emit("worker_wait", pid=self.worker.pid, exit=exit_code, initiated=initiated,
@@ -265,13 +279,26 @@ class Supervisor:
         while self.clock() < deadline and not self.cancel_stop.is_set():
             proved = self.server.launch_started_at(want) if self.server else None
             if proved is not None:
-                if self.cancel_stop.wait(max(0.0, proved + cancel["delay_seconds"] - self.clock())):
+                due = proved + cancel["delay_seconds"]
+                if due >= deadline:
+                    self.errors.append("cancel not due before the job deadline")
                     return
-                self.worker.send(wdomain.MESSAGE_CANCEL, "")
-                sent = self.clock()
-                self.cancel_facts = {"after_launch": want, "exec_proved_at": proved, "sent_at": sent,
-                                     "waited": round(sent - proved, 3), "deadline": deadline}
-                self.emit("worker_cancel_sent", after_launch=want, delay_seconds=cancel["delay_seconds"])
+                if self.cancel_stop.wait(max(0.0, min(due, deadline) - self.clock())):
+                    return
+                with self.cancel_lock:
+                    now = self.clock()
+                    # Rechecked after the wait: a stop, the deadline or a closed pipe means no frame.
+                    if self.cancel_stop.is_set() or now >= deadline or now < due:
+                        return
+                    self.cancel_facts = {"after_launch": want, "exec_proved_at": proved, "sent_at": now,
+                                         "waited": round(now - proved, 3), "deadline": deadline}
+                    # Emitted before the write: the step's cancel, which the frame causes, must come after it.
+                    self.emit("worker_cancel_sent", after_launch=want, delay_seconds=cancel["delay_seconds"])
+                    try:
+                        self.worker.send(wdomain.MESSAGE_CANCEL, "")
+                    except (OSError, TimeoutError) as error:
+                        self.cancel_facts = None
+                        self.errors.append(f"cancel frame not written: {type(error).__name__}: {error}"[:200])
                 return
             self.cancel_stop.wait(0.05)
 
@@ -305,19 +332,25 @@ class Supervisor:
             except Exception as error:
                 steps.append(f"{name}: {type(error).__name__}: {error}"[:200])
 
+        def left(cap):
+            return max(0.0, min(cap, deadline - self.clock()))
+
         if self.cancel_thread is not None:
             self.cancel_stop.set()
-            attempt("cancel_thread", lambda: join_bounded(self.cancel_thread, JOIN_SECONDS))
+            attempt("cancel_thread", lambda: join_bounded(self.cancel_thread, left(JOIN_SECONDS)))
+        # Admissions stop first, then active work is killed, and only then are the connections joined.
         if self.server is not None:
-            attempt("launch_server", lambda: self.server.stop())
+            attempt("launch_admissions", lambda: self.server.stop_accepting() and None)
+        attempt("kill_cgroups", lambda: self.ops.kill_all(deadline))
+        if self.server is not None:
+            attempt("launch_server", lambda: self.server.stop(timeout=left(JOIN_SECONDS)))
         for server in getattr(self, "http", []):
             attempt("gateway_http", lambda s=server: (s.shutdown(), s.server_close()) and None)
-        attempt("kill_cgroups", lambda: self.ops.kill_all(deadline))
         if self.worker is not None and hasattr(self.worker, "close"):
             attempt("worker_pipes", self.worker.close)
         if self.drain is not None:
             self.drain.stop.set()
-            attempt("worker_output", lambda: join_bounded(self.drain, JOIN_SECONDS))
+            attempt("worker_output", lambda: join_bounded(self.drain, left(JOIN_SECONDS)))
             if self.drain.error:
                 steps.append(f"worker_output: {self.drain.error}")
         attempt("stop_double", self.ops.stop_double)
@@ -511,7 +544,10 @@ def wait_bounded(process, deadline, grace, kill, clock=time.monotonic, waitpid=o
         now = clock()
         if now >= deadline and initiated is None:
             initiated = "deadline"
-            process.send(wdomain.MESSAGE_CANCEL, "")
+            try:
+                process.send(wdomain.MESSAGE_CANCEL, "")
+            except (OSError, TimeoutError):
+                pass  # a Worker that cannot take the frame is killed after the grace below
         if initiated == "deadline" and now >= deadline + grace and not killed:
             kill()
             killed = True
@@ -547,7 +583,8 @@ class GuestOps:
     def __init__(self, plan, root="", run_fn=None, chown_fn=os.lchown, popen_fn=subprocess.Popen):
         self.plan = plan
         self.root = root
-        self.run = run_fn or run
+        self._run = run_fn or run
+        self.phase_deadline = None
         self.chown = chown_fn
         self.popen = popen_fn
         self.seed = root + SEED
@@ -566,6 +603,18 @@ class GuestOps:
         self.workspace = f"{self.work}/{repo}/{repo}"
         self.double_proc = None
         self.netns_fds = {}
+
+    def bounded(self, seconds):
+        """seconds, clamped to what the current phase has left; Deadline once nothing is left."""
+        if self.phase_deadline is None:
+            return seconds
+        left = self.phase_deadline - time.monotonic()
+        if left <= 0:
+            raise Deadline("phase deadline reached before a command")
+        return min(seconds, left)
+
+    def run(self, argv, timeout=60, **kw):
+        return self._run(argv, timeout=self.bounded(timeout), **kw)
 
     def private_seed(self):
         """Copy the seed into a root-only directory, keeping each file's mode (the helpers must stay executable)."""
@@ -739,7 +788,7 @@ class GuestOps:
                                           stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=self.job)
         finally:
             os.close(log)
-        if not wdomain.wait_for_port("127.0.0.1", port, time.monotonic() + 20):
+        if not wdomain.wait_for_port("127.0.0.1", port, time.monotonic() + self.bounded(20)):
             raise RuntimeError("double did not listen")
         return port, facts
 
@@ -776,7 +825,8 @@ class GuestOps:
     def checkout_check(self):
         """F9 facts for the workspace checkout (wgitcheck: plain file reads, no git process)."""
         spec = self.plan["checkout_check"]
-        return wgitcheck.check(self.job + "/workspace", self.job_token(), spec["head"], spec["tree"])
+        return wgitcheck.check(self.job + "/workspace", self.job_token(), spec["head"], spec["tree"],
+                               spec.get("index"))
 
     def checkout_after(self, index):
         spec = self.plan.get("checkout_check")
@@ -858,10 +908,11 @@ class GuestOps:
         if self.double_proc is not None and self.double_proc.poll() is None:
             self.double_proc.terminate()
             try:
-                self.double_proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
+                self.double_proc.wait(timeout=self.bounded(10))
+            except (subprocess.TimeoutExpired, Deadline):
                 self.double_proc.kill()
-                self.double_proc.wait(timeout=10)
+                self.double_proc.wait(timeout=max(0.1, min(10, (self.phase_deadline or float("inf")) -
+                                                           time.monotonic())))
 
     def teardown_facts(self):
         def read(path):
