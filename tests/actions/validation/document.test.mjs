@@ -1,0 +1,322 @@
+// Tests for the offline document checker. They read only frozen fixtures in
+// this repository, exercise the real pinned parser, and start no process.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { checkDocument } from "./document.mjs";
+import { LIMITS } from "./yaml.mjs";
+
+const here = new URL(".", import.meta.url);
+const read = (rel) => readFileSync(new URL(rel, here));
+const W = ".github/workflows/ci.yml";
+const check = (text, kind = "workflow", file = W) => checkDocument(file, Buffer.from(text, "utf8"), kind);
+const brief = (r) => r.diagnostics.map((d) => `${d.kind}:${d.code}@${d.line}:${d.path}`);
+const workflow = (body) => `name: t\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n${body}`;
+
+// Cases whose expected diagnostic depends on repository paths, destinations
+// or reviewed pins. The repository checker owns those; this checker must
+// report the reference and stay silent.
+const REPOSITORY_OWNED = new Set(["invalid-local-workflow-cycle", "invalid-missing-local-action", "unsupported-unreviewed-remote-action"]);
+
+const kindOf = (file) => (/(^|\/)action\.ya?ml$/.test(file) ? "action" : "workflow");
+
+function assertShape(r) {
+  assert.equal(typeof r.callable, "boolean");
+  for (const d of r.diagnostics) {
+    for (const f of ["file", "path", "key", "kind", "code", "reason", "capability"]) {
+      assert.equal(typeof d[f], "string", f);
+      assert.ok(d[f].length > 0, f);
+    }
+    assert.ok(Number.isInteger(d.line) && d.line >= 1);
+    assert.ok(Number.isInteger(d.column) && d.column >= 1);
+    assert.ok(["invalid", "unsupported"].includes(d.kind));
+    assert.doesNotMatch(d.reason, /\/(home|mnt|tmp|usr)\//);
+  }
+  for (const ref of r.references) {
+    assert.ok(["workflow", "action"].includes(ref.kind));
+    assert.match(ref.path, /\.uses$/);
+    assert.ok(ref.line >= 1 && ref.column >= 1);
+  }
+}
+
+test("frozen cases match the document profile", async (t) => {
+  const { cases } = JSON.parse(read("cases.json"));
+  assert.equal(cases.length, 20);
+  for (const c of cases) {
+    await t.test(c.id, async () => {
+      const diags = [];
+      const refs = [];
+      for (const [file, text] of Object.entries(c.files)) {
+        const r = await check(text, kindOf(file), file);
+        assertShape(r);
+        diags.push(...r.diagnostics);
+        refs.push(...r.references);
+      }
+      if (c.status === "valid" || REPOSITORY_OWNED.has(c.id)) {
+        assert.deepEqual(diags, [], JSON.stringify(diags));
+        for (const e of c.expect) {
+          assert.ok(refs.some((ref) => ref.file === e.file && ref.line === e.line), `reference at ${e.file}:${e.line}`);
+        }
+        return;
+      }
+      assert.ok(diags.length > 0);
+      if (c.status === "invalid") assert.ok(diags.some((d) => d.kind === "invalid"));
+      else assert.ok(diags.every((d) => d.kind === "unsupported"), JSON.stringify(diags));
+      for (const d of diags) {
+        assert.ok(c.expect.some((e) => e.file === d.file && (e.line === undefined || e.line === d.line) && (e.key === undefined || e.key === d.key)),
+          `unexpected ${JSON.stringify(d)}`);
+      }
+      for (const e of c.expect) assert.ok(diags.some((d) => d.file === e.file && (e.line === undefined || d.line === e.line)), `missing ${JSON.stringify(e)}`);
+    });
+  }
+});
+
+const M0 = {
+  "shared-matrix": [".github/workflows/shared-matrix.yml"],
+  "cache-probe": [".github/workflows/cache-probe.yml"],
+  lifecycle: [".github/workflows/lifecycle.yml", ".github/actions/post-recorder/action.yml"],
+  "checkout-composite": [".github/workflows/checkout-composite.yml", ".github/actions/digest-file/action.yml"],
+};
+
+test("M0 positive fixtures match the profile with all references", async () => {
+  const refs = [];
+  for (const [repo, files] of Object.entries(M0)) {
+    for (const file of files) {
+      const r = await checkDocument(file, read(`../spike/repos/${repo}/${file}`), kindOf(file));
+      assertShape(r);
+      assert.deepEqual(r.diagnostics, [], `${repo}/${file}: ${brief(r)}`);
+      assert.equal(r.callable, false);
+      refs.push(...r.references.map((x) => `${x.kind} ${x.ref} ${x.path}:${x.line}`));
+    }
+  }
+  assert.deepEqual(refs, [
+    "action actions/upload-artifact@v4 jobs.produce-artifacts.steps[1].uses:33",
+    "action actions/download-artifact@v5 jobs.consume-artifacts.steps[0].uses:49",
+    "action actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 jobs.probe.steps[0].uses:16",
+    "action actions/checkout@11d5960a326750d5838078e36cf38b85af677262 jobs.lifecycle.steps[0].uses:10",
+    "action ./.github/actions/post-recorder jobs.lifecycle.steps[1].uses:15",
+    "action actions/checkout@11d5960a326750d5838078e36cf38b85af677262 jobs.composite.steps[0].uses:10",
+    "action ./.github/actions/digest-file jobs.composite.steps[1].uses:16",
+  ]);
+});
+
+const negative = (name) => read(`../spike/repos/negative/.github/workflows/${name}`);
+const IGNORED = ["permissions@5", "concurrency@8", "jobs.bounded.timeout-minutes@15", "jobs.bounded.environment@16"];
+const pathsAt = (r) => r.diagnostics.map((d) => `${d.path}@${d.line}`);
+
+test("combined ignored keys are each refused at their line", async () => {
+  const r = await checkDocument(".github/workflows/ignored-keys.yml", negative("ignored-keys.yml"), "workflow");
+  assert.deepEqual(pathsAt(r), IGNORED);
+  assert.ok(r.diagnostics.every((d) => d.kind === "unsupported"));
+  assert.deepEqual(r.diagnostics.map((d) => d.key), ["permissions", "concurrency", "timeout-minutes", "environment"]);
+});
+
+test("combined ignored keys survive unrelated invalid input", async () => {
+  const text = `${negative("ignored-keys.yml").toString("utf8")}      - run: echo \${{ nosuch.value }}\n        retry: 2\n`;
+  const r = await check(text, "workflow", ".github/workflows/ignored-keys.yml");
+  for (const k of IGNORED) assert.ok(pathsAt(r).includes(k), `${k} in ${pathsAt(r)}`);
+  assert.ok(r.diagnostics.some((d) => d.kind === "invalid" && d.code === "expression-context" && d.line === 20));
+  assert.ok(r.diagnostics.some((d) => d.kind === "invalid" && d.code === "unknown-key" && d.key === "retry"));
+});
+
+test("single-key refusals from revision 2", async () => {
+  const { cases } = JSON.parse(read("../spike/negative/refusals-r3.json"));
+  for (const c of cases.filter((x) => x.inline_workflow)) {
+    const r = await check(c.inline_workflow, "workflow", ".github/workflows/ignored-keys.yml");
+    assert.deepEqual(pathsAt(r), [`${c.key}@${c.line}`], c.id);
+  }
+});
+
+test("revision 1 refusals stay located", async () => {
+  let r = await checkDocument(".github/workflows/x.yml", negative("unsupported-on-skipped-branch.yml"), "workflow");
+  assert.deepEqual(pathsAt(r), ["jobs.never.services@14"]);
+  r = await checkDocument(".github/workflows/x.yml", negative("unmapped-label.yml"), "workflow");
+  assert.deepEqual(pathsAt(r), ["jobs.windows.runs-on@7"]);
+  r = await checkDocument(".github/workflows/x.yml", negative("unpinned-remote-action.yml"), "workflow");
+  assert.deepEqual(r.diagnostics, []);
+  assert.deepEqual(r.references, [{ kind: "action", ref: "actions/setup-node@v4", file: ".github/workflows/x.yml", path: "jobs.remote.steps[0].uses", line: 9, column: 15 }]);
+});
+
+test("document byte limit is exact", async () => {
+  const head = workflow("    steps:\n      - run: echo\n");
+  const pad = (n) => `${head}#${"x".repeat(n - head.length - 2)}\n`;
+  assert.equal(Buffer.byteLength(pad(LIMITS.bytes)), LIMITS.bytes);
+  assert.deepEqual(brief(await check(pad(LIMITS.bytes))), []);
+  assert.deepEqual(brief(await check(pad(LIMITS.bytes + 1))), ["invalid:file-too-large@1:$"]);
+});
+
+test("encoding guards locate the bad byte", async () => {
+  const bad = Buffer.concat([Buffer.from("name: t\non: push\njobs:\n  a: "), Buffer.from([0xc3, 0x28]), Buffer.from("\n")]);
+  let r = await checkDocument(W, bad, "workflow");
+  assert.deepEqual(brief(r), ["invalid:invalid-utf8@4:$"]);
+  assert.equal(r.diagnostics[0].column, 6);
+  r = await checkDocument(W, Buffer.from("name: t\non: push\x00\n"), "workflow");
+  assert.deepEqual(brief(r), ["invalid:nul-byte@2:$"]);
+  assert.deepEqual(brief(await check("")), ["invalid:empty-document@1:$"]);
+  assert.deepEqual(brief(await check("# only a comment\n")), ["invalid:empty-document@1:$"]);
+});
+
+test("one YAML 1.2 document only", async () => {
+  assert.deepEqual(brief(await check(`${workflow("    steps:\n      - run: echo\n")}---\nname: two\n`)), ["invalid:multiple-documents@8:$"]);
+  assert.deepEqual(brief(await check(`%YAML 1.1\n---\n${workflow("    steps:\n      - run: echo\n")}`)), ["invalid:yaml-version@1:$"]);
+});
+
+test("keys must be unique non-empty strings", async () => {
+  assert.deepEqual(brief(await check(workflow("    env:\n      1: one\n    steps:\n      - run: echo\n"))), ["invalid:non-string-key@7:jobs.a.env.\"<non-string key>\""]);
+  assert.deepEqual(brief(await check(workflow("    env:\n      true: yes\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:non-string-key"]);
+  assert.deepEqual(brief(await check(workflow("    env:\n      ~: x\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:non-string-key"]);
+  assert.deepEqual(brief(await check(workflow("    env:\n      \"\": x\n    steps:\n      - run: echo\n"))), ["invalid:empty-key@7:jobs.a.env.\"\""]);
+  assert.deepEqual(brief(await check(workflow("    env: &e {A: 1}\n    steps:\n      - run: echo\n      - env:\n          *e : x\n        run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:non-string-key"]);
+  assert.deepEqual(brief(await check(workflow("    env: &e {A: 1}\n    steps:\n      - run: echo\n        with:\n          ? [*e, *e]\n          : x\n"))).map((s) => s.split("@")[0]), ["invalid:non-string-key"]);
+  const dup = await check(workflow("    steps:\n      - run: echo\n    STEPS:\n      - run: echo\n"));
+  assert.deepEqual(brief(dup), ["invalid:duplicate-key@8:jobs.a.STEPS"]);
+  assert.equal(dup.diagnostics[0].key, "STEPS");
+  const merge = await check(workflow("    env: &e {A: 1}\n    steps:\n      - run: echo\n        env:\n          <<: *e\n"));
+  assert.deepEqual(brief(merge), ["invalid:merge-key@10:jobs.a.steps[0].env.\"<<\""]);
+});
+
+test("tags are rejected before conversion", async () => {
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: !!str echo\n"))), ["unsupported:yaml-core-tag@7:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: !custom echo\n"))), ["invalid:yaml-tag@7:jobs.a.steps[0].run"]);
+});
+
+test("aliases are bounded and resolved before conversion", async () => {
+  assert.deepEqual(brief(await check(workflow("    env: *later\n    steps:\n      - run: echo\n  b:\n    runs-on: ubuntu-latest\n    env: &later {A: 1}\n    steps:\n      - run: echo\n"))),
+    ["invalid:undefined-alias@6:jobs.a.env"]);
+  const list = (n) => Array.from({ length: n }, (_, i) => `    a${i}: *v\n`).join("");
+  const aliasDoc = (n) => `name: t\non: push\nenv:\n  BASE: &v x\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n${list(n).replace(/^ {4}/gm, "      ")}    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(aliasDoc(LIMITS.aliases))), []);
+  assert.deepEqual(brief(await check(aliasDoc(LIMITS.aliases + 1))).map((s) => s.split("@")[0]), ["invalid:alias-limit"]);
+
+  const items = Array.from({ length: 160 }, (_, i) => `v${i}`).join(", ");
+  const bomb = (n) => `name: t\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        base: &l [${items}]\n${Array.from({ length: n }, (_, i) => `        d${i}: *l\n`).join("")}    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(bomb(100))).filter((s) => s.startsWith("invalid")), []);
+  assert.deepEqual(brief(await check(bomb(128))), ["invalid:expanded-node-limit@1:$"]);
+
+  const big = "y".repeat(20_000);
+  const chars = (n) => `name: t\non: push\nenv:\n  S: &s ${big}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n${Array.from({ length: n }, (_, i) => `      E${i}: *s\n`).join("")}    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(chars(100))), []);
+  assert.deepEqual(brief(await check(chars(105))), ["invalid:expanded-scalar-limit@1:$"]);
+});
+
+test("nesting and source node limits are exact", async () => {
+  const nest = (n) => `name: t\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n        with:\n          x: ${"[".repeat(n - 6)}1${"]".repeat(n - 6)}\n`;
+  assert.deepEqual(brief(await check(nest(LIMITS.depth))).filter((s) => s.includes("limit")), []);
+  assert.deepEqual(brief(await check(nest(LIMITS.depth + 1))).map((s) => s.split("@")[0]), ["invalid:depth-limit"]);
+  const seq = (n) => `x:\n${"  - 1\n".repeat(n)}`;
+  assert.ok(!brief(await check(seq(LIMITS.sourceNodes - 3))).some((s) => s.includes("source-node-limit")));
+  assert.deepEqual(brief(await check(seq(LIMITS.sourceNodes - 2))).map((s) => s.split("@")[0]), ["invalid:source-node-limit"]);
+});
+
+test("expression grammar and contexts follow the pinned parser", async () => {
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: echo ${{ nosuch.value }}\n"))), ["invalid:expression-context@7:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: echo ${{ nofn(1) }}\n"))), ["invalid:expression-function@7:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check(workflow("    if: matrix.x == 1\n    steps:\n      - run: echo\n"))), ["invalid:expression-context@6:jobs.a.if"]);
+  // A bare condition is only checked during conversion.
+  assert.deepEqual(brief(await check(workflow("    if: github.ref == 'x' &&\n    steps:\n      - run: echo\n"))), ["invalid:expression-syntax@6:jobs.a.if"]);
+  assert.deepEqual(brief(await check(workflow("    steps:\n      - run: echo\n        if: always( && success()\n"))), ["invalid:expression-syntax@8:jobs.a.steps[0].if"]);
+  assert.deepEqual(brief(await check(workflow("    if: false\n    steps:\n      - run: echo ${{ nosuch }}\n"))), ["invalid:expression-context@8:jobs.a.steps[0].run"]);
+  assert.deepEqual(brief(await check("name: t\non: push\nrun-name: ${{ steps.x }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")), ["invalid:expression-context@3:run-name"]);
+  const action = (runs) => `name: a\ndescription: d\nruns:\n${runs}`;
+  assert.deepEqual(brief(await check(action("  using: node24\n  main: m.js\n  post: p.js\n  post-if: always() &&\n"), "action", "a/action.yml")), ["invalid:expression-syntax@7:runs.post-if"]);
+  assert.deepEqual(brief(await check(action("  using: node24\n  main: m.js\n  pre: p.js\n  pre-if: nosuch.x\n"), "action", "a/action.yml")), ["invalid:expression-context@7:runs.pre-if"]);
+  assert.deepEqual(brief(await check(action("  using: node20\n  main: m.js\n  post: p.js\n  post-if: runner.os == 'Linux'\n"), "action", "a/action.yml")), []);
+});
+
+test("insert directives and expression keys are named, matrix expressions pass", async () => {
+  assert.deepEqual(brief(await check(workflow("    env:\n      ${{ insert }}: ${{ fromJSON('{}') }}\n    steps:\n      - run: echo\n"))),
+    ["unsupported:expression-key@7:jobs.a.env.\"${{ insert }}\""]);
+  assert.deepEqual(brief(await check(workflow("    ${{ insert }}: {}\n    steps:\n      - run: echo\n"))), ["invalid:expression-not-allowed@6:jobs.a.\"${{ insert }}\""]);
+  assert.deepEqual(brief(await check(workflow("    strategy:\n      matrix: ${{ fromJSON('{\"x\":[1]}') }}\n    steps:\n      - run: echo ${{ matrix.x }}\n"))), []);
+});
+
+test("job dependencies are checked at needs even without a root job", async () => {
+  const jobs = (s) => `name: t\non: push\njobs:\n${s}`;
+  const job = (id, needs) => `  ${id}:\n    runs-on: ubuntu-latest\n${needs ? `    needs: ${needs}\n` : ""}    steps:\n      - run: echo\n`;
+  assert.deepEqual(brief(await check(jobs(job("b", "[a, zz]") + job("a")))), ["invalid:missing-needs@6:jobs.b.needs[1]"]);
+  assert.deepEqual(brief(await check(jobs(job("a", "b") + job("b", "a")))), ["invalid:needs-cycle@6:jobs.a.needs", "invalid:needs-cycle@11:jobs.b.needs"]);
+  assert.deepEqual(brief(await check(jobs(job("a", "A")))), ["invalid:missing-needs@6:jobs.a.needs"]);
+  assert.deepEqual(brief(await check("name: t\non: push\njobs: {}\n")), ["invalid:no-jobs@3:jobs"]);
+});
+
+test("profile separates unsupported features from invalid schema", async () => {
+  const r = await check("name: t\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      e:\n        type: environment\n      n:\n        type: number\n      c:\n        type: choice\n        options: [a, b]\npermissions: read-all\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: [ubuntu-latest]\n    container: alpine\n    strategy:\n      fail-fast: false\n      matrix:\n        x: [1]\n        include: [{x: 2}]\n    steps:\n      - run: echo\n        shell: pwsh\n      - run: echo\n        retry: 1\n");
+  assert.deepEqual(brief(r), [
+    "unsupported:event-option@4:on.push.branches",
+    "unsupported:input-type@8:on.workflow_dispatch.inputs.e.type",
+    "unsupported:workflow-key@14:permissions",
+    "unsupported:workflow-key@15:defaults",
+    "unsupported:runner-label@20:jobs.a.runs-on",
+    "unsupported:job-key@21:jobs.a.container",
+    "unsupported:strategy-key@23:jobs.a.strategy.fail-fast",
+    "unsupported:matrix-key@26:jobs.a.strategy.matrix.include",
+    "unsupported:shell@29:jobs.a.steps[0].shell",
+    "invalid:unknown-key@31:jobs.a.steps[1].retry",
+  ]);
+});
+
+test("events accept scalar, list and mapping forms", async () => {
+  const body = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+  assert.deepEqual(brief(await check(`on: [push, schedule]\n${body}`)), ["unsupported:event@1:on[1]"]);
+  assert.deepEqual(brief(await check(`on: pull_request\n${body}`)), ["unsupported:event@1:on"]);
+  const call = await check("on:\n  workflow_call:\n    inputs:\n      flag:\n        type: boolean\n        default: false\n    outputs:\n      o:\n        value: ${{ jobs.a.outputs.x }}\n    secrets:\n      token:\n        required: false\njobs:\n  a:\n    runs-on: ubuntu-latest\n    outputs:\n      x: ${{ steps.s.outputs.y }}\n    steps:\n      - id: s\n        run: echo ${{ inputs.flag }}\n");
+  assert.deepEqual(brief(call), ["unsupported:event-option@10:on.workflow_call.secrets"]);
+  assert.equal(call.callable, true);
+  assert.equal((await check(`on: [workflow_call]\n${body}`)).callable, true);
+  assert.equal((await check(`on: push\n${body}`)).callable, false);
+});
+
+test("references cover jobs, steps and composite steps", async () => {
+  const r = await check("name: t\non: push\njobs:\n  call:\n    uses: org/repo/.github/workflows/w.yml@v1\n    with:\n      x: 1\n  skipped:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./local\n      - uses: docker://alpine:3\n");
+  assert.deepEqual(r.references.map((x) => `${x.kind}:${x.ref}:${x.path}:${x.line}:${x.column}`), [
+    "workflow:org/repo/.github/workflows/w.yml@v1:jobs.call.uses:5:11",
+    "action:./local:jobs.skipped.steps[0].uses:12:15",
+    "action:docker://alpine:3:jobs.skipped.steps[1].uses:13:15",
+  ]);
+  assert.deepEqual(r.diagnostics, []);
+  const a = await check("name: a\ndescription: d\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n    - uses: ./inner\n    - run: echo\n      shell: bash\n      timeout-minutes: 1\n", "action", "x/action.yml");
+  assert.deepEqual(a.references.map((x) => `${x.kind}:${x.ref}:${x.path}`), ["action:actions/checkout@v4:runs.steps[0].uses", "action:./inner:runs.steps[1].uses"]);
+  assert.deepEqual(brief(a), ["invalid:unknown-key@10:runs.steps[2].timeout-minutes"]);
+});
+
+test("action metadata profile", async () => {
+  const action = (runs) => `name: a\ndescription: d\nruns:\n${runs}`;
+  assert.deepEqual(brief(await check(action("  using: node16\n  main: m.js\n"), "action", "a/action.yml")), ["unsupported:runtime@4:runs.using"]);
+  assert.deepEqual(brief(await check(action("  using: docker\n  image: Dockerfile\n"), "action", "a/action.yml")), ["unsupported:runtime@4:runs.using"]);
+  assert.deepEqual(brief(await check(action("  using: composite\n  steps:\n    - run: echo\n"), "action", "a/action.yml")), ["invalid:missing-key@6:runs.steps[0]"]);
+  assert.deepEqual(brief(await check(action("  using: composite\n  steps:\n    - run: echo\n      shell: python\n"), "action", "a/action.yml")), ["unsupported:shell@7:runs.steps[0].shell"]);
+});
+
+test("multiple errors accumulate in deterministic order", async () => {
+  const text = "name: t\non: push\nconcurrency: x\njobs:\n  a:\n    runs-on: macos-latest\n    services:\n      db:\n        image: postgres\n    retry: 1\n    steps:\n      - run: echo ${{ nosuch.x }}\n      - run: echo ${{ 1 + }}\n";
+  const one = await check(text);
+  const two = await check(text);
+  assert.deepEqual(one, two);
+  assert.deepEqual(brief(one), [
+    "unsupported:workflow-key@3:concurrency",
+    "unsupported:runner-label@6:jobs.a.runs-on",
+    "unsupported:job-key@7:jobs.a.services",
+    "invalid:unknown-key@10:jobs.a.retry",
+    "invalid:expression-context@12:jobs.a.steps[0].run",
+    "invalid:expression-syntax@13:jobs.a.steps[1].run",
+  ]);
+});
+
+test("diagnostics are capped and never echo values or host paths", async () => {
+  const many = Array.from({ length: 300 }, (_, i) => `      k${i}: \${{ nosuch${i}.x }}\n`).join("");
+  const r = await check(workflow(`    steps:\n      - run: echo\n        with:\n${many}`));
+  assert.equal(r.diagnostics.length, 100);
+  assert.equal(r.diagnostics.at(-1).code, "diagnostic-limit");
+  const secret = "SENTINEL-VALUE-7731";
+  const s = await check(workflow(`    steps:\n      - run: echo \${{ '${secret}' && }}\n      - run: [${secret}\n`));
+  assert.ok(s.diagnostics.length > 0);
+  assert.doesNotMatch(JSON.stringify(s.diagnostics), new RegExp(secret));
+  const y = await check(`name: ${secret}\non: [push\n`);
+  assert.doesNotMatch(JSON.stringify(y.diagnostics), new RegExp(secret));
+});
+
+test("contract misuse fails loudly", async () => {
+  await assert.rejects(checkDocument(W, Buffer.from("x: 1\n"), "composite"), TypeError);
+  await assert.rejects(checkDocument("", Buffer.from("x: 1\n"), "workflow"), TypeError);
+  await assert.rejects(checkDocument(W, "x: 1\n", "workflow"), TypeError);
+});

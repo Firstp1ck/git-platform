@@ -1,0 +1,13 @@
+{
+  "name": "gp-actions-validation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@actions/expressions": "0.3.62",
+    "@actions/workflow-parser": "0.3.62",
+    "yaml": "2.9.1"
+  }
+}

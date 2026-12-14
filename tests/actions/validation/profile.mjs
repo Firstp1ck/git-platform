@@ -1,0 +1,264 @@
+// Explicit static profile for offline workflow and action validation.
+//
+// The pinned parser accepts the whole GitHub schema. This walk names every
+// key and value outside the agreed local subset as unsupported, collects
+// literal `uses` references, and checks job dependencies. It runs on the
+// guarded yaml AST, so it also covers jobs whose conditions are false, and
+// it never evaluates expressions or repository content.
+import { isMap, isScalar, isSeq } from "yaml";
+import { deref, joinPath } from "./yaml.mjs";
+
+const set = (...xs) => new Set(xs);
+
+// allowed: inside the profile. known: valid GitHub syntax outside it, so it
+// can be named unsupported even when the GitHub parser did not run.
+const WORKFLOW = { allowed: set("name", "run-name", "on", "env", "jobs"), known: set("permissions", "concurrency", "defaults") };
+const JOB_KNOWN = set("permissions", "concurrency", "timeout-minutes", "environment", "services", "container",
+  "continue-on-error", "defaults", "secrets", "snapshot");
+const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env"), known: JOB_KNOWN };
+const CALL_JOB = { allowed: set("name", "uses", "with", "needs", "if", "strategy"), known: JOB_KNOWN };
+const STRATEGY = { allowed: set("matrix"), known: set("fail-fast", "max-parallel") };
+const STEP = { allowed: set("id", "if", "name", "uses", "run", "working-directory", "shell", "with", "env", "continue-on-error", "timeout-minutes"), known: set() };
+const COMPOSITE_STEP = { allowed: set("id", "if", "name", "uses", "run", "shell", "working-directory", "with", "env", "continue-on-error"), known: set() };
+const ACTION = { allowed: set("name", "author", "description", "inputs", "outputs", "runs", "branding"), known: set() };
+const ACTION_INPUT = { allowed: set("description", "required", "default", "deprecationMessage"), known: set() };
+const ACTION_OUTPUT = { allowed: set("description", "value"), known: set() };
+const RUNS_NODE = { allowed: set("using", "main", "pre", "pre-if", "post", "post-if"), known: set() };
+const RUNS_COMPOSITE = { allowed: set("using", "steps"), known: set() };
+const DISPATCH_INPUT = { allowed: set("description", "required", "default", "type", "options"), known: set() };
+const CALL_INPUT = { allowed: set("description", "required", "default", "type"), known: set() };
+const CALL_OUTPUT = { allowed: set("description", "value"), known: set() };
+
+const EVENTS = set("push", "workflow_dispatch", "workflow_call");
+const RUNNER_LABELS = set("ubuntu-latest");
+const SHELLS = set("bash", "sh");
+const NODE_RUNTIMES = set("node20", "node24");
+const KNOWN_RUNTIMES = set("node12", "node16", "docker");
+const DISPATCH_TYPES = set("string", "boolean", "number", "choice");
+const CALL_TYPES = set("string", "boolean", "number");
+
+/**
+ * Walk one guarded document.
+ *
+ * Returns { diagnostics, references, callable }. Diagnostics lack the file
+ * field; each unsupported key carries `known` so the caller can drop keys
+ * whose validity only the GitHub parser can decide.
+ */
+export function checkProfile(guard, kind, file) {
+  const { doc, lineCounter } = guard;
+  const diagnostics = [];
+  const references = [];
+  const at = (node) => {
+    const p = lineCounter.linePos(node?.range?.[0] ?? 0);
+    return { line: p.line, column: p.col };
+  };
+  const report = (node, path, kind_, code, reason, capability, known = true) =>
+    diagnostics.push({ ...at(node), path, kind: kind_, code, reason, capability, known });
+  const str = (node) => (isScalar(node) && typeof node.value === "string" ? node.value : undefined);
+  const entries = (map, path) => {
+    if (!isMap(map)) return [];
+    const out = [];
+    for (const pair of map.items) {
+      const name = str(pair.key);
+      if (name === undefined || name === "") continue;
+      out.push({ name, keyNode: pair.key, value: deref(doc, pair.value), path: joinPath(path, name) });
+    }
+    return out;
+  };
+  const items = (seq, path) => (isSeq(seq) ? seq.items.map((n, i) => ({ value: deref(doc, n), node: n, path: `${path}[${i}]` })) : []);
+  const gateKeys = (map, path, rules, code, area) => {
+    const out = new Map();
+    for (const e of entries(map, path)) {
+      out.set(e.name, e);
+      if (rules.allowed.has(e.name) || e.name.includes("${{")) continue;
+      report(e.keyNode, e.path, "unsupported", code, `${area} key is outside the local static profile`, `${area}.${e.name}`, rules.known.has(e.name));
+    }
+    return out;
+  };
+  const literalUses = (e, refKind) => {
+    const ref = str(e.value);
+    if (ref === undefined) return;
+    if (ref.includes("${{")) {
+      report(e.value, e.path, "unsupported", "dynamic-uses", "uses must be a literal reference in the local profile", "uses.literal");
+      return;
+    }
+    references.push({ kind: refKind, ref, file, path: e.path, ...at(e.value) });
+  };
+  const gateShell = (e) => {
+    const shell = str(e.value);
+    if (shell === undefined || !SHELLS.has(shell))
+      report(e.value, e.path, "unsupported", "shell", "only bash and sh shells are in the local profile", "step.shell");
+  };
+  const gateSteps = (steps, path, rules, area) => {
+    for (const s of items(steps, path)) {
+      const keys = gateKeys(s.value, s.path, rules, "step-key", area);
+      if (keys.has("uses")) literalUses(keys.get("uses"), "action");
+      if (keys.has("shell")) gateShell(keys.get("shell"));
+    }
+  };
+
+  const gateInputs = (map, path, rules, types) => {
+    for (const input of entries(map, path)) {
+      const keys = gateKeys(input.value, input.path, rules, "input-key", "input");
+      const type = keys.get("type");
+      const t = type && str(type.value);
+      if (type && t !== undefined && !types.has(t))
+        report(type.value, type.path, "unsupported", "input-type", "input type is outside the local static profile", "input.type");
+    }
+  };
+  const gateEventOptions = (name, value, path) => {
+    for (const option of entries(value, path)) {
+      if (name === "workflow_dispatch" && option.name === "inputs") gateInputs(option.value, option.path, DISPATCH_INPUT, DISPATCH_TYPES);
+      else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES);
+      else if (name === "workflow_call" && option.name === "outputs") {
+        for (const out of entries(option.value, option.path)) gateKeys(out.value, out.path, CALL_OUTPUT, "output-key", "output");
+      } else report(option.keyNode, option.path, "unsupported", "event-option", "event option is outside the local static profile", `event.${name}.${option.name}`);
+    }
+  };
+  let callable = false;
+  const gateEvent = (name, node, path) => {
+    if (name === "workflow_call") callable = true;
+    if (!EVENTS.has(name)) report(node, path, "unsupported", "event", "event is outside the local static profile", `event.${name}`);
+  };
+  const gateOn = (e) => {
+    const name = str(e.value);
+    if (name !== undefined) gateEvent(name, e.value, e.path);
+    else if (isSeq(e.value)) {
+      for (const item of items(e.value, e.path)) {
+        const n = str(item.value);
+        if (n !== undefined) gateEvent(n, item.node, item.path);
+      }
+    } else {
+      for (const ev of entries(e.value, e.path)) {
+        gateEvent(ev.name, ev.keyNode, ev.path);
+        if (EVENTS.has(ev.name)) gateEventOptions(ev.name, ev.value, ev.path);
+      }
+    }
+  };
+
+  const gateJob = (job) => {
+    const isCall = isMap(job.value) && entries(job.value, job.path).some((x) => x.name === "uses");
+    const keys = gateKeys(job.value, job.path, isCall ? CALL_JOB : JOB, "job-key", "job");
+    if (isCall) literalUses(keys.get("uses"), "workflow");
+    const runsOn = keys.get("runs-on");
+    if (runsOn) {
+      const label = str(runsOn.value);
+      if (label === undefined || !RUNNER_LABELS.has(label))
+        report(runsOn.value, runsOn.path, "unsupported", "runner-label", "runner selection has no mapped local pool", "runner.label");
+    }
+    const strategy = keys.get("strategy");
+    if (strategy) {
+      const sk = gateKeys(strategy.value, strategy.path, STRATEGY, "strategy-key", "strategy");
+      const matrix = sk.get("matrix");
+      for (const dim of matrix ? entries(matrix.value, matrix.path) : []) {
+        if (dim.name === "include" || dim.name === "exclude")
+          report(dim.keyNode, dim.path, "unsupported", "matrix-key", "matrix include and exclude are outside the local static profile", `matrix.${dim.name}`);
+      }
+    }
+    if (keys.has("steps")) gateSteps(keys.get("steps").value, keys.get("steps").path, STEP, "step");
+  };
+
+  const gateNeeds = (jobs, jobsEntry) => {
+    const ids = new Set(jobs.map((j) => j.name));
+    const edges = new Map();
+    for (const job of jobs) {
+      const list = [];
+      const needs = entries(job.value, job.path).find((x) => x.name === "needs");
+      if (needs) {
+        const targets = isSeq(needs.value) ? items(needs.value, needs.path) : [{ value: needs.value, node: needs.value, path: needs.path }];
+        for (const t of targets) {
+          const name = str(t.value);
+          if (name === undefined) continue;
+          if (!ids.has(name)) report(t.node, t.path, "invalid", "missing-needs", "needs names a job that is not defined in this workflow", "job.needs");
+          else list.push({ name, node: t.node, path: t.path });
+        }
+      }
+      edges.set(job.name, list);
+    }
+    // Tarjan's strongly connected components; an edge inside a component of
+    // more than one job, or to itself, is part of a cycle.
+    const indexOf = new Map();
+    const low = new Map();
+    const comp = new Map();
+    const stack = [];
+    let counter = 0;
+    const strong = (v) => {
+      indexOf.set(v, counter);
+      low.set(v, counter++);
+      stack.push(v);
+      for (const { name: w } of edges.get(v)) {
+        if (!indexOf.has(w)) {
+          strong(w);
+          low.set(v, Math.min(low.get(v), low.get(w)));
+        } else if (!comp.has(w)) low.set(v, Math.min(low.get(v), indexOf.get(w)));
+      }
+      if (low.get(v) === indexOf.get(v)) {
+        const members = [];
+        let w;
+        do {
+          w = stack.pop();
+          members.push(w);
+        } while (w !== v);
+        for (const m of members) comp.set(m, { id: v, size: members.length });
+      }
+    };
+    for (const job of jobs) if (!indexOf.has(job.name)) strong(job.name);
+    for (const job of jobs) {
+      for (const edge of edges.get(job.name)) {
+        const a = comp.get(job.name);
+        if (edge.name === job.name || (a.size > 1 && a.id === comp.get(edge.name).id))
+          report(edge.node, edge.path, "invalid", "needs-cycle", "needs creates a cycle in the job dependency graph", "job.needs");
+      }
+    }
+    if (jobs.length === 0 && isMap(jobsEntry.value))
+      report(jobsEntry.keyNode, jobsEntry.path, "invalid", "no-jobs", "workflow defines no jobs", "workflow.jobs");
+  };
+
+  // Template insert directives and expression keys change the document
+  // shape at evaluation time, so no static result could cover them.
+  const expressionKeys = (node, path) => {
+    if (isSeq(node)) node.items.forEach((n, i) => expressionKeys(n, `${path}[${i}]`));
+    else if (isMap(node)) {
+      for (const pair of node.items) {
+        const name = str(pair.key);
+        if (name === undefined || name === "") continue;
+        const childPath = joinPath(path, name);
+        if (name.includes("${{"))
+          report(pair.key, childPath, "unsupported", "expression-key", "expression keys and insert directives are outside the local static profile", "expression.keys");
+        expressionKeys(pair.value, childPath);
+      }
+    }
+  };
+  expressionKeys(doc.contents, "$");
+
+  const root = deref(doc, doc.contents);
+  if (kind === "workflow") {
+    const keys = gateKeys(root, "$", WORKFLOW, "workflow-key", "workflow");
+    if (keys.has("on")) gateOn(keys.get("on"));
+    const jobsEntry = keys.get("jobs");
+    if (jobsEntry) {
+      const jobs = entries(jobsEntry.value, jobsEntry.path);
+      for (const job of jobs) gateJob(job);
+      gateNeeds(jobs, jobsEntry);
+    }
+  } else {
+    const keys = gateKeys(root, "$", ACTION, "action-key", "action");
+    for (const input of entries(keys.get("inputs")?.value, "inputs")) gateKeys(input.value, input.path, ACTION_INPUT, "input-key", "input");
+    for (const out of entries(keys.get("outputs")?.value, "outputs")) gateKeys(out.value, out.path, ACTION_OUTPUT, "output-key", "output");
+    const runs = keys.get("runs");
+    if (runs) {
+      const using = entries(runs.value, runs.path).find((x) => x.name === "using");
+      const runtime = using && str(using.value);
+      if (runtime === "composite") {
+        const rk = gateKeys(runs.value, runs.path, RUNS_COMPOSITE, "runs-key", "runs");
+        if (rk.has("steps")) gateSteps(rk.get("steps").value, rk.get("steps").path, COMPOSITE_STEP, "composite-step");
+      } else if (runtime !== undefined && NODE_RUNTIMES.has(runtime)) {
+        gateKeys(runs.value, runs.path, RUNS_NODE, "runs-key", "runs");
+      } else if (using) {
+        report(using.value, using.path, "unsupported", "runtime", "action runtime is outside the local static profile", "action.runtime",
+          runtime !== undefined && KNOWN_RUNTIMES.has(runtime));
+      }
+    }
+  }
+  return { diagnostics, references, callable };
+}
