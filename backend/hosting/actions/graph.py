@@ -29,6 +29,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 EVALUATOR_SCRIPT = REPO_ROOT / "tests" / "actions" / "validation" / "evaluate.mjs"
 EVALUATOR_TIMEOUT_SECONDS = 10.0
 EVALUATOR_MAX_STDOUT = 8 * 1024 * 1024
+# evaluate.mjs refuses input past 4 MiB; requests are encoded exactly as run_evaluator sends them.
+EVALUATOR_MAX_INPUT = 4 * 1024 * 1024 - 1024
 
 MAX_GRAPH_TEMPLATES = 256
 MAX_GRAPH_JOBS = 512
@@ -57,6 +59,10 @@ def _evaluator_command():
     return node_bin, str(script)
 
 
+def encoded_size(request):
+    return len(json.dumps(request, separators=(",", ":")).encode("utf-8"))
+
+
 def run_evaluator(request):
     """Run evaluate.mjs on one JSON request and return its parsed result.
 
@@ -65,6 +71,9 @@ def run_evaluator(request):
     """
     node_bin, script = _evaluator_command()
     body = json.dumps(request, separators=(",", ":")).encode("utf-8")
+    if len(body) > EVALUATOR_MAX_INPUT:
+        # Callers size requests with fit_request; reaching this is a control-plane bug.
+        raise Unavailable("Actions expression evaluator request exceeded its bound")
     try:
         done = subprocess.run(
             [node_bin, script],
@@ -270,6 +279,26 @@ def plan_batch(graph, rows_by_template, ready, outputs_by_job):
     return batch, oversized
 
 
+def fit_request(graph, rows_by_template, batch, outputs_by_job):
+    """Build the gate request for `batch`, dropping jobs from its end until it fits the
+    evaluator's input bound. Returns (request or None, batch, too_large).
+
+    `too_large` names a job whose request exceeds the bound on its own (its strategy, plus the
+    shared contexts, is too big); it fails instead of being retried forever.
+    """
+    batch = list(batch)
+    too_large = []
+    while batch:
+        request = gate_request(graph, rows_by_template, batch, outputs_by_job)
+        if encoded_size(request) <= EVALUATOR_MAX_INPUT:
+            return request, batch, too_large
+        if len(batch) == 1:
+            too_large.append(batch.pop())
+        else:
+            batch.pop()
+    return None, batch, too_large
+
+
 def gate_request(graph, rows_by_template, ready, outputs_by_job):
     templates = graph.templates
     needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
@@ -454,7 +483,7 @@ def advance(attempt_id):
                 return
             outputs = _outputs_for(rows)
             batch, oversized = plan_batch(graph, grouped, ready, outputs)
-            request = gate_request(graph, grouped, batch, outputs) if batch else None
+            request, batch, too_large = fit_request(graph, grouped, batch, outputs)
             cancel_seen = graph.cancel_requested_at
 
         report = run_evaluator(request) if request is not None else {"jobs": {}}
@@ -467,7 +496,16 @@ def advance(attempt_id):
                     "reason": f"The outputs this job needs exceed {MAX_NEEDS_CONTEXT_BYTES} bytes.",
                 },
             }
-        chosen = [j for j in ready if j in batch or j in oversized]
+        for job_id in too_large:
+            report["jobs"][job_id] = {
+                "run": False,
+                "cells": [],
+                "error": {
+                    "code": "evaluation_input_too_large",
+                    "reason": "This job's strategy and contexts exceed the evaluator's input bound.",
+                },
+            }
+        chosen = [j for j in ready if j in batch or j in oversized or j in too_large]
 
         with transaction.atomic():
             graph, rows = _load(attempt_id)
@@ -659,18 +697,22 @@ def capacity_wait_started_at(job):
     """When a waiting job started waiting for pool capacity.
 
     Time spent behind `max-parallel` is not a capacity wait: the clock restarts when the latest
-    matrix sibling finished, since that freed the slot this job waits on.
+    matrix sibling finished, but only if `max-parallel` was saturated at that moment, since only
+    then did that sibling hold the slot this job waits on.
     """
     started = job.created_at
-    if isinstance((job.plan or {}).get("max_parallel"), int):
-        latest = (
-            ActionJob.objects.filter(attempt_id=job.attempt_id, job_id=job.job_id, finished_at__isnull=False)
-            .exclude(pk=job.pk)
-            .aggregate(latest=Max("finished_at"))["latest"]
-        )
-        if latest is not None and latest > started:
-            started = latest
-    return started
+    max_parallel = (job.plan or {}).get("max_parallel")
+    if not isinstance(max_parallel, int):
+        return started
+    siblings = ActionJob.objects.filter(attempt_id=job.attempt_id, job_id=job.job_id).exclude(pk=job.pk)
+    latest = siblings.filter(finished_at__isnull=False).aggregate(latest=Max("finished_at"))["latest"]
+    if latest is None or latest <= started:
+        return started
+    # Restart only when the parallel limit was full just before that sibling finished: the
+    # launched siblings finishing then, plus those launched before then and still unfinished.
+    finishing = siblings.filter(finished_at=latest, claims__isnull=False).distinct().count()
+    running = siblings.filter(finished_at__isnull=True, claims__created_at__lt=latest).distinct().count()
+    return latest if finishing + running >= max_parallel else started
 
 
 def incomplete_attempt_ids(*, repo=None, limit=32):

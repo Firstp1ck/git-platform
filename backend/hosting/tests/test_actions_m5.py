@@ -978,6 +978,67 @@ class ActionsM5ReviewFixTests(M5Helpers, LandingCase):
         self.assertEqual((sibling.status, sibling.reason), ("cancelled", "fail_fast"))
 
 
+    # Round-2 regressions.
+
+    def test_fit_request_drops_jobs_until_the_evaluator_input_fits(self):
+        def tpl(size):
+            return {
+                "needs": [],
+                "if_expr": None,
+                "strategy": {"matrix": {"v": ["x" * size]}},
+                "continue_on_error": False,
+            }
+
+        templates = {"d1": tpl(10_000), "d2": tpl(10_000), "d3": tpl(30_000)}
+        fake = SimpleNamespace(templates=templates, contexts={"github": {}}, cancel_requested_at=None)
+        with mock.patch.object(actions_graph, "EVALUATOR_MAX_INPUT", 25_000):
+            request, batch, too_large = actions_graph.fit_request(fake, {}, ["d1", "d2", "d3"], {})
+            self.assertEqual((batch, too_large), (["d1", "d2"], []))
+            self.assertLessEqual(actions_graph.encoded_size(request), 25_000)
+            request, batch, too_large = actions_graph.fit_request(fake, {}, ["d3"], {})
+            self.assertEqual((request, batch, too_large), (None, [], ["d3"]))
+
+    def test_job_too_large_for_the_evaluator_fails_instead_of_stranding(self):
+        attempt, token = self.start(BIG_NEEDS_WORKFLOW)
+        with override_settings(ACTIONS_ENABLED=True):
+            for scope in ("sc-p1", "sc-p2"):
+                claimed = self.poll(token, scope)
+                with mock.patch.object(actions_graph, "EVALUATOR_MAX_INPUT", 150_000):
+                    self.drive(token, claimed, scope, job_outputs={"out": "z" * 100_000})
+        self.assertEqual(
+            [(r.status, r.reason) for r in self.rows(attempt, "both")],
+            [("failed", "evaluation_input_too_large")],
+        )
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, "failed")
+
+    def test_capacity_clock_restarts_only_when_max_parallel_was_full(self):
+        # max-parallel 2 never blocks the second cell: only the one-slot pool does.
+        workflow = SERIAL_WORKFLOW.replace("max-parallel: 1", "max-parallel: 2")
+        attempt, token = self.start(workflow, max_concurrent_jobs=1)
+        base = timezone.now()
+        with override_settings(ACTIONS_ENABLED=True):
+            with mock.patch("django.utils.timezone.now", return_value=base + timedelta(minutes=25)):
+                first = self.poll(token, "sc-a")
+                self.drive(token, first, "sc-a")
+            with mock.patch("django.utils.timezone.now", return_value=base + timedelta(minutes=31)):
+                summary = actions_workers.reconcile()
+        self.assertEqual(summary["timed_out_waiting"], 1)
+        second = self.rows(attempt, "cell")[1]
+        self.assertEqual((second.status, second.reason), ("failed", "capacity_timeout"))
+
+    def test_poll_timeout_fail_fast_skips_cancelled_candidates(self):
+        attempt, token = self.start(FAIL_FAST_WORKFLOW)
+        base = timezone.now()
+        with override_settings(ACTIONS_ENABLED=True):
+            with mock.patch("django.utils.timezone.now", return_value=base + timedelta(minutes=31)):
+                self.assertIsNone(self.poll(token, "sc-late"))
+        self.assertEqual(
+            [(r.status, r.reason) for r in self.rows(attempt, "cell")],
+            [("failed", "capacity_timeout"), ("cancelled", "fail_fast")],
+        )
+
+
 LIVE_GRAPH_WORKFLOW = """name: M5 Live Graph
 on:
   workflow_dispatch:

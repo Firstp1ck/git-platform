@@ -379,6 +379,10 @@ def poll_and_claim(
             qs = qs.filter(repo_id__in=repo_ids)
 
         for job in qs.order_by("id")[:16]:
+            # An earlier iteration's fail-fast may already have cancelled this candidate.
+            job.refresh_from_db(fields=["status", "reason", "cancel_requested", "conclusion", "finished_at"])
+            if job.status != "waiting":
+                continue
             if job.pool_policy_revision != pool.policy_revision:
                 job.status = "cancelled"
                 job.conclusion = "cancelled"

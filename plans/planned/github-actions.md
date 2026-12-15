@@ -851,6 +851,11 @@ On 15 December 2026, M5a (the job graph) landed on `feat/actions-runtime` in `01
   10. Recovery and timeout failures skipped fail-fast; they now cancel unfinished sibling cells.
 
   Ten regression tests cover the findings; all ten fail on `0156328` and pass after the fix. After the fix: the full hosting suite (492 tests, 28 skipped), `makemigrations --check --dry-run` and 215 offline validation tests.
+- **Round 2 (Sol, at `8d23215`):** BLOCKED (98/100). Fixes 1, 2, 3, 5, 7, 8 and 9 were confirmed; three defects remained, all accepted and fixed, then self-verified because the two-round limit was reached:
+  1. Finding 4 was only partly fixed: the 3 MiB budget counted needs data alone, so strategies and shared contexts could still push a request past the evaluator's 4 MiB input. `fit_request` now measures the whole encoded request and drops jobs from the end of the batch until it fits; a job that cannot fit on its own fails with `evaluation_input_too_large`, and `run_evaluator` refuses an oversized body as a bug instead of sending it.
+  2. Finding 6 regressed: the capacity clock restarted whenever any matrix sibling finished. It now restarts only if `max-parallel` was saturated just before that sibling finished.
+  3. Fail-fast inside the poll loop cancelled siblings that the loop then processed as stale rows, which raised `IntegrityError` and rolled the poll back as a 503. The loop now re-reads each candidate and skips any that is no longer waiting.
+  Four regression tests fail on `8d23215` and pass after the fix. After the fix: the full hosting suite (496 tests, 28 skipped), `makemigrations --check --dry-run` and 215 offline validation tests.
 
 ### Decisions and evidence
 
