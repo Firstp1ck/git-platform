@@ -20,7 +20,7 @@ def refuse_downgrade(apps, schema_editor):
                 f"Cannot reverse 0020_actions_m3 while {model_name} rows exist."
             )
     Receipt = apps.get_model("hosting", "Receipt")
-    if Receipt.objects.filter(path__contains="/actions/dispatches").exists():
+    if Receipt.objects.filter(endpoint__contains="/actions/dispatches").exists():
         raise IrreversibleError(
             "Cannot reverse 0020_actions_m3 while Actions dispatch receipts exist."
         )
