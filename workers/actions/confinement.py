@@ -5,7 +5,6 @@ import json
 import os
 import re
 import select
-import shutil
 import signal
 import stat
 import subprocess
@@ -195,14 +194,20 @@ def _in_scope_verify_shell_snippet(memory_bytes, pids_max, fsize_blocks):
         'cg=$(sed -n "s/^0:://p" /proc/self/cgroup | head -n 1); '
         '[ -n "$cg" ] || { echo "confinement: missing cgroup v2 path" >&2; exit 126; }; '
         'cgdir="/sys/fs/cgroup$cg"; '
+        'slicedir=$(dirname "$cgdir"); '
         'mem=$(cat "$cgdir/memory.max"); '
         'swap=$(cat "$cgdir/memory.swap.max"); '
+        'smem=$(cat "$slicedir/memory.max"); '
+        'sswap=$(cat "$slicedir/memory.swap.max"); '
         'pids=$(cat "$cgdir/pids.max"); '
         'cpu=$(cat "$cgdir/cpu.max"); '
         'io=$(cat "$cgdir/io.weight"); '
         f'[ "$mem" != "max" ] && [ "$mem" -le {int(memory_bytes)} ] || '
         '{ echo "confinement: memory.max not enforced ($mem)" >&2; exit 126; }; '
         '[ "$swap" = "0" ] || { echo "confinement: swap not zero ($swap)" >&2; exit 126; }; '
+        f'[ "$smem" != "max" ] && [ "$smem" -le {int(memory_bytes)} ] || '
+        '{ echo "confinement: job slice memory.max not enforced ($smem)" >&2; exit 126; }; '
+        '[ "$sswap" = "0" ] || { echo "confinement: job slice swap not zero ($sswap)" >&2; exit 126; }; '
         f'[ "$pids" != "max" ] && [ "$pids" -le {int(pids_max)} ] || '
         '{ echo "confinement: pids.max not enforced ($pids)" >&2; exit 126; }; '
         'case "$cpu" in max*) echo "confinement: cpu.max unbounded ($cpu)" >&2; exit 126;; esac; '
@@ -210,6 +215,27 @@ def _in_scope_verify_shell_snippet(memory_bytes, pids_max, fsize_blocks):
         f'ulimit -f {int(fsize_blocks)}; '
         'exec "$@"'
     )
+
+
+_DELETE_TREE_PY = """
+import os, shutil, sys
+base = os.path.abspath(sys.argv[1])
+def _force_writable(func, path, _exc):
+    if not os.path.islink(path):
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+        parent = os.path.dirname(path)
+        if parent and os.path.abspath(parent).startswith(base):
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+    func(path)
+if os.path.exists(base):
+    shutil.rmtree(base, onexc=_force_writable)
+"""
 
 
 _NS_PREPARE_STEP_PY = """
@@ -485,6 +511,21 @@ def probe_enforcement(
     }
 
 
+_VALID_STOPPED_STATE_PAIRS = frozenset({("inactive", "dead"), ("failed", "failed")})
+_VALID_ACTIVE_STATE_PAIRS = frozenset(
+    {
+        ("active", "active"),
+        ("active", "running"),
+        ("active", "abandoned"),
+        ("activating", "start"),
+        ("deactivating", "stop-sigterm"),
+        ("deactivating", "stop-sigkill"),
+        ("deactivating", "final-sigterm"),
+        ("deactivating", "final-sigkill"),
+    }
+)
+
+
 def _verify_unit_stopped(unit, *, timeout_seconds):
     """Return `(stopped_ok, residual_pids, unverified)` using strict fail-closed systemd checks."""
     check = subprocess.run(
@@ -517,9 +558,10 @@ def _verify_unit_stopped(unit, *, timeout_seconds):
     active_state = props["ActiveState"]
     sub_state = props["SubState"]
     cg = props["ControlGroup"]
+    state_pair = (active_state, sub_state)
 
     if load_state == "not-found":
-        if active_state != "inactive" or sub_state != "dead" or cg != "":
+        if state_pair != ("inactive", "dead") or cg != "":
             return False, -1, True
         return True, 0, False
 
@@ -527,8 +569,12 @@ def _verify_unit_stopped(unit, *, timeout_seconds):
         return False, -1, True
 
     residual = 0
-    if active_state not in ("inactive", "failed") or sub_state not in ("dead", "failed"):
+    if state_pair in _VALID_STOPPED_STATE_PAIRS:
+        pass
+    elif state_pair in _VALID_ACTIVE_STATE_PAIRS:
         residual += 1
+    else:
+        return False, -1, True
 
     if cg != "":
         if not cg.startswith("/"):
@@ -580,16 +626,62 @@ class IsolatedJobWorkspace:
         self._active_unit = None
         self._holder_proc = None
         self._holder_unit = None
+        self._job_slice = None
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
         self._units_launched = []
 
+    def _spawn_remove_tree(self, path):
+        """Spawn an isolated killable subprocess to remove `path` so teardown never outlives its deadline."""
+        return subprocess.Popen(
+            [sys.executable, "-c", _DELETE_TREE_PY, str(path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def _safe_claim_token(self):
+        return re.sub(r"[^a-zA-Z0-9]", "", str(self.claim_id))[:16] or "job"
+
     def _ensure_workspace_mounts(self):
         if self._holder_proc is not None and self._holder_proc.poll() is None:
             return
+        vcpus = max(1, int(self.limits.get("vcpus", 2)))
+        memory_mib = max(64, int(self.limits.get("memory_mib", 4096)))
+        pids_max = max(16, int(self.limits.get("pids_max", 512)))
         scratch_mib = max(1, int(self.limits.get("scratch_mib", 16384)))
         scratch_bytes = scratch_mib * 1024 * 1024
-        ws_unit = f"gp-act-{self.claim_id[:16]}-ws.scope"
+
+        # Place both the persistent tmpfs holder and every step under one bounded per-job systemd slice.
+        # Avoid extra hyphens in the leaf name so systemd does not create nested parent slices per claim.
+        safe_id = self._safe_claim_token()
+        job_slice = f"gpact-{safe_id}.slice"
+        self._job_slice = job_slice
+        prop_res = subprocess.run(
+            [
+                SYSTEMCTL_BIN,
+                "--user",
+                "set-property",
+                "--runtime",
+                job_slice,
+                f"MemoryMax={memory_mib}M",
+                "MemorySwapMax=0",
+                f"TasksMax={pids_max + 16}",
+                f"CPUQuota={vcpus * 100}%",
+                "IOWeight=100",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if prop_res.returncode != 0:
+            raise ConfinementError(
+                f"Failed to enforce job slice limits on {job_slice}: {prop_res.stderr.strip()}"
+            )
+
+        ws_unit = f"gp-act-{safe_id}-ws.scope"
         self._holder_unit = ws_unit
         self._units_launched.append(ws_unit)
 
@@ -598,7 +690,10 @@ class IsolatedJobWorkspace:
             "--user",
             "--scope",
             "--quiet",
+            f"--slice={job_slice}",
             f"--unit={ws_unit}",
+            "-p",
+            f"MemoryMax={memory_mib}M",
             "-p",
             "MemorySwapMax=0",
             "-p",
@@ -639,6 +734,12 @@ class IsolatedJobWorkspace:
                 _, err = proc.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
+            subprocess.run(
+                [SYSTEMCTL_BIN, "--user", "revert", job_slice],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
             raise ConfinementError(f"Failed to mount kernel-bounded workspace tmpfs: {err.strip()}")
         self._holder_proc = proc
 
@@ -664,7 +765,7 @@ class IsolatedJobWorkspace:
                 pass
 
     def _step_unit_name(self, ordinal):
-        return f"gp-act-{self.claim_id[:16]}-s{ordinal}.scope"
+        return f"gp-act-{self._safe_claim_token()}-s{ordinal}.scope"
 
     def run_shell_step(
         self,
@@ -799,6 +900,7 @@ class IsolatedJobWorkspace:
             "--user",
             "--scope",
             "--quiet",
+            f"--slice={self._job_slice}",
             f"--unit={unit}",
             "-p",
             f"MemoryMax={memory_mib}M",
@@ -977,7 +1079,11 @@ class IsolatedJobWorkspace:
                         pass
             self._holder_proc = None
 
-        for unit in self._units_launched:
+        units_to_check = list(self._units_launched)
+        if self._job_slice is not None:
+            units_to_check.append(self._job_slice)
+
+        for unit in units_to_check:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 timed_out = True
@@ -996,6 +1102,26 @@ class IsolatedJobWorkspace:
             except OSError:
                 unverified = True
                 continue
+
+            if unit == self._job_slice:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                try:
+                    subprocess.run(
+                        [SYSTEMCTL_BIN, "--user", "revert", unit],
+                        capture_output=True,
+                        text=True,
+                        timeout=min(5.0, max(0.1, remaining)),
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    break
+                except OSError:
+                    unverified = True
+                    continue
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1016,42 +1142,47 @@ class IsolatedJobWorkspace:
                 unverified = True
             elif not stopped_ok:
                 residual += max(1, unit_residual)
-
-        def _force_writable(func, path, _exc):
-            if not os.path.islink(path):
-                try:
-                    os.chmod(path, 0o700)
-                except OSError:
-                    pass
-                parent = os.path.dirname(path)
-                if parent and os.path.abspath(parent).startswith(os.path.abspath(str(self.base_dir))):
+            elif unit != self._job_slice:
+                remaining = deadline - time.monotonic()
+                if remaining > 0.1:
                     try:
-                        os.chmod(parent, 0o700)
-                    except OSError:
+                        subprocess.run(
+                            [SYSTEMCTL_BIN, "--user", "reset-failed", unit],
+                            capture_output=True,
+                            text=True,
+                            timeout=min(2.0, remaining),
+                            check=False,
+                        )
+                    except (OSError, subprocess.SubprocessError):
                         pass
-            func(path)
 
+        # Remove workspace via a killable subprocess so ZERO deletion work continues after deadline.
         workspace_removed = False
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             timed_out = True
         elif self.base_dir.exists():
-            rm_error = []
-
-            def _do_rmtree():
-                try:
-                    shutil.rmtree(self.base_dir, onexc=_force_writable)
-                except OSError as exc:
-                    rm_error.append(exc)
-
-            rm_thread = threading.Thread(target=_do_rmtree, daemon=True)
-            rm_thread.start()
-            rm_thread.join(timeout=max(0.01, deadline - time.monotonic()))
-            if rm_thread.is_alive() or time.monotonic() > deadline:
+            rm_proc = self._spawn_remove_tree(self.base_dir)
+            try:
+                rm_proc.wait(timeout=max(0.01, deadline - time.monotonic()))
+                if rm_proc.returncode == 0 and time.monotonic() <= deadline:
+                    workspace_removed = not self.base_dir.exists()
+                elif time.monotonic() > deadline:
+                    timed_out = True
+            except subprocess.TimeoutExpired:
                 timed_out = True
+                try:
+                    os.killpg(rm_proc.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        rm_proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    rm_proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
                 workspace_removed = False
-            elif not rm_error:
-                workspace_removed = not self.base_dir.exists()
         else:
             workspace_removed = True
 
@@ -1063,6 +1194,6 @@ class IsolatedJobWorkspace:
             "workspace_removed": (not timed_out) and workspace_removed,
             "scope_stopped": (not unverified) and (not timed_out) and (residual == 0),
             "residual_processes": -1 if (unverified or timed_out) else residual,
-            "units_checked": len(self._units_launched),
+            "units_checked": len(units_to_check),
             "cleanup_timed_out": timed_out,
         }

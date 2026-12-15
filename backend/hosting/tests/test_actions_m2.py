@@ -1582,6 +1582,24 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                     stderr="",
                 ),
             ),
+            (
+                "inconsistent_inactive_failed",
+                subprocess.CompletedProcess(
+                    ["systemctl"],
+                    0,
+                    stdout="LoadState=loaded\nActiveState=inactive\nSubState=failed\nControlGroup=\n",
+                    stderr="",
+                ),
+            ),
+            (
+                "inconsistent_failed_dead",
+                subprocess.CompletedProcess(
+                    ["systemctl"],
+                    0,
+                    stdout="LoadState=loaded\nActiveState=failed\nSubState=dead\nControlGroup=\n",
+                    stderr="",
+                ),
+            ),
         )
         for label, resp in bad_responses:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
@@ -1593,17 +1611,65 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                 self.assertFalse(proof["scope_stopped"], proof)
                 self.assertEqual(proof["residual_processes"], -1, proof)
 
-        # Slow shutil.rmtree exceeding cleanup timeout MUST fail closed
+        # Blocking cleanup deletion subprocess MUST be killed & reaped at deadline (zero continuing work)
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o700)
             ws_slow = IsolatedJobWorkspace(tmp, "claim-slow-rm-1234", "scope-slow-1", {})
+            launched = []
 
-            def _slow_rmtree(_path, **_kwargs):
-                time.sleep(0.4)
+            def _spawn_blocking(_path):
+                p = subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    start_new_session=True,
+                )
+                launched.append(p)
+                return p
 
-            with patch("workers.actions.confinement.shutil.rmtree", side_effect=_slow_rmtree):
+            with patch.object(ws_slow, "_spawn_remove_tree", side_effect=_spawn_blocking):
                 proof_slow = ws_slow.teardown(timeout_seconds=0.1)
+            self.assertEqual(len(launched), 1)
+            self.assertIsNotNone(launched[0].poll(), "cleanup subprocess was NOT killed before return")
             self.assertTrue(proof_slow["cleanup_timed_out"], proof_slow)
             self.assertFalse(proof_slow["workspace_removed"], proof_slow)
             self.assertFalse(proof_slow["scope_stopped"], proof_slow)
             self.assertEqual(proof_slow["residual_processes"], -1, proof_slow)
+
+    def test_persistent_workspace_memory_bounded_by_shared_job_slice(self):
+        from workers.actions.confinement import IsolatedJobWorkspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chmod(tmp, 0o700)
+            ws = IsolatedJobWorkspace(
+                tmp,
+                "claim-memcap-1234567",
+                "scope-memcap-1",
+                {"vcpus": 1, "memory_mib": 64, "pids_max": 64, "scratch_mib": 128},
+            )
+            try:
+                rc1, sig1, out1, _f1, _c1 = ws.run_shell_step(
+                    ordinal=1,
+                    shell="bash",
+                    script="dd if=/dev/urandom of=/workspace/f1 bs=1M count=40 2>/dev/null\n",
+                    env={},
+                    timeout_seconds=20,
+                )
+                self.assertEqual(rc1, 0, out1)
+                self.assertIsNone(sig1)
+
+                # Second 40 MiB write pushes combined job slice past 64 MiB -> MUST fail/OOM
+                rc2, sig2, out2, _f2, _c2 = ws.run_shell_step(
+                    ordinal=2,
+                    shell="bash",
+                    script="dd if=/dev/urandom of=/workspace/f2 bs=1M count=40 2>/dev/null\n",
+                    env={},
+                    timeout_seconds=20,
+                )
+                self.assertTrue(
+                    rc2 != 0 or sig2 is not None,
+                    f"expected shared 64 MiB job slice cap to reject 80 MiB tmpfs, got rc={rc2} sig={sig2} out={out2}",
+                )
+            finally:
+                proof = ws.teardown()
+                self.assertTrue(proof["workspace_removed"], proof)
+                self.assertTrue(proof["scope_stopped"], proof)
+                self.assertEqual(proof["residual_processes"], 0, proof)
