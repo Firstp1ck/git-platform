@@ -1754,6 +1754,7 @@ class ActionPool(models.Model):
     run_timeout_seconds = models.PositiveIntegerField(default=7200)
     setup_timeout_seconds = models.PositiveIntegerField(default=120)
     cleanup_timeout_seconds = models.PositiveIntegerField(default=60)
+    policy_revision = models.CharField(max_length=64, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1784,6 +1785,7 @@ class ActionSupervisor(models.Model):
 
     pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT, related_name="supervisors")
     name = models.CharField(max_length=64)
+    machine_id = models.CharField(max_length=128)
     token_digest = models.CharField(max_length=64, unique=True)
     enabled = models.BooleanField(default=True)
     protocol_version = models.PositiveIntegerField(default=1)
@@ -1801,10 +1803,12 @@ class ActionSupervisor(models.Model):
 
 
 class ActionJob(models.Model):
-    """Authorized job unit inside an ActionAttempt with immutable plan and terminal publication."""
+    """Authorized job unit inside an ActionAttempt with immutable plan, pool policy, and terminal publication."""
 
     attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="jobs")
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    pool_policy_revision = models.CharField(max_length=64)
     call_path = models.CharField(max_length=255, default=".")
     job_id = models.CharField(max_length=128)
     matrix_key = models.CharField(max_length=128, default="")
@@ -1834,7 +1838,7 @@ class ActionJob(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=["status", "runner_label", "id"]),
+            models.Index(fields=["pool", "status", "runner_label", "id"]),
             models.Index(fields=["repo", "status", "id"]),
         ]
 
@@ -1857,6 +1861,7 @@ class JobAttempt(models.Model):
     permit_consumed_at = models.DateTimeField(null=True)
     heartbeat_at = models.DateTimeField()
     lease_expires_at = models.DateTimeField(db_index=True)
+    job_deadline_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=24, default="leased")
     reason = models.CharField(max_length=64, default="leased")
     cleanup_verified = models.BooleanField(default=False)

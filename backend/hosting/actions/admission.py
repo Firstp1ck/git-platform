@@ -136,7 +136,7 @@ def admit(
     return attempt
 
 
-def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False):
+def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False, allow_recovery=False):
     """Recheck durable attempt status, owner, generations, policy identity, and manual credential.
 
     Always reloads the attempt, repository, owner, and mode from the database
@@ -149,6 +149,8 @@ def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False):
         allowed.add("waiting")
     if allow_active:
         allowed.update(("leased", "running", "cleaning", "cancelling"))
+    if allow_recovery:
+        allowed.add("recovery_required")
 
     with transaction.atomic():
         current = (

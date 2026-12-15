@@ -1,8 +1,10 @@
 """Exclusive owner of ActionStep, ActionObservation, ActionLogChunk, and terminal result derivation.
 
 Only the control plane derives terminal job and attempt status after verifying
-the full expected step sequence, authenticated supervisor identity, active
-claim generation, cleanup proof, and revalidated authorization.
+permit consumption, ordered irreversible step lifecycle evidence, independently
+validated skips, verified cleanup proof, and revalidated authorization. Raw log
+text is stored only in expirable ActionLogChunk rows, never duplicated in
+immutable ActionObservation payloads.
 """
 
 import re
@@ -37,6 +39,17 @@ def sanitize_log_text(raw):
     return text
 
 
+def _redacted_observation_payload(payload):
+    """Strip expirable raw log bytes from immutable ActionObservation rows while keeping digests."""
+    if "log" not in payload or not isinstance(payload["log"], str):
+        return payload
+    stored = {k: v for k, v in payload.items() if k != "log"}
+    raw = payload["log"].encode("utf-8")
+    stored["log_sha256"] = validator.sha256_bytes(raw)
+    stored["log_bytes"] = len(raw)
+    return stored
+
+
 def _append_log_chunk(claim, *, phase, step_ordinal, text):
     """Append a bounded sanitized log chunk (unpublished until cleanup + final checks)."""
     clean = sanitize_log_text(text)
@@ -51,7 +64,6 @@ def _append_log_chunk(claim, *, phase, step_ordinal, text):
     raw_bytes = clean.encode("utf-8")
     truncated = False
     if remaining == 0:
-        # Record a single truncation marker if not already truncated.
         last = ActionLogChunk.objects.filter(claim=claim).order_by("-seq").first()
         if last is not None and last.truncated:
             return None
@@ -88,18 +100,26 @@ def _append_log_chunk(claim, *, phase, step_ordinal, text):
 
 
 def _enter_recovery(claim, reason, quarantine_reason):
+    """Idempotently transition active claim/job/attempt to recovery_required and quarantine resource."""
     now = timezone.now()
-    if claim.status not in ("completed", "failed", "cancelled", "fenced"):
+    if claim.status not in ("recovery_required", "completed", "failed", "cancelled", "fenced"):
         claim.status = "recovery_required"
         claim.reason = reason
         claim.save(update_fields=["status", "reason"])
     job = claim.job
-    if job.status not in ("succeeded", "failed", "cancelled", "skipped"):
+    if job.status not in ("recovery_required", "succeeded", "failed", "cancelled", "skipped"):
         job.status = "recovery_required"
         job.reason = reason
         job.save(update_fields=["status", "reason"])
     attempt = job.attempt
-    if attempt.status not in ("succeeded", "failed", "cancelled", "invalidated", "rejected"):
+    if attempt.status not in (
+        "recovery_required",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "invalidated",
+        "rejected",
+    ):
         attempt.status = "recovery_required"
         attempt.reason = reason
         attempt.save(update_fields=["status", "reason"])
@@ -117,6 +137,73 @@ def _enter_recovery(claim, reason, quarantine_reason):
 def _expected_step_map(job):
     steps = (job.plan or {}).get("steps") or []
     return {int(s["ordinal"]): s for s in steps}
+
+
+def _eval_control_expr(expr, ctx):
+    """Control-plane evaluator for independently validating M2 step skip conditions."""
+    expr = expr.strip()
+    if expr == "true":
+        return True
+    if expr == "false":
+        return False
+    if expr == "success()":
+        return not ctx["cancelled"] and not ctx["failed"]
+    if expr == "failure()":
+        return not ctx["cancelled"] and ctx["failed"]
+    if expr == "always()":
+        return True
+    if expr == "cancelled()":
+        return bool(ctx["cancelled"])
+    if (expr.startswith("'") and expr.endswith("'")) or (expr.startswith('"') and expr.endswith('"')):
+        return expr[1:-1]
+    for op in ("==", "!="):
+        if op in expr:
+            lhs, _, rhs = expr.partition(op)
+            lv = _eval_control_expr(lhs, ctx)
+            rv = _eval_control_expr(rhs, ctx)
+            eq = str(lv) == str(rv)
+            return eq if op == "==" else not eq
+    parts = expr.split(".")
+    if len(parts) == 2 and parts[0] == "inputs":
+        return ctx["inputs"].get(parts[1], "")
+    if len(parts) == 4 and parts[0] == "steps" and parts[2] == "outputs":
+        return (ctx["steps"].get(parts[1]) or {}).get("outputs", {}).get(parts[3], "")
+    if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("outcome", "conclusion"):
+        return (ctx["steps"].get(parts[1]) or {}).get(parts[2], "")
+    return None
+
+
+def _can_skip_step(job, spec, prior_steps, cancelled):
+    """Return True only when the control plane independently confirms a step may be skipped."""
+    failed = any(s.conclusion == "failure" for s in prior_steps)
+    if_expr = spec.get("if_expr")
+    if if_expr is None or not str(if_expr).strip():
+        # Unconditional step may ONLY be skipped if a prior step failed or the job was cancelled.
+        return failed or cancelled
+    raw = str(if_expr).strip()
+    if raw.startswith("${{") and raw.endswith("}}"):
+        raw = raw[3:-2].strip()
+    steps_ctx = {}
+    for s in prior_steps:
+        if s.step_id:
+            steps_ctx[s.step_id] = {
+                "outcome": s.outcome,
+                "conclusion": s.conclusion,
+                "outputs": s.outputs or {},
+            }
+    ctx = {
+        "inputs": (job.plan or {}).get("inputs") or {},
+        "steps": steps_ctx,
+        "failed": failed,
+        "cancelled": cancelled,
+    }
+    evaluated = _eval_control_expr(raw, ctx)
+    if evaluated is None:
+        # Unknown/deferred dynamic expression (e.g. env.*): cannot independently disprove skip.
+        return True
+    if isinstance(evaluated, bool):
+        return not evaluated
+    return not (bool(evaluated) and str(evaluated).lower() != "false")
 
 
 def record_observation(
@@ -144,6 +231,7 @@ def record_observation(
     payload_digest = validator.sha256_bytes(
         validator.canonical_json(payload).encode("utf-8")
     )
+    stored_payload = _redacted_observation_payload(payload)
 
     deferred_error = None
     response_payload = None
@@ -223,32 +311,49 @@ def record_observation(
                     message_id=message_id,
                     kind=kind,
                     payload_digest=payload_digest,
-                    payload=payload,
+                    payload=stored_payload,
                 )
                 claim.last_sequence = sequence
                 claim.heartbeat_at = now
-                claim.lease_expires_at = now + timedelta(seconds=workers.LEASE_SECONDS)
+                next_lease = now + timedelta(seconds=workers.LEASE_SECONDS)
+                if claim.job_deadline_at is not None:
+                    hard_stop = claim.job_deadline_at + timedelta(
+                        seconds=claim.pool.cleanup_timeout_seconds
+                    )
+                    next_lease = min(next_lease, hard_stop)
+                claim.lease_expires_at = next_lease
                 claim.save(update_fields=["last_sequence", "heartbeat_at", "lease_expires_at"])
 
                 job = claim.job
                 attempt = job.attempt
                 expected_map = _expected_step_map(job)
+                expected_ordinals = sorted(expected_map)
 
                 if kind == "launch_ack":
                     permit_id = payload.get("permit_id")
-                    if not claim.permit_id or permit_id != claim.permit_id:
+                    if not claim.permit_id or permit_id != claim.permit_id or claim.permit_consumed_at is not None:
                         _enter_recovery(claim, "unpermitted_launch", "launch_without_valid_permit")
                         deferred_error = Problem(
                             409,
                             "actions_unpermitted_launch",
-                            "Launch acknowledgement does not match the issued single-use permit.",
+                            "Launch acknowledgement does not match an unconsumed single-use permit.",
                         )
                     else:
+                        limits = (job.plan or {}).get("limits") or {}
+                        job_sec = int(limits.get("job_timeout_seconds") or claim.pool.job_timeout_seconds)
+                        run_sec = int(limits.get("run_timeout_seconds") or claim.pool.run_timeout_seconds)
+                        job_dl = min(
+                            now + timedelta(seconds=job_sec),
+                            attempt.created_at + timedelta(seconds=run_sec),
+                        )
                         claim.permit_consumed_at = now
+                        claim.job_deadline_at = job_dl
                         if claim.status == "leased":
                             claim.status = "running"
                             claim.reason = "running"
-                        claim.save(update_fields=["permit_consumed_at", "status", "reason"])
+                        claim.save(
+                            update_fields=["permit_consumed_at", "job_deadline_at", "status", "reason"]
+                        )
                         if job.status == "leased":
                             job.status = "running"
                             job.reason = "running"
@@ -260,45 +365,69 @@ def record_observation(
                             attempt.save(update_fields=["status", "reason"])
 
                 elif kind == "step_start":
+                    ordinal = int(payload.get("ordinal") or 0)
+                    phase = payload.get("phase") or "main"
+                    if phase not in ("setup", "main", "post"):
+                        raise invalid(f"Unsupported step phase {phase!r}.")
+                    spec = expected_map.get(ordinal) if phase == "main" else None
+                    existing_step = ActionStep.objects.filter(
+                        claim=claim, phase=phase, ordinal=ordinal
+                    ).first()
+                    prior_ok = all(
+                        ActionStep.objects.filter(
+                            claim=claim,
+                            phase="main",
+                            ordinal=p,
+                            status__in=("completed", "failed", "skipped", "cancelled"),
+                        ).exists()
+                        for p in expected_ordinals
+                        if p < ordinal
+                    )
                     if claim.permit_consumed_at is None:
                         _enter_recovery(claim, "step_before_permit", "step_start_before_launch_ack")
                         deferred_error = Problem(
-                            409,
-                            "actions_unpermitted_step",
-                            "Step started before permit acknowledgement.",
+                            409, "actions_unpermitted_step", "Step started before permit acknowledgement."
+                        )
+                    elif existing_step is not None or (phase == "main" and (spec is None or not prior_ok)):
+                        _enter_recovery(claim, "invalid_step_order", f"invalid_step_start_{ordinal}")
+                        deferred_error = Problem(
+                            409, "actions_invalid_step_order", "Step start violates expected step order or duplicates a step."
                         )
                     else:
-                        ordinal = int(payload.get("ordinal") or 0)
-                        phase = payload.get("phase") or "main"
-                        spec = expected_map.get(ordinal) if phase == "main" else None
-                        name = (spec["name"] if spec else payload.get("name")) or f"Step {ordinal}"
-                        step_id = (spec["id"] if spec else payload.get("step_id")) or ""
-                        ActionStep.objects.update_or_create(
+                        ActionStep.objects.create(
+                            job=job,
                             claim=claim,
                             phase=phase,
                             ordinal=ordinal,
-                            defaults={
-                                "job": job,
-                                "step_id": step_id,
-                                "name": name,
-                                "expected": spec is not None,
-                                "status": "running",
-                                "started_at": now,
-                            },
+                            step_id=(spec["id"] if spec else payload.get("step_id")) or "",
+                            name=(spec["name"] if spec else payload.get("name")) or f"Step {ordinal}",
+                            expected=spec is not None,
+                            status="running",
+                            started_at=now,
                         )
 
                 elif kind == "step_end":
+                    ordinal = int(payload.get("ordinal") or 0)
+                    phase = payload.get("phase") or "main"
+                    if phase not in ("setup", "main", "post"):
+                        raise invalid(f"Unsupported step phase {phase!r}.")
+                    spec = expected_map.get(ordinal) if phase == "main" else None
+                    step = ActionStep.objects.filter(
+                        claim=claim, phase=phase, ordinal=ordinal
+                    ).first()
                     if claim.permit_consumed_at is None:
                         _enter_recovery(claim, "step_before_permit", "step_end_before_launch_ack")
                         deferred_error = Problem(
+                            409, "actions_unpermitted_step", "Step ended before permit acknowledgement."
+                        )
+                    elif step is None or step.status != "running":
+                        _enter_recovery(claim, "unmatched_step_end", f"unmatched_step_end_{ordinal}")
+                        deferred_error = Problem(
                             409,
-                            "actions_unpermitted_step",
-                            "Step ended before permit acknowledgement.",
+                            "actions_unmatched_step_end",
+                            "Step end requires a matching active step_start and cannot overwrite completed steps.",
                         )
                     else:
-                        ordinal = int(payload.get("ordinal") or 0)
-                        phase = payload.get("phase") or "main"
-                        spec = expected_map.get(ordinal) if phase == "main" else None
                         exit_code = payload.get("exit_code")
                         signal_num = payload.get("signal_num")
                         cancelled = bool(payload.get("cancelled"))
@@ -318,23 +447,23 @@ def record_observation(
                             conclusion = "success" if continue_on_error else "failure"
                             step_status = "completed" if continue_on_error else "failed"
 
-                        ActionStep.objects.update_or_create(
-                            claim=claim,
-                            phase=phase,
-                            ordinal=ordinal,
-                            defaults={
-                                "job": job,
-                                "step_id": (spec["id"] if spec else payload.get("step_id")) or "",
-                                "name": (spec["name"] if spec else payload.get("name")) or f"Step {ordinal}",
-                                "expected": spec is not None,
-                                "status": step_status,
-                                "outcome": outcome,
-                                "conclusion": conclusion,
-                                "exit_code": exit_code if isinstance(exit_code, int) else None,
-                                "signal_num": signal_num if isinstance(signal_num, int) else None,
-                                "outputs": outputs,
-                                "finished_at": now,
-                            },
+                        step.status = step_status
+                        step.outcome = outcome
+                        step.conclusion = conclusion
+                        step.exit_code = exit_code if isinstance(exit_code, int) else None
+                        step.signal_num = signal_num if isinstance(signal_num, int) else None
+                        step.outputs = outputs
+                        step.finished_at = now
+                        step.save(
+                            update_fields=[
+                                "status",
+                                "outcome",
+                                "conclusion",
+                                "exit_code",
+                                "signal_num",
+                                "outputs",
+                                "finished_at",
+                            ]
                         )
                         log_text = payload.get("log")
                         if isinstance(log_text, str) and log_text:
@@ -343,22 +472,56 @@ def record_observation(
                 elif kind == "step_skip":
                     ordinal = int(payload.get("ordinal") or 0)
                     phase = payload.get("phase") or "main"
+                    if phase not in ("setup", "main", "post"):
+                        raise invalid(f"Unsupported step phase {phase!r}.")
                     spec = expected_map.get(ordinal) if phase == "main" else None
-                    ActionStep.objects.update_or_create(
-                        claim=claim,
-                        phase=phase,
-                        ordinal=ordinal,
-                        defaults={
-                            "job": job,
-                            "step_id": (spec["id"] if spec else payload.get("step_id")) or "",
-                            "name": (spec["name"] if spec else payload.get("name")) or f"Step {ordinal}",
-                            "expected": spec is not None,
-                            "status": "skipped",
-                            "outcome": "skipped",
-                            "conclusion": "skipped",
-                            "finished_at": now,
-                        },
+                    existing_step = ActionStep.objects.filter(
+                        claim=claim, phase=phase, ordinal=ordinal
+                    ).first()
+                    prior_steps = list(
+                        ActionStep.objects.filter(claim=claim, phase="main", ordinal__lt=ordinal).order_by(
+                            "ordinal"
+                        )
                     )
+                    prior_ok = len(prior_steps) == sum(1 for p in expected_ordinals if p < ordinal) and all(
+                        s.status in ("completed", "failed", "skipped", "cancelled") for s in prior_steps
+                    )
+                    timed_out = (
+                        claim.job_deadline_at is not None and now >= claim.job_deadline_at
+                    )
+                    cancelled = bool(job.cancel_requested or claim.status == "cancelling" or timed_out)
+
+                    if claim.permit_consumed_at is None:
+                        _enter_recovery(claim, "step_before_permit", "step_skip_before_launch_ack")
+                        deferred_error = Problem(
+                            409, "actions_unpermitted_step", "Step skip requires an acknowledged launch permit."
+                        )
+                    elif existing_step is not None or (phase == "main" and (spec is None or not prior_ok)):
+                        _enter_recovery(claim, "invalid_step_order", f"invalid_step_skip_{ordinal}")
+                        deferred_error = Problem(
+                            409, "actions_invalid_step_order", "Step skip violates expected order or duplicates a step."
+                        )
+                    elif phase == "main" and not _can_skip_step(job, spec, prior_steps, cancelled):
+                        _enter_recovery(claim, "invalid_step_skip", f"unjustified_step_skip_{ordinal}")
+                        deferred_error = Problem(
+                            409,
+                            "actions_invalid_step_skip",
+                            "Unconditional step cannot be skipped without prior failure or cancellation.",
+                        )
+                    else:
+                        ActionStep.objects.create(
+                            job=job,
+                            claim=claim,
+                            phase=phase,
+                            ordinal=ordinal,
+                            step_id=(spec["id"] if spec else payload.get("step_id")) or "",
+                            name=(spec["name"] if spec else payload.get("name")) or f"Step {ordinal}",
+                            expected=spec is not None,
+                            status="skipped",
+                            outcome="skipped",
+                            conclusion="skipped",
+                            finished_at=now,
+                        )
 
                 elif kind == "cleanup_proof":
                     verified = bool(
@@ -385,32 +548,52 @@ def record_observation(
 
                 elif kind == "complete":
                     # Only the control plane derives terminal state — never trust supervisor claimed_status!
+                    timed_out = bool(
+                        job.reason == "job_timeout"
+                        or claim.reason == "job_timeout"
+                        or (claim.job_deadline_at is not None and now >= claim.job_deadline_at)
+                    )
+                    cancelled = bool(job.cancel_requested or claim.status == "cancelling")
                     if not claim.cleanup_verified:
                         _enter_recovery(claim, "missing_cleanup_proof", "complete_without_cleanup_proof")
+                    elif claim.permit_consumed_at is None and not cancelled:
+                        _enter_recovery(claim, "unpermitted_completion", "complete_without_permit")
                     else:
                         observed_main = {
                             s.ordinal: s
                             for s in ActionStep.objects.filter(claim=claim, phase="main")
                         }
-                        expected_ordinals = [int(x) for x in (job.plan or {}).get("expected_steps") or []]
-                        cancelled = bool(job.cancel_requested or claim.status == "cancelling")
-
-                        missing_steps = [
+                        missing_or_unverified = [
                             ord_num
                             for ord_num in expected_ordinals
                             if ord_num not in observed_main
-                            or observed_main[ord_num].status not in ("completed", "failed", "skipped", "cancelled")
+                            or observed_main[ord_num].status
+                            not in ("completed", "failed", "skipped", "cancelled")
+                            or (
+                                observed_main[ord_num].status != "skipped"
+                                and (
+                                    observed_main[ord_num].started_at is None
+                                    or observed_main[ord_num].finished_at is None
+                                )
+                            )
                         ]
-                        if missing_steps and not cancelled:
+                        if missing_or_unverified and not (cancelled or timed_out):
                             _enter_recovery(
                                 claim,
                                 "incomplete_step_sequence",
-                                f"missing_expected_steps_{','.join(str(x) for x in missing_steps)}",
+                                f"missing_expected_steps_{','.join(str(x) for x in missing_or_unverified)}",
                             )
                         else:
                             authority_ok = admission.revalidate_attempt(attempt, allow_active=True)
 
-                            if cancelled or any(s.conclusion == "cancelled" for s in observed_main.values()):
+                            if timed_out and job.reason != "cancel_requested":
+                                final_claim = "failed"
+                                final_job = "failed"
+                                final_conclusion = "failure"
+                                final_reason = "job_timeout"
+                            elif cancelled or any(
+                                s.conclusion == "cancelled" for s in observed_main.values()
+                            ):
                                 final_claim = "cancelled"
                                 final_job = "cancelled"
                                 final_conclusion = "cancelled"
@@ -463,13 +646,17 @@ def record_observation(
                                 )
 
                 if deferred_error is None:
+                    obs_timed_out = bool(
+                        claim.job_deadline_at is not None and now >= claim.job_deadline_at
+                    )
                     response_payload = {
                         "ok": True,
                         "deduplicated": False,
                         "sequence": sequence,
                         "claim_status": claim.status,
                         "job_status": job.status,
-                        "cancel_requested": bool(job.cancel_requested),
+                        "cancel_requested": bool(job.cancel_requested or obs_timed_out),
+                        "timed_out": obs_timed_out,
                     }
 
     if deferred_error is not None:

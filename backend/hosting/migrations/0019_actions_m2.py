@@ -210,6 +210,8 @@ def m2_guards():
         "INSERT ON hosting_actionjob",
         f"""
         NOT EXISTS(SELECT 1 FROM hosting_actionattempt a WHERE a.id=NEW.attempt_id AND a.repo_id=NEW.repo_id)
+        OR NOT EXISTS(SELECT 1 FROM hosting_actionpool p WHERE p.id=NEW.pool_id AND p.policy_revision=NEW.pool_policy_revision)
+        OR {bad_hex('pool_policy_revision', 64)}
         OR {bad_hex('job_digest', 64)}
         OR json_type(NEW.plan) != 'object'
         OR NEW.status NOT IN ('waiting', 'skipped')
@@ -220,7 +222,7 @@ def m2_guards():
         "action_job_transition",
         "UPDATE ON hosting_actionjob",
         changed(
-            "id attempt_id repo_id call_path job_id matrix_key runner_label job_digest plan created_at"
+            "id attempt_id repo_id pool_id pool_policy_revision call_path job_id matrix_key runner_label job_digest plan created_at"
         )
         + """
         OR (OLD.status IN ('succeeded', 'failed', 'cancelled', 'skipped') AND NEW.status != OLD.status)
@@ -235,6 +237,12 @@ def m2_guards():
         """,
     )
 
+    yield guard(
+        "action_supervisor_immutable",
+        "UPDATE ON hosting_actionsupervisor",
+        changed("id pool_id name machine_id token_digest created_at"),
+    )
+
     yield guard("actions_keep_jobattempt", "DELETE ON hosting_jobattempt")
     yield guard(
         "job_attempt_append",
@@ -242,11 +250,13 @@ def m2_guards():
         f"""
         NOT EXISTS(
             SELECT 1 FROM hosting_actionjob j
+            JOIN hosting_actionpool p ON p.id=j.pool_id
             WHERE j.id=NEW.job_id AND j.repo_id=NEW.repo_id AND j.job_digest=NEW.job_digest
+              AND j.pool_id=NEW.pool_id AND j.pool_policy_revision=p.policy_revision
         )
         OR NOT EXISTS(
             SELECT 1 FROM hosting_actionsupervisor s
-            WHERE s.id=NEW.supervisor_id AND s.pool_id=NEW.pool_id
+            WHERE s.id=NEW.supervisor_id AND s.pool_id=NEW.pool_id AND s.machine_id=NEW.machine_id
         )
         OR NEW.generation != 1 + coalesce(
             (SELECT max(generation) FROM hosting_jobattempt WHERE job_id=NEW.job_id),
@@ -272,6 +282,7 @@ def m2_guards():
         OR (OLD.permit_id IS NOT NULL AND (NEW.permit_id IS NULL OR NEW.permit_id != OLD.permit_id))
         OR (NEW.permit_id IS NOT NULL AND {bad_hex('permit_id', 32)})
         OR (OLD.permit_message_id IS NOT NULL AND NEW.permit_message_id != OLD.permit_message_id)
+        OR (OLD.job_deadline_at IS NOT NULL AND NEW.job_deadline_at != OLD.job_deadline_at)
         OR NEW.last_sequence < OLD.last_sequence
         OR json_type(NEW.cleanup_proof) != 'object'
         OR OLD.status IN ('completed', 'failed', 'cancelled', 'fenced')
@@ -281,6 +292,14 @@ def m2_guards():
         OR (OLD.status = 'cleaning' AND NEW.status NOT IN ('cleaning', 'completed', 'failed', 'cancelled', 'recovery_required', 'fenced'))
         OR (OLD.status = 'recovery_required' AND NEW.status NOT IN ('recovery_required', 'failed', 'cancelled', 'fenced'))
         """,
+    )
+
+    yield guard("actions_keep_actionstep", "DELETE ON hosting_actionstep")
+    yield guard(
+        "action_step_transition",
+        "UPDATE ON hosting_actionstep",
+        changed("id job_id claim_id ordinal phase expected")
+        + " OR OLD.status IN ('completed', 'failed', 'skipped', 'cancelled')",
     )
 
     yield guard("actions_keep_actionobservation", "DELETE ON hosting_actionobservation")
@@ -333,6 +352,7 @@ class Migration(migrations.Migration):
                         verbose_name="ID",
                     ),
                 ),
+                ("pool_policy_revision", models.CharField(max_length=64)),
                 ("call_path", models.CharField(default=".", max_length=255)),
                 ("job_id", models.CharField(max_length=128)),
                 ("matrix_key", models.CharField(default="", max_length=128)),
@@ -429,6 +449,7 @@ class Migration(migrations.Migration):
                 ("run_timeout_seconds", models.PositiveIntegerField(default=7200)),
                 ("setup_timeout_seconds", models.PositiveIntegerField(default=120)),
                 ("cleanup_timeout_seconds", models.PositiveIntegerField(default=60)),
+                ("policy_revision", models.CharField(default="", max_length=64)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
             ],
         ),
@@ -491,6 +512,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("name", models.CharField(max_length=64)),
+                ("machine_id", models.CharField(max_length=128)),
                 ("token_digest", models.CharField(max_length=64, unique=True)),
                 ("enabled", models.BooleanField(default=True)),
                 ("protocol_version", models.PositiveIntegerField(default=1)),
@@ -521,6 +543,7 @@ class Migration(migrations.Migration):
                 ("permit_consumed_at", models.DateTimeField(null=True)),
                 ("heartbeat_at", models.DateTimeField()),
                 ("lease_expires_at", models.DateTimeField(db_index=True)),
+                ("job_deadline_at", models.DateTimeField(null=True)),
                 ("status", models.CharField(default="leased", max_length=24)),
                 ("reason", models.CharField(default="leased", max_length=64)),
                 ("cleanup_verified", models.BooleanField(default=False)),
@@ -585,6 +608,13 @@ class Migration(migrations.Migration):
                 on_delete=django.db.models.deletion.PROTECT,
                 related_name="jobs",
                 to="hosting.actionattempt",
+            ),
+        ),
+        migrations.AddField(
+            model_name="actionjob",
+            name="pool",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.PROTECT, to="hosting.actionpool"
             ),
         ),
         migrations.AddField(
@@ -729,8 +759,8 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="actionjob",
             index=models.Index(
-                fields=["status", "runner_label", "id"],
-                name="hosting_act_status_642509_idx",
+                fields=["pool", "status", "runner_label", "id"],
+                name="hosting_act_pool_id_0248aa_idx",
             ),
         ),
         migrations.AddIndex(

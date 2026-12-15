@@ -1,6 +1,7 @@
 """Enroll or update a Linux Actions execution pool and optionally issue a supervisor token."""
 
 import json
+import socket
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -30,6 +31,11 @@ class Command(BaseCommand):
         parser.add_argument("--egress-policy", default="deny", choices=("deny", "gateway_only"))
         parser.add_argument("--max-concurrent-jobs", type=int, default=1)
         parser.add_argument("--supervisor", default="", help="Enroll a new supervisor name and print its token once.")
+        parser.add_argument(
+            "--machine-id",
+            default="",
+            help="Durable machine identity bound to the enrolled supervisor (defaults to hostname).",
+        )
 
     def handle(self, *args, **options):
         labels = [x.strip() for x in options["labels"].split(",") if x.strip()]
@@ -57,8 +63,12 @@ class Command(BaseCommand):
             )
             output = {"pool": pool.name, "enabled": pool.enabled, "labels": pool.labels}
             if options["supervisor"]:
-                sup, raw_token = workers.enroll_supervisor(pool, options["supervisor"])
+                machine_id = options["machine_id"].strip() or socket.gethostname()
+                sup, raw_token = workers.enroll_supervisor(
+                    pool, options["supervisor"], machine_id=machine_id
+                )
                 output["supervisor"] = sup.name
+                output["machine_id"] = sup.machine_id
                 output["token"] = raw_token
         except Problem as err:
             raise CommandError(f"{err.code}: {err.detail}") from None

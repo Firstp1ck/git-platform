@@ -134,15 +134,24 @@ def execute_claimed_job(
     machine_id,
     scope_id,
     scratch_root,
+    rootfs_dir=None,
     workspace_factory=IsolatedJobWorkspace,
 ):
     """Obtain single-use permit, run steps inside isolated workspace with heartbeat watchdog, and tear down."""
     claim_id = claim_info["claim_id"]
     job_digest = claim_info["job_digest"]
     plan = claim_info["plan"]
+    limits = plan.get("limits") or {}
     lease_seconds = int(claim_info.get("lease_seconds", 30))
     heartbeat_seconds = int(claim_info.get("heartbeat_seconds", 10))
-    lease_deadline = time.monotonic() + lease_seconds
+    setup_timeout = max(1, int(limits.get("setup_timeout_seconds") or 120))
+    job_timeout = max(1, int(limits.get("job_timeout_seconds") or 1800))
+    run_timeout = max(1, int(limits.get("run_timeout_seconds") or 7200))
+    cleanup_timeout = max(1, int(limits.get("cleanup_timeout_seconds") or 60))
+    effective_job_timeout = min(job_timeout, run_timeout)
+
+    setup_deadline = time.monotonic() + setup_timeout
+    lease_deadline = min(time.monotonic() + lease_seconds, setup_deadline)
 
     permit = client.request_permit(
         claim_id,
@@ -170,9 +179,14 @@ def execute_claimed_job(
         lease_deadline = time.monotonic() + lease_seconds
         return res
 
-    ws = workspace_factory(scratch_root, claim_id, scope_id, plan.get("limits") or {})
+    if rootfs_dir is not None:
+        ws = workspace_factory(scratch_root, claim_id, scope_id, limits, rootfs_dir=rootfs_dir)
+    else:
+        ws = workspace_factory(scratch_root, claim_id, scope_id, limits)
     stop_hb = threading.Event()
     watchdog_tripped = threading.Event()
+    server_cancelled = threading.Event()
+    server_timed_out = threading.Event()
 
     def _heartbeat_loop():
         nonlocal lease_deadline
@@ -185,7 +199,11 @@ def execute_claimed_job(
                     lease_deadline=lease_deadline,
                 )
                 lease_deadline = time.monotonic() + lease_seconds
-                if hb.get("cancel_requested"):
+                if hb.get("timed_out"):
+                    server_timed_out.set()
+                    ws.request_cancel()
+                elif hb.get("cancel_requested"):
+                    server_cancelled.set()
                     ws.request_cancel()
             except (ControlPlaneError, TimeoutError, OSError):
                 watchdog_tripped.set()
@@ -197,7 +215,12 @@ def execute_claimed_job(
 
     try:
         ack = next_obs("launch_ack", {"permit_id": permit_id})
-        if ack.get("cancel_requested"):
+        job_deadline = time.monotonic() + effective_job_timeout
+        if ack.get("timed_out"):
+            server_timed_out.set()
+            ws.request_cancel()
+        elif ack.get("cancel_requested"):
+            server_cancelled.set()
             ws.request_cancel()
 
         job_env = {}
@@ -225,7 +248,36 @@ def execute_claimed_job(
         for step in plan.get("steps") or []:
             ordinal = int(step["ordinal"])
             step_id = step.get("id") or ""
-            ctx["cancelled"] = ws._cancelled.is_set() or watchdog_tripped.is_set()
+            remaining_job = job_deadline - time.monotonic()
+            if remaining_job <= 0:
+                ws.request_cancel()
+                if not ctx["failed"] and not server_timed_out.is_set() and not server_cancelled.is_set():
+                    # Align with server wall clock so control plane records job_timeout before step_skip.
+                    for _ in range(4):
+                        try:
+                            hb = client.heartbeat(
+                                claim_id,
+                                message_id=f"hb-{claim_id}-{secrets.token_hex(6)}",
+                                lease_deadline=lease_deadline,
+                            )
+                            if hb.get("timed_out"):
+                                server_timed_out.set()
+                                break
+                            if hb.get("cancel_requested"):
+                                server_cancelled.set()
+                                break
+                        except (ControlPlaneError, TimeoutError, OSError):
+                            watchdog_tripped.set()
+                            break
+                        time.sleep(0.05)
+
+            ctx["cancelled"] = (
+                ws._cancelled.is_set()
+                or watchdog_tripped.is_set()
+                or server_cancelled.is_set()
+                or server_timed_out.is_set()
+                or remaining_job <= 0
+            )
 
             if not evaluate_step_condition(step.get("if_expr"), ctx):
                 next_obs("step_skip", {"ordinal": ordinal, "phase": "main", "name": step["name"]})
@@ -241,7 +293,11 @@ def execute_claimed_job(
                 "step_start",
                 {"ordinal": ordinal, "phase": "main", "step_id": step_id, "name": step["name"]},
             )
-            if start_res.get("cancel_requested"):
+            if start_res.get("timed_out"):
+                server_timed_out.set()
+                ws.request_cancel()
+            elif start_res.get("cancel_requested"):
+                server_cancelled.set()
                 ws.request_cancel()
 
             step_env = dict(ctx["env"])
@@ -252,13 +308,15 @@ def execute_claimed_job(
                 step_env["PATH"] = ":".join(extra_path_entries) + ":/usr/local/bin:/usr/bin:/bin"
 
             rendered_script = interpolate_template(step["run"], ctx)
+            step_limit = float(step.get("timeout_seconds") or effective_job_timeout)
+            remaining_for_step = max(0.1, job_deadline - time.monotonic())
             exit_code, signal_num, raw_out, cmd_files, was_cancelled = ws.run_shell_step(
                 ordinal=ordinal,
                 shell=step.get("shell") or "bash",
                 script=rendered_script,
                 env=step_env,
                 working_directory=step.get("working_directory") or "",
-                timeout_seconds=int(step.get("timeout_seconds") or 1800),
+                timeout_seconds=min(step_limit, remaining_for_step),
             )
 
             # Parse file commands (protecting reserved prefixes).
@@ -288,7 +346,11 @@ def execute_claimed_job(
                     "log": masked_log,
                 },
             )
-            if end_res.get("cancel_requested"):
+            if end_res.get("timed_out"):
+                server_timed_out.set()
+                ws.request_cancel()
+            elif end_res.get("cancel_requested"):
+                server_cancelled.set()
                 ws.request_cancel()
 
             if was_cancelled:
@@ -311,7 +373,7 @@ def execute_claimed_job(
     finally:
         stop_hb.set()
         hb_thread.join(timeout=3)
-        proof = ws.teardown()
+        proof = ws.teardown(timeout_seconds=cleanup_timeout)
 
     if not watchdog_tripped.is_set():
         next_obs("cleanup_proof", proof)

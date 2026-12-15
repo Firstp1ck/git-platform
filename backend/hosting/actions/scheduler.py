@@ -187,6 +187,12 @@ def build_m2_job_plan(validated, normalized_inputs, pool):
             "actions_m2_unsupported",
             "Matrix strategies are not enabled for execution in M2.",
         )
+    if jp.get("if_expr") is not None and str(jp.get("if_expr")).strip():
+        raise Problem(
+            400,
+            "actions_m2_unsupported",
+            "Job-level if conditions are not enabled for execution in M2.",
+        )
     runner_label = jp.get("runs_on")
     if not isinstance(runner_label, str) or not runner_label:
         raise Problem(
@@ -401,6 +407,8 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
     ActionJob.objects.create(
         attempt=attempt,
         repo=repo,
+        pool=pool,
+        pool_policy_revision=pool.policy_revision,
         call_path=".",
         job_id=plan["job_id"],
         matrix_key="",
@@ -457,7 +465,48 @@ def cancel_run(repo, actor, run_id):
         log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before launch")
         return serialize_run(run)
 
-    # Active execution: mark cancelling and require verified teardown before terminal cancelled.
+    # If all claims are leased with no permit released yet, cancel atomically before launch.
+    if attempt.status == "leased" and all(
+        not j.claims.filter(
+            status__in=("leased", "running", "cleaning", "cancelling"),
+            permit_id__isnull=False,
+        ).exists()
+        for j in jobs
+    ):
+        for job in jobs:
+            for claim in job.claims.filter(
+                status__in=("leased", "cancelling"), permit_id__isnull=True
+            ):
+                claim.status = "cancelled"
+                claim.reason = "cancelled_before_permit"
+                claim.finished_at = now
+                claim.save(update_fields=["status", "reason", "finished_at"])
+            if job.status in ("waiting", "leased", "cancelling"):
+                job.cancel_requested = True
+                job.status = "cancelled"
+                job.conclusion = "cancelled"
+                job.reason = "cancelled_before_permit"
+                job.finished_at = now
+                job.published_at = now
+                job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
+                job.save(
+                    update_fields=[
+                        "cancel_requested",
+                        "status",
+                        "conclusion",
+                        "reason",
+                        "finished_at",
+                        "published_at",
+                        "log_expires_at",
+                    ]
+                )
+        attempt.status = "cancelled"
+        attempt.reason = "cancelled_before_permit"
+        attempt.save(update_fields=["status", "reason"])
+        log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before permit")
+        return serialize_run(run)
+
+    # Active execution (permit already issued): mark cancelling and require verified teardown.
     for job in jobs:
         if job.status in ("leased", "running", "cleaning", "cancelling"):
             job.cancel_requested = True
@@ -518,12 +567,18 @@ def rerun(repo, actor, run_id):
             "Active policy no longer permits this run's trigger.",
         )
 
-    pool = find_eligible_pool(repo.pk, prev_job.runner_label)
-    if pool is None:
+    pool = prev_job.pool
+    if not _pool_matches(pool, repo.pk, prev_job.runner_label):
         raise Problem(
             409,
             "actions_pool_unavailable",
-            f"No enabled eligible Linux runner pool is enrolled for label {prev_job.runner_label!r}.",
+            f"Original execution pool {pool.name!r} is no longer enabled or eligible.",
+        )
+    if pool.policy_revision != prev_job.pool_policy_revision:
+        raise Problem(
+            409,
+            "actions_pool_policy_changed",
+            "Pool resource policy changed since the original run; dispatch a new run instead.",
         )
     waiting_count = ActionAttempt.objects.filter(
         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
@@ -555,6 +610,8 @@ def rerun(repo, actor, run_id):
     ActionJob.objects.create(
         attempt=attempt,
         repo=repo,
+        pool=pool,
+        pool_policy_revision=pool.policy_revision,
         call_path=prev_job.call_path,
         job_id=prev_job.job_id,
         matrix_key=prev_job.matrix_key,

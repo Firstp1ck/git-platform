@@ -782,9 +782,9 @@ class UpgradeTests(unittest.TestCase):
                      protocol_version,egress_policy,max_concurrent_jobs,max_waiting_runs,
                      vcpus,memory_mib,swap_mib,pids_max,scratch_mib,log_bytes_max,
                      job_timeout_seconds,run_timeout_seconds,setup_timeout_seconds,
-                     cleanup_timeout_seconds,created_at)
+                     cleanup_timeout_seconds,policy_revision,created_at)
                     VALUES('linux-1',1,'default','standard','["ubuntu-latest"]','[1]','sha256:{sha}',
-                           1,'deny',1,32,2,4096,0,512,16384,4194304,1800,7200,120,60,CURRENT_TIMESTAMP)"""
+                           1,'deny',1,32,2,4096,0,512,16384,4194304,1800,7200,120,60,'{sha}',CURRENT_TIMESTAMP)"""
             )
             db.commit()
             before_refusal = list(db.iterdump())

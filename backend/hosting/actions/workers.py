@@ -13,13 +13,12 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from ..access import auth_required, digest, forbidden
 from ..errors import Problem, invalid, missing
 from ..models import (
-    ActionAttempt,
     ActionJob,
     ActionLogChunk,
     ActionPool,
@@ -27,7 +26,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission
+from . import admission, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -37,6 +36,49 @@ MAX_RECONCILE_SECONDS = 30.0
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}\Z")
 IMAGE_DIGEST_RE = re.compile(r"^(?:sha256:)?[a-f0-9]{64}\Z")
+
+
+def compute_pool_policy_revision(
+    *,
+    name,
+    tenant,
+    trust_class,
+    image_digest,
+    protocol_version,
+    egress_policy,
+    vcpus,
+    memory_mib,
+    swap_mib,
+    pids_max,
+    scratch_mib,
+    log_bytes_max,
+    job_timeout_seconds,
+    run_timeout_seconds,
+    setup_timeout_seconds,
+    cleanup_timeout_seconds,
+):
+    return validator.sha256_bytes(
+        validator.canonical_json(
+            {
+                "name": name,
+                "tenant": tenant,
+                "trust_class": trust_class,
+                "image_digest": image_digest,
+                "protocol_version": int(protocol_version),
+                "egress_policy": egress_policy,
+                "vcpus": int(vcpus),
+                "memory_mib": int(memory_mib),
+                "swap_mib": int(swap_mib),
+                "pids_max": int(pids_max),
+                "scratch_mib": int(scratch_mib),
+                "log_bytes_max": int(log_bytes_max),
+                "job_timeout_seconds": int(job_timeout_seconds),
+                "run_timeout_seconds": int(run_timeout_seconds),
+                "setup_timeout_seconds": int(setup_timeout_seconds),
+                "cleanup_timeout_seconds": int(cleanup_timeout_seconds),
+            }
+        ).encode("utf-8")
+    )
 
 
 def enroll_pool(
@@ -49,6 +91,7 @@ def enroll_pool(
     tenant="default",
     trust_class="standard",
     egress_policy="deny",
+    protocol_version=1,
     max_concurrent_jobs=1,
     max_waiting_runs=32,
     vcpus=2,
@@ -69,6 +112,24 @@ def enroll_pool(
         raise invalid("Pool labels must be a non-empty list of strings.")
     if not isinstance(eligible_repos, list):
         raise invalid("eligible_repos must be a list of repository IDs or ['*'].")
+    policy_revision = compute_pool_policy_revision(
+        name=name,
+        tenant=tenant,
+        trust_class=trust_class,
+        image_digest=image_digest,
+        protocol_version=protocol_version,
+        egress_policy=egress_policy,
+        vcpus=vcpus,
+        memory_mib=memory_mib,
+        swap_mib=0,
+        pids_max=pids_max,
+        scratch_mib=scratch_mib,
+        log_bytes_max=log_bytes_max,
+        job_timeout_seconds=job_timeout_seconds,
+        run_timeout_seconds=run_timeout_seconds,
+        setup_timeout_seconds=setup_timeout_seconds,
+        cleanup_timeout_seconds=cleanup_timeout_seconds,
+    )
     pool, _ = ActionPool.objects.update_or_create(
         name=name,
         defaults={
@@ -78,6 +139,7 @@ def enroll_pool(
             "labels": list(labels),
             "eligible_repos": list(eligible_repos),
             "image_digest": image_digest,
+            "protocol_version": protocol_version,
             "egress_policy": egress_policy,
             "max_concurrent_jobs": max_concurrent_jobs,
             "max_waiting_runs": max_waiting_runs,
@@ -91,19 +153,23 @@ def enroll_pool(
             "run_timeout_seconds": run_timeout_seconds,
             "setup_timeout_seconds": setup_timeout_seconds,
             "cleanup_timeout_seconds": cleanup_timeout_seconds,
+            "policy_revision": policy_revision,
         },
     )
     return pool
 
 
-def enroll_supervisor(pool, name):
-    """Enroll a supervisor for `pool` and return `(supervisor, raw_token)` once."""
+def enroll_supervisor(pool, name, *, machine_id):
+    """Enroll a supervisor bound to a durable `machine_id` and return `(supervisor, raw_token)` once."""
     if not isinstance(name, str) or not SLUG_RE.fullmatch(name):
         raise invalid("Supervisor name must be lowercase alphanumeric/hyphen/underscore.")
+    if not isinstance(machine_id, str) or not ID_RE.fullmatch(machine_id):
+        raise invalid("Supervisor requires a durable machine_id.")
     raw_token = secrets.token_urlsafe(32)
     supervisor = ActionSupervisor.objects.create(
         pool=pool,
         name=name,
+        machine_id=machine_id,
         token_digest=digest(raw_token),
         enabled=True,
         protocol_version=pool.protocol_version,
@@ -150,6 +216,16 @@ def _check_enforcement(pool, enforcement):
         raise Problem(400, "actions_enforcement_unverified", "cgroup v2 enforcement is required.")
     if not enforcement.get("swap_zero"):
         raise Problem(400, "actions_enforcement_unverified", "Zero swap enforcement is required.")
+    if not enforcement.get("io_controller"):
+        raise Problem(400, "actions_enforcement_unverified", "cgroup v2 io enforcement is required.")
+    if not enforcement.get("scratch_enforced"):
+        raise Problem(400, "actions_enforcement_unverified", "Scratch storage limit enforcement is required.")
+    if not enforcement.get("effective_limits_verified"):
+        raise Problem(
+            400,
+            "actions_enforcement_unverified",
+            "Effective in-scope limit verification is required.",
+        )
     if pool.egress_policy == "deny" and not enforcement.get("network_deny"):
         raise Problem(
             400,
@@ -158,6 +234,7 @@ def _check_enforcement(pool, enforcement):
         )
     pids_max = enforcement.get("pids_max")
     memory_mib = enforcement.get("memory_mib")
+    scratch_mib = enforcement.get("scratch_mib")
     if not isinstance(pids_max, int) or not (1 <= pids_max <= pool.pids_max):
         raise Problem(
             400,
@@ -170,20 +247,34 @@ def _check_enforcement(pool, enforcement):
             "actions_enforcement_unverified",
             f"Enforced memory_mib must be between 1 and {pool.memory_mib}.",
         )
+    if not isinstance(scratch_mib, int) or not (1 <= scratch_mib <= pool.scratch_mib):
+        raise Problem(
+            400,
+            "actions_enforcement_unverified",
+            f"Enforced scratch_mib must be between 1 and {pool.scratch_mib}.",
+        )
 
 
-def _is_quarantined(pool, machine_id, scope_id):
-    return (
-        ActionQuarantine.objects.filter(
-            pool=pool, machine_id=machine_id, resolved_at__isnull=True
-        ).exists()
-        or ActionQuarantine.objects.filter(
-            pool=pool, scope_id=scope_id, resolved_at__isnull=True
-        ).exists()
-    )
+def _is_quarantined(pool, supervisor, machine_id, scope_id):
+    return ActionQuarantine.objects.filter(
+        Q(supervisor=supervisor)
+        | Q(pool=pool, machine_id=machine_id)
+        | Q(pool=pool, scope_id=scope_id),
+        resolved_at__isnull=True,
+    ).exists()
 
 
 def quarantine_resource(pool, supervisor, claim, machine_id, scope_id, reason):
+    existing = ActionQuarantine.objects.filter(
+        pool=pool,
+        supervisor=supervisor,
+        claim=claim,
+        machine_id=machine_id,
+        scope_id=scope_id,
+        resolved_at__isnull=True,
+    ).first()
+    if existing is not None:
+        return existing
     return ActionQuarantine.objects.create(
         pool=pool,
         supervisor=supervisor,
@@ -197,7 +288,7 @@ def quarantine_resource(pool, supervisor, claim, machine_id, scope_id, reason):
 def poll_and_claim(
     supervisor, *, machine_id, scope_id, image_digest, protocol_version, enforcement
 ):
-    """Claim one eligible waiting ActionJob for an authenticated supervisor inside SQL."""
+    """Claim one eligible waiting ActionJob bound to this pool's current policy revision."""
     if not isinstance(machine_id, str) or not ID_RE.fullmatch(machine_id):
         raise invalid("Invalid machine_id.")
     if not isinstance(scope_id, str) or not ID_RE.fullmatch(scope_id):
@@ -210,6 +301,12 @@ def poll_and_claim(
         return {"job": None, "reason": "execution_disabled"}
     if not pool.enabled:
         return {"job": None, "reason": "pool_disabled"}
+    if machine_id != supervisor.machine_id:
+        raise Problem(
+            409,
+            "actions_machine_mismatch",
+            "Supervisor machine_id does not match its enrolled durable machine identity.",
+        )
     if protocol_version != pool.protocol_version or supervisor.protocol_version != pool.protocol_version:
         raise Problem(
             409,
@@ -220,17 +317,17 @@ def poll_and_claim(
         raise Problem(
             409,
             "actions_image_mismatch",
-            "Supervisor image digest does not match enrolled pool image_digest.",
+            "Measured image digest does not match enrolled pool image_digest.",
         )
 
     _check_enforcement(pool, enforcement)
 
     with transaction.atomic():
-        if _is_quarantined(pool, machine_id, scope_id):
+        if _is_quarantined(pool, supervisor, machine_id, scope_id):
             raise Problem(
                 409,
                 "actions_resource_quarantined",
-                "Machine or scope identity is quarantined pending verified cleanup.",
+                "Supervisor, machine, or scope identity is quarantined pending verified cleanup.",
             )
 
         active_in_pool = JobAttempt.objects.filter(
@@ -242,15 +339,31 @@ def poll_and_claim(
 
         now = timezone.now()
         wait_cutoff = now - timedelta(seconds=CAPACITY_WAIT_SECONDS)
-        candidates = (
-            ActionJob.objects.select_related("attempt", "repo")
-            .filter(status="waiting", runner_label__in=(pool.labels or []))
-            .order_by("id")[:16]
-        )
-
         eligible_repos = pool.eligible_repos or []
-        for job in candidates:
-            if "*" not in eligible_repos and job.repo_id not in eligible_repos and str(job.repo_id) not in eligible_repos:
+
+        # Filter by exact pool, labels, and repository eligibility in SQL before limiting candidates.
+        qs = ActionJob.objects.select_related("attempt", "repo", "pool").filter(
+            status="waiting",
+            pool=pool,
+            runner_label__in=(pool.labels or []),
+        )
+        if "*" not in eligible_repos:
+            repo_ids = [int(r) for r in eligible_repos if str(r).isdigit()]
+            if not repo_ids:
+                return {"job": None, "reason": "no_waiting_jobs"}
+            qs = qs.filter(repo_id__in=repo_ids)
+
+        for job in qs.order_by("id")[:16]:
+            if job.pool_policy_revision != pool.policy_revision:
+                job.status = "cancelled"
+                job.conclusion = "cancelled"
+                job.reason = "pool_policy_changed"
+                job.finished_at = now
+                job.save(update_fields=["status", "conclusion", "reason", "finished_at"])
+                if job.attempt.status == "waiting":
+                    job.attempt.status = "cancelled"
+                    job.attempt.reason = "pool_policy_changed"
+                    job.attempt.save(update_fields=["status", "reason"])
                 continue
             if job.cancel_requested:
                 job.status = "cancelled"
@@ -274,10 +387,12 @@ def poll_and_claim(
                     job.attempt.reason = "cancelled_before_claim"
                     job.attempt.save(update_fields=["status", "reason"])
                 continue
-            if job.created_at <= wait_cutoff:
+            run_deadline = job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds)
+            if job.created_at <= wait_cutoff or now >= run_deadline:
+                timeout_reason = "run_timeout" if now >= run_deadline else "capacity_timeout"
                 job.status = "failed"
                 job.conclusion = "failure"
-                job.reason = "capacity_timeout"
+                job.reason = timeout_reason
                 job.finished_at = now
                 job.published_at = now
                 job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
@@ -293,7 +408,7 @@ def poll_and_claim(
                 )
                 if job.attempt.status == "waiting":
                     job.attempt.status = "failed"
-                    job.attempt.reason = "capacity_timeout"
+                    job.attempt.reason = timeout_reason
                     job.attempt.save(update_fields=["status", "reason"])
                 continue
             if not admission.revalidate_attempt(job.attempt, allow_waiting=True):
@@ -307,6 +422,10 @@ def poll_and_claim(
             next_gen = (
                 JobAttempt.objects.filter(job=job).aggregate(g=Max("generation"))["g"] or 0
             ) + 1
+            setup_deadline = min(
+                now + timedelta(seconds=pool.setup_timeout_seconds),
+                job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds),
+            )
             claim = JobAttempt.objects.create(
                 job=job,
                 repo=job.repo,
@@ -318,7 +437,7 @@ def poll_and_claim(
                 machine_id=machine_id,
                 scope_id=scope_id,
                 heartbeat_at=now,
-                lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
+                lease_expires_at=min(now + timedelta(seconds=LEASE_SECONDS), setup_deadline),
                 status="leased",
                 reason="leased",
             )
@@ -345,8 +464,33 @@ def poll_and_claim(
         return {"job": None, "reason": "no_waiting_jobs"}
 
 
+def _deny_unconsumed_claim(claim, now, reason, *, publish_cancel=False):
+    if claim.status in ("leased", "cancelling"):
+        claim.status = "cancelled"
+        claim.reason = reason
+        claim.finished_at = now
+        claim.save(update_fields=["status", "reason", "finished_at"])
+    job = claim.job
+    if job.status in ("leased", "cancelling"):
+        job.status = "cancelled"
+        job.conclusion = "cancelled"
+        job.reason = reason
+        job.finished_at = now
+        fields = ["status", "conclusion", "reason", "finished_at"]
+        if publish_cancel:
+            job.published_at = now
+            job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
+            fields.extend(["published_at", "log_expires_at"])
+        job.save(update_fields=fields)
+    attempt = job.attempt
+    if attempt.status in ("leased", "cancelling"):
+        attempt.status = "cancelled"
+        attempt.reason = reason
+        attempt.save(update_fields=["status", "reason"])
+
+
 def issue_permit(supervisor, claim_id, *, message_id):
-    """Reauthorize and release a single-use launch permit for an active leased claim."""
+    """Reauthorize and release (or idempotently replay) a single-use launch permit."""
     if not isinstance(message_id, str) or not (1 <= len(message_id) <= 64):
         raise invalid("message_id is required.")
     if not getattr(settings, "ACTIONS_ENABLED", False):
@@ -368,80 +512,64 @@ def issue_permit(supervisor, claim_id, *, message_id):
         if claim is None:
             raise missing()
         now = timezone.now()
-        if claim.lease_expires_at <= now:
+        setup_deadline = min(
+            claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
+            claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+        )
+
+        # Explicit response when cancelled before launch (including between claim and permit).
+        if claim.status == "cancelled" or (claim.job.cancel_requested and claim.permit_consumed_at is None):
+            _deny_unconsumed_claim(claim, now, "cancelled_before_permit", publish_cancel=True)
+            deferred_error = Problem(
+                409, "actions_permit_denied", "Launch permit denied (cancelled_before_permit)."
+            )
+        elif now >= setup_deadline:
+            raise Problem(409, "actions_setup_timeout", "Setup timeout expired before launch permit.")
+        elif claim.lease_expires_at <= now:
             raise Problem(409, "actions_lease_expired", "Claim lease has expired.")
-        if claim.permit_id is not None:
-            if (
-                claim.permit_message_id == message_id
-                and claim.permit_consumed_at is None
-                and claim.status == "leased"
-            ):
-                return {
-                    "permit_id": claim.permit_id,
-                    "claim_id": claim.claim_id,
-                    "generation": claim.generation,
-                    "job_digest": claim.job_digest,
-                    "lease_expires_at": claim.lease_expires_at,
-                    "replayed": True,
-                }
+        elif claim.permit_consumed_at is not None or (
+            claim.permit_id is not None and claim.permit_message_id != message_id
+        ):
             raise Problem(
                 409,
                 "actions_permit_already_issued",
                 "Single-use launch permit was already issued for this claim.",
             )
-
-        if claim.status != "leased":
+        elif claim.status != "leased":
             raise Problem(409, "actions_claim_not_leased", "Claim is not in leased state.")
-        if claim.job.cancel_requested or not claim.pool.enabled:
-            reason = "cancelled_before_permit" if claim.job.cancel_requested else "pool_disabled"
-            claim.status = "cancelled"
-            claim.reason = reason
-            claim.finished_at = now
-            claim.save(update_fields=["status", "reason", "finished_at"])
-            claim.job.status = "cancelled"
-            claim.job.conclusion = "cancelled"
-            claim.job.reason = reason
-            claim.job.finished_at = now
-            claim.job.published_at = now
-            claim.job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
-            claim.job.save(
-                update_fields=[
-                    "status",
-                    "conclusion",
-                    "reason",
-                    "finished_at",
-                    "published_at",
-                    "log_expires_at",
-                ]
+        elif not claim.pool.enabled:
+            _deny_unconsumed_claim(claim, now, "pool_disabled", publish_cancel=True)
+            deferred_error = Problem(
+                409, "actions_permit_denied", "Launch permit denied (pool_disabled)."
             )
-            claim.job.attempt.status = "cancelled"
-            claim.job.attempt.reason = reason
-            claim.job.attempt.save(update_fields=["status", "reason"])
-            deferred_error = Problem(409, "actions_permit_denied", f"Launch permit denied ({reason}).")
+        elif claim.job.pool_policy_revision != claim.pool.policy_revision:
+            _deny_unconsumed_claim(claim, now, "pool_policy_changed", publish_cancel=False)
+            deferred_error = Problem(
+                409, "actions_permit_denied", "Launch permit denied (pool_policy_changed)."
+            )
         elif not admission.revalidate_attempt(claim.job.attempt, allow_active=True):
             reason = claim.job.attempt.reason or "authority_revoked"
-            claim.status = "cancelled"
-            claim.reason = reason
-            claim.finished_at = now
-            claim.save(update_fields=["status", "reason", "finished_at"])
-            claim.job.status = "cancelled"
-            claim.job.conclusion = "cancelled"
-            claim.job.reason = reason
-            claim.job.finished_at = now
-            claim.job.save(update_fields=["status", "conclusion", "reason", "finished_at"])
-            claim.job.attempt.status = "cancelled"
-            claim.job.attempt.reason = reason
-            claim.job.attempt.save(update_fields=["status", "reason"])
+            _deny_unconsumed_claim(claim, now, reason, publish_cancel=False)
             deferred_error = Problem(
                 409, "actions_authority_revoked", f"Authority revoked before launch ({reason})."
             )
+        elif claim.permit_id is not None:
+            # All current authority/pool/policy checks passed; safe to replay unconsumed permit.
+            response_payload = {
+                "permit_id": claim.permit_id,
+                "claim_id": claim.claim_id,
+                "generation": claim.generation,
+                "job_digest": claim.job_digest,
+                "lease_expires_at": claim.lease_expires_at,
+                "replayed": True,
+            }
         else:
             permit_id = secrets.token_hex(16)
             claim.permit_id = permit_id
             claim.permit_message_id = message_id
             claim.permit_issued_at = now
             claim.heartbeat_at = now
-            claim.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
+            claim.lease_expires_at = min(now + timedelta(seconds=LEASE_SECONDS), setup_deadline)
             claim.save(
                 update_fields=[
                     "permit_id",
@@ -466,12 +594,12 @@ def issue_permit(supervisor, claim_id, *, message_id):
 
 
 def heartbeat(supervisor, claim_id, *, message_id):
-    """Renew an active claim lease and relay cancel_requested to the supervisor."""
+    """Renew an active claim lease up to job/run deadline and relay cancellation/timeout."""
     if not isinstance(message_id, str) or not (1 <= len(message_id) <= 64):
         raise invalid("message_id is required.")
     with transaction.atomic():
         claim = (
-            JobAttempt.objects.select_related("job", "pool")
+            JobAttempt.objects.select_related("job", "job__attempt", "pool")
             .filter(claim_id=claim_id, supervisor=supervisor)
             .first()
         )
@@ -480,22 +608,59 @@ def heartbeat(supervisor, claim_id, *, message_id):
         now = timezone.now()
         if claim.status not in ("leased", "running", "cleaning", "cancelling"):
             raise Problem(409, "actions_claim_inactive", "Claim is no longer active.")
+
+        timed_out = False
+        if claim.job_deadline_at is not None:
+            hard_stop = claim.job_deadline_at + timedelta(seconds=claim.pool.cleanup_timeout_seconds)
+            if now >= hard_stop:
+                raise Problem(409, "actions_job_deadline_exceeded", "Job and cleanup deadlines expired.")
+        else:
+            setup_deadline = min(
+                claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
+                claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+            )
+            if now >= setup_deadline:
+                raise Problem(409, "actions_setup_timeout", "Setup timeout expired before launch.")
+
         if claim.lease_expires_at <= now:
             raise Problem(409, "actions_lease_expired", "Claim lease has expired.")
+
+        if claim.job_deadline_at is not None:
+            hard_stop = claim.job_deadline_at + timedelta(seconds=claim.pool.cleanup_timeout_seconds)
+            if now >= claim.job_deadline_at:
+                timed_out = True
+                if not claim.job.cancel_requested:
+                    claim.job.cancel_requested = True
+                    if claim.job.status in ("leased", "running"):
+                        claim.job.status = "cancelling"
+                        claim.job.reason = "job_timeout"
+                    claim.job.save(update_fields=["cancel_requested", "status", "reason"])
+                if claim.status in ("leased", "running"):
+                    claim.status = "cancelling"
+                    claim.reason = "job_timeout"
+                if claim.job.attempt.status in ("leased", "running"):
+                    claim.job.attempt.status = "cancelling"
+                    claim.job.attempt.reason = "job_timeout"
+                    claim.job.attempt.save(update_fields=["status", "reason"])
+            next_lease = min(now + timedelta(seconds=LEASE_SECONDS), hard_stop)
+        else:
+            next_lease = min(now + timedelta(seconds=LEASE_SECONDS), setup_deadline)
+
         claim.heartbeat_at = now
-        claim.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
-        claim.save(update_fields=["heartbeat_at", "lease_expires_at"])
+        claim.lease_expires_at = next_lease
+        claim.save(update_fields=["heartbeat_at", "lease_expires_at", "status", "reason"])
         return {
             "ok": True,
             "claim_id": claim.claim_id,
             "status": claim.status,
-            "cancel_requested": bool(claim.job.cancel_requested or not claim.pool.enabled),
+            "cancel_requested": bool(claim.job.cancel_requested or not claim.pool.enabled or timed_out),
+            "timed_out": timed_out,
             "lease_expires_at": claim.lease_expires_at,
         }
 
 
 def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONCILE_SECONDS):
-    """Fence expired leases, quarantine unverified resources, timeout stale waits, and purge expired logs.
+    """Fence expired leases/deadlines, quarantine unverified resources, timeout stale waits, and purge expired logs.
 
     Runs safely even when `settings.ACTIONS_ENABLED` is False, bounded by at most
     32 operations and 30 seconds per invocation.
@@ -513,29 +678,59 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
     def _has_budget():
         return summary["operations"] < limit and time.monotonic() < deadline
 
-    # 1. Fence expired active claims and quarantine their machine/scope identities.
-    expired_qs = JobAttempt.objects.select_related(
+    active_qs = JobAttempt.objects.select_related(
         "job", "job__attempt", "pool", "supervisor"
-    ).filter(
-        status__in=("leased", "running", "cleaning", "cancelling"),
-        lease_expires_at__lte=now,
-    )
+    ).filter(status__in=("leased", "running", "cleaning", "cancelling"))
     if repo is not None:
-        expired_qs = expired_qs.filter(repo=repo)
+        active_qs = active_qs.filter(repo=repo)
 
-    for claim in expired_qs.order_by("lease_expires_at")[:limit]:
+    for claim in active_qs.order_by("lease_expires_at")[:limit]:
         if not _has_budget():
             break
+        hard_deadline_past = (
+            claim.job_deadline_at is not None
+            and now >= claim.job_deadline_at + timedelta(seconds=claim.pool.cleanup_timeout_seconds)
+        )
+        setup_deadline_past = (
+            claim.permit_consumed_at is None
+            and now
+            >= min(
+                claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
+                claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+            )
+        )
+        if claim.lease_expires_at > now and not hard_deadline_past and not setup_deadline_past:
+            continue
         with transaction.atomic():
             fresh = (
                 JobAttempt.objects.select_related("job", "job__attempt", "pool", "supervisor")
                 .filter(pk=claim.pk, status__in=("leased", "running", "cleaning", "cancelling"))
                 .first()
             )
-            if fresh is None or fresh.lease_expires_at > now:
+            if fresh is None:
                 continue
+            fresh_hard_past = (
+                fresh.job_deadline_at is not None
+                and now >= fresh.job_deadline_at + timedelta(seconds=fresh.pool.cleanup_timeout_seconds)
+            )
+            fresh_setup_past = (
+                fresh.permit_consumed_at is None
+                and now
+                >= min(
+                    fresh.created_at + timedelta(seconds=fresh.pool.setup_timeout_seconds),
+                    fresh.job.attempt.created_at + timedelta(seconds=fresh.pool.run_timeout_seconds),
+                )
+            )
+            if fresh.lease_expires_at > now and not fresh_hard_past and not fresh_setup_past:
+                continue
+            if fresh_hard_past:
+                reason = "job_deadline_expired"
+            elif fresh_setup_past:
+                reason = "setup_timeout_expired"
+            else:
+                reason = "lease_expired"
             fresh.status = "fenced"
-            fresh.reason = "lease_expired"
+            fresh.reason = reason
             fresh.finished_at = now
             fresh.save(update_fields=["status", "reason", "finished_at"])
 
@@ -545,20 +740,21 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 fresh,
                 fresh.machine_id,
                 fresh.scope_id,
-                "lease_expired_unverified_teardown",
+                f"{reason}_unverified_teardown",
             )
             if fresh.job.status not in ("succeeded", "failed", "cancelled", "skipped"):
                 fresh.job.status = "recovery_required"
-                fresh.job.reason = "lease_expired"
+                fresh.job.reason = reason
                 fresh.job.save(update_fields=["status", "reason"])
-            if fresh.job.attempt.status not in ("succeeded", "failed", "cancelled", "invalidated", "rejected"):
+            if fresh.job.attempt.status not in (
+                "succeeded", "failed", "cancelled", "invalidated", "rejected"
+            ):
                 fresh.job.attempt.status = "recovery_required"
-                fresh.job.attempt.reason = "lease_expired"
+                fresh.job.attempt.reason = reason
                 fresh.job.attempt.save(update_fields=["status", "reason"])
             summary["fenced_claims"] += 1
             summary["operations"] += 1
 
-    # 2. Fail waiting jobs that exceeded the 30-minute capacity wait budget.
     if _has_budget():
         wait_cutoff = now - timedelta(seconds=CAPACITY_WAIT_SECONDS)
         waiting_qs = ActionJob.objects.select_related("attempt").filter(
@@ -600,7 +796,6 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 summary["timed_out_waiting"] += 1
                 summary["operations"] += 1
 
-    # 3. Purge expired log chunks in bounded batches.
     if _has_budget():
         chunk_qs = ActionLogChunk.objects.filter(
             purged=False, expires_at__isnull=False, expires_at__lte=now
@@ -626,13 +821,26 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
     return summary
 
 
-def resolve_recovery(job_pk, *, cleanup_verified, outcome="failed", reason="reconciled_after_proof"):
-    """Finish a `recovery_required` job as failed or cancelled ONLY after teardown proof."""
-    if not cleanup_verified:
+def resolve_recovery(
+    job_pk, *, cleanup_proof, outcome="failed", reason="reconciled_after_proof"
+):
+    """Finish a `recovery_required` job ONLY with verified resource teardown proof and reauthorization.
+
+    Logs are published ONLY if `admission.revalidate_attempt` confirms active
+    authority at recovery time.
+    """
+    if (
+        not isinstance(cleanup_proof, dict)
+        or cleanup_proof.get("workspace_removed") is not True
+        or cleanup_proof.get("scope_stopped") is not True
+        or cleanup_proof.get("residual_processes") != 0
+        or not isinstance(cleanup_proof.get("verified_by"), str)
+        or not cleanup_proof["verified_by"].strip()
+    ):
         raise Problem(
             409,
             "actions_cleanup_unverified",
-            "Cannot clear recovery_required or quarantine without verified teardown proof.",
+            "Recovery requires structured cleanup_proof attesting workspace removal, stopped scope, zero residual processes, and verifier identity.",
         )
     if outcome not in ("failed", "cancelled"):
         raise invalid("Recovery terminal outcome must be 'failed' or 'cancelled'.")
@@ -645,41 +853,56 @@ def resolve_recovery(job_pk, *, cleanup_verified, outcome="failed", reason="reco
         if job.status != "recovery_required":
             raise Problem(409, "actions_not_in_recovery", "Job is not in recovery_required state.")
 
+        claims = list(job.claims.order_by("-generation"))
+        if claims:
+            latest_claim = claims[0]
+            if (
+                cleanup_proof.get("machine_id") != latest_claim.machine_id
+                or cleanup_proof.get("scope_id") != latest_claim.scope_id
+            ):
+                raise Problem(
+                    409,
+                    "actions_cleanup_proof_mismatch",
+                    "cleanup_proof machine_id and scope_id must match the quarantined claim.",
+                )
+
+        authority_ok = admission.revalidate_attempt(
+            job.attempt, allow_active=True, allow_recovery=True
+        )
+
         conclusion = "cancelled" if outcome == "cancelled" else "failure"
         job.status = outcome
         job.conclusion = conclusion
         job.reason = reason
         job.finished_at = now
-        job.published_at = now
-        job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
-        job.save(
-            update_fields=[
-                "status",
-                "conclusion",
-                "reason",
-                "finished_at",
-                "published_at",
-                "log_expires_at",
-            ]
-        )
+        job_fields = ["status", "conclusion", "reason", "finished_at"]
+        if authority_ok:
+            job.published_at = now
+            job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
+            job_fields.extend(["published_at", "log_expires_at"])
+        job.save(update_fields=job_fields)
+
         if job.attempt.status == "recovery_required":
             job.attempt.status = outcome
             job.attempt.reason = reason
             job.attempt.save(update_fields=["status", "reason"])
 
-        claim_ids = list(job.claims.values_list("pk", flat=True))
+        claim_ids = [c.pk for c in claims]
         JobAttempt.objects.filter(
             pk__in=claim_ids, status="recovery_required"
         ).update(
             status=outcome,
             reason=reason,
             cleanup_verified=True,
+            cleanup_proof=cleanup_proof,
             finished_at=now,
         )
         ActionQuarantine.objects.filter(
             claim_id__in=claim_ids, resolved_at__isnull=True
         ).update(resolved_at=now)
-        ActionLogChunk.objects.filter(job=job, published=False).update(
-            published=True, expires_at=job.log_expires_at
-        )
+
+        if authority_ok and job.published_at is not None:
+            ActionLogChunk.objects.filter(job=job, published=False).update(
+                published=True, expires_at=job.log_expires_at
+            )
         return job
