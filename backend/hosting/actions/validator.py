@@ -498,6 +498,8 @@ def validate_at_commit(work, ref, path):
     max_permissions = preview.get("max_permissions") or {"contents": "read"}
     limits = preview.get("limits") or {}
     jobs = preview.get("jobs") or []
+    dispatch_inputs = preview.get("dispatch_inputs") or {}
+    job_plans = preview.get("job_plans") or []
     local_dependencies = preview.get("local_dependencies") or []
 
     if _hash_local_action_trees(work, commit_oid, files, local_dependencies, diagnostics):
@@ -526,6 +528,8 @@ def validate_at_commit(work, ref, path):
         "runner_pools": runner_pools,
         "max_permissions": max_permissions,
         "jobs": jobs,
+        "dispatch_inputs": dispatch_inputs,
+        "job_plans": job_plans,
         "limits": limits,
         "diagnostics": diagnostics,
     }

@@ -24,6 +24,7 @@ FLOW = AUTO + "/workflows/{workflow_id}"
 RUN = AUTO + "/runs/{run_id}"
 ACTIONS = REPO + "/actions"
 ACTION_POLICY = ACTIONS + "/{policy_id}"
+ACTION_RUN = ACTIONS + "/runs/{run_id}"
 INTEGRATIONS = REPO + "/integrations"
 CONTRIBUTION = INTEGRATIONS + "/contributions/{contribution_id}"
 DELIVERY = INTEGRATIONS + "/deliveries/{delivery_id}"
@@ -332,12 +333,44 @@ def operations():
     yield get(PULL + "/runner-checks", "member", response="items")
 
     yield get("/actions/manifest", "public")
+    yield post(
+        "/actions/supervisor/poll",
+        "bearer",
+        "machine_id",
+        "scope_id",
+        "image_digest",
+        "protocol_version",
+        "enforcement",
+        replay="none",
+    )
+    yield post("/actions/supervisor/claims/{claim_id}/permit", "bearer", "message_id", replay="none")
+    yield post(
+        "/actions/supervisor/claims/{claim_id}/heartbeat", "bearer", "message_id", replay="none"
+    )
+    yield post(
+        "/actions/supervisor/claims/{claim_id}/observe",
+        "bearer",
+        "sequence",
+        "message_id",
+        "kind",
+        "job_digest",
+        "machine_id",
+        "scope_id",
+        "payload",
+        replay="none",
+    )
     yield get(ACTIONS, "member", response="items")
     yield post(ACTIONS + "/validate", "owner", "path", "ref", replay="none")
     yield post(ACTIONS + "/approve", "owner", "path", "ref", "version")
+    yield page(ACTIONS + "/runs", "member")
+    yield get(ACTION_RUN, "member")
+    yield get(ACTION_RUN + "/logs", "member")
+    yield post(ACTION_RUN + "/cancel", "push")
+    yield post(ACTION_RUN + "/rerun", "push")
     yield get(ACTION_POLICY, "member")
     yield page(ACTION_POLICY + "/history", "member")
     yield post(ACTION_POLICY + "/disable", "owner")
+    yield post(ACTION_POLICY + "/dispatch", "push", "ref", "inputs")
 
     path = REPO + "/mirrors"
     yield get(path, "owner")

@@ -1,9 +1,17 @@
-"""Versioned API v1 endpoints for M1 Actions capability manifest and policy management."""
+"""Versioned API v1 endpoints for Actions manifest, policy management, M2 dispatch/runs, and supervisor channel."""
 
+from django.db import transaction
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+
+from .. import admission as native_admission
 from .. import automation
-from ..api import endpoint, fields, newest
-from ..collaboration import cursor
-from . import definitions, manifest, validator
+from ..access import authorized
+from ..api import endpoint, fields, json_object, newest
+from ..collaboration import cursor, make_submission, record, replay, submission
+from ..errors import invalid, missing
+from ..publication import locked
+from . import definitions, manifest, results, scheduler, validator, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -63,9 +71,163 @@ def detail(request, repo, policy_id, history=False):
 
 @endpoint("POST", admin=True)
 def disable(request, repo, policy_id):
-    def commit(current):
-        return definitions.disable(current, request.principal, policy_id)
-
     return automation.write(
-        request, repo, (), lambda work, data: commit, owner=True
+        request,
+        repo,
+        (),
+        lambda _work, _data: lambda current: definitions.disable(
+            current, request.principal, policy_id
+        ),
+        owner=True,
     )
+
+
+@endpoint("POST", post="can_push")
+def dispatch(request, repo, policy_id):
+    """Manually dispatch an approved workflow_dispatch policy with typed inputs and Receipt replay."""
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    raw = json_object(request)
+    if set(raw) != {"request_id", "ref", "inputs"}:
+        raise invalid()
+    if not isinstance(raw["request_id"], str) or not isinstance(raw["ref"], str):
+        raise invalid()
+    if not isinstance(raw["inputs"], dict):
+        raise invalid("Expected a JSON object for inputs.")
+    attempt, data = make_submission(request, dict(raw))
+
+    with locked(repo) as work:
+        with transaction.atomic():
+            request.principal.revalidate()
+            snapshot = authorized(request.principal, pk=repo.pk, capability="can_push")
+            if saved := replay(attempt):
+                return saved
+            policy = definitions.lookup(snapshot, policy_id)
+            policy_path = policy.path
+        validated = validator.validate_at_commit(work, data["ref"], policy_path)
+        with transaction.atomic():
+            request.principal.revalidate()
+            current = authorized(request.principal, pk=repo.pk, capability="can_push")
+            native_admission.visibility(current, snapshot)
+            return record(
+                attempt,
+                scheduler.dispatch,
+                current,
+                request.principal,
+                policy_id,
+                validated,
+                data["inputs"],
+                str(attempt.request_id),
+            )
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def runs(request, repo):
+    return newest(
+        scheduler.list_runs(repo),
+        cursor(request),
+        scheduler.serialize_run,
+    )
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def run_detail(request, repo, run_id):
+    fields(request)
+    return scheduler.serialize_run(scheduler.lookup_run(repo, run_id))
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def run_logs(request, repo, run_id):
+    fields(request)
+    return scheduler.read_run_logs(repo, run_id)
+
+
+@endpoint("POST", post="can_push", atomic_post=True)
+def run_cancel(request, repo, run_id):
+    attempt, _data = submission(request)
+    return record(attempt, scheduler.cancel_run, repo, request.principal, run_id)
+
+
+@endpoint("POST", post="can_push", atomic_post=True)
+def run_rerun(request, repo, run_id):
+    attempt, _data = submission(request)
+    return record(attempt, scheduler.rerun, repo, request.principal, run_id)
+
+
+def _supervisor_post(request, required_keys):
+    if request.method != "POST":
+        raise missing()
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    supervisor = workers.authenticate_supervisor(request)
+    data = json_object(request)
+    if set(data) != set(required_keys):
+        raise invalid()
+    return supervisor, data
+
+
+@csrf_exempt
+def supervisor_poll(request):
+    supervisor, data = _supervisor_post(
+        request,
+        ("machine_id", "scope_id", "image_digest", "protocol_version", "enforcement"),
+    )
+    return JsonResponse(
+        workers.poll_and_claim(
+            supervisor,
+            machine_id=data["machine_id"],
+            scope_id=data["scope_id"],
+            image_digest=data["image_digest"],
+            protocol_version=data["protocol_version"],
+            enforcement=data["enforcement"],
+        )
+    )
+
+
+supervisor_poll.methods = ("POST",)
+
+
+@csrf_exempt
+def supervisor_permit(request, claim_id):
+    supervisor, data = _supervisor_post(request, ("message_id",))
+    return JsonResponse(
+        workers.issue_permit(supervisor, claim_id, message_id=data["message_id"])
+    )
+
+
+supervisor_permit.methods = ("POST",)
+
+
+@csrf_exempt
+def supervisor_heartbeat(request, claim_id):
+    supervisor, data = _supervisor_post(request, ("message_id",))
+    return JsonResponse(
+        workers.heartbeat(supervisor, claim_id, message_id=data["message_id"])
+    )
+
+
+supervisor_heartbeat.methods = ("POST",)
+
+
+@csrf_exempt
+def supervisor_observe(request, claim_id):
+    supervisor, data = _supervisor_post(
+        request,
+        ("sequence", "message_id", "kind", "job_digest", "machine_id", "scope_id", "payload"),
+    )
+    return JsonResponse(
+        results.record_observation(
+            supervisor,
+            claim_id,
+            sequence=data["sequence"],
+            message_id=data["message_id"],
+            kind=data["kind"],
+            job_digest=data["job_digest"],
+            machine_id=data["machine_id"],
+            scope_id=data["scope_id"],
+            payload=data["payload"],
+        )
+    )
+
+
+supervisor_observe.methods = ("POST",)

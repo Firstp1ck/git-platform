@@ -20,7 +20,7 @@ def expand(pattern):
     """Expand the named alternatives and optional suffixes used in hosting.urls."""
     match = GROUP.search(pattern)
     if not match:
-        yield pattern.replace("<str:token_id>", "{token_id}")
+        yield pattern.replace("<str:token_id>", "{token_id}").replace("<str:claim_id>", "{claim_id}")
         return
     slash, key, choices, optional = match.groups()
     if choices in (ID, SLUG):
@@ -103,6 +103,9 @@ def expected_access(view, method, params):
             "member": {
                 "actions.views.collection",
                 "actions.views.detail",
+                "actions.views.runs",
+                "actions.views.run_detail",
+                "actions.views.run_logs",
                 "api.repos",
                 "advice.policy",
                 "advice.entries",
@@ -157,7 +160,16 @@ def expected_access(view, method, params):
                 "forks.cancel",
                 "membership.requests",
             },
+            "bearer": {
+                "actions.views.supervisor_poll",
+                "actions.views.supervisor_permit",
+                "actions.views.supervisor_heartbeat",
+                "actions.views.supervisor_observe",
+            },
             "push": {
+                "actions.views.dispatch",
+                "actions.views.run_cancel",
+                "actions.views.run_rerun",
                 "community.control",
                 "api.pulls",
                 "artifacts.promote",
@@ -214,6 +226,10 @@ def expected_replay(view, method):
         "accounts.recovery",
         "api.repos",
         "actions.views.validate",
+        "actions.views.supervisor_poll",
+        "actions.views.supervisor_permit",
+        "actions.views.supervisor_heartbeat",
+        "actions.views.supervisor_observe",
         "automation.validate",
     }:
         return "none"

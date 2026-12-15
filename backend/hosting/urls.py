@@ -58,6 +58,7 @@ FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 ACTIONS = REPO + "/actions"
 ACTION_POLICY = ACTIONS + rf"/(?P<policy_id>{ID})"
+ACTION_RUN = ACTIONS + rf"/runs/(?P<run_id>{ID})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
@@ -136,11 +137,21 @@ urlpatterns = [
     re_path(PULL + r"/runs\Z", automation.pull_run),
     re_path(PULL + r"/runner-checks\Z", automation.checks),
     path("api/v1/actions/manifest", actions.capabilities),
+    path("api/v1/actions/supervisor/poll", actions.supervisor_poll),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/permit", actions.supervisor_permit),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/heartbeat", actions.supervisor_heartbeat),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/observe", actions.supervisor_observe),
     re_path(ACTIONS + r"\Z", actions.collection),
     re_path(ACTIONS + r"/validate\Z", actions.validate),
     re_path(ACTIONS + r"/approve\Z", actions.approve),
+    re_path(ACTIONS + r"/runs\Z", actions.runs),
+    re_path(ACTION_RUN + r"\Z", actions.run_detail),
+    re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),
+    re_path(ACTION_RUN + r"/cancel\Z", actions.run_cancel),
+    re_path(ACTION_RUN + r"/rerun\Z", actions.run_rerun),
     re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),
     re_path(ACTION_POLICY + r"/disable\Z", actions.disable),
+    re_path(ACTION_POLICY + r"/dispatch\Z", actions.dispatch),
     re_path(ATTACHMENTS + r"\Z", distribution.attachments),
     re_path(ATTACHMENTS + FILE, distribution.file_detail),
     re_path(REPO + r"/branch\Z", distribution.branch),

@@ -32,11 +32,98 @@ function isEscapingEntry(entry) {
   return normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/");
 }
 
-function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs) {
+function extractDispatchInputs(doc, onVal) {
+  const inputs = {};
+  if (!isMap(onVal)) return inputs;
+  for (const ev of onVal.items) {
+    const evName = isScalar(ev.key) ? String(ev.key.value ?? "") : "";
+    if (evName !== "workflow_dispatch") continue;
+    const evCfg = deref(doc, ev.value);
+    if (!isMap(evCfg)) continue;
+    for (const field of evCfg.items) {
+      const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
+      if (fk !== "inputs") continue;
+      const inMap = deref(doc, field.value);
+      if (!isMap(inMap)) continue;
+      for (const inp of inMap.items) {
+        const name = isScalar(inp.key) ? String(inp.key.value ?? "") : "";
+        const spec = deref(doc, inp.value);
+        if (!name) continue;
+        const entry = { type: "string", required: false, default: null, options: [] };
+        if (isMap(spec)) {
+          for (const sf of spec.items) {
+            const sk = isScalar(sf.key) ? String(sf.key.value ?? "") : "";
+            const sv = deref(doc, sf.value);
+            if (sk === "type" && isScalar(sv) && typeof sv.value === "string") {
+              entry.type = sv.value;
+            } else if (sk === "required" && isScalar(sv) && typeof sv.value === "boolean") {
+              entry.required = sv.value;
+            } else if (sk === "default" && isScalar(sv) && sv.value !== undefined) {
+              entry.default = sv.value;
+            } else if (sk === "options" && isSeq(sv)) {
+              for (const opt of sv.items) {
+                const ov = deref(doc, opt);
+                if (isScalar(ov) && ov.value !== null && ov.value !== undefined) {
+                  entry.options.push(String(ov.value));
+                }
+              }
+            }
+          }
+        }
+        inputs[name] = entry;
+      }
+    }
+  }
+  return inputs;
+}
+
+function extractEnvMap(doc, val) {
+  const env = {};
+  if (!isMap(val)) return env;
+  for (const pair of val.items) {
+    const k = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    const v = deref(doc, pair.value);
+    if (k && isScalar(v) && v.value !== null && v.value !== undefined) {
+      env[k] = String(v.value);
+    }
+  }
+  return env;
+}
+
+function extractDefaults(doc, val) {
+  const out = { shell: null, working_directory: null };
+  if (!isMap(val)) return out;
+  for (const pair of val.items) {
+    const k = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    if (k !== "run") continue;
+    const runMap = deref(doc, pair.value);
+    if (!isMap(runMap)) continue;
+    for (const rf of runMap.items) {
+      const rk = isScalar(rf.key) ? String(rf.key.value ?? "") : "";
+      const rv = deref(doc, rf.value);
+      if (rk === "shell" && isScalar(rv) && typeof rv.value === "string") out.shell = rv.value;
+      if (rk === "working-directory" && isScalar(rv) && typeof rv.value === "string") out.working_directory = rv.value;
+    }
+  }
+  return out;
+}
+
+function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, rootMeta) {
   const guard = guardDocument(bytes, file);
   if (!guard.doc || !isMap(deref(guard.doc, guard.doc.contents))) return;
   const doc = guard.doc;
   const root = deref(doc, doc.contents);
+  let workflowEnv = {};
+  let workflowDefaults = { shell: null, working_directory: null };
+  if (isRoot) {
+    for (const pair of root.items) {
+      const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+      const val = deref(doc, pair.value);
+      if (key === "env") workflowEnv = extractEnvMap(doc, val);
+      else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
+      else if (key === "on") rootMeta.dispatchInputs = extractDispatchInputs(doc, val);
+    }
+  }
   for (const pair of root.items) {
     const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
     const val = deref(doc, pair.value);
@@ -62,6 +149,13 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs) 
         if (!jobId || !isMap(jobMap)) continue;
         let runsOn = null;
         let uses = null;
+        let jobName = jobId;
+        let jobIf = null;
+        let jobTimeout = null;
+        let hasStrategy = false;
+        let jobEnv = { ...workflowEnv };
+        let jobDefaults = { ...workflowDefaults };
+        const steps = [];
         for (const field of jobMap.items) {
           const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
           const fv = deref(doc, field.value);
@@ -82,9 +176,74 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs) 
             }
           } else if (fk === "uses" && isScalar(fv) && typeof fv.value === "string" && fv.value) {
             uses = fv.value;
+          } else if (fk === "name" && isScalar(fv) && typeof fv.value === "string" && fv.value) {
+            jobName = fv.value;
+          } else if (fk === "if" && isScalar(fv) && fv.value !== null && fv.value !== undefined) {
+            jobIf = String(fv.value);
+          } else if (fk === "timeout-minutes" && isScalar(fv) && typeof fv.value === "number") {
+            jobTimeout = fv.value;
+          } else if (fk === "strategy") {
+            hasStrategy = true;
+          } else if (fk === "env") {
+            jobEnv = { ...jobEnv, ...extractEnvMap(doc, fv) };
+          } else if (fk === "defaults") {
+            const d = extractDefaults(doc, fv);
+            jobDefaults = {
+              shell: d.shell ?? jobDefaults.shell,
+              working_directory: d.working_directory ?? jobDefaults.working_directory,
+            };
+          } else if (fk === "steps" && isSeq(fv)) {
+            let ordinal = 0;
+            for (const stepNode of fv.items) {
+              const sm = deref(doc, stepNode);
+              if (!isMap(sm)) continue;
+              ordinal += 1;
+              const s = {
+                ordinal,
+                id: "",
+                name: "",
+                run: null,
+                uses: null,
+                shell: jobDefaults.shell,
+                working_directory: jobDefaults.working_directory,
+                env: {},
+                if_expr: null,
+                continue_on_error: false,
+                timeout_minutes: null,
+              };
+              for (const sf of sm.items) {
+                const sk = isScalar(sf.key) ? String(sf.key.value ?? "") : "";
+                const sv = deref(doc, sf.value);
+                if (sk === "id" && isScalar(sv) && typeof sv.value === "string") s.id = sv.value;
+                else if (sk === "name" && isScalar(sv) && typeof sv.value === "string") s.name = sv.value;
+                else if (sk === "run" && isScalar(sv) && typeof sv.value === "string") s.run = sv.value;
+                else if (sk === "uses" && isScalar(sv) && typeof sv.value === "string") s.uses = sv.value;
+                else if (sk === "shell" && isScalar(sv) && typeof sv.value === "string") s.shell = sv.value;
+                else if (sk === "working-directory" && isScalar(sv) && typeof sv.value === "string") s.working_directory = sv.value;
+                else if (sk === "env") s.env = extractEnvMap(doc, sv);
+                else if (sk === "if" && isScalar(sv) && sv.value !== null && sv.value !== undefined) s.if_expr = String(sv.value);
+                else if (sk === "continue-on-error" && isScalar(sv) && typeof sv.value === "boolean") s.continue_on_error = sv.value;
+                else if (sk === "timeout-minutes" && isScalar(sv) && typeof sv.value === "number") s.timeout_minutes = sv.value;
+              }
+              if (!s.name) s.name = s.id || (s.uses ? `Run ${s.uses}` : `Step ${ordinal}`);
+              steps.push(s);
+            }
           }
         }
         jobs.push({ file, id: jobId, runs_on: runsOn, uses });
+        if (isRoot) {
+          rootMeta.jobPlans.push({
+            id: jobId,
+            name: jobName,
+            runs_on: runsOn,
+            uses,
+            has_strategy: hasStrategy,
+            if_expr: jobIf,
+            timeout_minutes: jobTimeout,
+            env: jobEnv,
+            steps,
+          });
+        }
       }
     }
   }
@@ -135,6 +294,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   const jobs = [];
   const localDeps = [];
   const extraDiagnostics = [];
+  const rootMeta = { dispatchInputs: {}, jobPlans: [] };
 
   for (const entry of report.files) {
     const isWorkflow = checkedWorkflows.has(entry.file);
@@ -142,7 +302,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
     const bytes = await readFile(join(repoDir, ...entry.file.split("/")));
 
     if (isWorkflow) {
-      parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs);
+      parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs, rootMeta);
       if (entry.file !== rootPath) {
         localDeps.push({
           file: entry.file,
@@ -165,6 +325,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   }
 
   jobs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  rootMeta.jobPlans.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const localReferences = [...localRefMap.values()].sort((a, b) =>
     a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0,
   );
@@ -176,6 +337,8 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
       runner_pools: [...runnerPools].sort(),
       max_permissions: { contents: "read" },
       jobs,
+      dispatch_inputs: rootMeta.dispatchInputs,
+      job_plans: rootMeta.jobPlans,
       local_dependencies: localDeps,
       local_references: localReferences,
       limits: {

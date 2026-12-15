@@ -1,0 +1,748 @@
+"""Exclusive owner of ActionJob scheduling, manual dispatch, cancel, rerun, and read views.
+
+M2 supports typed `workflow_dispatch` for single-job secret-free Linux shell
+workflows when `settings.ACTIONS_ENABLED` is true and an eligible enrolled
+`ActionPool` exists. Execution stays disabled by default independently of the
+native runner.
+"""
+
+import math
+import re
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from .. import merges
+from ..access import authorized, forbidden
+from ..errors import Problem, invalid, missing
+from ..membership import log
+from ..models import (
+    ActionAttempt,
+    ActionJob,
+    ActionLogChunk,
+    ActionPool,
+    ActionRun,
+    ActionStep,
+    JobAttempt,
+    Repository,
+)
+from . import admission, definitions, manifest, validator
+
+SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
+SUPPORTED_M2_SHELLS = ("sh", "bash")
+MAX_INPUT_BYTES = 4096
+MAX_WAITING_RUNS_DEFAULT = 32
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\Z")
+
+
+def ensure_execution_enabled():
+    if not getattr(settings, "ACTIONS_ENABLED", False):
+        raise Problem(
+            409,
+            "actions_execution_disabled",
+            "Actions execution is disabled on this installation.",
+        )
+
+
+def _pool_matches(pool, repo_id, runner_label):
+    if not pool.enabled:
+        return False
+    labels = pool.labels or []
+    if runner_label not in labels:
+        return False
+    eligible = pool.eligible_repos or []
+    return "*" in eligible or repo_id in eligible or str(repo_id) in eligible
+
+
+def find_eligible_pool(repo_id, runner_label):
+    for pool in ActionPool.objects.filter(enabled=True).order_by("id"):
+        if _pool_matches(pool, repo_id, runner_label):
+            return pool
+    return None
+
+
+def validate_dispatch_inputs(declared, supplied):
+    """Validate and normalize typed workflow_dispatch inputs without shell evaluation."""
+    if supplied is None:
+        supplied = {}
+    if not isinstance(supplied, dict):
+        raise invalid("Expected an object of dispatch inputs.")
+    declared = declared or {}
+
+    unknown = sorted(k for k in supplied if k not in declared)
+    if unknown:
+        raise Problem(
+            400,
+            "actions_input_unknown",
+            f"Unknown workflow_dispatch input: {unknown[0]}.",
+        )
+
+    normalized = {}
+    for name in sorted(declared):
+        spec = declared[name] or {}
+        itype = spec.get("type") or "string"
+        if itype not in SUPPORTED_INPUT_TYPES:
+            raise Problem(
+                400,
+                "actions_input_unsupported_type",
+                f"Unsupported dispatch input type {itype!r} for {name}.",
+            )
+        required = bool(spec.get("required"))
+        default = spec.get("default")
+        has_supplied = name in supplied and supplied[name] is not None
+        raw_val = supplied[name] if has_supplied else default
+
+        if raw_val is None:
+            if required:
+                raise Problem(
+                    400,
+                    "actions_input_required",
+                    f"Required workflow_dispatch input {name!r} is missing.",
+                )
+            normalized[name] = ""
+            continue
+
+        if itype == "string":
+            if not isinstance(raw_val, str) or "\0" in raw_val:
+                raise Problem(
+                    400,
+                    "actions_input_type",
+                    f"Input {name!r} requires a UTF-8 string without NUL bytes.",
+                )
+            if len(raw_val.encode("utf-8")) > MAX_INPUT_BYTES:
+                raise Problem(
+                    400,
+                    "actions_input_limit",
+                    f"Input {name!r} exceeds {MAX_INPUT_BYTES} bytes.",
+                )
+            normalized[name] = raw_val
+        elif itype == "boolean":
+            if isinstance(raw_val, bool):
+                normalized[name] = raw_val
+            elif isinstance(raw_val, str) and raw_val.lower() in ("true", "false"):
+                normalized[name] = raw_val.lower() == "true"
+            else:
+                raise Problem(
+                    400,
+                    "actions_input_type",
+                    f"Input {name!r} requires a boolean value.",
+                )
+        elif itype == "number":
+            if isinstance(raw_val, bool):
+                raise Problem(
+                    400,
+                    "actions_input_type",
+                    f"Input {name!r} requires a finite number.",
+                )
+            try:
+                num = float(raw_val)
+            except (TypeError, ValueError):
+                raise Problem(
+                    400,
+                    "actions_input_type",
+                    f"Input {name!r} requires a finite number.",
+                ) from None
+            if not math.isfinite(num):
+                raise Problem(
+                    400,
+                    "actions_input_type",
+                    f"Input {name!r} requires a finite number.",
+                )
+            normalized[name] = int(num) if num.is_integer() else num
+        elif itype == "choice":
+            options = spec.get("options") or []
+            if not isinstance(raw_val, str) or raw_val not in options:
+                raise Problem(
+                    400,
+                    "actions_input_choice",
+                    f"Input {name!r} must be one of the declared options.",
+                )
+            normalized[name] = raw_val
+
+    return normalized
+
+
+def build_m2_job_plan(validated, normalized_inputs, pool):
+    """Build the immutable single-job Linux shell plan and canonical job_digest for M2."""
+    job_plans = validated.get("job_plans") or []
+    if len(job_plans) != 1:
+        raise Problem(
+            400,
+            "actions_m2_single_job_only",
+            "M2 execution supports exactly one Linux shell job per workflow.",
+        )
+    jp = job_plans[0]
+    if jp.get("uses"):
+        raise Problem(
+            400,
+            "actions_m2_unsupported",
+            "Reusable workflow calls are not enabled for execution in M2.",
+        )
+    if jp.get("has_strategy"):
+        raise Problem(
+            400,
+            "actions_m2_unsupported",
+            "Matrix strategies are not enabled for execution in M2.",
+        )
+    runner_label = jp.get("runs_on")
+    if not isinstance(runner_label, str) or not runner_label:
+        raise Problem(
+            400,
+            "actions_m2_unsupported",
+            "M2 requires a single literal Linux runner label.",
+        )
+    steps_raw = jp.get("steps") or []
+    if not steps_raw:
+        raise Problem(
+            400,
+            "actions_m2_unsupported",
+            "Workflow job must declare at least one shell step.",
+        )
+    steps = []
+    for item in steps_raw:
+        if item.get("uses"):
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                "Action uses steps are not enabled in M2; only shell run steps are executable.",
+            )
+        if not isinstance(item.get("run"), str) or not item["run"].strip():
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                "Every M2 step must declare a non-empty run script.",
+            )
+        shell = item.get("shell") or "bash"
+        if shell not in SUPPORTED_M2_SHELLS:
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                f"M2 supports only bash and sh shells (got {shell!r}).",
+            )
+        wd = item.get("working_directory")
+        if wd is not None:
+            if (
+                not isinstance(wd, str)
+                or wd.startswith("/")
+                or "\\" in wd
+                or "\0" in wd
+                or ".." in wd.split("/")
+            ):
+                raise Problem(
+                    400,
+                    "actions_invalid_working_directory",
+                    "Step working-directory must stay inside the job workspace.",
+                )
+        timeout_min = item.get("timeout_minutes")
+        step_timeout = (
+            min(int(timeout_min) * 60, pool.job_timeout_seconds)
+            if timeout_min is not None and int(timeout_min) > 0
+            else pool.job_timeout_seconds
+        )
+        steps.append(
+            {
+                "ordinal": int(item["ordinal"]),
+                "phase": "main",
+                "id": item.get("id") or "",
+                "name": item.get("name") or f"Step {item['ordinal']}",
+                "run": item["run"],
+                "shell": shell,
+                "working_directory": wd or "",
+                "env": dict(item.get("env") or {}),
+                "if_expr": item.get("if_expr"),
+                "continue_on_error": bool(item.get("continue_on_error")),
+                "timeout_seconds": step_timeout,
+            }
+        )
+
+    job_timeout_min = jp.get("timeout_minutes")
+    job_timeout_seconds = (
+        min(int(job_timeout_min) * 60, pool.job_timeout_seconds)
+        if job_timeout_min is not None and int(job_timeout_min) > 0
+        else pool.job_timeout_seconds
+    )
+
+    plan = {
+        "version": 1,
+        "workflow_path": validated["path"],
+        "source_commit": validated["source_commit"],
+        "job_id": jp["id"],
+        "job_name": jp.get("name") or jp["id"],
+        "runner_label": runner_label,
+        "inputs": normalized_inputs,
+        "env": dict(jp.get("env") or {}),
+        "steps": steps,
+        "expected_steps": [s["ordinal"] for s in steps],
+        "limits": {
+            "vcpus": pool.vcpus,
+            "memory_mib": pool.memory_mib,
+            "swap_mib": pool.swap_mib,
+            "pids_max": pool.pids_max,
+            "scratch_mib": pool.scratch_mib,
+            "log_bytes_max": pool.log_bytes_max,
+            "job_timeout_seconds": job_timeout_seconds,
+            "run_timeout_seconds": pool.run_timeout_seconds,
+            "setup_timeout_seconds": pool.setup_timeout_seconds,
+            "cleanup_timeout_seconds": pool.cleanup_timeout_seconds,
+            "egress_policy": pool.egress_policy,
+        },
+    }
+    digest = validator.sha256_bytes(validator.canonical_json(plan).encode("utf-8"))
+    return runner_label, plan, digest
+
+
+def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigger_kind="manual"):
+    """Create a durable manual workflow_dispatch run, waiting attempt, and waiting job inside SQL."""
+    ensure_execution_enabled()
+    if trigger_kind not in ("manual", "automatic"):
+        raise invalid("Unsupported Actions trigger kind.")
+    repo = Repository.objects.select_related("owner", "mode_record").get(pk=repo.pk)
+    if not repo.owner.is_active:
+        raise forbidden()
+    if trigger_kind == "manual":
+        authorized(actor, pk=repo.pk, capability="can_push")
+        cred = merges.credential(actor)
+        actor_user = actor.user
+    else:
+        if actor.user is None or actor.user.pk != repo.owner_id:
+            raise forbidden()
+        cred = {}
+        actor_user = repo.owner
+
+    policy = definitions.lookup(repo, policy_id)
+    latest_policy = definitions.latest_for_path(repo, policy.path)
+    if latest_policy is None or latest_policy.pk != policy.pk:
+        raise definitions.policy_changed()
+    if not policy.enabled:
+        raise definitions.policy_disabled()
+    if validated["status"] != "valid":
+        raise definitions.validation_failed(validated["status"], validated["diagnostics"])
+    if validated["path"] != policy.path:
+        raise invalid("Validated workflow path does not match policy.")
+    if validated["approval_fingerprint"] != policy.approval_fingerprint:
+        raise Problem(
+            409,
+            "actions_approval_mismatch",
+            "Workflow or local dependency content does not match the approved policy revision.",
+        )
+    if "workflow_dispatch" not in (policy.triggers or []):
+        raise Problem(
+            409,
+            "actions_trigger_not_approved",
+            "Approved policy does not permit workflow_dispatch.",
+        )
+
+    normalized_inputs = validate_dispatch_inputs(
+        validated.get("dispatch_inputs") or {}, raw_inputs
+    )
+
+    job_plans = validated.get("job_plans") or []
+    if len(job_plans) != 1 or not isinstance(job_plans[0].get("runs_on"), str):
+        raise Problem(
+            400,
+            "actions_m2_single_job_only",
+            "M2 execution supports exactly one Linux shell job with a literal runner label.",
+        )
+    runner_label = job_plans[0]["runs_on"]
+    pool = find_eligible_pool(repo.pk, runner_label)
+    if pool is None:
+        raise Problem(
+            409,
+            "actions_pool_unavailable",
+            f"No enabled eligible Linux runner pool is enrolled for label {runner_label!r}.",
+        )
+
+    waiting_count = ActionAttempt.objects.filter(
+        repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
+    ).count()
+    if waiting_count >= min(MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
+        raise Problem(
+            409,
+            "actions_queue_full",
+            "Repository has reached its waiting Actions run limit.",
+        )
+
+    runner_label, plan, job_digest = build_m2_job_plan(validated, normalized_inputs, pool)
+    defn = definitions.record_definition(repo, validated)
+
+    run = ActionRun.objects.create(
+        repo=repo,
+        number=admission._next_run_number(repo),
+        event_key=f"dispatch:{request_id}",
+        event_name="workflow_dispatch",
+        path=policy.path,
+        source_commit=validated["source_commit"],
+        definition=defn,
+        policy=policy,
+    )
+    attempt = ActionAttempt.objects.create(
+        run=run,
+        repo=repo,
+        attempt_number=1,
+        admission_id=admission._next_admission_id(repo),
+        actor=actor_user,
+        original_owner=repo.owner,
+        trigger_kind=trigger_kind,
+        policy=policy,
+        policy_version=policy.version,
+        visibility_version=repo.visibility_version,
+        mode_version=repo.mode_record.version,
+        engine_revision=validated.get("engine_revision") or manifest.ENGINE_REVISION,
+        inputs=normalized_inputs,
+        graph_digest=validated["graph_sha256"],
+        status="waiting",
+        reason="queued",
+        diagnostics=[],
+        **cred,
+    )
+    ActionJob.objects.create(
+        attempt=attempt,
+        repo=repo,
+        call_path=".",
+        job_id=plan["job_id"],
+        matrix_key="",
+        runner_label=runner_label,
+        job_digest=job_digest,
+        plan=plan,
+        status="waiting",
+        conclusion="",
+        reason="queued",
+    )
+    log(repo, actor_user, "Dispatch Actions workflow", f"{policy.path} run #{run.number}")
+    return serialize_run(run)
+
+
+def cancel_run(repo, actor, run_id):
+    """Cancel a waiting or active ActionRun inside an IMMEDIATE transaction."""
+    authorized(actor, pk=repo.pk, capability="can_push")
+    run = ActionRun.objects.filter(repo=repo, pk=run_id).first()
+    if run is None:
+        raise missing()
+    attempt = run.attempts.order_by("-attempt_number").first()
+    if attempt is None:
+        raise missing()
+    if attempt.status in ("succeeded", "failed", "cancelled", "rejected", "invalidated"):
+        raise Problem(409, "actions_run_finished", "Run attempt has already finished.")
+
+    now = timezone.now()
+    jobs = list(attempt.jobs.order_by("id"))
+
+    if attempt.status in ("pending", "waiting"):
+        for job in jobs:
+            if job.status == "waiting":
+                job.cancel_requested = True
+                job.status = "cancelled"
+                job.conclusion = "cancelled"
+                job.reason = "cancelled_before_permit"
+                job.finished_at = now
+                job.published_at = now
+                job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
+                job.save(
+                    update_fields=[
+                        "cancel_requested",
+                        "status",
+                        "conclusion",
+                        "reason",
+                        "finished_at",
+                        "published_at",
+                        "log_expires_at",
+                    ]
+                )
+        attempt.status = "invalidated" if attempt.status == "pending" else "cancelled"
+        attempt.reason = "cancelled_before_permit"
+        attempt.save(update_fields=["status", "reason"])
+        log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before launch")
+        return serialize_run(run)
+
+    # Active execution: mark cancelling and require verified teardown before terminal cancelled.
+    for job in jobs:
+        if job.status in ("leased", "running", "cleaning", "cancelling"):
+            job.cancel_requested = True
+            if job.status in ("leased", "running"):
+                job.status = "cancelling"
+                job.reason = "cancel_requested"
+            job.save(update_fields=["cancel_requested", "status", "reason"])
+            active_claim = job.claims.filter(
+                status__in=("leased", "running", "cleaning", "cancelling")
+            ).first()
+            if active_claim is not None and active_claim.status in ("leased", "running"):
+                active_claim.status = "cancelling"
+                active_claim.reason = "cancel_requested"
+                active_claim.save(update_fields=["status", "reason"])
+
+    if attempt.status in ("leased", "running"):
+        attempt.status = "cancelling"
+        attempt.reason = "cancel_requested"
+        attempt.save(update_fields=["status", "reason"])
+    log(repo, actor.user, "Request Actions cancel", f"run #{run.number}")
+    return serialize_run(run)
+
+
+def rerun(repo, actor, run_id):
+    """Append a fresh full rerun attempt with a brand-new job/workspace on a terminal ActionRun."""
+    ensure_execution_enabled()
+    authorized(actor, pk=repo.pk, capability="can_push")
+    repo = Repository.objects.select_related("owner", "mode_record").get(pk=repo.pk)
+    if not repo.owner.is_active:
+        raise forbidden()
+
+    run = ActionRun.objects.select_related("definition", "policy").filter(repo=repo, pk=run_id).first()
+    if run is None:
+        raise missing()
+    prev_attempt = run.attempts.order_by("-attempt_number").first()
+    if prev_attempt is None:
+        raise missing()
+    if prev_attempt.status not in ("succeeded", "failed", "cancelled", "invalidated", "rejected"):
+        raise Problem(409, "actions_run_active", "Wait for the current attempt to finish before rerunning.")
+
+    prev_job = prev_attempt.jobs.order_by("id").first()
+    if prev_job is None or run.definition is None:
+        raise Problem(409, "actions_rerun_unavailable", "Original run has no executable job plan.")
+
+    latest_policy = definitions.latest_for_path(repo, run.path)
+    if latest_policy is None or not latest_policy.enabled:
+        raise definitions.policy_disabled()
+    if latest_policy.approval_fingerprint != run.definition.approval_fingerprint:
+        raise Problem(
+            409,
+            "actions_approval_mismatch",
+            "Active policy no longer matches the pinned workflow revision for this run.",
+        )
+    if run.event_name not in (latest_policy.triggers or []):
+        raise Problem(
+            409,
+            "actions_trigger_not_approved",
+            "Active policy no longer permits this run's trigger.",
+        )
+
+    pool = find_eligible_pool(repo.pk, prev_job.runner_label)
+    if pool is None:
+        raise Problem(
+            409,
+            "actions_pool_unavailable",
+            f"No enabled eligible Linux runner pool is enrolled for label {prev_job.runner_label!r}.",
+        )
+    waiting_count = ActionAttempt.objects.filter(
+        repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
+    ).count()
+    if waiting_count >= min(MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
+        raise Problem(409, "actions_queue_full", "Repository has reached its waiting Actions run limit.")
+
+    cred = merges.credential(actor)
+    attempt = ActionAttempt.objects.create(
+        run=run,
+        repo=repo,
+        attempt_number=prev_attempt.attempt_number + 1,
+        admission_id=admission._next_admission_id(repo),
+        actor=actor.user,
+        original_owner=repo.owner,
+        trigger_kind="manual",
+        policy=latest_policy,
+        policy_version=latest_policy.version,
+        visibility_version=repo.visibility_version,
+        mode_version=repo.mode_record.version,
+        engine_revision=prev_attempt.engine_revision,
+        inputs=prev_attempt.inputs,
+        graph_digest=prev_attempt.graph_digest,
+        status="waiting",
+        reason="rerun_queued",
+        diagnostics=[],
+        **cred,
+    )
+    ActionJob.objects.create(
+        attempt=attempt,
+        repo=repo,
+        call_path=prev_job.call_path,
+        job_id=prev_job.job_id,
+        matrix_key=prev_job.matrix_key,
+        runner_label=prev_job.runner_label,
+        job_digest=prev_job.job_digest,
+        plan=prev_job.plan,
+        status="waiting",
+        conclusion="",
+        reason="rerun_queued",
+    )
+    log(
+        repo,
+        actor.user,
+        "Rerun Actions workflow",
+        f"run #{run.number} attempt {attempt.attempt_number}",
+    )
+    return serialize_run(run)
+
+
+def serialize_step(step):
+    return {
+        "ordinal": step.ordinal,
+        "phase": step.phase,
+        "step_id": step.step_id,
+        "name": step.name,
+        "status": step.status,
+        "outcome": step.outcome,
+        "conclusion": step.conclusion,
+        "exit_code": step.exit_code,
+        "signal_num": step.signal_num,
+        "outputs": step.outputs,
+        "started_at": step.started_at,
+        "finished_at": step.finished_at,
+    }
+
+
+def serialize_job(job):
+    latest_claim = job.claims.order_by("-generation").first()
+    steps = (
+        [serialize_step(s) for s in latest_claim.steps.order_by("phase", "ordinal")]
+        if latest_claim is not None
+        else []
+    )
+    now = timezone.now()
+    logs_expired = bool(job.log_expires_at is not None and now >= job.log_expires_at)
+    return {
+        "id": job.pk,
+        "call_path": job.call_path,
+        "job_id": job.job_id,
+        "matrix_key": job.matrix_key,
+        "runner_label": job.runner_label,
+        "job_digest": job.job_digest,
+        "status": job.status,
+        "conclusion": job.conclusion,
+        "reason": job.reason,
+        "cancel_requested": job.cancel_requested,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+        "published_at": job.published_at,
+        "log_expires_at": job.log_expires_at,
+        "logs_available": bool(job.published_at is not None and not logs_expired),
+        "logs_expired": logs_expired,
+        "claim_generation": latest_claim.generation if latest_claim is not None else 0,
+        "cleanup_verified": latest_claim.cleanup_verified if latest_claim is not None else False,
+        "steps": steps,
+    }
+
+
+def serialize_attempt(attempt):
+    return {
+        "id": attempt.pk,
+        "attempt_number": attempt.attempt_number,
+        "admission_id": attempt.admission_id,
+        "actor": attempt.actor.username,
+        "trigger_kind": attempt.trigger_kind,
+        "policy_id": attempt.policy_id,
+        "policy_version": attempt.policy_version,
+        "engine_revision": attempt.engine_revision,
+        "inputs": attempt.inputs,
+        "status": attempt.status,
+        "reason": attempt.reason,
+        "diagnostics": attempt.diagnostics,
+        "created_at": attempt.created_at,
+        "jobs": [serialize_job(j) for j in attempt.jobs.order_by("id")],
+    }
+
+
+def serialize_run(run):
+    attempts = list(run.attempts.select_related("actor").order_by("-attempt_number"))
+    latest = attempts[0] if attempts else None
+    return {
+        "id": run.pk,
+        "number": run.number,
+        "path": run.path,
+        "event_name": run.event_name,
+        "source_commit": run.source_commit,
+        "created_at": run.created_at,
+        "status": latest.status if latest is not None else "rejected",
+        "reason": latest.reason if latest is not None else "",
+        "attempt_count": len(attempts),
+        "latest_attempt": serialize_attempt(latest) if latest is not None else None,
+        "attempts": [
+            {
+                "id": a.pk,
+                "attempt_number": a.attempt_number,
+                "admission_id": a.admission_id,
+                "status": a.status,
+                "reason": a.reason,
+                "created_at": a.created_at,
+            }
+            for a in attempts
+        ],
+    }
+
+
+def list_runs(repo):
+    return ActionRun.objects.filter(repo=repo).order_by("-number")
+
+
+def lookup_run(repo, run_id):
+    row = ActionRun.objects.filter(repo=repo, pk=run_id).first()
+    if row is None:
+        raise missing()
+    return row
+
+
+def read_run_logs(repo, run_id, *, attempt_number=None):
+    """Return published, non-expired sanitized logs for a run's job.
+
+    Refuses reads while execution is in progress or before cleanup verification
+    publishes the job, and refuses expired logs with HTTP 410.
+    """
+    run = lookup_run(repo, run_id)
+    if attempt_number is not None:
+        attempt = run.attempts.filter(attempt_number=attempt_number).first()
+    else:
+        attempt = run.attempts.order_by("-attempt_number").first()
+    if attempt is None:
+        raise missing()
+    job = attempt.jobs.order_by("id").first()
+    if job is None:
+        raise Problem(409, "actions_logs_unavailable", "No job exists for this run attempt.")
+
+    now = timezone.now()
+    if job.published_at is None:
+        raise Problem(
+            409,
+            "actions_logs_unavailable",
+            "Logs are not published until execution cleanup and final checks complete.",
+        )
+    if job.log_expires_at is not None and now >= job.log_expires_at:
+        raise Problem(410, "actions_logs_expired", "Retained logs for this job have expired.")
+
+    latest_claim = job.claims.order_by("-generation").first()
+    if latest_claim is None:
+        return {
+            "run_id": run.pk,
+            "attempt_number": attempt.attempt_number,
+            "job_id": job.pk,
+            "published_at": job.published_at,
+            "expires_at": job.log_expires_at,
+            "truncated": False,
+            "chunks": [],
+        }
+
+    chunks = list(
+        ActionLogChunk.objects.filter(
+            job=job, claim=latest_claim, published=True, purged=False
+        ).order_by("seq")
+    )
+    return {
+        "run_id": run.pk,
+        "attempt_number": attempt.attempt_number,
+        "job_id": job.pk,
+        "published_at": job.published_at,
+        "expires_at": job.log_expires_at,
+        "truncated": any(c.truncated for c in chunks),
+        "chunks": [
+            {
+                "seq": c.seq,
+                "phase": c.phase,
+                "step_ordinal": c.step_ordinal,
+                "line_start": c.line_start,
+                "line_count": c.line_count,
+                "content": c.content,
+                "truncated": c.truncated,
+            }
+            for c in chunks
+        ],
+    }

@@ -725,3 +725,71 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Removing Actions tables would discard", result.stderr)
             self.assertEqual(list(db.iterdump()), before_refusal)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_actions_m2_populated_upgrade_roundtrip_and_downgrade_guard(self):
+        self.migrate("hosting", "0018")
+        sha = "a" * 64
+        oid = "b" * 40
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(f"""
+                PRAGMA foreign_keys=ON;
+                INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                VALUES(1,1,'legacy',1,'private',0);
+                INSERT INTO hosting_actiondefinition
+                    (id,repo_id,path,source_commit,root_sha256,graph_sha256,approval_fingerprint,
+                     root_bytes,files,triggers,runner_pools,max_permissions,limits,engine_revision,created_at)
+                VALUES(1,1,'.github/workflows/ci.yml','{oid}','{sha}','{sha}','{sha}',
+                       X'6f6e3a20707573680a','[]','["push"]','["ubuntu-latest"]','{{}}','{{}}','m1',CURRENT_TIMESTAMP);
+                INSERT INTO hosting_actionpolicy
+                    (id,repo_id,path,version,enabled,definition_id,approval_fingerprint,
+                     triggers,runner_pools,max_permissions,author_id,created_at)
+                VALUES(1,1,'.github/workflows/ci.yml',1,1,1,'{sha}','["push"]','["ubuntu-latest"]','{{}}',1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_actionrun
+                    (id,repo_id,number,event_key,event_name,path,source_commit,definition_id,policy_id,created_at)
+                VALUES(1,1,1,'evt:1','push','.github/workflows/ci.yml','{oid}',1,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_actionattempt
+                    (id,run_id,repo_id,attempt_number,admission_id,actor_id,original_owner_id,
+                     trigger_kind,policy_id,policy_version,visibility_version,mode_version,
+                     engine_revision,inputs,graph_digest,status,reason,diagnostics,created_at)
+                VALUES(1,1,1,1,1,1,1,'automatic',1,1,0,1,'m1','{{}}','{sha}','pending','execution_disabled_m1','[]',CURRENT_TIMESTAMP);
+            """)
+            before_schema = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+            before_attempt = db.execute("SELECT id,status,reason FROM hosting_actionattempt").fetchall()
+
+            self.migrate("hosting", "0019")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(
+                db.execute("SELECT id,status,reason FROM hosting_actionattempt").fetchall(),
+                before_attempt,
+            )
+            # M1 trigger rule (pending -> running blocked) still holds after 0019 rebuild
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE hosting_actionattempt SET status='running' WHERE id=1")
+            db.rollback()
+
+            # Empty M2 tables allow clean round-trip back to 0018 with exact schema/triggers restored
+            self.migrate("hosting", "0018")
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), before_schema)
+            self.migrate("hosting", "0019")
+
+            # Populated ActionPool blocks downgrade without mutation
+            db.execute(
+                f"""INSERT INTO hosting_actionpool
+                    (name,enabled,tenant,trust_class,labels,eligible_repos,image_digest,
+                     protocol_version,egress_policy,max_concurrent_jobs,max_waiting_runs,
+                     vcpus,memory_mib,swap_mib,pids_max,scratch_mib,log_bytes_max,
+                     job_timeout_seconds,run_timeout_seconds,setup_timeout_seconds,
+                     cleanup_timeout_seconds,created_at)
+                    VALUES('linux-1',1,'default','standard','["ubuntu-latest"]','[1]','sha256:{sha}',
+                           1,'deny',1,32,2,4096,0,512,16384,4194304,1800,7200,120,60,CURRENT_TIMESTAMP)"""
+            )
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0018", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Removing Actions M2 execution tables would discard", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

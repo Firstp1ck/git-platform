@@ -136,7 +136,7 @@ def admit(
     return attempt
 
 
-def revalidate_attempt(attempt):
+def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False):
     """Recheck durable attempt status, owner, generations, policy identity, and manual credential.
 
     Always reloads the attempt, repository, owner, and mode from the database
@@ -144,6 +144,12 @@ def revalidate_attempt(attempt):
     deactivation, invalidation, visibility/mode transitions, or policy
     supersession.
     """
+    allowed = {"pending"}
+    if allow_waiting or allow_active:
+        allowed.add("waiting")
+    if allow_active:
+        allowed.update(("leased", "running", "cleaning", "cancelling"))
+
     with transaction.atomic():
         current = (
             ActionAttempt.objects.select_related(
@@ -156,15 +162,18 @@ def revalidate_attempt(attempt):
             return False
         attempt.status = current.status
         attempt.reason = current.reason
-        if current.status != "pending":
+        if current.status not in allowed:
             return False
 
         def _invalidate(reason):
-            current.status = "invalidated"
-            current.reason = reason
-            current.save(update_fields=["status", "reason"])
-            attempt.status = current.status
-            attempt.reason = current.reason
+            if current.status in ("pending", "waiting"):
+                current.status = "invalidated"
+                current.reason = reason
+                current.save(update_fields=["status", "reason"])
+                attempt.status = current.status
+                attempt.reason = current.reason
+            else:
+                attempt.reason = reason
             return False
 
         repo = current.repo

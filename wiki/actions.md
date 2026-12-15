@@ -1,16 +1,16 @@
 # GitHub Actions compatibility
 
-Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definitions and owner approval policies under `/api/v1/repos/{id}/actions`. Workflow execution stays disabled in M1 while M2 builds Linux dispatch and worker supervision. Native workflows under `/api/v1/repos/{id}/automation` remain separate and unchanged.
+Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definitions and owner approval policies under `/api/v1/repos/{id}/actions`. M2 adds manual single-job secret-free Linux shell dispatch via an enrolled supervisor, keeping execution **disabled by default** (`GIT_PLATFORM_ACTIONS_ENABLED=0`, independent of `GIT_PLATFORM_RUNNER`). Native workflows under `/api/v1/repos/{id}/automation` remain separate and unchanged.
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m1-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m2-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
 | `validation.static_profile` | `limited` | Bounded YAML, expression, and local dependency validation. Reports exact file, line, column, path, key, reason, and missing capability, including skipped jobs. Every report has `executable: false`. | M1 |
 | `policy.owner_approval` | `limited` | Unrestricted repository owners validate, preview, approve, list, inspect history, and disable workflow policies bound by content fingerprint. | M1 |
-| `execution.linux_shell` | `unsupported` | Rust worker (`gp-worker`, MIT, zero .NET files) passed 12/12 M0 Linux KVM trials. Production dispatch is not enabled yet. | M2 |
+| `execution.linux_shell` | `limited` | Single-job secret-free Linux shell manual dispatch (`workflow_dispatch`) when `GIT_PLATFORM_ACTIONS_ENABLED=1` and an eligible `ActionPool` + supervisor are enrolled. Uses cgroup v2 limits, kernel network denial, single-use permits, verified teardown, and delayed 30-day log publication. | M2 |
 | `events.git_and_lifecycle` | `unsupported` | Pre/post-receive and SQL event capture are not enabled yet. | M3 |
 | `actions.js_and_composite_runtime` | `unsupported` | Scoped Git/REST/GraphQL APIs and pinned action execution start in M4. | M4 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
@@ -29,7 +29,11 @@ Only an unrestricted, active repository owner can validate, approve, or disable 
 - `POST /api/v1/repos/{id}/actions/approve` takes `path`, `ref`, `version` (expected current version, `0` for the first approval), and a UUID `request_id`. It refuses invalid or unsupported workflows and appends an immutable `ActionPolicy` version when the version matches. Repeating the same `request_id` with identical inputs returns the saved response; reusing it with different inputs returns `409 request_id_conflict`.
 - `GET /api/v1/repos/{id}/actions` lists the latest policy per workflow path for repository members.
 - `GET /api/v1/repos/{id}/actions/{policy_id}` returns one policy version and its recorded dependency pins. `GET /api/v1/repos/{id}/actions/{policy_id}/history` returns paginated policy history for that workflow path.
-- `POST /api/v1/repos/{id}/actions/{policy_id}/disable` takes `request_id`, appends a disabled policy version (`version + 1`), and invalidates pending admissions bound to that workflow path.
+- `POST /api/v1/repos/{id}/actions/{policy_id}/disable` takes `request_id`, appends a disabled policy version (`version + 1`), and invalidates pending/waiting admissions bound to that workflow path.
+- `POST /api/v1/repos/{id}/actions/{policy_id}/dispatch` takes `ref`, `inputs` (object of typed `workflow_dispatch` inputs), and `request_id`. Requires push permission, `GIT_PLATFORM_ACTIONS_ENABLED=1`, an active approved policy matching the commit fingerprint, and an enrolled eligible Linux pool.
+- `GET /api/v1/repos/{id}/actions/runs`, `/runs/{run_id}`, and `/runs/{run_id}/logs` expose run/job/step status and published non-expired logs (30-day retention). Logs remain hidden until cleanup verification and final checks complete.
+- `POST /api/v1/repos/{id}/actions/runs/{run_id}/cancel` and `/rerun` cancel before permit or during execution, or append a full rerun attempt with a fresh workspace.
+- `POST /api/v1/actions/supervisor/{poll,claims/{claim_id}/permit,claims/{claim_id}/heartbeat,claims/{claim_id}/observe}` provide the dedicated bearer-authenticated channel for the isolated Linux supervisor (`workers/actions/`). Operator CLIs (`enroll_actions_pool`, `dispatch_actions`, `reconcile_actions`) bound work to 32 operations and 30 seconds per invocation.
 
 ### Source commits and approval fingerprints
 

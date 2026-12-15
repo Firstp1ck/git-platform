@@ -226,7 +226,7 @@ class ActionsM1Tests(ActionsM1Case):
         by_id = {c["id"]: c["status"] for c in body["capabilities"]}
         self.assertEqual(by_id["validation.static_profile"], "limited")
         self.assertEqual(by_id["policy.owner_approval"], "limited")
-        self.assertEqual(by_id["execution.linux_shell"], "unsupported")
+        self.assertEqual(by_id["execution.linux_shell"], "limited")
         self.assertEqual(by_id["execution.containers_and_services"], "unsupported")
         self.assertEqual(by_id["runners.windows_and_macos"], "unsupported")
 

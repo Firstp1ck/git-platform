@@ -1518,8 +1518,59 @@ class MirrorAttempt(models.Model):
 
 ACTION_PIN_KINDS = ("local_action", "local_workflow", "remote_action")
 ACTION_PIN_AUTHORITIES = ("repository", "reviewed_pin")
-ACTION_ATTEMPT_STATUSES = ("pending", "rejected", "invalidated")
+ACTION_ATTEMPT_STATUSES = (
+    "pending",
+    "rejected",
+    "invalidated",
+    "waiting",
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "succeeded",
+    "failed",
+    "cancelled",
+)
 ACTION_TRIGGER_KINDS = ("automatic", "manual")
+ACTION_POOL_TRUST_CLASSES = ("standard", "isolated")
+ACTION_POOL_EGRESS_POLICIES = ("deny", "gateway_only")
+ACTION_JOB_STATUSES = (
+    "waiting",
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "skipped",
+)
+ACTION_JOB_CONCLUSIONS = ("", "success", "failure", "cancelled", "skipped")
+ACTION_CLAIM_STATUSES = (
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "completed",
+    "failed",
+    "cancelled",
+    "fenced",
+)
+ACTION_STEP_PHASES = ("setup", "main", "post", "cleanup")
+ACTION_STEP_STATUSES = ("pending", "running", "completed", "skipped", "failed", "cancelled")
+ACTION_OBSERVATION_KINDS = (
+    "launch_ack",
+    "step_start",
+    "step_end",
+    "step_skip",
+    "heartbeat",
+    "cleanup_proof",
+    "cancel_ack",
+    "complete",
+)
 
 
 class ActionDefinition(models.Model):
@@ -1653,7 +1704,7 @@ class ActionAttempt(models.Model):
     engine_revision = models.CharField(max_length=64)
     inputs = models.JSONField()
     graph_digest = models.CharField(max_length=64, default="")
-    status = models.CharField(max_length=16)
+    status = models.CharField(max_length=24)
     reason = models.CharField(max_length=64)
     diagnostics = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1676,4 +1727,267 @@ class ActionAttempt(models.Model):
         ]
         indexes = [
             models.Index(fields=["repo", "status", "admission_id"]),
+        ]
+
+
+class ActionPool(models.Model):
+    """Operator-enrolled Linux execution pool with explicit trust, label, and resource policy."""
+
+    name = models.CharField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=False)
+    tenant = models.CharField(max_length=64, default="default")
+    trust_class = models.CharField(max_length=16, default="standard")
+    labels = models.JSONField(default=list)
+    eligible_repos = models.JSONField(default=list)
+    image_digest = models.CharField(max_length=128)
+    protocol_version = models.PositiveIntegerField(default=1)
+    egress_policy = models.CharField(max_length=16, default="deny")
+    max_concurrent_jobs = models.PositiveIntegerField(default=1)
+    max_waiting_runs = models.PositiveIntegerField(default=32)
+    vcpus = models.PositiveIntegerField(default=2)
+    memory_mib = models.PositiveIntegerField(default=4096)
+    swap_mib = models.PositiveIntegerField(default=0)
+    pids_max = models.PositiveIntegerField(default=512)
+    scratch_mib = models.PositiveIntegerField(default=16384)
+    log_bytes_max = models.PositiveIntegerField(default=4 * 1024 * 1024)
+    job_timeout_seconds = models.PositiveIntegerField(default=1800)
+    run_timeout_seconds = models.PositiveIntegerField(default=7200)
+    setup_timeout_seconds = models.PositiveIntegerField(default=120)
+    cleanup_timeout_seconds = models.PositiveIntegerField(default=60)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(trust_class__in=ACTION_POOL_TRUST_CLASSES)
+                & Q(egress_policy__in=ACTION_POOL_EGRESS_POLICIES)
+                & Q(protocol_version__gt=0)
+                & Q(max_concurrent_jobs__gt=0)
+                & Q(max_waiting_runs__gt=0)
+                & Q(vcpus__gt=0)
+                & Q(memory_mib__gt=0)
+                & Q(swap_mib=0)
+                & Q(pids_max__gt=0)
+                & Q(scratch_mib__gt=0)
+                & Q(log_bytes_max__gt=0)
+                & Q(job_timeout_seconds__gt=0)
+                & Q(run_timeout_seconds__gte=F("job_timeout_seconds"))
+                & Q(setup_timeout_seconds__gt=0)
+                & Q(cleanup_timeout_seconds__gt=0),
+                name="valid_action_pool",
+            ),
+        ]
+
+
+class ActionSupervisor(models.Model):
+    """Operator-enrolled supervisor identity authenticating only to supervisor channel routes."""
+
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT, related_name="supervisors")
+    name = models.CharField(max_length=64)
+    token_digest = models.CharField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=True)
+    protocol_version = models.PositiveIntegerField(default=1)
+    revoked_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["pool", "name"], name="action_supervisor_name"),
+            models.CheckConstraint(
+                condition=Q(protocol_version__gt=0),
+                name="valid_action_supervisor",
+            ),
+        ]
+
+
+class ActionJob(models.Model):
+    """Authorized job unit inside an ActionAttempt with immutable plan and terminal publication."""
+
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="jobs")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    call_path = models.CharField(max_length=255, default=".")
+    job_id = models.CharField(max_length=128)
+    matrix_key = models.CharField(max_length=128, default="")
+    runner_label = models.CharField(max_length=64)
+    job_digest = models.CharField(max_length=64)
+    plan = models.JSONField()
+    status = models.CharField(max_length=24, default="waiting")
+    conclusion = models.CharField(max_length=16, default="")
+    reason = models.CharField(max_length=64, default="queued")
+    cancel_requested = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+    published_at = models.DateTimeField(null=True)
+    log_expires_at = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attempt", "call_path", "job_id", "matrix_key"],
+                name="action_job_identity",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=ACTION_JOB_STATUSES)
+                & Q(conclusion__in=ACTION_JOB_CONCLUSIONS),
+                name="valid_action_job",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "runner_label", "id"]),
+            models.Index(fields=["repo", "status", "id"]),
+        ]
+
+
+class JobAttempt(models.Model):
+    """One leased supervisor claim generation with a single-use launch permit and cleanup proof."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="claims")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    supervisor = models.ForeignKey(ActionSupervisor, on_delete=models.PROTECT)
+    generation = models.PositiveBigIntegerField()
+    claim_id = models.CharField(max_length=32, unique=True)
+    job_digest = models.CharField(max_length=64)
+    machine_id = models.CharField(max_length=128)
+    scope_id = models.CharField(max_length=128)
+    permit_id = models.CharField(max_length=32, null=True, unique=True)
+    permit_message_id = models.CharField(max_length=64, null=True)
+    permit_issued_at = models.DateTimeField(null=True)
+    permit_consumed_at = models.DateTimeField(null=True)
+    heartbeat_at = models.DateTimeField()
+    lease_expires_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=24, default="leased")
+    reason = models.CharField(max_length=64, default="leased")
+    cleanup_verified = models.BooleanField(default=False)
+    cleanup_proof = models.JSONField(default=dict)
+    last_sequence = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "generation"], name="job_attempt_generation"),
+            models.UniqueConstraint(
+                fields=["job"],
+                condition=Q(
+                    status__in=("leased", "running", "cleaning", "cancelling", "recovery_required")
+                ),
+                name="one_active_job_claim",
+            ),
+            models.CheckConstraint(
+                condition=Q(generation__gt=0) & Q(status__in=ACTION_CLAIM_STATUSES),
+                name="valid_job_attempt",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["pool", "status", "lease_expires_at"]),
+        ]
+
+
+class ActionStep(models.Model):
+    """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="steps")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="steps")
+    ordinal = models.PositiveIntegerField()
+    phase = models.CharField(max_length=16, default="main")
+    step_id = models.CharField(max_length=64, default="")
+    name = models.CharField(max_length=200)
+    expected = models.BooleanField(default=True)
+    status = models.CharField(max_length=16, default="pending")
+    outcome = models.CharField(max_length=16, default="")
+    conclusion = models.CharField(max_length=16, default="")
+    exit_code = models.IntegerField(null=True)
+    signal_num = models.IntegerField(null=True)
+    outputs = models.JSONField(default=dict)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "phase", "ordinal"], name="action_step_ordinal"
+            ),
+            models.CheckConstraint(
+                condition=Q(ordinal__gt=0)
+                & Q(phase__in=ACTION_STEP_PHASES)
+                & Q(status__in=ACTION_STEP_STATUSES),
+                name="valid_action_step",
+            ),
+        ]
+
+
+class ActionObservation(models.Model):
+    """Append-only authenticated supervisor observation frame for deduplication and audit."""
+
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="observations")
+    sequence = models.PositiveBigIntegerField()
+    message_id = models.CharField(max_length=64)
+    kind = models.CharField(max_length=24)
+    payload_digest = models.CharField(max_length=64)
+    payload = models.JSONField()
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "sequence"], name="action_observation_sequence"
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0) & Q(kind__in=ACTION_OBSERVATION_KINDS),
+                name="valid_action_observation",
+            ),
+        ]
+
+
+class ActionLogChunk(models.Model):
+    """Ordered sanitized step/phase log chunks published only after cleanup and final checks."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="log_chunks")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="log_chunks")
+    phase = models.CharField(max_length=16, default="main")
+    step_ordinal = models.PositiveIntegerField(default=0)
+    seq = models.PositiveBigIntegerField()
+    line_start = models.PositiveBigIntegerField(default=1)
+    line_count = models.PositiveBigIntegerField(default=0)
+    content = models.TextField()
+    byte_length = models.PositiveIntegerField(default=0)
+    truncated = models.BooleanField(default=False)
+    published = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(null=True, db_index=True)
+    purged = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "seq"], name="action_log_chunk_sequence"
+            ),
+            models.CheckConstraint(
+                condition=Q(seq__gt=0) & Q(phase__in=ACTION_STEP_PHASES),
+                name="valid_action_log_chunk",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["job", "published", "seq"]),
+        ]
+
+
+class ActionQuarantine(models.Model):
+    """Quarantined machine/scope identity blocking reuse until verified teardown."""
+
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    supervisor = models.ForeignKey(ActionSupervisor, on_delete=models.PROTECT)
+    claim = models.ForeignKey(JobAttempt, null=True, on_delete=models.PROTECT)
+    machine_id = models.CharField(max_length=128)
+    scope_id = models.CharField(max_length=128)
+    reason = models.CharField(max_length=128)
+    resolved_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["pool", "machine_id", "resolved_at"]),
+            models.Index(fields=["pool", "scope_id", "resolved_at"]),
         ]

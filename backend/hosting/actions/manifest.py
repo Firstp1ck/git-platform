@@ -5,10 +5,12 @@ Static validation and M0 spike evidence are reported separately without
 claiming that workflow execution or third-party redistribution is enabled.
 """
 
+from django.conf import settings
+
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m1-1"
-ENGINE_REVISION = "m1-rust-worker-v1"
+MANIFEST_VERSION = "m2-1"
+ENGINE_REVISION = "m2-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
     "@actions/expressions": "0.3.62",
@@ -80,9 +82,14 @@ CAPABILITIES = (
     {
         "id": "execution.linux_shell",
         "area": "runners_and_execution",
-        "status": "unsupported",
-        "conditions": "M0 Rust Worker (gp-worker) verified 12/12 in confined KVM; production dispatch starts in M2.",
-        "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
+        "status": "limited",
+        "conditions": (
+            "Single-job secret-free Linux shell manual dispatch via an enrolled supervisor "
+            "with cgroup v2 limits, kernel network denial, single-use permits, verified "
+            "teardown, and delayed log publication. Disabled by default until "
+            "GIT_PLATFORM_ACTIONS_ENABLED=1 and an eligible pool is enrolled."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m2.py and trial3-rust-2026-12-14.md",
         "target_milestone": "M2",
     },
     {
@@ -151,7 +158,7 @@ def document():
         "schema_version": SCHEMA_VERSION,
         "manifest_version": MANIFEST_VERSION,
         "engine_revision": ENGINE_REVISION,
-        "execution_enabled": False,
+        "execution_enabled": bool(getattr(settings, "ACTIONS_ENABLED", False)),
         "redistribution_enabled": False,
         "license_baseline": "MIT",
         "worker_runtime": {
