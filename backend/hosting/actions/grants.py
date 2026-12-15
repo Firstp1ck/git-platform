@@ -9,6 +9,7 @@ import secrets
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from ..access import auth_required, digest, forbidden
@@ -75,6 +76,9 @@ DEFAULT_REPO_POLICY_CEILING = {
 
 UNTRUSTED_FORK_CEILING = {s: ("read" if s == "contents" else "none") for s in SUPPORTED_SCOPES}
 
+# Compatibility API and scoped Git requests one api_git grant (one claim) may make.
+API_RATE_LIMIT_PER_GRANT = 1000
+
 TRANSFER_GRANT_TTL_SECONDS = 300  # 5 minutes per M4 spec
 MAX_API_GRANT_TTL_SECONDS = 7200
 
@@ -120,6 +124,24 @@ def parse_permissions_spec(spec, *, default_if_none=None):
             )
         resolved[scope] = level
     return resolved
+
+
+def approval_ceiling(workflow_spec, job_specs):
+    """Return the sparse permission ceiling an owner approves for one workflow revision.
+
+    Unions every job's requested map (job overrides workflow, otherwise the default) and caps it at
+    the default repository policy ceiling, so approving a workflow approves exactly the read scopes
+    it asks for and never a write scope. Only non-`none` scopes are kept, which leaves the
+    fingerprint of a workflow without permissions unchanged (`{"contents": "read"}`).
+    """
+    requested = []
+    for spec in job_specs or [None]:
+        requested.append(parse_permissions_spec(spec if spec is not None else workflow_spec))
+    union = {
+        s: RANK_LEVEL[max(LEVEL_RANK[m.get(s, "none")] for m in requested)] for s in SUPPORTED_SCOPES
+    }
+    capped = intersect_permissions(union, DEFAULT_REPO_POLICY_CEILING)
+    return {s: level for s, level in sorted(capped.items()) if level != "none"}
 
 
 def intersect_permissions(*maps):
@@ -363,6 +385,18 @@ def authenticate_grant(
                 "actions_insufficient_scope",
                 f"Job grant lacks {required_scope}:{required_level} permission.",
             )
+
+    if kind == "api_git" and not getattr(request, "_gp_rate_counted", False):
+        # Count each HTTP request once, even when a handler re-authenticates after I/O.
+        request._gp_rate_counted = True
+        counted = ActionGrant.objects.filter(
+            pk=grant.pk, request_count__lt=API_RATE_LIMIT_PER_GRANT
+        ).update(request_count=F("request_count") + 1)
+        if not counted:
+            request.gp_rate_remaining = 0
+            raise Problem(403, "actions_rate_limited", "API rate limit exceeded for this job.")
+        grant.refresh_from_db(fields=["request_count"])
+        request.gp_rate_remaining = max(0, API_RATE_LIMIT_PER_GRANT - grant.request_count)
 
     return grant
 

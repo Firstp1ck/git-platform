@@ -581,6 +581,8 @@ def issue_permit(supervisor, claim_id, *, message_id):
             )
         elif claim.permit_id is not None:
             # All current authority/pool/policy checks passed; safe to replay unconsumed permit.
+            # Only token digests are stored, so a replay rotates to fresh grants (revoking the
+            # undelivered ones) instead of returning a permit the worker cannot authenticate with.
             response_payload = {
                 "permit_id": claim.permit_id,
                 "claim_id": claim.claim_id,
@@ -588,6 +590,7 @@ def issue_permit(supervisor, claim_id, *, message_id):
                 "job_digest": claim.job_digest,
                 "lease_expires_at": claim.lease_expires_at,
                 "replayed": True,
+                "grants": _permit_grants(claim),
             }
         else:
             permit_id = secrets.token_hex(16)
@@ -605,11 +608,6 @@ def issue_permit(supervisor, claim_id, *, message_id):
                     "lease_expires_at",
                 ]
             )
-            issued = grants.issue_claim_grants(
-                claim,
-                scopes=(claim.job.plan or {}).get("permissions") or grants.DEFAULT_JOB_PERMISSIONS,
-                audience="local-compat",
-            )
             response_payload = {
                 "permit_id": permit_id,
                 "claim_id": claim.claim_id,
@@ -617,18 +615,27 @@ def issue_permit(supervisor, claim_id, *, message_id):
                 "job_digest": claim.job_digest,
                 "lease_expires_at": claim.lease_expires_at,
                 "replayed": False,
-                "grants": {
-                    "github_token": issued["api_token"],
-                    "github_token_expires_at": issued["api_grant"].expires_at.isoformat(),
-                    "transfer_token": issued["transfer_token"],
-                    "transfer_token_expires_at": issued["transfer_grant"].expires_at.isoformat(),
-                    "scopes": issued["api_grant"].scopes,
-                },
+                "grants": _permit_grants(claim),
             }
 
     if deferred_error is not None:
         raise deferred_error
     return response_payload
+
+
+def _permit_grants(claim):
+    issued = grants.issue_claim_grants(
+        claim,
+        scopes=(claim.job.plan or {}).get("permissions") or grants.DEFAULT_JOB_PERMISSIONS,
+        audience="local-compat",
+    )
+    return {
+        "github_token": issued["api_token"],
+        "github_token_expires_at": issued["api_grant"].expires_at.isoformat(),
+        "transfer_token": issued["transfer_token"],
+        "transfer_token_expires_at": issued["transfer_grant"].expires_at.isoformat(),
+        "scopes": issued["api_grant"].scopes,
+    }
 
 
 def heartbeat(supervisor, claim_id, *, message_id):

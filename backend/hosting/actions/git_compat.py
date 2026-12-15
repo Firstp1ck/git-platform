@@ -144,6 +144,32 @@ def _build_scoped_bare_view(repo, grant, view_dir):
         target.write_text(f"{oid}\n", encoding="utf-8")
 
 
+def scoped_commit_visible(repo, grant, oid):
+    """Return True only when commit `oid` is reachable from a ref the job's scoped Git view advertises.
+
+    REST reads use this so they disclose exactly what scoped smart HTTP would serve
+    (`allowReachableSHA1InWant` over the same view), never hidden or unreachable objects.
+    """
+    if not OID_RE.fullmatch(oid or ""):
+        return False
+    with tempfile.TemporaryDirectory(prefix="gp-act-vis-") as tmpdir:
+        repo_view = Path(tmpdir) / "repo.git"
+        repo_view.mkdir(mode=0o700)
+        _build_scoped_bare_view(repo, grant, repo_view)
+        try:
+            out = git(
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                f"--contains={oid}",
+                env={"GIT_DIR": str(repo_view)},
+                timeout=5,
+            )
+        except (GitFailure, Problem, OSError):
+            return False
+    return bool(out.strip())
+
+
 def _scoped_smart_http(request, owner, name, endpoint):
     query = request.META.get("QUERY_STRING", "")
     discovery = endpoint == "info/refs"

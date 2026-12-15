@@ -1,6 +1,7 @@
 """Linux confinement, exact measured rootfs, kernel-bounded tmpfs workspace, and fail-closed teardown."""
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -65,7 +67,40 @@ DEFAULT_SHELL_BINARIES = (
     "/usr/bin/sha256sum",
     "/usr/bin/mktemp",
     "/usr/bin/uname",
+    # JavaScript actions and checkout run inside the same sandbox as shell steps.
+    "/usr/bin/node",
+    "/usr/bin/git",
+    "/usr/lib/git-core/git-remote-http",
 )
+
+# In-sandbox relay from a loopback TCP port to the job gateway's Unix socket. The sandbox has no
+# network, so this is the only route out; the gateway itself enforces the egress policy.
+_GATEWAY_RELAY_JS = r"""
+const net = require("net");
+const fs = require("fs");
+const [port, sock, ready] = process.argv.slice(2);
+const server = net.createServer((client) => {
+  const upstream = net.connect(sock);
+  const close = () => { client.destroy(); upstream.destroy(); };
+  client.on("error", close); upstream.on("error", close);
+  client.on("close", close); upstream.on("close", close);
+  client.pipe(upstream); upstream.pipe(client);
+});
+server.listen(Number(port), "127.0.0.1", () => fs.writeFileSync(ready, ""));
+"""
+
+_GATEWAY_LAUNCH_SH = """/usr/bin/node /gp-script/relay.js "$GP_GATEWAY_PORT" /gp-script/gw/gateway.sock /tmp/.gp-relay-ready >/dev/null 2>&1 &
+i=0
+while [ ! -e /tmp/.gp-relay-ready ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 200 ]; then
+    echo "confinement error: job gateway relay did not start" >&2
+    exit 125
+  fi
+  sleep 0.05
+done
+exec "$@"
+"""
 
 _LDD_PATH_RE = re.compile(r"(/\S+\.so[^\s]*)")
 
@@ -244,7 +279,7 @@ ws_root, cmd_root, step_name, work_rel = sys.argv[1:5]
 cmd_dir = os.path.join(cmd_root, step_name)
 os.makedirs(cmd_dir, mode=0o700, exist_ok=True)
 os.chmod(cmd_dir, 0o700)
-for fn in ("env", "output", "path", "summary"):
+for fn in ("env", "output", "path", "summary", "state"):
     p = os.path.join(cmd_dir, fn)
     with open(p, "w", encoding="utf-8") as fh:
         fh.write("")
@@ -279,11 +314,77 @@ else:
 """
 
 
+_NS_EXPORT_DIR_PY = """
+import io, os, stat, sys, tarfile
+ws_root, rel, max_files, max_bytes = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+parts = [p for p in rel.split("/") if p and p != "."]
+if not parts or any(p == ".." for p in parts) or "\\0" in rel:
+    sys.stderr.write("invalid action directory\\n"); sys.exit(2)
+fd = os.open(ws_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+for part in parts:
+    try:
+        nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError:
+        sys.stderr.write("action directory is missing, a symlink or not a directory\\n"); sys.exit(3)
+    os.close(fd); fd = nxt
+buf = io.BytesIO()
+count = 0
+total = 0
+with tarfile.open(fileobj=buf, mode="w") as tf:
+    def walk(dir_fd, prefix):
+        global count, total
+        for name in sorted(os.listdir(dir_fd)):
+            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            arc = prefix + name
+            if stat.S_ISDIR(st.st_mode):
+                info = tarfile.TarInfo(arc); info.type = tarfile.DIRTYPE; info.mode = 0o755
+                tf.addfile(info)
+                sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+                try:
+                    walk(sub, arc + "/")
+                finally:
+                    os.close(sub)
+            elif stat.S_ISREG(st.st_mode):
+                count += 1; total += st.st_size
+                if count > max_files or total > max_bytes:
+                    sys.stderr.write("action directory exceeds file or byte limit\\n"); sys.exit(4)
+                ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+                with os.fdopen(ffd, "rb") as fh:
+                    data = fh.read(max_bytes + 1)
+                info = tarfile.TarInfo(arc); info.size = len(data); info.mode = 0o755 if st.st_mode & 0o111 else 0o644
+                tf.addfile(info, io.BytesIO(data))
+            else:
+                sys.stderr.write("action directory contains a symlink or special file\\n"); sys.exit(5)
+    walk(fd, "")
+sys.stdout.buffer.write(buf.getvalue())
+"""
+
+
+_NS_READ_FILE_PY = """
+import os, stat, sys
+ws_root, rel, max_bytes = sys.argv[1], sys.argv[2], int(sys.argv[3])
+parts = [p for p in rel.split("/") if p and p != "."]
+if not parts or any(p == ".." for p in parts) or "\\0" in rel:
+    sys.exit(2)
+fd = os.open(ws_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+try:
+    for part in parts[:-1]:
+        nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        os.close(fd); fd = nxt
+    ffd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+except OSError:
+    sys.exit(3)
+if not stat.S_ISREG(os.fstat(ffd).st_mode):
+    sys.exit(4)
+sys.stdout.buffer.write(os.read(ffd, max_bytes))
+"""
+
+
 _NS_READ_CMD_FILES_PY = """
 import json, os, stat, sys
 cmd_dir = sys.argv[1]
 max_bytes = int(sys.argv[2])
-names = (("GITHUB_ENV", "env"), ("GITHUB_OUTPUT", "output"), ("GITHUB_PATH", "path"), ("GITHUB_STEP_SUMMARY", "summary"))
+names = (("GITHUB_ENV", "env"), ("GITHUB_OUTPUT", "output"), ("GITHUB_PATH", "path"), ("GITHUB_STEP_SUMMARY", "summary"), ("GITHUB_STATE", "state"))
 out = {}
 try:
     dir_fd = os.open(cmd_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -630,6 +731,7 @@ class IsolatedJobWorkspace:
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
         self._units_launched = []
+        self._launch_seq = 0
 
     def _spawn_remove_tree(self, path):
         """Spawn an isolated killable subprocess to remove `path` so teardown never outlives its deadline."""
@@ -776,15 +878,27 @@ class IsolatedJobWorkspace:
         env,
         working_directory="",
         timeout_seconds=1800,
+        argv=None,
+        action_dir=None,
+        gateway=None,
     ):
-        """Execute one confined shell step and return (exit_code, signal_num, output, cmd_files, cancelled)."""
+        """Execute one confined step and return (exit_code, signal_num, output, cmd_files, cancelled).
+
+        `argv` replaces the shell (for example `["/usr/bin/node", "/gp-script/action/main.js"]`).
+        `action_dir` is a host directory mounted read-only at `/gp-script/action`. `gateway`
+        (`{"socket_dir", "port"}`) exposes the job gateway on sandbox loopback `port` through a relay;
+        without it the step has no network at all.
+        """
         if self._cancelled.is_set():
             return None, None, "", {}, True
 
         self._ensure_workspace_mounts()
         assert self._holder_proc is not None
         holder_pid = self._holder_proc.pid
-        step_name = f"step-{ordinal}"
+        # Composite sub-steps and post hooks reuse an ordinal; every launch gets its own unit and files.
+        self._launch_seq += 1
+        launch_id = f"{ordinal}-{self._launch_seq}"
+        step_name = f"step-{launch_id}"
         step_cmd_dir = self.cmd_root / step_name
 
         # Prepare step command files & validate working_directory via O_NOFOLLOW inside the workspace mount ns.
@@ -818,8 +932,18 @@ class IsolatedJobWorkspace:
         step_script_dir = self.script_root / step_name
         step_script_dir.mkdir(mode=0o700, exist_ok=True)
         script_file = step_script_dir / "run.sh"
-        script_file.write_text(script, encoding="utf-8")
+        script_file.write_text(script or "", encoding="utf-8")
         os.chmod(script_file, 0o400)
+        if action_dir is not None:
+            (step_script_dir / "action").mkdir(mode=0o700, exist_ok=True)
+        if gateway is not None:
+            (step_script_dir / "gw").mkdir(mode=0o700, exist_ok=True)
+            relay = step_script_dir / "relay.js"
+            relay.write_text(_GATEWAY_RELAY_JS, encoding="utf-8")
+            launch = step_script_dir / "launch.sh"
+            launch.write_text(_GATEWAY_LAUNCH_SH, encoding="utf-8")
+            os.chmod(relay, 0o400)
+            os.chmod(launch, 0o400)
 
         vcpus = max(1, int(self.limits.get("vcpus", 2)))
         memory_mib = max(64, int(self.limits.get("memory_mib", 4096)))
@@ -829,12 +953,16 @@ class IsolatedJobWorkspace:
         tmpfs_bytes = min(scratch_bytes, MAX_TMPFS_BYTES)
         fsize_blocks = max(1, scratch_bytes // 512)
 
-        unit = self._step_unit_name(ordinal)
+        unit = self._step_unit_name(launch_id)
         self._units_launched.append(unit)
 
         shell_argv = ["/usr/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "/gp-script/run.sh"]
         if shell == "sh":
             shell_argv = ["/bin/sh", "-e", "/gp-script/run.sh"]
+        if argv is not None:
+            shell_argv = [str(a) for a in argv]
+        if gateway is not None:
+            shell_argv = ["/bin/sh", "/gp-script/launch.sh", *shell_argv]
 
         step_env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -848,10 +976,13 @@ class IsolatedJobWorkspace:
             "GITHUB_OUTPUT": "/gp-cmd/output",
             "GITHUB_PATH": "/gp-cmd/path",
             "GITHUB_STEP_SUMMARY": "/gp-cmd/summary",
+            "GITHUB_STATE": "/gp-cmd/state",
             "RUNNER_TEMP": "/tmp",
             "RUNNER_OS": "Linux",
             "RUNNER_ARCH": "X64",
         }
+        if gateway is not None:
+            step_env["GP_GATEWAY_PORT"] = str(int(gateway["port"]))
 
         host_uid = os.getuid()
         host_gid = os.getgid()
@@ -875,6 +1006,8 @@ class IsolatedJobWorkspace:
             "--ro-bind",
             str(step_script_dir),
             "/gp-script",
+            *(["--ro-bind", str(action_dir), "/gp-script/action"] if action_dir is not None else []),
+            *(["--ro-bind", str(gateway["socket_dir"]), "/gp-script/gw"] if gateway is not None else []),
             "--unshare-all",
             "--uid",
             str(host_uid),
@@ -1010,6 +1143,7 @@ class IsolatedJobWorkspace:
             "GITHUB_OUTPUT": "",
             "GITHUB_PATH": "",
             "GITHUB_STEP_SUMMARY": "",
+            "GITHUB_STATE": "",
         }
         if self._holder_proc.poll() is None:
             read_res = subprocess.run(
@@ -1042,6 +1176,90 @@ class IsolatedJobWorkspace:
                     pass
 
         return exit_code, signal_num, out_text, parsed_files, self._cancelled.is_set()
+
+    def read_workspace_file(self, path, *, max_bytes=65536):
+        """Return up to `max_bytes` of a regular workspace file as text, or None when unavailable.
+
+        Accepts `/workspace/...` or workspace-relative paths; symlinks and escapes are refused.
+        """
+        rel = path[len("/workspace/"):] if path.startswith("/workspace/") else path
+        if rel.startswith("/") or self._holder_proc is None or self._holder_proc.poll() is not None:
+            return None
+        res = subprocess.run(
+            [
+                NSENTER_BIN,
+                "--preserve-credentials",
+                "--user",
+                "--mount",
+                "-t",
+                str(self._holder_proc.pid),
+                sys.executable,
+                "-I",
+                "-c",
+                _NS_READ_FILE_PY,
+                str(self.workspace_dir),
+                rel,
+                str(max_bytes),
+            ],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0:
+            return None
+        return res.stdout.decode("utf-8", "replace")
+
+    def export_workspace_dir(self, rel_dir, dest_dir, *, max_files=4096, max_bytes=64 * 1024 * 1024):
+        """Copy workspace subdirectory `rel_dir` out of the job tmpfs into host `dest_dir`.
+
+        Local actions run from this immutable snapshot, so the bytes that were re-hashed are the bytes
+        that execute. Symlinks, special files and oversized trees are refused.
+        """
+        self._ensure_workspace_mounts()
+        assert self._holder_proc is not None
+        res = subprocess.run(
+            [
+                NSENTER_BIN,
+                "--preserve-credentials",
+                "--user",
+                "--mount",
+                "-t",
+                str(self._holder_proc.pid),
+                sys.executable,
+                "-I",
+                "-c",
+                _NS_EXPORT_DIR_PY,
+                str(self.workspace_dir),
+                rel_dir,
+                str(max_files),
+                str(max_bytes),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if res.returncode != 0:
+            detail = res.stderr.decode("utf-8", "replace").strip() or "export failed"
+            raise ConfinementError(f"local action export failed: {detail}")
+        dest = Path(dest_dir)
+        dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = dest.resolve()
+        with tarfile.open(fileobj=io.BytesIO(res.stdout), mode="r:") as tf:
+            for member in tf.getmembers():
+                parts = [p for p in member.name.split("/") if p not in ("", ".")]
+                if not parts or any(p == ".." for p in parts) or not (member.isreg() or member.isdir()):
+                    raise ConfinementError("local action export contained an unsafe entry")
+                target = (root / Path(*parts)).resolve()
+                if not target.is_relative_to(root):
+                    raise ConfinementError("local action export escaped its destination")
+                if member.isdir():
+                    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                fobj = tf.extractfile(member)
+                target.write_bytes(fobj.read() if fobj is not None else b"")
+                os.chmod(target, 0o755 if member.mode & 0o111 else 0o644)
+        return dest
 
     def teardown(self, *, timeout_seconds=60):
         """Stop holder + step scopes, remove base_dir within `timeout_seconds`, and fail closed on any gap."""

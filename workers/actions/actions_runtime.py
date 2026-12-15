@@ -7,10 +7,13 @@ import io
 import json
 import os
 import re
+import resource
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -25,6 +28,45 @@ BLOCKED_EXTERNAL_HOSTS = frozenset(
     {"github.com", "api.github.com", "raw.githubusercontent.com", "uploads.github.com", "objects.githubusercontent.com"}
 )
 WORKFLOW_CMD_RE = re.compile(r"^\s*::([^:]+)::(.*)$")
+# Workflow-supplied problem-matcher regexes run in a separate, killable process so a pathological
+# pattern cannot stall the supervisor.
+MATCHER_TIMEOUT_SECONDS = 2.0
+MATCHER_MEMORY_BYTES = 512 * 1024 * 1024
+MAX_MATCHER_LINES = 5000
+MAX_MATCHER_LINE_CHARS = 4096
+
+_MATCHER_EVAL_PY = r"""
+import json, re, sys
+doc = json.load(sys.stdin)
+compiled = []
+for snap in doc["snapshots"]:
+    owners = []
+    for owner, pats in snap:
+        owners.append((owner, [(re.compile(p["regexp"]), p) for p in pats]))
+    compiled.append(owners)
+out = []
+for idx, line in doc["lines"]:
+    for owner, pats in compiled[idx]:
+        for rx, p in pats:
+            m = rx.search(line)
+            if not m:
+                continue
+            def grp(i):
+                if isinstance(i, int) and 1 <= i <= (m.lastindex or 0):
+                    return m.group(i) or ""
+                return ""
+            out.append({
+                "owner": owner, "line_text": line, "file": grp(p.get("file")), "line": grp(p.get("line")),
+                "col": grp(p.get("column")), "severity": grp(p.get("severity")), "message": grp(p.get("message")),
+            })
+json.dump(out, sys.stdout)
+"""
+
+
+def _limit_matcher_process():
+    resource.setrlimit(resource.RLIMIT_AS, (MATCHER_MEMORY_BYTES, MATCHER_MEMORY_BYTES))
+    cpu = int(MATCHER_TIMEOUT_SECONDS) + 1
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
 
 
 def canonical_json(obj):
@@ -178,17 +220,36 @@ def parse_kv_file_bounded(text):
 class WorkflowCommandProcessor:
     """Process stdout workflow commands (masks, annotations, matchers, groups, stop-commands, state)."""
 
-    def __init__(self, masks=None, workspace_root=None):
-        self.masks = set(masks or ())
+    def __init__(self, masks=None, workspace_root=None, file_reader=None):
+        self.file_reader = file_reader
+        self.masks = set()
+        for secret in masks or ():
+            self.add_mask(secret)
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else None
+        # Job-scoped like the runner: stop-commands, matchers and masks persist across steps.
         self.stop_token = None
+        self.matchers = {}  # owner -> list[{regexp, file, line, column, severity, message}]
+        self._matcher_version = 0
+        self.begin_step()
+
+    def begin_step(self):
+        """Reset the per-step results while keeping job-scoped command state."""
         self.annotations = []
         self.groups = []
-        self.matchers = {}  # owner -> list[{regexp, file, line, column, severity, message}]
         self.states = {}
         self.outputs = {}
         self.envs = {}
         self.paths = []
+
+    def add_mask(self, value):
+        """Mask `value` and each of its lines, since logs are masked one line at a time."""
+        if not value:
+            return
+        self.masks.add(value)
+        for line in str(value).splitlines():
+            line = line.rstrip("\r")
+            if line.strip():
+                self.masks.add(line)
 
     def mask_text(self, text):
         out = text
@@ -197,19 +258,26 @@ class WorkflowCommandProcessor:
                 out = out.replace(secret, "***")
         return out
 
-    def _load_matcher_file(self, rel_or_abs):
+    def _read_matcher_text(self, rel_or_abs):
+        if self.file_reader is not None:
+            return self.file_reader(rel_or_abs)
         if not self.workspace_root:
-            return
+            return None
         p = Path(rel_or_abs)
-        if not p.is_absolute():
-            p = (self.workspace_root / p).resolve()
-        else:
-            p = p.resolve()
+        p = (self.workspace_root / p).resolve() if not p.is_absolute() else p.resolve()
         if not p.is_relative_to(self.workspace_root) or not p.is_file():
-            return
+            return None
+        return p.read_text(encoding="utf-8")[:65536]
+
+    def _load_matcher_file(self, rel_or_abs):
         try:
-            doc = json.loads(p.read_text(encoding="utf-8")[:65536])
-        except (OSError, ValueError):
+            text = self._read_matcher_text(rel_or_abs)
+            if text is None:
+                return
+            doc = json.loads(text[:65536])
+        except (OSError, ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(doc, dict):
             return
         for entry in doc.get("problemMatcher") or []:
             owner = str(entry.get("owner") or "").strip()
@@ -222,49 +290,89 @@ class WorkflowCommandProcessor:
                 if not isinstance(rx, str) or len(rx) > 512:
                     continue
                 try:
-                    compiled.append(
-                        {
-                            "re": re.compile(rx),
-                            "file": pat.get("file"),
-                            "line": pat.get("line"),
-                            "column": pat.get("column"),
-                            "severity": pat.get("severity"),
-                            "message": pat.get("message"),
-                        }
-                    )
+                    re.compile(rx)
                 except re.error:
                     continue
-            if compiled:
-                self.matchers[owner] = compiled
-
-    def _apply_matchers(self, line):
-        for owner, patterns in self.matchers.items():
-            for pat in patterns:
-                m = pat["re"].search(line)
-                if not m:
-                    continue
-
-                def _grp(idx):
-                    if isinstance(idx, int) and 1 <= idx <= (m.lastindex or 0):
-                        return m.group(idx) or ""
-                    return ""
-
-                severity = (_grp(pat["severity"]) or "error").lower()
-                if severity not in ("error", "warning", "notice"):
-                    severity = "error"
-                self.annotations.append(
+                compiled.append(
                     {
-                        "level": severity,
-                        "message": self.mask_text(_grp(pat["message"]) or line),
-                        "file": _grp(pat["file"]),
-                        "line": _grp(pat["line"]),
-                        "col": _grp(pat["column"]),
-                        "matcher": owner,
+                        "regexp": rx,
+                        **{
+                            k: pat.get(k) if isinstance(pat.get(k), int) else None
+                            for k in ("file", "line", "column", "severity", "message")
+                        },
                     }
                 )
+            if compiled:
+                self.matchers[owner] = compiled
+                self._matcher_version += 1
+
+    def _evaluate_matchers(self, snapshots, pending):
+        """Run problem matchers over `pending` `(snapshot_index, line)` pairs in a bounded subprocess."""
+        if not pending:
+            return
+        dropped = max(0, len(pending) - MAX_MATCHER_LINES)
+        payload = json.dumps(
+            {
+                "snapshots": snapshots,
+                "lines": [[idx, line[:MAX_MATCHER_LINE_CHARS]] for idx, line in pending[:MAX_MATCHER_LINES]],
+            }
+        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-S", "-c", _MATCHER_EVAL_PY],
+                input=payload,
+                capture_output=True,
+                text=True,
+                timeout=MATCHER_TIMEOUT_SECONDS,
+                preexec_fn=_limit_matcher_process,
+                check=False,
+            )
+            matches = json.loads(proc.stdout) if proc.returncode == 0 else None
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            matches = None
+        if matches is None:
+            self.annotations.append(
+                {
+                    "level": "warning",
+                    "message": "Problem matcher evaluation exceeded its time or memory limit; matches were dropped.",
+                    "file": "",
+                    "line": "",
+                    "col": "",
+                    "matcher": "",
+                }
+            )
+            return
+        for hit in matches:
+            severity = (hit.get("severity") or "error").lower()
+            if severity not in ("error", "warning", "notice"):
+                severity = "error"
+            self.annotations.append(
+                {
+                    "level": severity,
+                    "message": self.mask_text(hit.get("message") or hit.get("line_text") or ""),
+                    "file": self.mask_text(hit.get("file") or ""),
+                    "line": hit.get("line") or "",
+                    "col": hit.get("col") or "",
+                    "matcher": hit.get("owner") or "",
+                }
+            )
+        if dropped:
+            self.annotations.append(
+                {
+                    "level": "notice",
+                    "message": f"Problem matchers skipped {dropped} lines beyond the per-step limit.",
+                    "file": "",
+                    "line": "",
+                    "col": "",
+                    "matcher": "",
+                }
+            )
 
     def process_output(self, raw_output):
         rendered = []
+        snapshots = []
+        pending = []
+        snapshot_key = None
         for raw_line in raw_output.splitlines():
             m = WORKFLOW_CMD_RE.match(raw_line)
             if m:
@@ -288,8 +396,7 @@ class WorkflowCommandProcessor:
                         self.stop_token = value
                         continue
                     if cmd == "add-mask":
-                        if value:
-                            self.masks.add(value)
+                        self.add_mask(value)
                         continue
                     if cmd == "group":
                         self.groups.append(self.mask_text(value))
@@ -319,7 +426,8 @@ class WorkflowCommandProcessor:
                         continue
                     if cmd == "remove-matcher":
                         owner = props.get("owner") or value
-                        self.matchers.pop(owner, None)
+                        if self.matchers.pop(owner, None) is not None:
+                            self._matcher_version += 1
                         continue
                     if cmd == "save-state" and props.get("name"):
                         self.states[props["name"]] = value
@@ -336,8 +444,12 @@ class WorkflowCommandProcessor:
 
             masked_line = self.mask_text(raw_line)
             if self.matchers:
-                self._apply_matchers(masked_line)
+                if self._matcher_version != snapshot_key:
+                    snapshots.append([[owner, pats] for owner, pats in self.matchers.items()])
+                    snapshot_key = self._matcher_version
+                pending.append((len(snapshots) - 1, masked_line))
             rendered.append(masked_line)
+        self._evaluate_matchers(snapshots, pending)
         return ("\n".join(rendered) + ("\n" if raw_output.endswith("\n") else "")) if rendered else ""
 
 
@@ -481,9 +593,16 @@ class JobEgressGateway:
         self.allowed_netloc = parsed.netloc
         self._server = None
         self._thread = None
+        self._unix_server = None
+        self._unix_thread = None
         self.blocked_requests = []
 
-    def start(self):
+    def start(self, unix_socket_path=None):
+        """Listen on host loopback and, when given, on `unix_socket_path` for confined steps.
+
+        Confined steps have no network; their relay reaches the gateway only through the socket.
+        Both listeners apply the same policy.
+        """
         gateway = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -589,60 +708,32 @@ class JobEgressGateway:
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         host, port = self._server.server_address
         self.listen_netloc = f"{host}:{port}"
+        self.port = port
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
+        if unix_socket_path is not None:
+
+            class UnixHandler(Handler):
+                def address_string(self):
+                    return "unix"
+
+            class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+                daemon_threads = True
+
+            self._unix_server = UnixServer(str(unix_socket_path), UnixHandler)
+            os.chmod(unix_socket_path, 0o600)
+            self._unix_thread = threading.Thread(target=self._unix_server.serve_forever, daemon=True)
+            self._unix_thread.start()
         return f"http://{host}:{port}"
 
     def stop(self):
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
-        if self._thread is not None:
-            self._thread.join(timeout=3)
-            self._thread = None
-
-
-def run_node_script(
-    node_bin,
-    script_path,
-    *,
-    cwd,
-    env,
-    timeout_seconds,
-):
-    """Execute a Node.js action entrypoint (pre/main/post) capturing merged stdout/stderr and command files."""
-    with tempfile.TemporaryDirectory(prefix="gp-act-cmd-") as cmd_dir:
-        cmd_paths = {}
-        for key in ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
-            p = Path(cmd_dir) / key.lower()
-            p.write_text("", encoding="utf-8")
-            cmd_paths[key] = str(p)
-        run_env = dict(env)
-        run_env.update(cmd_paths)
-        try:
-            proc = subprocess.run(
-                [node_bin, str(script_path)],
-                cwd=str(cwd),
-                env=run_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                timeout=max(1.0, float(timeout_seconds)),
-            )
-            exit_code = proc.returncode
-            sig = -exit_code if exit_code < 0 else None
-            raw_out = proc.stdout.decode("utf-8", errors="replace")
-            was_cancelled = False
-        except subprocess.TimeoutExpired as exc:
-            exit_code = None
-            sig = 9
-            raw_out = (exc.stdout or b"").decode("utf-8", errors="replace") + "\n[action step timed out]\n"
-            was_cancelled = True
-
-        cmd_files = {}
-        for key, p in cmd_paths.items():
-            try:
-                cmd_files[key] = Path(p).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                cmd_files[key] = ""
-        return exit_code, sig, raw_out, cmd_files, was_cancelled
+        for server_attr, thread_attr in (("_server", "_thread"), ("_unix_server", "_unix_thread")):
+            server = getattr(self, server_attr)
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+                setattr(self, server_attr, None)
+            thread = getattr(self, thread_attr)
+            if thread is not None:
+                thread.join(timeout=3)
+                setattr(self, thread_attr, None)

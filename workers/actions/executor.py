@@ -14,6 +14,9 @@ from .client import ControlPlaneError
 from .confinement import IsolatedJobWorkspace
 
 RESERVED_ENV_PREFIXES = ("GITHUB_", "RUNNER_", "ACTIONS_")
+# Sandbox paths: actions are mounted read-only here and run with the rootfs's measured Node.
+ACTION_MOUNT = "/gp-script/action"
+NODE_BIN = "/usr/bin/node"
 EXPR_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 WORKFLOW_CMD_RE = re.compile(r"^::([a-z-]+)(?:\s+([^:]*))?::(.*)$")
 
@@ -211,11 +214,16 @@ def execute_claimed_job(
 
     gateway = None
     gateway_url = None
+    gateway_info = None
+    gateway_dir = None
     action_bundle_root = None
     egress_policy = limits.get("egress_policy") or "deny"
     if egress_policy == "gateway_only" and getattr(client, "base_url", ""):
         gateway = actions_runtime.JobEgressGateway(client.base_url)
-        gateway_url = gateway.start()
+        gateway_dir = Path(tempfile.mkdtemp(prefix="gp-act-gw-"))
+        os.chmod(gateway_dir, 0o700)
+        gateway_url = gateway.start(unix_socket_path=gateway_dir / "gateway.sock")
+        gateway_info = {"socket_dir": str(gateway_dir), "port": gateway.port}
 
     try:
         ack = next_obs("launch_ack", {"permit_id": permit_id})
@@ -296,19 +304,51 @@ def execute_claimed_job(
 
         post_stack = []
         action_bundle_root = Path(tempfile.mkdtemp(prefix="gp-act-bundles-"))
-        node_bin = shutil.which("node") or "/usr/bin/node"
+        current_action = {"dir": None}
+        snapshot_seq = [0]
+
+        def _read_command_file(path):
+            # Matcher files referenced from inside the sandbox: the running action's read-only copy
+            # or the job workspace. Nothing else on the host is readable this way.
+            if path.startswith(ACTION_MOUNT + "/") and current_action["dir"] is not None:
+                root = Path(current_action["dir"]).resolve()
+                target = (root / path[len(ACTION_MOUNT) + 1 :]).resolve()
+                if not target.is_relative_to(root) or not target.is_file():
+                    return None
+                return target.read_text(encoding="utf-8", errors="replace")[:65536]
+            reader = getattr(ws, "read_workspace_file", None)
+            return reader(path) if reader is not None else None
+
+        cmd_proc = actions_runtime.WorkflowCommandProcessor(masks=masks, file_reader=_read_command_file)
+
+        def _run_confined(step_ordinal, env_map, timeout, *, script="", shell="bash", argv=None,
+                          action_dir=None, working_directory=""):
+            current_action["dir"] = action_dir
+            return ws.run_shell_step(
+                ordinal=step_ordinal,
+                shell=shell,
+                script=script,
+                env=env_map,
+                working_directory=working_directory,
+                timeout_seconds=timeout,
+                argv=argv,
+                action_dir=action_dir,
+                gateway=gateway_info,
+            )
 
         def _execute_action(step, step_env_base, step_timeout, depth=0):
             if depth > actions_runtime.MAX_COMPOSITE_DEPTH:
                 return 1, None, "actions_composite_depth_exceeded\n", {}, False
-            ws_dir = Path(getattr(ws, "workspace_dir", scratch_root))
             action_kind = step.get("action_kind")
+            snapshot_seq[0] += 1
             if action_kind == "local":
                 rel_dir = step["local_path"]
                 expected_sha = step.get("expected_content_sha256") or ""
+                snapshot_root = action_bundle_root / f"local_{snapshot_seq[0]}"
                 try:
-                    actual_sha = actions_runtime.hash_workspace_action_dir(ws_dir, rel_dir)
-                except ValueError as err:
+                    ws.export_workspace_dir(rel_dir, snapshot_root / rel_dir)
+                    actual_sha = actions_runtime.hash_workspace_action_dir(snapshot_root, rel_dir)
+                except (ValueError, OSError, RuntimeError) as err:
                     return 1, None, f"Local action verification failed: {err}\n", {}, False
                 if expected_sha and actual_sha != expected_sha:
                     return (
@@ -319,11 +359,11 @@ def execute_claimed_job(
                         {},
                         False,
                     )
-                action_dir = (ws_dir / rel_dir).resolve()
+                action_dir = (snapshot_root / rel_dir).resolve()
             else:
                 resolved = step.get("resolved_action") or {}
                 digest_sha = resolved.get("content_sha256") or ""
-                dest = action_bundle_root / f"step_{step['ordinal']}_{depth}_{digest_sha[:12]}"
+                dest = action_bundle_root / f"bundle_{snapshot_seq[0]}_{digest_sha[:12]}"
                 try:
                     actions_runtime.fetch_verified_bundle(
                         base_origin, transfer_token, digest_sha, dest, timeout=min(15.0, step_timeout)
@@ -345,10 +385,15 @@ def execute_claimed_job(
             for k, v in (step.get("with_inputs") or {}).items():
                 action_inputs[k] = interpolate_template(str(v), ctx)
 
+            def _entry_argv(rel):
+                entry = (action_dir / rel).resolve()
+                if not rel or not entry.is_relative_to(action_dir) or not entry.is_file():
+                    return None
+                return [NODE_BIN, f"{ACTION_MOUNT}/{entry.relative_to(action_dir).as_posix()}"]
+
             if using in ("node20", "node24"):
                 act_env = dict(step_env_base)
-                act_env["GITHUB_ACTION_PATH"] = str(action_dir)
-                act_env["GITHUB_WORKSPACE"] = str(ws_dir)
+                act_env["GITHUB_ACTION_PATH"] = ACTION_MOUNT
                 for k, v in action_inputs.items():
                     act_env[f"INPUT_{k.replace(' ', '_').upper()}"] = v
 
@@ -356,15 +401,14 @@ def execute_claimed_job(
                 merged_cmds = {"GITHUB_ENV": "", "GITHUB_OUTPUT": "", "GITHUB_PATH": "", "GITHUB_STATE": ""}
                 saved_state = {}
 
-                # Optional pre hook
                 pre_rel = runs.get("pre")
                 pre_if = runs.get("pre-if")
                 if pre_rel and evaluate_step_condition(pre_if or "always()", ctx):
-                    pre_path = (action_dir / pre_rel).resolve()
-                    if not pre_path.is_relative_to(action_dir):
+                    pre_argv = _entry_argv(pre_rel)
+                    if pre_argv is None:
                         return 1, None, "actions_entry_escape: pre\n", {}, False
-                    ec, sig, out, cf, canc = actions_runtime.run_node_script(
-                        node_bin, pre_path, cwd=ws_dir, env=act_env, timeout_seconds=step_timeout
+                    ec, sig, out, cf, canc = _run_confined(
+                        step["ordinal"], act_env, step_timeout, argv=pre_argv, action_dir=action_dir
                     )
                     logs_buf.append(out)
                     st_kv, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_STATE") or "")
@@ -372,38 +416,36 @@ def execute_claimed_job(
                     if ec != 0 or sig is not None or canc:
                         return ec, sig, "".join(logs_buf), cf, canc
 
-                # Register post hook BEFORE main runs (LIFO) if pre ran/succeeded
                 post_rel = runs.get("post")
                 post_if = runs.get("post-if") or "always()"
 
-                main_rel = runs.get("main") or ""
-                main_path = (action_dir / main_rel).resolve()
-                if not main_rel or not main_path.is_relative_to(action_dir):
+                main_argv = _entry_argv(runs.get("main") or "")
+                if main_argv is None:
                     return 1, None, "actions_entry_escape: main\n", {}, False
                 for sk, sv in saved_state.items():
                     act_env[f"STATE_{sk}"] = sv
-                ec, sig, out, cf, canc = actions_runtime.run_node_script(
-                    node_bin, main_path, cwd=ws_dir, env=act_env, timeout_seconds=step_timeout
+                ec, sig, out, cf, canc = _run_confined(
+                    step["ordinal"], act_env, step_timeout, argv=main_argv, action_dir=action_dir
                 )
                 logs_buf.append(out)
                 st_kv, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_STATE") or "")
                 saved_state.update(st_kv)
-                # Also collect ::save-state from stdout for post hook!
-                tmp_proc = actions_runtime.WorkflowCommandProcessor(masks=masks, workspace_root=ws_dir)
-                tmp_proc.process_output(out)
-                saved_state.update(tmp_proc.states)
+                # ::save-state:: from stdout also feeds the post hook.
+                state_proc = actions_runtime.WorkflowCommandProcessor(masks=masks)
+                state_proc.process_output(out)
+                saved_state.update(state_proc.states)
                 for k in merged_cmds:
                     merged_cmds[k] = cf.get(k) or ""
 
                 if post_rel:
-                    post_path = (action_dir / post_rel).resolve()
-                    if post_path.is_relative_to(action_dir):
+                    post_argv = _entry_argv(post_rel)
+                    if post_argv is not None:
                         post_stack.append(
                             {
                                 "name": f"Post {step['name']}",
                                 "post_if": post_if,
-                                "script_path": post_path,
-                                "cwd": ws_dir,
+                                "argv": post_argv,
+                                "action_dir": action_dir,
                                 "env": dict(act_env),
                                 "state": dict(saved_state),
                                 "timeout": step_timeout,
@@ -416,7 +458,7 @@ def execute_claimed_job(
                     **ctx,
                     "inputs": action_inputs,
                     "steps": {},
-                    "github": {**ctx["github"], "action_path": str(action_dir)},
+                    "github": {**ctx["github"], "action_path": ACTION_MOUNT},
                 }
                 logs_buf = []
                 merged_env_lines = []
@@ -428,37 +470,51 @@ def execute_claimed_job(
                         if sub_id:
                             comp_ctx["steps"][sub_id] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
                         continue
+                    if sub.get("uses"):
+                        # Nested actions need their own reviewed, digest-bound resolution; running
+                        # them unresolved, or skipping them, would misreport the composite's result.
+                        logs_buf.append(
+                            f"actions_nested_uses_unsupported: {sub.get('uses')!s} inside a composite "
+                            "action is not supported yet\n"
+                        )
+                        return 1, None, "".join(logs_buf), {
+                            "GITHUB_ENV": "\n".join(merged_env_lines),
+                            "GITHUB_PATH": "\n".join(merged_path_lines),
+                            "GITHUB_OUTPUT": "",
+                        }, False
                     sub_env = dict(step_env_base)
-                    sub_env["GITHUB_ACTION_PATH"] = str(action_dir)
+                    sub_env["GITHUB_ACTION_PATH"] = ACTION_MOUNT
                     for k, v in (sub.get("env") or {}).items():
                         if not k.startswith(RESERVED_ENV_PREFIXES):
                             sub_env[k] = interpolate_template(str(v), comp_ctx)
-                    if sub.get("run"):
-                        rendered = interpolate_template(sub["run"], comp_ctx)
-                        ec, sig, out, cf, canc = ws.run_shell_step(
-                            ordinal=step["ordinal"],
-                            shell=sub.get("shell") or "bash",
-                            script=rendered,
-                            env=sub_env,
-                            working_directory=sub.get("working-directory") or "",
-                            timeout_seconds=step_timeout,
-                        )
-                        logs_buf.append(out)
-                        if cf.get("GITHUB_ENV"):
-                            merged_env_lines.append(cf["GITHUB_ENV"])
-                        if cf.get("GITHUB_PATH"):
-                            merged_path_lines.append(cf["GITHUB_PATH"])
-                        sub_out, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_OUTPUT") or "")
-                        if sub_id:
-                            ok = ec == 0 and sig is None and not canc
-                            comp_ctx["steps"][sub_id] = {
-                                "outcome": "success" if ok else "failure",
-                                "conclusion": "success" if ok else "failure",
-                                "outputs": sub_out,
-                            }
-                        if ec != 0 or sig is not None or canc:
-                            return ec, sig, "".join(logs_buf), {"GITHUB_ENV": "\n".join(merged_env_lines), "GITHUB_PATH": "\n".join(merged_path_lines), "GITHUB_OUTPUT": ""}, canc
-                # Evaluate composite action outputs
+                    if not sub.get("run"):
+                        logs_buf.append("actions_composite_step_invalid: step needs run or uses\n")
+                        return 1, None, "".join(logs_buf), {}, False
+                    rendered = interpolate_template(sub["run"], comp_ctx)
+                    ec, sig, out, cf, canc = _run_confined(
+                        step["ordinal"],
+                        sub_env,
+                        step_timeout,
+                        script=rendered,
+                        shell=sub.get("shell") or "bash",
+                        action_dir=action_dir,
+                        working_directory=sub.get("working-directory") or "",
+                    )
+                    logs_buf.append(out)
+                    if cf.get("GITHUB_ENV"):
+                        merged_env_lines.append(cf["GITHUB_ENV"])
+                    if cf.get("GITHUB_PATH"):
+                        merged_path_lines.append(cf["GITHUB_PATH"])
+                    sub_out, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_OUTPUT") or "")
+                    if sub_id:
+                        ok = ec == 0 and sig is None and not canc
+                        comp_ctx["steps"][sub_id] = {
+                            "outcome": "success" if ok else "failure",
+                            "conclusion": "success" if ok else "failure",
+                            "outputs": sub_out,
+                        }
+                    if ec != 0 or sig is not None or canc:
+                        return ec, sig, "".join(logs_buf), {"GITHUB_ENV": "\n".join(merged_env_lines), "GITHUB_PATH": "\n".join(merged_path_lines), "GITHUB_OUTPUT": ""}, canc
                 comp_outputs = []
                 for out_name, out_def in (meta.get("outputs") or {}).items():
                     val_expr = out_def.get("value") or ""
@@ -542,13 +598,13 @@ def execute_claimed_job(
                 )
             else:
                 rendered_script = interpolate_template(step["run"], ctx)
-                exit_code, signal_num, raw_out, cmd_files, was_cancelled = ws.run_shell_step(
-                    ordinal=ordinal,
-                    shell=step.get("shell") or "bash",
+                exit_code, signal_num, raw_out, cmd_files, was_cancelled = _run_confined(
+                    ordinal,
+                    step_env,
+                    min(step_limit, remaining_for_step),
                     script=rendered_script,
-                    env=step_env,
+                    shell=step.get("shell") or "bash",
                     working_directory=step.get("working_directory") or "",
-                    timeout_seconds=min(step_limit, remaining_for_step),
                 )
 
             # Parse file commands (protecting reserved prefixes, supporting multiline & truncation).
@@ -563,9 +619,8 @@ def execute_claimed_job(
                 if p_line and "\0" not in p_line:
                     extra_path_entries.insert(0, p_line)
 
-            proc = actions_runtime.WorkflowCommandProcessor(
-                masks=masks, workspace_root=getattr(ws, "workspace_dir", None)
-            )
+            proc = cmd_proc
+            proc.begin_step()
             masked_log = process_log_and_commands(raw_out, masks, processor=proc)
             for k, v in proc.envs.items():
                 if not k.startswith(RESERVED_ENV_PREFIXES):
@@ -626,14 +681,15 @@ def execute_claimed_job(
             post_env = dict(post_item["env"])
             for sk, sv in post_item["state"].items():
                 post_env[f"STATE_{sk}"] = sv
-            pec, psig, pout, _pcf, pcanc = actions_runtime.run_node_script(
-                node_bin,
-                post_item["script_path"],
-                cwd=post_item["cwd"],
-                env=post_env,
-                timeout_seconds=min(float(post_item["timeout"]), max(1.0, job_deadline - time.monotonic())),
+            pec, psig, pout, _pcf, pcanc = _run_confined(
+                post_ordinal,
+                post_env,
+                min(float(post_item["timeout"]), max(1.0, job_deadline - time.monotonic())),
+                argv=post_item["argv"],
+                action_dir=post_item["action_dir"],
             )
-            pproc = actions_runtime.WorkflowCommandProcessor(masks=masks, workspace_root=post_item["cwd"])
+            pproc = cmd_proc
+            pproc.begin_step()
             pmasked = process_log_and_commands(pout, masks, processor=pproc)
             next_obs(
                 "step_end",
@@ -655,6 +711,8 @@ def execute_claimed_job(
             gateway.stop()
         if action_bundle_root is not None:
             shutil.rmtree(action_bundle_root, ignore_errors=True)
+        if gateway_dir is not None:
+            shutil.rmtree(gateway_dir, ignore_errors=True)
         stop_hb.set()
         hb_thread.join(timeout=3)
         proof = ws.teardown(timeout_seconds=cleanup_timeout)

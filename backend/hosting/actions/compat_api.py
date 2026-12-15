@@ -5,6 +5,7 @@ Enforces strict verb/route/field allowlists, pagination, query cost bounds, expl
 checks, and durable failed-compatibility evidence (`ActionCompatFailure`) on unsupported calls.
 """
 
+import functools
 import json
 import re
 
@@ -24,14 +25,14 @@ from ..models import (
     Pull,
     Repository,
 )
-from . import grants, sources
+from . import git_compat, grants, sources
 
 MAX_PER_PAGE = 100
 DEFAULT_PER_PAGE = 30
 MAX_GRAPHQL_BYTES = 16 * 1024
 MAX_GRAPHQL_COST = 50
 MAX_GRAPHQL_DEPTH = 4
-RATE_LIMIT_PER_JOB = 1000
+RATE_LIMIT_PER_JOB = grants.API_RATE_LIMIT_PER_GRANT
 
 COMPAT_REST_ALLOWLIST = (
     ("GET", "/_actions/api/v3/repos/{owner}/{name}", "contents", "read"),
@@ -60,11 +61,24 @@ def _gh_response(data, *, status=200, headers=None):
     resp = JsonResponse(data, status=status)
     resp["X-GitPlatform-Compat"] = "m4-v1"
     resp["X-RateLimit-Limit"] = str(RATE_LIMIT_PER_JOB)
-    resp["X-RateLimit-Remaining"] = str(RATE_LIMIT_PER_JOB - 1)
     if headers:
         for k, v in headers.items():
             resp[k] = v
     return resp
+
+
+def _rate_headers(view):
+    """Report the authenticated grant's live remaining request budget on every compat response."""
+
+    @functools.wraps(view)
+    def wrapped(request, *args, **kwargs):
+        resp = view(request, *args, **kwargs)
+        remaining = getattr(request, "gp_rate_remaining", None)
+        if remaining is not None:
+            resp["X-RateLimit-Remaining"] = str(remaining)
+        return resp
+
+    return wrapped
 
 
 def _gh_error(status, code, message, *, grant=None, surface="rest", request=None):
@@ -145,6 +159,7 @@ def _parse_json_body(request, *, max_bytes=JSON_LIMIT):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_repo(request, owner, name):
     try:
         if request.method != "GET":
@@ -168,6 +183,7 @@ def rest_repo(request, owner, name):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_git_ref(request, owner, name, ref):
     try:
         if request.method != "GET":
@@ -190,14 +206,17 @@ def rest_git_ref(request, owner, name, ref):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_commit(request, owner, name, sha):
     try:
         if request.method != "GET":
             grant = grants.authenticate_grant(request, kind="api_git")
             return _gh_error(405, "actions_compat_method_not_allowed", "Method not allowed.", grant=grant, request=request)
-        _grant, repo = _resolve_repo_for_grant(request, owner, name, required_scope="contents", required_level="read")
+        grant, repo = _resolve_repo_for_grant(request, owner, name, required_scope="contents", required_level="read")
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
             return _gh_error(422, "invalid_sha", "Expected a 40-character lowercase commit SHA.")
+        if not git_compat.scoped_commit_visible(repo, grant, sha):
+            return _gh_error(404, "commit_not_found", "Commit not found.")
         try:
             raw = git(
                 "show",
@@ -253,6 +272,7 @@ def _serialize_pull(repo, pull):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_pulls(request, owner, name, number=None):
     try:
         if request.method != "GET":
@@ -291,6 +311,7 @@ def _serialize_action_run(run):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_actions_runs(request, owner, name, run_id=None, artifacts=False):
     try:
         if request.method != "GET":
@@ -319,6 +340,7 @@ def rest_actions_runs(request, owner, name, run_id=None, artifacts=False):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_deployment_statuses(request, owner, name, dep_id):
     try:
         if request.method == "GET":
@@ -397,6 +419,7 @@ def rest_deployment_statuses(request, owner, name, dep_id):
 
 
 @csrf_exempt
+@_rate_headers
 def rest_unsupported(request, rest=""):
     """Catch-all for unsupported compatibility REST routes: explicit error + durable failure evidence."""
     try:
@@ -535,6 +558,7 @@ class _GqlParser:
 
 
 @csrf_exempt
+@_rate_headers
 def graphql_endpoint(request):
     grant = None
     try:

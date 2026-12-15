@@ -619,6 +619,13 @@ def record_observation(
                                 final_job = "failed"
                                 final_conclusion = "failure"
                                 final_reason = attempt.reason or "authority_revoked_during_run"
+                            elif claim.compat_failures.exists():
+                                # A step may catch an unsupported or denied compatibility call and exit 0;
+                                # the job still depended on behavior this platform does not provide.
+                                final_claim = "failed"
+                                final_job = "failed"
+                                final_conclusion = "failure"
+                                final_reason = "compat_unsupported"
                             elif any(
                                 s.conclusion == "failure" for s in observed_main.values()
                             ) or any(s.conclusion == "failure" for s in observed_post):

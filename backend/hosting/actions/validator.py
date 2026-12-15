@@ -389,6 +389,38 @@ def _hash_local_action_trees(work, commit_oid, files, local_dependencies, diagno
     return invalidated
 
 
+def _bind_bundle_digests(pins):
+    """Record the reviewed bundle content digest of every remote pin in the approval identity.
+
+    Bundles can be re-registered under the same ref and commit with different bytes; binding the
+    digest makes such a replacement change the fingerprint, so it needs a fresh approval.
+    """
+    from . import bundles as actions_bundles
+
+    bound = []
+    for pin in pins:
+        entry = {"ref": pin["ref"], "commit": pin["commit"]}
+        try:
+            resolved = actions_bundles.resolve_remote_action(pin["ref"], expected_commit=pin["commit"])
+        except Problem:
+            pass
+        else:
+            entry["content_sha256"] = resolved["content_sha256"]
+        bound.append(entry)
+    return bound
+
+
+def _approval_ceiling(preview):
+    from . import grants
+
+    job_specs = [jp.get("permissions") for jp in preview.get("job_plans") or []]
+    try:
+        return grants.approval_ceiling(preview.get("workflow_permissions"), job_specs)
+    except Problem:
+        # The scheduler rejects the same unsupported permission map with a precise error.
+        return {"contents": "read"}
+
+
 def compute_digests(path, files, pins, triggers, runner_pools, max_permissions):
     """Compute graph_sha256 and source-commit-independent approval_fingerprint."""
     norm_files = sorted(
@@ -404,7 +436,14 @@ def compute_digests(path, files, pins, triggers, runner_pools, max_permissions):
         key=lambda x: x["file"],
     )
     norm_pins = sorted(
-        [{"ref": p["ref"], "commit": p["commit"]} for p in pins],
+        [
+            {
+                "ref": p["ref"],
+                "commit": p["commit"],
+                **({"content_sha256": p["content_sha256"]} if p.get("content_sha256") else {}),
+            }
+            for p in pins
+        ],
         key=lambda x: (x["ref"], x["commit"]),
     )
     graph_sha256 = sha256_bytes(
@@ -536,9 +575,10 @@ def validate_at_commit(work, ref, path):
                 status = "unsupported"
             else:
                 status = "valid"
+    pins = _bind_bundle_digests(pins)
     triggers = preview.get("triggers") or []
     runner_pools = preview.get("runner_pools") or []
-    max_permissions = preview.get("max_permissions") or {"contents": "read"}
+    max_permissions = _approval_ceiling(preview)
     limits = preview.get("limits") or {}
     jobs = preview.get("jobs") or []
     dispatch_inputs = preview.get("dispatch_inputs") or {}

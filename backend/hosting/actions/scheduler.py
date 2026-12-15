@@ -218,8 +218,8 @@ def build_m2_job_plan(validated, normalized_inputs, pool, *, repo=None, policy=N
                 local_action_digests[action_dir] = dep["content_tree_sha256"]
 
     # Index approved remote pins from the validated workflow/policy
-    approved_pin_commits = {
-        p["ref"]: p["commit"] for p in (validated.get("pins") or []) if p.get("ref") and p.get("commit")
+    approved_pins = {
+        p["ref"]: p for p in (validated.get("pins") or []) if p.get("ref") and p.get("commit")
     }
 
     steps = []
@@ -280,10 +280,22 @@ def build_m2_job_plan(validated, normalized_inputs, pool, *, repo=None, policy=N
                 step_spec["local_path"] = rel_dir
                 step_spec["expected_content_sha256"] = expected_sha
             else:
-                expected_commit = approved_pin_commits.get(item["uses"])
+                approved = approved_pins.get(item["uses"]) or {}
                 resolved = bundles.resolve_remote_action(
-                    item["uses"], expected_commit=expected_commit
+                    item["uses"], expected_commit=approved.get("commit")
                 )
+                if not approved.get("content_sha256"):
+                    raise Problem(
+                        409,
+                        "actions_bundle_unapproved",
+                        f"Remote action {item['uses']!r} has no approved bundle digest.",
+                    )
+                if resolved["content_sha256"] != approved["content_sha256"]:
+                    raise Problem(
+                        409,
+                        "actions_digest_mismatch",
+                        f"Action {item['uses']!r} content digest changed since approval.",
+                    )
                 step_spec["resolved_action"] = resolved
             steps.append(step_spec)
             continue

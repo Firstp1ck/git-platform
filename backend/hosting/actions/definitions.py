@@ -111,7 +111,7 @@ def _pin_specs(validated):
                 "kind": "remote_action",
                 "requested_ref": pin["ref"],
                 "resolved_ref": pin["commit"],
-                "content_sha256": "",
+                "content_sha256": pin.get("content_sha256") or "",
                 "source_authority": "reviewed_pin",
             }
         )

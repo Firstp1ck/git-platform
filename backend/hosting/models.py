@@ -2227,6 +2227,7 @@ class ActionGrant(models.Model):
     expires_at = models.DateTimeField(db_index=True)
     revoked_at = models.DateTimeField(null=True)
     revoke_reason = models.CharField(max_length=64, default="")
+    request_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
