@@ -172,7 +172,7 @@ def validate_submission(repo, fields, pull):
         reviewed(repo, pull, fields)
 
 
-def create_pull(repo, author, *, declared=False, **fields):
+def create_pull(repo, author, *, declared=False, emit_action_event=True, **fields):
     count = repo.pull_set.count()
     if count >= LIST_LIMIT:
         raise Limit()
@@ -180,7 +180,7 @@ def create_pull(repo, author, *, declared=False, **fields):
     notify(repo, "pull", saved, saved)
     if not declared:
         events.capture(repo.pk, "pull.opened", saved.number)
-        if not fields.get("external"):
+        if emit_action_event and not saved.external:
             actions_events.capture_sql_event(
                 repo,
                 "pull_request",

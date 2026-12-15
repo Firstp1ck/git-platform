@@ -666,12 +666,14 @@ def record_observation(
                                 "completed",
                                 f"workflow_run:{attempt.pk}:completed",
                                 actor=attempt.actor,
+                                ref=(job.plan or {}).get("event_ref") or "",
                                 peeled_commit=attempt.run.source_commit,
                                 origin_run_id=attempt.run_id,
                                 payload={
                                     "run_id": attempt.run_id,
                                     "attempt_id": attempt.pk,
                                     "workflow_path": attempt.run.path,
+                                    "workflow_name": (job.plan or {}).get("workflow_name") or attempt.run.path,
                                     "conclusion": final_conclusion,
                                 },
                             )

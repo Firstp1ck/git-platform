@@ -186,6 +186,7 @@ def admit(selection, user, data, pack, ref):
         pull = reviews.create_pull(
             repo,
             user,
+            emit_action_event=False,
             request_id=uuid4(),
             base=data["base"],
             head=user.username + ":" + data["head"],

@@ -190,6 +190,7 @@ def install(update):
             rule.pull = reviews.create_pull(
                 update.repo,
                 rule.publisher,
+                emit_action_event=False,
                 request_id=uuid4(),
                 title=policy.TITLE,
                 body="",

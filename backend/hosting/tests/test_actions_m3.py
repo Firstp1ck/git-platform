@@ -482,7 +482,7 @@ class ActionsM3Tests(LandingCase):
         self.assertIn(("issue_comment", "created"), names)
         self.assertIn(("repository_dispatch", "deploy-ping"), names)
 
-        # Recursion suppression
+        # Recursion suppression: unknown origin or depth-2 workflow_run -> suppressed; depth-1 push -> workflow_run allowed
         rec_ev = actions_events.capture_sql_event(
             self.repo_row,
             "workflow_run",
@@ -492,6 +492,40 @@ class ActionsM3Tests(LandingCase):
             origin_run_id=999,
         )
         self.assertEqual(rec_ev.status, "suppressed")
+        orig_pr_run = ActionRun.objects.filter(repo=self.repo_row, event_name="pull_request").first()
+        self.assertIsNotNone(orig_pr_run)
+        chain_ev = actions_events.capture_sql_event(
+            self.repo_row,
+            "workflow_run",
+            "completed",
+            "chain-depth1-test",
+            actor=self.owner_user,
+            origin_run_id=orig_pr_run.pk,
+        )
+        self.assertEqual(chain_ev.status, "pending")
+        # Push from origin_run_id is suppressed
+        rec_push = actions_events.capture_sql_event(
+            self.repo_row,
+            "push",
+            "updated",
+            "recursive-push-1",
+            actor=self.owner_user,
+            origin_run_id=orig_pr_run.pk,
+        )
+        self.assertEqual(rec_push.status, "suppressed")
+
+        # Pushing to an open same-repo PR head branch emits pull_request synchronize
+        def _push_pr_head():
+            git(self.work, "checkout", "feat-pr")
+            self.commit_files({"src/extra.txt": "second pr commit\n"}, "pr sync commit", branch="feat-pr")
+            git(self.work, "checkout", "main")
+
+        self.simulate_receive(_push_pr_head)
+        self.assertTrue(
+            ActionEvent.objects.filter(
+                repo=self.repo_row, event_name="pull_request", action="synchronize", pull_number=pr_num
+            ).exists()
+        )
 
         # Process remaining SQL events via bounded management command
         out = io.StringIO()
@@ -548,7 +582,13 @@ class ActionsM3Tests(LandingCase):
         # MUST NOT fire again at 01:30 UTC (02:30 CET fold=1) — jumps to next day 2026-10-26 01:30 UTC!
         self.assertEqual(second_autumn, datetime(2026, 10, 26, 1, 30, tzinfo=dt_timezone.utc))
 
-        # 5. Downtime coalescing + competing timer uniqueness
+        # 5. Half-hour IANA offset (Asia/Kolkata UTC+05:30) and month boundary 00:00 never skipped
+        spec_kolkata = actions_events.parse_cron("0 0 1 6 *", timezone_name="Asia/Kolkata")
+        before_june = datetime(2026, 5, 31, 18, 0, tzinfo=dt_timezone.utc)  # 2026-05-31 23:30 IST
+        nxt_kolkata = actions_events.next_cron_utc(spec_kolkata, before_june)
+        self.assertEqual(nxt_kolkata, datetime(2026, 5, 31, 18, 30, tzinfo=dt_timezone.utc))  # 2026-06-01 00:00 IST
+
+        # 6. Downtime coalescing + competing timer uniqueness
         base_due = datetime(2026, 5, 1, 10, 0, tzinfo=dt_timezone.utc)
         ActionScheduleEntry.objects.filter(pk=entries[0].pk).update(next_due_utc=base_due)
         now_after_downtime = datetime(2026, 5, 1, 10, 46, tzinfo=dt_timezone.utc)

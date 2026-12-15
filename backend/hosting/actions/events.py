@@ -208,6 +208,22 @@ def evaluate_trigger_filters(event_name, action, ref, changed_files, cfg, *, dif
         ):
             return False, f"pr_base_ignored:{base_branch}"
 
+    elif event_name == "workflow_run":
+        wf_list = cfg.get("workflows")
+        if wf_list:
+            wf_candidates = set()
+            if diff_info and isinstance(diff_info.get("workflow_candidates"), (list, tuple, set)):
+                wf_candidates.update(str(x) for x in diff_info["workflow_candidates"] if x)
+            if not any(w in wf_candidates for w in wf_list):
+                return False, "workflow_run_name_filtered"
+        branch_name = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else ref
+        if cfg.get("branches") and not match_ordered_globs(branch_name, cfg["branches"]):
+            return False, f"workflow_run_branch_filtered:{branch_name}"
+        if cfg.get("branches_ignore") and not match_ordered_globs(
+            branch_name, cfg["branches_ignore"], ignore_mode=True
+        ):
+            return False, f"workflow_run_branch_ignored:{branch_name}"
+
     # Path filters (for branch pushes and pull_request)
     has_paths = bool(cfg.get("paths") or cfg.get("paths_ignore"))
     if has_paths and event_name in ("push", "pull_request"):
@@ -358,19 +374,30 @@ def next_cron_utc(spec, after_utc):
             cur += timedelta(minutes=1)
             continue
         if local.month not in spec["months"]:
-            # Jump by 1 day safely (never skips a DST transition boundary coarsely by month).
-            cur += timedelta(hours=12)
+            if local.day < 28:
+                cur += timedelta(hours=12)
+            elif local.hour < 23:
+                cur += timedelta(hours=1)
+            else:
+                cur += timedelta(minutes=1)
             continue
         cron_dow = (local.weekday() + 1) % 7
         dom_ok = local.day in spec["doms"]
         dow_ok = cron_dow in spec["dows"]
         day_ok = (dom_ok or dow_ok) if (not spec["dom_star"] and not spec["dow_star"]) else (dom_ok and dow_ok)
         if not day_ok:
-            cur += timedelta(hours=1)
-            cur = cur.replace(minute=0)
+            if local.hour < 22:
+                cur += timedelta(hours=1)
+            elif local.hour < 23:
+                cur += timedelta(minutes=15)
+            else:
+                cur += timedelta(minutes=1)
             continue
         if local.hour not in spec["hours"]:
-            cur += timedelta(minutes=60 - local.minute)
+            if local.minute < 30:
+                cur += timedelta(minutes=15)
+            else:
+                cur += timedelta(minutes=1)
             continue
         if local.minute in spec["minutes"]:
             return cur
@@ -675,6 +702,46 @@ def finish_receive(work, *, accept_gap=False):
             elif kind == "deleted" and default_oid:
                 pins_to_install.append((ev_push, default_ref or ref, default_oid))
 
+            if kind == "updated" and ref_type == "branch" and ch["peeled_commit"]:
+                branch_name = ref.removeprefix("refs/heads/")
+                open_pulls = Pull.objects.select_related("lifecycle").filter(
+                    repo=repo_fresh,
+                    head=branch_name,
+                    lifecycle__state="open",
+                )
+                for pr in open_pulls:
+                    if pr.external:
+                        continue
+                    ev_sync, _ = ActionEvent.objects.get_or_create(
+                        repo=repo_fresh,
+                        origin_op=origin_op,
+                        occurrence=occurrence,
+                        defaults={
+                            "event_name": "pull_request",
+                            "action": "synchronize",
+                            "actor": pending.actor,
+                            "occurred_at": pending.started,
+                            "visibility_version": repo_fresh.visibility_version,
+                            "mode_version": repo_fresh.mode_record.version,
+                            "ref": f"refs/heads/{pr.base}",
+                            "before_oid": ch["before_oid"],
+                            "after_oid": ch["after_oid"],
+                            "peeled_commit": ch["peeled_commit"],
+                            "pull_number": pr.number,
+                            "pull_generation": pr.lifecycle.generation,
+                            "head_oid": ch["peeled_commit"],
+                            "payload": {
+                                "number": pr.number,
+                                "head": pr.head,
+                                "base": pr.base,
+                                "external": False,
+                                "origin": pending.origin,
+                            },
+                        },
+                    )
+                    created_events.append(ev_sync)
+                    occurrence += 1
+
         pending.delete()
 
     # Install private source pins outside SQL under the same writer lock so commits survive force-push/delete.
@@ -723,7 +790,16 @@ def capture_sql_event(
     if not hasattr(repo, "mode_record"):
         repo = Repository.objects.select_related("mode_record").get(pk=repo.pk)
 
-    suppressed = bool(origin_run_id is not None and event_name not in ("workflow_dispatch", "repository_dispatch"))
+    if origin_run_id is not None:
+        if event_name in ("workflow_dispatch", "repository_dispatch"):
+            suppressed = False
+        elif event_name == "workflow_run":
+            origin_run = ActionRun.objects.filter(pk=origin_run_id).only("event_name").first()
+            suppressed = bool(origin_run is None or origin_run.event_name == "workflow_run")
+        else:
+            suppressed = True
+    else:
+        suppressed = False
     status = "suppressed" if suppressed else "pending"
     diags = [{"reason": "recursive_event_suppressed", "origin_run_id": origin_run_id}] if suppressed else []
 
@@ -830,7 +906,17 @@ def _resolve_event_source(work, ev):
         if not sources.OID_RE.fullmatch(commit_oid or ""):
             return {"ok": False, "reason": "missing_peeled_commit"}
         if not sources.has_pinned_source(repo, commit_oid):
-            return {"ok": False, "reason": "source_pin_unavailable"}
+            # SQL-captured pushes (e.g., verified merges or Hybrid direct pushes) pin lazily on first resolution
+            # if the exact commit is present in Git.
+            if payload.get("origin") in ("pull_merge", "hybrid_direct") and work.run(
+                "cat-file", "-e", f"{commit_oid}^{{commit}}", missing_ok=True
+            ) is not None:
+                try:
+                    sources.pin_source_commit(repo, event=ev, ref=ev.ref or default_ref, commit_oid=commit_oid)
+                except (Problem, OSError):
+                    return {"ok": False, "reason": "source_pin_unavailable"}
+            else:
+                return {"ok": False, "reason": "source_pin_unavailable"}
         if ev.ref.startswith("refs/tags/"):
             diff_info = {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False}
         elif change_kind == "created":
@@ -894,8 +980,18 @@ def _resolve_event_source(work, ev):
                 "head_oid": head_oid,
                 "merge_ref": merge_ref,
             }
-        # Closed (merged vs unmerged)
-        commit_oid = ev.peeled_commit or ev.after_oid or ev.head_oid or default_oid
+        # Closed (merged vs unmerged): unmerged prefers the retained PR merge pin, merged uses target commit.
+        commit_oid = ""
+        if not payload.get("merged"):
+            retained = (
+                repo.action_source_pins.filter(ref=f"refs/pull/{pull.number}/merge", purged=False)
+                .order_by("-id")
+                .first()
+            )
+            if retained is not None and sources.OID_RE.fullmatch(retained.commit_oid or ""):
+                commit_oid = retained.commit_oid
+        if not commit_oid:
+            commit_oid = ev.peeled_commit or ev.after_oid or ev.head_oid or default_oid
         if not sources.OID_RE.fullmatch(commit_oid or ""):
             return {"ok": False, "reason": "closed_pr_source_unavailable"}
         return {
@@ -909,11 +1005,17 @@ def _resolve_event_source(work, ev):
     commit_oid = ev.peeled_commit or default_oid
     if not sources.OID_RE.fullmatch(commit_oid or ""):
         return {"ok": False, "reason": "missing_default_branch"}
+    extra_diff = {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False}
+    if ev.event_name == "workflow_run":
+        wf_path = str(payload.get("workflow_path") or "")
+        wf_name = str(payload.get("workflow_name") or "")
+        cands = [x for x in (wf_name, wf_path, wf_path.rsplit("/", 1)[-1] if wf_path else "") if x]
+        extra_diff["workflow_candidates"] = cands
     return {
         "ok": True,
         "source_commit": commit_oid,
         "filter_ref": ev.ref or default_ref,
-        "diff_info": {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False},
+        "diff_info": extra_diff,
     }
 
 
@@ -1021,33 +1123,40 @@ def _process_one_event(ev):
                 label = val["job_plans"][0]["runs_on"]
                 pool = scheduler.find_eligible_pool(repo.pk, label)
                 if pool is not None:
-                    try:
-                        runner_label, plan, job_digest = scheduler.build_m2_job_plan(val, {}, pool)
-                    except Problem:
-                        plan = None
-                    if plan is not None:
-                        plan["event_name"] = ev.event_name
-                        plan["event_action"] = ev.action
-                        plan["event_ref"] = filter_ref
-                        plan["historical"] = bool(src.get("historical"))
-                        attempt.status = "waiting"
-                        attempt.reason = "queued_from_event"
-                        attempt.save(update_fields=["status", "reason"])
-                        ActionJob.objects.create(
-                            attempt=attempt,
-                            repo=repo,
-                            pool=pool,
-                            pool_policy_revision=pool.policy_revision,
-                            call_path="root",
-                            job_id=plan["job_id"],
-                            matrix_key="{}",
-                            runner_label=runner_label,
-                            job_digest=job_digest,
-                            plan=plan,
-                            status="waiting",
-                            reason="queued_from_event",
-                        )
-                        queued_job = True
+                    current_waiting = ActionAttempt.objects.filter(
+                        repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
+                    ).count()
+                    if current_waiting < min(scheduler.MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
+                        try:
+                            runner_label, plan, _base_digest = scheduler.build_m2_job_plan(val, {}, pool)
+                        except Problem:
+                            plan = None
+                        if plan is not None:
+                            plan["event_name"] = ev.event_name
+                            plan["event_action"] = ev.action
+                            plan["event_ref"] = filter_ref
+                            plan["historical"] = bool(src.get("historical"))
+                            job_digest = validator.sha256_bytes(
+                                validator.canonical_json(plan).encode("utf-8")
+                            )
+                            attempt.status = "waiting"
+                            attempt.reason = "queued_from_event"
+                            attempt.save(update_fields=["status", "reason"])
+                            ActionJob.objects.create(
+                                attempt=attempt,
+                                repo=repo,
+                                pool=pool,
+                                pool_policy_revision=pool.policy_revision,
+                                call_path=".",
+                                job_id=plan["job_id"],
+                                matrix_key="{}",
+                                runner_label=runner_label,
+                                job_digest=job_digest,
+                                plan=plan,
+                                status="waiting",
+                                reason="queued_from_event",
+                            )
+                            queued_job = True
             diags.append(
                 {
                     "path": pol.path,
