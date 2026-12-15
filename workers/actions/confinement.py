@@ -1109,13 +1109,15 @@ class IsolatedJobWorkspace:
                     timed_out = True
                     break
                 try:
-                    subprocess.run(
+                    revert_res = subprocess.run(
                         [SYSTEMCTL_BIN, "--user", "revert", unit],
                         capture_output=True,
                         text=True,
                         timeout=min(5.0, max(0.1, remaining)),
                         check=False,
                     )
+                    if revert_res.returncode != 0:
+                        unverified = True
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     break

@@ -1611,6 +1611,27 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                 self.assertFalse(proof["scope_stopped"], proof)
                 self.assertEqual(proof["residual_processes"], -1, proof)
 
+        # Failed `systemctl revert` on the per-job slice MUST fail closed even if `show` says inactive/dead
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chmod(tmp, 0o700)
+            ws_rev = IsolatedJobWorkspace(tmp, "claim-revfail-1234", "scope-rev-1", {})
+            ws_rev._job_slice = "gpact-claimrevfail1234.slice"
+
+            def _mock_revert_fail(cmd, **_kwargs):
+                if "revert" in cmd:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="revert failed")
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout="LoadState=loaded\nActiveState=inactive\nSubState=dead\nControlGroup=\n",
+                    stderr="",
+                )
+
+            with patch("workers.actions.confinement.subprocess.run", side_effect=_mock_revert_fail):
+                proof_rev = ws_rev.teardown()
+            self.assertFalse(proof_rev["scope_stopped"], proof_rev)
+            self.assertEqual(proof_rev["residual_processes"], -1, proof_rev)
+
         # Blocking cleanup deletion subprocess MUST be killed & reaped at deadline (zero continuing work)
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o700)
