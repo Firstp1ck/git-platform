@@ -465,7 +465,14 @@ def record_observation(
                         exit_code = payload.get("exit_code")
                         signal_num = payload.get("signal_num")
                         cancelled = bool(payload.get("cancelled"))
-                        continue_on_error = bool(spec["continue_on_error"]) if spec else False
+                        planned = spec["continue_on_error"] if spec else False
+                        # An expression is evaluated by the supervisor, which has the step contexts;
+                        # a literal stays authoritative here.
+                        continue_on_error = (
+                            payload.get("continue_on_error") is True
+                            if isinstance(planned, str)
+                            else bool(planned)
+                        )
                         outputs = payload.get("outputs") if isinstance(payload.get("outputs"), dict) else {}
 
                         if cancelled:

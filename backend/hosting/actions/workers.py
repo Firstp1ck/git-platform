@@ -413,7 +413,7 @@ def poll_and_claim(
                 # Waiting for a sibling slot is not a capacity wait, so no capacity timeout here.
                 continue
             run_deadline = job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds)
-            if job.created_at <= wait_cutoff or now >= run_deadline:
+            if graph.capacity_wait_started_at(job) <= wait_cutoff or now >= run_deadline:
                 timeout_reason = "run_timeout" if now >= run_deadline else "capacity_timeout"
                 job.status = "failed"
                 job.conclusion = "failure"
@@ -431,10 +431,12 @@ def poll_and_claim(
                         "log_expires_at",
                     ]
                 )
+                graph.fail_fast(job, now)
                 graph.refresh_attempt(job.attempt)
                 finished.append(job.attempt_id)
                 continue
-            if not admission.revalidate_attempt(job.attempt, allow_waiting=True):
+            # Sibling jobs may already have moved the attempt past waiting.
+            if not admission.revalidate_attempt(job.attempt, allow_active=True, allow_recovery=True):
                 job.status = "cancelled"
                 job.conclusion = "cancelled"
                 job.reason = job.attempt.reason or "authority_revoked"
@@ -803,7 +805,8 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         )
         if repo is not None:
             waiting_qs = waiting_qs.filter(repo=repo)
-        for job in waiting_qs.order_by("created_at")[: limit - summary["operations"]]:
+        # Jobs held back by max-parallel are skipped without an operation, so scan past them.
+        for job in waiting_qs.order_by("created_at")[: limit * 4]:
             if not _has_budget():
                 break
             with transaction.atomic():
@@ -816,6 +819,8 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                     continue
                 max_parallel = (fresh_job.plan or {}).get("max_parallel")
                 if isinstance(max_parallel, int) and graph.active_siblings(fresh_job) >= max_parallel:
+                    continue
+                if graph.capacity_wait_started_at(fresh_job) > wait_cutoff:
                     continue
                 fresh_job.status = "failed"
                 fresh_job.conclusion = "failure"
@@ -833,6 +838,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                         "log_expires_at",
                     ]
                 )
+                graph.fail_fast(fresh_job, now)
                 graph.refresh_attempt(fresh_job.attempt)
                 advanced.append(fresh_job.attempt_id)
                 summary["timed_out_waiting"] += 1
@@ -938,6 +944,7 @@ def resolve_recovery(
             job_fields.extend(["published_at", "log_expires_at"])
         job.save(update_fields=job_fields)
 
+        graph.fail_fast(job, now)
         graph.refresh_attempt(job.attempt)
 
         claim_ids = [c.pk for c in claims]

@@ -126,7 +126,8 @@ CAPABILITIES = (
             "Multi-job graphs with needs, job-level if, job outputs, continue-on-error, and "
             "static or dynamic matrices with include/exclude, fail-fast, and max-parallel. "
             "At most 256 jobs per workflow, 256 cells per matrix, and 512 jobs per run attempt; "
-            "job outputs are capped at 1 MiB and dropped when they would reveal a masked value. "
+            "job outputs are capped at 960 KiB JSON-encoded and dropped when they would reveal a "
+            "masked value, and a job whose needs context exceeds 1 MiB fails. "
             "Reusable workflow calls, concurrency groups, and partial reruns are not yet supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5.py",

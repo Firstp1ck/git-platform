@@ -112,7 +112,7 @@ def dispatch(request, repo, policy_id):
             request.principal.revalidate()
             current = authorized(request.principal, pk=repo.pk, capability="can_push")
             native_admission.visibility(current, snapshot)
-            return record(
+            result = record(
                 attempt,
                 scheduler.dispatch,
                 current,
@@ -122,6 +122,8 @@ def dispatch(request, repo, policy_id):
                 data["inputs"],
                 str(attempt.request_id),
             )
+    scheduler.advance_after_commit(result)
+    return result
 
 
 @endpoint("GET", member=True, atomic_read=True)
@@ -150,16 +152,27 @@ def run_logs(request, repo, run_id):
     return scheduler.read_run_logs(repo, run_id, job_pk=job_pk)
 
 
-@endpoint("POST", post="can_push", atomic_post=True)
+def _write_then_advance(request, operation, repo, run_id):
+    # The endpoint's atomic_post would keep the transaction open across the evaluator, so the
+    # write commits here first and the graph advances afterwards.
+    attempt, _data = submission(request)
+    with transaction.atomic():
+        if request.principal.user is not None:
+            request.principal.revalidate()
+        # cancel_run and rerun authorize the repository again inside this transaction.
+        result = record(attempt, operation, repo, request.principal, run_id)
+    scheduler.advance_after_commit(result)
+    return result
+
+
+@endpoint("POST", post="can_push")
 def run_cancel(request, repo, run_id):
-    attempt, _data = submission(request)
-    return record(attempt, scheduler.cancel_run, repo, request.principal, run_id)
+    return _write_then_advance(request, scheduler.cancel_run, repo, run_id)
 
 
-@endpoint("POST", post="can_push", atomic_post=True)
+@endpoint("POST", post="can_push")
 def run_rerun(request, repo, run_id):
-    attempt, _data = submission(request)
-    return record(attempt, scheduler.rerun, repo, request.principal, run_id)
+    return _write_then_advance(request, scheduler.rerun, repo, run_id)
 
 
 @endpoint("GET", member=True, atomic_read=True)

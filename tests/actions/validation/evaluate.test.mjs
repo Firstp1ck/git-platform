@@ -132,6 +132,29 @@ test("failure() sees failed ancestors behind skipped needs; cancelled() follows 
   assert.equal(cancelled.jobs.leaf2.run, true);
 });
 
+test("success() needs every ancestor to succeed, not only the direct needs", () => {
+  const request = {
+    contexts: { needs: { rescue: ok } },
+    needs_map: { one: [], rescue: ["one"], three: ["rescue"] },
+    results: { one: "failure", rescue: "success" },
+    jobs: [
+      { id: "three", needs: ["rescue"], if_expr: null },
+      // Without a status function the implicit success() still applies; always() opts out.
+      { id: "three-implicit", needs: ["rescue"], if_expr: "needs.rescue.result == 'success'" },
+      { id: "three-ok", needs: ["rescue"], if_expr: "always() && needs.rescue.result == 'success'" },
+    ],
+  };
+  const report = gate(request).jobs;
+  assert.deepEqual([report.three.run, report.three.skip_reason], [false, "needs_not_successful"]);
+  assert.equal(report["three-implicit"].run, false);
+  assert.equal(report["three-ok"].run, true);
+  // A skipped ancestor also keeps success() false further down the chain.
+  const skipped = gate({ ...request, results: { one: "skipped", rescue: "success" } }).jobs;
+  assert.equal(skipped.three.run, false);
+  const clean = gate({ ...request, results: { one: "success", rescue: "success" } }).jobs;
+  assert.equal(clean.three.run, true);
+});
+
 test("strategy fields and per-cell continue-on-error are evaluated", () => {
   const out = gate({
     contexts: { inputs: { parallel: 2 }, vars: { FF: "false" } },

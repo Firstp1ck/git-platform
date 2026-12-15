@@ -88,6 +88,7 @@ class Command(BaseCommand):
                             str(uuid.uuid4()),
                             trigger_kind=trigger_kind,
                         )
+                    scheduler.advance_after_commit(result)
                     dispatched.append(result["id"])
         except Problem as err:
             raise CommandError(f"{err.code}: {err.detail}") from None

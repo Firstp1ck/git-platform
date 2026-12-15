@@ -244,7 +244,7 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
                 "working_directory": wd or "",
                 "env": dict(item.get("env") or {}),
                 "if_expr": item.get("if_expr"),
-                "continue_on_error": bool(item.get("continue_on_error")),
+                "continue_on_error": step_continue_on_error(item.get("continue_on_error")),
                 "timeout_seconds": step_timeout,
             }
             if parsed_ref["kind"] == "local":
@@ -304,7 +304,7 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
                 "working_directory": wd or "",
                 "env": dict(item.get("env") or {}),
                 "if_expr": item.get("if_expr"),
-                "continue_on_error": bool(item.get("continue_on_error")),
+                "continue_on_error": step_continue_on_error(item.get("continue_on_error")),
                 "timeout_seconds": step_timeout,
             }
         )
@@ -382,13 +382,24 @@ def _template_builder(validated, normalized_inputs, repo, policy, event=None):
     return build
 
 
+def step_continue_on_error(value):
+    """A step's `continue-on-error` as planned: a boolean, or an expression string the supervisor
+    evaluates when the step fails."""
+    if isinstance(value, str) and "${{" in value:
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
 def queue_limit(templates):
     pools = ActionPool.objects.filter(pk__in={t["pool_id"] for t in templates.values()})
     return min([MAX_WAITING_RUNS_DEFAULT, *(p.max_waiting_runs for p in pools)])
 
 
-def start_graph(attempt, templates, *, advance_now=True):
-    """Store the attempt's graph and create its ready jobs."""
+def start_graph(attempt, templates):
+    """Store the attempt's graph. Its jobs are created by `advance_after_commit` (or the
+    reconciler) once the caller's transaction commits, so the evaluator never runs under it."""
     run = attempt.run
     first_plan = next(iter(templates.values()))["plan"]
     contexts = {
@@ -397,8 +408,17 @@ def start_graph(attempt, templates, *, advance_now=True):
         "vars": {},
     }
     graph.create_graph(attempt, templates, contexts)
-    if advance_now:
-        graph.advance(attempt.pk)
+
+
+def advance_after_commit(result):
+    """Create the ready jobs of the run a dispatch, rerun or cancel returned.
+
+    Call outside any transaction, after the write committed. A failed evaluator leaves the work to
+    the reconciler, so the caller's committed result never depends on it.
+    """
+    latest = (result or {}).get("latest_attempt") or {}
+    if isinstance(latest.get("id"), int):
+        graph.advance_quietly(latest["id"])
 
 
 def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigger_kind="manual"):
@@ -518,11 +538,10 @@ def cancel_run(repo, actor, run_id):
         return serialize_run(run)
 
     launched = attempt.status not in ("waiting",)
+    # Jobs gated on always() or cancelled() may still be created for the cancelled run: the caller
+    # runs advance_after_commit once this write commits.
     graph.request_run_cancel(attempt, now)
     graph.refresh_attempt(attempt)
-    # Jobs gated on always() or cancelled() may still be created for a cancelled run; cancelling
-    # itself must not depend on the evaluator, so the reconciler retries a failed advance.
-    graph.advance_quietly(attempt.pk)
     log(
         repo,
         actor.user,

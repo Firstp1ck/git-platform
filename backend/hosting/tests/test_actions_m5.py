@@ -6,9 +6,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+from datetime import timedelta
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from django.db import IntegrityError, connection, transaction
 from django.test import SimpleTestCase, override_settings
@@ -177,7 +179,9 @@ jobs:
 """
 
 
-class ActionsM5GraphTests(LandingCase):
+class M5Helpers:
+    """Repository, pool and supervisor helpers shared by the M5 test classes (not a TestCase)."""
+
     # Borrowed through the module so the M2 test class is not collected a second time here.
     commit_files = m2.ActionsM2ControlPlaneTests.commit_files
     approve = m2.ActionsM2ControlPlaneTests.approve
@@ -274,6 +278,47 @@ class ActionsM5GraphTests(LandingCase):
             repo=self.repo_row, origin_op=f"workflow_run:{attempt.pk}:completed"
         )
 
+    def observe(self, token, claimed, scope, steps):
+        """Send launch_ack and then each (kind, payload) observation for a claimed job."""
+        cid = claimed["claim_id"]
+        permit = self.sup_post(
+            token, f"/api/v1/actions/supervisor/claims/{cid}/permit", {"message_id": f"{cid}-p"}
+        )
+        self.assertEqual(permit.status_code, 200, permit.content)
+        out = []
+        for n, (kind, payload) in enumerate(
+            [("launch_ack", {"permit_id": permit.json()["permit_id"]}), *steps], start=1
+        ):
+            out.append(
+                self.sup_post(
+                    token,
+                    f"/api/v1/actions/supervisor/claims/{cid}/observe",
+                    {
+                        "sequence": n,
+                        "message_id": f"{cid}-{n}",
+                        "kind": kind,
+                        "job_digest": claimed["job_digest"],
+                        "machine_id": "m-durable",
+                        "scope_id": scope,
+                        "payload": payload,
+                    },
+                )
+            )
+        return out[1:]
+
+    def start(self, workflow, name="wf.yml", **enroll):
+        """Commit, approve and dispatch one workflow; return (attempt, supervisor token)."""
+        path = f".github/workflows/{name}"
+        commit = self.commit_files({path: workflow}, f"add {name}")
+        pol = self.approve(path, commit)
+        _pool, token = self.enroll(**enroll)
+        with override_settings(ACTIONS_ENABLED=True):
+            resp = self.dispatch(pol["id"], ref=commit)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return ActionRun.objects.get(pk=resp.json()["id"]).attempts.get(), token
+
+
+class ActionsM5GraphTests(M5Helpers, LandingCase):
     def test_graph_outputs_dynamic_matrix_max_parallel_fail_fast_and_always(self):
         c1 = self.commit_files(
             {
@@ -590,6 +635,347 @@ class ActionsM5GraphTests(LandingCase):
         m5_migration = import_module("hosting.migrations.0023_actions_m5_graph")
         with self.assertRaises(IrreversibleError):
             m5_migration.refuse_downgrade(apps, SimpleNamespace(connection=connection))
+
+
+PARALLEL_WORKFLOW = """name: Parallel
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  two:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo two
+  rescue:
+    needs: one
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo rescue
+  three:
+    needs: rescue
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo three
+"""
+
+STEP_COE_WORKFLOW = """name: Step COE
+on:
+  workflow_dispatch:
+jobs:
+  steps:
+    runs-on: ubuntu-latest
+    steps:
+      - continue-on-error: ${{ false }}
+        run: exit 1
+      - continue-on-error: ${{ true }}
+        run: exit 1
+      - continue-on-error: false
+        run: exit 1
+"""
+
+BIG_NEEDS_WORKFLOW = """name: Big Needs
+on:
+  workflow_dispatch:
+jobs:
+  p1:
+    runs-on: ubuntu-latest
+    outputs:
+      out: ${{ steps.s.outputs.out }}
+    steps:
+      - id: s
+        run: echo p1
+  p2:
+    runs-on: ubuntu-latest
+    outputs:
+      out: ${{ steps.s.outputs.out }}
+    steps:
+      - id: s
+        run: echo p2
+  both:
+    needs: [p1, p2]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo both
+"""
+
+SERIAL_WORKFLOW = """name: Serial
+on:
+  workflow_dispatch:
+jobs:
+  cell:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        v: [a, b]
+    steps:
+      - run: echo cell
+"""
+
+WIDE = "[" + ", ".join(str(i) for i in range(256)) + "]"
+CAP_WORKFLOW = f"""name: Cap
+on:
+  workflow_dispatch:
+jobs:
+  wide1:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        x: {WIDE}
+    steps:
+      - run: echo one
+  wide2:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        x: {WIDE}
+    steps:
+      - run: echo two
+  zz-tail:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo tail
+"""
+
+FAIL_FAST_WORKFLOW = """name: Fail Fast
+on:
+  workflow_dispatch:
+jobs:
+  cell:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        v: [a, b]
+    steps:
+      - if: matrix.v == 'a'
+        run: echo a-only
+"""
+
+CLEAN = {"workspace_removed": True, "scope_stopped": True, "residual_processes": 0}
+
+
+class ActionsM5ReviewFixTests(M5Helpers, LandingCase):
+    """Regressions for the M5a Sol round-1 review findings."""
+
+    def test_parallel_jobs_claim_and_success_needs_every_ancestor(self):
+        attempt, token = self.start(PARALLEL_WORKFLOW)
+        with override_settings(ACTIONS_ENABLED=True):
+            # Claiming `one` moves the attempt to leased; `two` must still be claimable.
+            one = self.poll(token, "sc-one")
+            two = self.poll(token, "sc-two")
+            self.assertIsNotNone(two)
+            self.assertEqual(
+                sorted(ActionJob.objects.get(pk=j["job_pk"]).job_id for j in (one, two)), ["one", "two"]
+            )
+            self.assertEqual(ActionJob.objects.get(pk=two["job_pk"]).status, "leased")
+            self.drive(token, two, "sc-two")
+            self.drive(token, one, "sc-one", exit_code=1)
+            rescue = self.poll(token, "sc-rescue")
+            self.drive(token, rescue, "sc-rescue")
+            # `rescue` succeeded under always(), but `one` failed further up the chain.
+            self.assertEqual(
+                [(r.status, r.reason) for r in self.rows(attempt, "three")],
+                [("skipped", "needs_not_successful")],
+            )
+
+    def test_step_continue_on_error_expression_follows_the_supervisor(self):
+        attempt, token = self.start(STEP_COE_WORKFLOW)
+        with override_settings(ACTIONS_ENABLED=True):
+            claimed = self.poll(token, "sc-coe")
+            planned = [s["continue_on_error"] for s in claimed["plan"]["steps"]]
+            self.assertEqual(planned, ["${{ false }}", "${{ true }}", False])
+            # The supervisor's verdict decides expressions; a literal false ignores a claimed true.
+            verdicts = [False, True, True]
+            steps = []
+            for step, verdict in zip(claimed["plan"]["steps"], verdicts):
+                steps.append(("step_start", {"ordinal": step["ordinal"], "phase": "main"}))
+                steps.append(
+                    (
+                        "step_end",
+                        {
+                            "ordinal": step["ordinal"],
+                            "phase": "main",
+                            "exit_code": 1,
+                            "continue_on_error": verdict,
+                        },
+                    )
+                )
+            steps += [("cleanup_proof", CLEAN), ("complete", {})]
+            for resp in self.observe(token, claimed, "sc-coe", steps):
+                self.assertEqual(resp.status_code, 200, resp.content)
+            job = ActionJob.objects.get(pk=claimed["job_pk"])
+            self.assertEqual(
+                [(s.status, s.conclusion) for s in job.steps.filter(phase="main").order_by("ordinal")],
+                [("failed", "failure"), ("completed", "success"), ("failed", "failure")],
+            )
+            self.assertEqual(job.status, "failed")
+
+    def test_oversized_needs_context_fails_the_dependent(self):
+        attempt, token = self.start(BIG_NEEDS_WORKFLOW)
+        big = "x" * 900_000
+        with override_settings(ACTIONS_ENABLED=True):
+            for scope in ("sc-p1", "sc-p2"):
+                claimed = self.poll(token, scope)
+                done = self.drive(token, claimed, scope, job_outputs={"out": big})
+                self.assertEqual(done["job_status"], "succeeded")
+        both = self.rows(attempt, "both")
+        self.assertEqual([(r.status, r.reason) for r in both], [("failed", "needs_outputs_too_large")])
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, "failed")
+
+    def test_plan_batch_splits_by_needs_size(self):
+        def row(pk, job_id):
+            return SimpleNamespace(
+                pk=pk, job_id=job_id, conclusion="success", plan={}, status="succeeded",
+                finished_at=None, created_at=timezone.now(),
+            )
+
+        producers = {f"p{i}": [row(i, f"p{i}")] for i in range(1, 5)}
+        outputs = {i: {"out": "y" * 850_000} for i in range(1, 5)}
+        templates = {
+            **{f"p{i}": {"needs": []} for i in range(1, 5)},
+            "d1": {"needs": ["p1"]},
+            "d2": {"needs": ["p2"]},
+            "d3": {"needs": ["p3"]},
+            "d4": {"needs": ["p4"]},
+            "d5": {"needs": ["p1", "p2"]},
+        }
+        fake = SimpleNamespace(templates=templates)
+        batch, oversized = actions_graph.plan_batch(
+            fake, producers, ["d1", "d2", "d3", "d4", "d5"], outputs
+        )
+        self.assertEqual(batch, ["d1", "d2", "d3"])
+        self.assertEqual(oversized, ["d5"])
+
+    def test_executor_outputs_fit_the_completion_body(self):
+        from workers.actions import executor
+
+        templates = {"quoted": '"' * 600_000, "plain": "a" * 400_000, "late": "b" * 600_000}
+        outputs = executor.evaluate_job_outputs(templates, {"steps": {}}, [])
+        self.assertEqual(sorted(outputs), ["plain"])
+        body = json.dumps(
+            {
+                "sequence": 99,
+                "message_id": "x" * 64,
+                "kind": "complete",
+                "job_digest": "f" * 64,
+                "machine_id": "m" * 64,
+                "scope_id": "s" * 64,
+                "payload": {"observed_steps": 256, "job_outputs": outputs},
+            },
+            separators=(",", ":"),
+        )
+        self.assertLess(len(body.encode("utf-8")), 1024 * 1024)
+
+    def test_max_parallel_wait_is_not_a_capacity_wait(self):
+        attempt, token = self.start(SERIAL_WORKFLOW)
+        base = timezone.now()
+        with override_settings(ACTIONS_ENABLED=True):
+            # The first cell runs 25 minutes after the run was created...
+            with mock.patch("django.utils.timezone.now", return_value=base + timedelta(minutes=25)):
+                first = self.poll(token, "sc-a")
+                self.drive(token, first, "sc-a")
+            # ...so 31 minutes in, the second cell has waited 6 minutes for capacity, not 31.
+            with mock.patch("django.utils.timezone.now", return_value=base + timedelta(minutes=31)):
+                second = self.poll(token, "sc-b")
+                self.assertIsNotNone(second)
+                summary = actions_workers.reconcile()
+        self.assertEqual(summary["timed_out_waiting"], 0)
+
+    def test_request_handlers_run_the_evaluator_outside_their_transaction(self):
+        depths = []
+        real = actions_graph.run_evaluator
+
+        def spy(request):
+            depths.append(len(connection.atomic_blocks))
+            return real(request)
+
+        baseline = len(connection.atomic_blocks)
+        with mock.patch.object(actions_graph, "run_evaluator", spy):
+            # No always() job here, so the cancelled run finishes and can be rerun.
+            attempt, token = self.start(SERIAL_WORKFLOW)
+            with override_settings(ACTIONS_ENABLED=True):
+                cancel = self.member.post(
+                    f"{self.actions_url}/runs/{attempt.run_id}/cancel",
+                    json.dumps({"request_id": key()}),
+                    content_type="application/json",
+                )
+                self.assertEqual(cancel.status_code, 200, cancel.content)
+                rerun = self.member.post(
+                    f"{self.actions_url}/runs/{attempt.run_id}/rerun",
+                    json.dumps({"request_id": key()}),
+                    content_type="application/json",
+                )
+                self.assertEqual(rerun.status_code, 200, rerun.content)
+                # Cancelling this run creates its always() job, which needs the evaluator.
+                commit = self.commit_files({".github/workflows/cancel.yml": CANCEL_WORKFLOW}, "add cancel")
+                pol = self.approve(".github/workflows/cancel.yml", commit)
+                run_id = self.dispatch(pol["id"], ref=commit).json()["id"]
+                cancel = self.member.post(
+                    f"{self.actions_url}/runs/{run_id}/cancel",
+                    json.dumps({"request_id": key()}),
+                    content_type="application/json",
+                )
+                self.assertEqual(cancel.status_code, 200, cancel.content)
+                cancelled = ActionRun.objects.get(pk=run_id).attempts.get()
+                self.assertEqual([r.status for r in self.rows(cancelled, "cleanup")], ["waiting"])
+        # Dispatch, rerun, the second dispatch and its cancel each evaluated once.
+        self.assertEqual(len(depths), 4)
+        self.assertEqual(set(depths), {baseline})
+
+    def test_row_cap_reserves_a_row_for_every_template(self):
+        # Templates are evaluated in name order, so zz-tail comes after both wide matrices.
+        attempt, _token = self.start(CAP_WORKFLOW)
+        rows = self.rows(attempt)
+        self.assertLessEqual(len(rows), actions_graph.MAX_GRAPH_JOBS)
+        self.assertEqual(len(self.rows(attempt, "wide1")), 256)
+        self.assertEqual(
+            [(r.status, r.reason) for r in self.rows(attempt, "wide2")], [("failed", "graph_too_large")]
+        )
+        self.assertEqual([r.status for r in self.rows(attempt, "zz-tail")], ["waiting"])
+
+    def test_cancel_during_evaluation_is_not_lost(self):
+        attempt, token = self.start(CANCEL_WORKFLOW)
+        real = actions_graph.run_evaluator
+        calls = []
+
+        def cancel_midway(request):
+            report = real(request)
+            if not calls:
+                calls.append(1)
+                with transaction.atomic():
+                    actions_graph.request_run_cancel(ActionAttempt.objects.get(pk=attempt.pk), timezone.now())
+            return report
+
+        with override_settings(ACTIONS_ENABLED=True):
+            first = self.poll(token, "sc-first")
+            with mock.patch.object(actions_graph, "run_evaluator", cancel_midway):
+                self.drive(token, first, "sc-first")
+        self.assertEqual(calls, [1])
+        self.assertEqual(
+            [(r.status, r.reason) for r in self.rows(attempt, "later")],
+            [("skipped", "needs_not_successful")],
+        )
+        self.assertEqual([r.status for r in self.rows(attempt, "cleanup")], ["waiting"])
+
+    def test_recovery_failure_triggers_fail_fast(self):
+        attempt, token = self.start(FAIL_FAST_WORKFLOW)
+        with override_settings(ACTIONS_ENABLED=True):
+            cell_a = self.poll(token, "sc-a")
+            self.assertEqual(cell_a["plan"]["matrix"], {"v": "a"})
+            # Cell a must run its step, so a claimed skip sends it to recovery.
+            (resp,) = self.observe(token, cell_a, "sc-a", [("step_skip", {"ordinal": 1, "phase": "main"})])
+            self.assertEqual(resp.status_code, 409, resp.content)
+            actions_workers.resolve_recovery(
+                cell_a["job_pk"], cleanup_proof=m2._valid_cleanup_proof("m-durable", "sc-a"), outcome="failed"
+            )
+        sibling = self.rows(attempt, "cell")[1]
+        self.assertEqual((sibling.status, sibling.reason), ("cancelled", "fail_fast"))
 
 
 LIVE_GRAPH_WORKFLOW = """name: M5 Live Graph

@@ -1,5 +1,6 @@
 """Single-job M2 shell step executor with file commands, masking, conditions, and watchdog."""
 
+import json
 import os
 import re
 import secrets
@@ -107,10 +108,14 @@ def continue_on_error(value, ctx):
         return False
 
 
+# The completion request carries the outputs plus a small envelope under a 1 MiB body limit.
+MAX_JOB_OUTPUTS_JSON_BYTES = 1024 * 1024 - 64 * 1024
+
+
 def evaluate_job_outputs(templates, ctx, masks):
     """Evaluate the job's `outputs:` after its steps; masked or oversized values are dropped."""
     outputs = {}
-    budget = expressions.MAX_RESULT_CHARS
+    budget = MAX_JOB_OUTPUTS_JSON_BYTES
     for name, template in (templates or {}).items():
         try:
             value = interpolate_template(str(template), ctx)
@@ -119,7 +124,9 @@ def evaluate_job_outputs(templates, ctx, masks):
         if any(mask and mask in value for mask in masks):
             # GitHub drops an output that would reveal a secret rather than masking it.
             continue
-        size = len(name) + len(value)
+        # Measured as the client encodes it, since the whole completion request must fit the
+        # control plane's 1 MiB JSON body limit.
+        size = len(json.dumps(name)) + len(json.dumps(value)) + 2
         if size > budget:
             continue
         budget -= size
@@ -679,6 +686,12 @@ def execute_claimed_job(
                 if post_item.get("step_ordinal") == ordinal and proc.states:
                     post_item["state"].update(proc.states)
 
+            # Evaluated before step_end so the control plane records the same conclusion.
+            step_continues = (
+                not was_cancelled
+                and not (exit_code == 0 and signal_num is None)
+                and continue_on_error(step.get("continue_on_error"), ctx)
+            )
             end_res = next_obs(
                 "step_end",
                 {
@@ -689,6 +702,7 @@ def execute_claimed_job(
                     "exit_code": exit_code,
                     "signal_num": signal_num,
                     "cancelled": was_cancelled,
+                    "continue_on_error": step_continues,
                     "outputs": step_outputs,
                     "log": masked_log,
                 },
@@ -707,7 +721,7 @@ def execute_claimed_job(
                 outcome, conclusion = "success", "success"
             else:
                 outcome = "failure"
-                conclusion = "success" if continue_on_error(step.get("continue_on_error"), ctx) else "failure"
+                conclusion = "success" if step_continues else "failure"
                 if conclusion == "failure":
                     ctx["failed"] = True
 

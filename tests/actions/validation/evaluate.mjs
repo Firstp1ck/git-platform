@@ -217,28 +217,31 @@ export function expandMatrix(matrix, limit = MAX_MATRIX_CELLS) {
   return all;
 }
 
-// Job-level failure() is true when any ancestor failed, not only a direct need: a job that needs
-// a skipped job can still run `if: failure()` after a failure further up the chain.
-function ancestorFailed(jobId, needsMap, results) {
+// Job-level status functions look at every ancestor, not only the direct needs: a failure or skip
+// anywhere up the chain keeps success() false (so an implicit `if:` skips the job even after an
+// intermediate always() job succeeded), and failure() stays true for a job whose need was skipped.
+function ancestorResults(jobId, needsMap, results) {
   const seen = new Set();
   const stack = [...(needsMap[jobId] ?? [])];
+  const out = [];
   while (stack.length) {
     const id = stack.pop();
     if (seen.has(id)) continue;
     seen.add(id);
-    if (results[id] === "failure") return true;
+    out.push(results[id]);
     stack.push(...(needsMap[id] ?? []));
   }
-  return false;
+  return out;
 }
 
 function jobStatus(job, needsCtx, request, cancelled) {
   const needs = Array.isArray(job.needs) ? job.needs : [];
-  const allSucceeded = needs.every((n) => needsCtx[n]?.result === "success");
   const needsMap = request.needs_map ?? { [job.id]: needs };
   const results = { ...(request.results ?? {}) };
   for (const n of needs) results[n] ??= needsCtx[n]?.result;
-  const failed = ancestorFailed(job.id, { ...needsMap, [job.id]: needs }, results);
+  const ancestors = ancestorResults(job.id, { ...needsMap, [job.id]: needs }, results);
+  const allSucceeded = ancestors.every((r) => r === "success");
+  const failed = ancestors.some((r) => r === "failure");
   return { success: !cancelled && allSucceeded, failure: !cancelled && failed, cancelled, always: true };
 }
 

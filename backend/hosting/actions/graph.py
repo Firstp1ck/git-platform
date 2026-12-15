@@ -7,8 +7,8 @@ expression package (`tests/actions/validation/evaluate.mjs`), then inserts one w
 matrix cell, or one skipped or failed row. `refresh_attempt` is the only writer of an attempt's
 status once it has a graph: it derives the status from all job rows.
 
-The Node evaluator runs outside SQL when the caller holds no transaction. Callers inside a
-transaction (dispatch, cancel) hold the write lock for the evaluator's bounded runtime.
+The Node evaluator runs between two transactions, so callers must invoke `advance` outside any
+transaction: request handlers call it after their write commits.
 """
 
 import json
@@ -18,6 +18,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from ..errors import Problem, Unavailable
@@ -34,6 +35,10 @@ MAX_GRAPH_JOBS = 512
 MAX_MATRIX_CELLS = 256
 MAX_JOB_OUTPUT_BYTES = 1024 * 1024
 MAX_MATRIX_KEY = 128
+# One dependent's `needs` context, and the needs contexts of one evaluator request, stay well under
+# evaluate.mjs's 4 MiB input bound; an oversized needs context fails the job instead of retrying.
+MAX_NEEDS_CONTEXT_BYTES = 1024 * 1024
+MAX_GATE_NEEDS_BYTES = 3 * 1024 * 1024
 
 ACTIVE_ATTEMPT = ("waiting", "leased", "running", "cleaning", "cancelling")
 ACTIVE_JOB = ("leased", "running", "cleaning", "cancelling")
@@ -237,6 +242,34 @@ def _outputs_for(rows):
     }
 
 
+def _producer_sizes(names, rows_by_template, outputs_by_job):
+    ctx = _needs_context(names, rows_by_template, outputs_by_job)
+    return {n: len(validator.canonical_json(ctx[n]).encode("utf-8")) for n in names}
+
+
+def plan_batch(graph, rows_by_template, ready, outputs_by_job):
+    """Split ready templates into (batch, oversized) for one evaluator request.
+
+    `oversized` jobs have a needs context past MAX_NEEDS_CONTEXT_BYTES and fail without evaluation.
+    `batch` takes ready jobs in order while the union of their needs contexts fits
+    MAX_GATE_NEEDS_BYTES; the rest wait for the next round of `advance`.
+    """
+    templates = graph.templates
+    needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
+    sizes = _producer_sizes(needed, rows_by_template, outputs_by_job)
+    batch, oversized, union = [], [], set()
+    for job_id in ready:
+        needs = set(templates[job_id]["needs"])
+        if sum(sizes[n] for n in needs) > MAX_NEEDS_CONTEXT_BYTES:
+            oversized.append(job_id)
+            continue
+        if batch and sum(sizes[n] for n in union | needs) > MAX_GATE_NEEDS_BYTES:
+            continue
+        batch.append(job_id)
+        union |= needs
+    return batch, oversized
+
+
 def gate_request(graph, rows_by_template, ready, outputs_by_job):
     templates = graph.templates
     needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
@@ -332,9 +365,13 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
     attempt = graph.attempt
     now = timezone.now()
     total = sum(len(rows) for rows in rows_by_template.values())
+    # Every template needs at least one row, so a matrix may only expand into the space left after
+    # one row is reserved for each template that has none yet.
+    unrowed = sum(1 for job_id in graph.templates if job_id not in rows_by_template)
     results = (report or {}).get("jobs") or {}
     made = 0
     for job_id in ready:
+        unrowed -= 1
         tpl = graph.templates[job_id]
         result = results.get(job_id)
         pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
@@ -355,7 +392,7 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
                 "code": str(result["error"].get("code") or "expression_error")[:64],
                 "reason": str(result["error"].get("reason") or "")[:500],
             }
-        elif result.get("run") and total + len(result.get("cells") or []) > graph.max_jobs:
+        elif result.get("run") and total + len(result.get("cells") or []) + unrowed > graph.max_jobs:
             error = {"code": "graph_too_large", "reason": f"The run would exceed {graph.max_jobs} jobs."}
 
         if error is not None:
@@ -416,21 +453,36 @@ def advance(attempt_id):
                 refresh_attempt(graph.attempt, graph=graph, rows=rows)
                 return
             outputs = _outputs_for(rows)
-            request = gate_request(graph, grouped, ready, outputs)
+            batch, oversized = plan_batch(graph, grouped, ready, outputs)
+            request = gate_request(graph, grouped, batch, outputs) if batch else None
+            cancel_seen = graph.cancel_requested_at
 
-        report = run_evaluator(request)
+        report = run_evaluator(request) if request is not None else {"jobs": {}}
+        for job_id in oversized:
+            report["jobs"][job_id] = {
+                "run": False,
+                "cells": [],
+                "error": {
+                    "code": "needs_outputs_too_large",
+                    "reason": f"The outputs this job needs exceed {MAX_NEEDS_CONTEXT_BYTES} bytes.",
+                },
+            }
+        chosen = [j for j in ready if j in batch or j in oversized]
 
         with transaction.atomic():
             graph, rows = _load(attempt_id)
             if graph.attempt.status not in (*ACTIVE_ATTEMPT, "recovery_required"):
                 return
+            if graph.cancel_requested_at != cancel_seen:
+                # The report was computed without the cancellation; evaluate again.
+                continue
             grouped = _group(rows)
-            still_ready = [j for j in ready if j in _ready(graph, grouped)]
-            if still_ready != ready:
+            now_ready = _ready(graph, grouped)
+            if [j for j in chosen if j in now_ready] != chosen:
                 continue
             try:
                 with transaction.atomic():
-                    _materialize(graph, grouped, ready, report, _outputs_for(rows))
+                    _materialize(graph, grouped, chosen, report, _outputs_for(rows))
             except IntegrityError as exc:
                 # Only a concurrent advance inserting the same job identity is a lost race.
                 if "UNIQUE constraint failed" not in str(exc):
@@ -601,6 +653,24 @@ def active_siblings(job):
         job__job_id=job.job_id,
         status__in=("leased", "running", "cleaning", "cancelling", "recovery_required"),
     ).count()
+
+
+def capacity_wait_started_at(job):
+    """When a waiting job started waiting for pool capacity.
+
+    Time spent behind `max-parallel` is not a capacity wait: the clock restarts when the latest
+    matrix sibling finished, since that freed the slot this job waits on.
+    """
+    started = job.created_at
+    if isinstance((job.plan or {}).get("max_parallel"), int):
+        latest = (
+            ActionJob.objects.filter(attempt_id=job.attempt_id, job_id=job.job_id, finished_at__isnull=False)
+            .exclude(pk=job.pk)
+            .aggregate(latest=Max("finished_at"))["latest"]
+        )
+        if latest is not None and latest > started:
+            started = latest
+    return started
 
 
 def incomplete_attempt_ids(*, repo=None, limit=32):

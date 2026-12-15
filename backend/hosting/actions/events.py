@@ -1275,7 +1275,7 @@ def _process_one_event(ev):
             )
             queued_job = False
             if attempt.status == "waiting" and planned is not None:
-                scheduler.start_graph(attempt, planned, advance_now=False)
+                scheduler.start_graph(attempt, planned)
                 to_advance.append(attempt.pk)
                 queued_job = True
             diags.append(
