@@ -15,9 +15,9 @@ const set = (...xs) => new Set(xs);
 const WORKFLOW = { allowed: set("name", "run-name", "on", "env", "jobs"), known: set("permissions", "concurrency", "defaults") };
 const JOB_KNOWN = set("permissions", "concurrency", "timeout-minutes", "environment", "services", "container",
   "continue-on-error", "defaults", "secrets", "snapshot");
-const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env"), known: JOB_KNOWN };
+const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env", "continue-on-error"), known: JOB_KNOWN };
 const CALL_JOB = { allowed: set("name", "uses", "with", "needs", "if", "strategy"), known: JOB_KNOWN };
-const STRATEGY = { allowed: set("matrix"), known: set("fail-fast", "max-parallel") };
+const STRATEGY = { allowed: set("matrix", "fail-fast", "max-parallel"), known: set() };
 const STEP = { allowed: set("id", "if", "name", "uses", "run", "working-directory", "shell", "with", "env", "continue-on-error", "timeout-minutes"), known: set() };
 const COMPOSITE_STEP = { allowed: set("id", "if", "name", "uses", "run", "shell", "working-directory", "with", "env", "continue-on-error"), known: set() };
 const ACTION = { allowed: set("name", "author", "description", "inputs", "outputs", "runs", "branding"), known: set() };
@@ -205,12 +205,7 @@ export function checkProfile(guard, kind, file) {
     }
     const strategy = keys.get("strategy");
     if (strategy) {
-      const sk = gateKeys(strategy.value, strategy.path, STRATEGY, "strategy-key", "strategy");
-      const matrix = sk.get("matrix");
-      for (const dim of matrix ? entries(matrix.value, matrix.path) : []) {
-        if (dim.name === "include" || dim.name === "exclude")
-          report(dim.keyNode, dim.path, "unsupported", "matrix-key", "matrix include and exclude are outside the local static profile", `matrix.${dim.name}`);
-      }
+      gateKeys(strategy.value, strategy.path, STRATEGY, "strategy-key", "strategy");
     }
     if (keys.has("steps")) gateSteps(keys.get("steps"), STEP, "step");
     else if (!isCall && isMap(job.value)) report(job.keyNode, job.path, "invalid", "missing-key", "required key steps is missing", `${kind}.schema`);

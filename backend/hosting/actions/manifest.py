@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m4-1"
+MANIFEST_VERSION = "m5-1"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -84,7 +84,7 @@ CAPABILITIES = (
         "area": "runners_and_execution",
         "status": "limited",
         "conditions": (
-            "Single-job secret-free Linux shell manual dispatch via an enrolled supervisor "
+            "Secret-free Linux shell jobs via an enrolled supervisor "
             "with cgroup v2 limits, kernel network denial, single-use permits, verified "
             "teardown, and delayed log publication. Disabled by default until "
             "GIT_PLATFORM_ACTIONS_ENABLED=1 and an eligible pool is enrolled."
@@ -117,6 +117,20 @@ CAPABILITIES = (
         ),
         "evidence": "backend/hosting/tests/test_actions_m4.py",
         "target_milestone": "M4",
+    },
+    {
+        "id": "graph.jobs_and_matrix",
+        "area": "graph_and_containers",
+        "status": "limited",
+        "conditions": (
+            "Multi-job graphs with needs, job-level if, job outputs, continue-on-error, and "
+            "static or dynamic matrices with include/exclude, fail-fast, and max-parallel. "
+            "At most 256 jobs per workflow, 256 cells per matrix, and 512 jobs per run attempt; "
+            "job outputs are capped at 1 MiB and dropped when they would reveal a masked value. "
+            "Reusable workflow calls, concurrency groups, and partial reruns are not yet supported."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m5.py",
+        "target_milestone": "M5",
     },
     {
         "id": "execution.containers_and_services",

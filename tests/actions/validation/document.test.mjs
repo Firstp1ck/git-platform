@@ -248,11 +248,15 @@ test("profile separates unsupported features from invalid schema", async () => {
     "unsupported:workflow-key@15:defaults",
     "unsupported:runner-label@20:jobs.a.runs-on",
     "unsupported:job-key@21:jobs.a.container",
-    "unsupported:strategy-key@23:jobs.a.strategy.fail-fast",
-    "unsupported:matrix-key@26:jobs.a.strategy.matrix.include",
     "unsupported:shell@29:jobs.a.steps[0].shell",
     "invalid:unknown-key@31:jobs.a.steps[1].retry",
   ]);
+});
+
+test("the job graph profile admits strategy controls, matrix include/exclude and job continue-on-error", async () => {
+  const r = await check(workflow("    continue-on-error: ${{ matrix.x == 2 }}\n    strategy:\n      fail-fast: false\n      max-parallel: 2\n      matrix:\n        x: [1, 2]\n        include: [{x: 3}]\n        exclude: [{x: 1}]\n    steps:\n      - run: echo ${{ matrix.x }}\n"));
+  assert.deepEqual(brief(r), []);
+  assert.deepEqual(brief(await check(workflow("    strategy:\n      bogus: 1\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:unknown-key"]);
 });
 
 test("events accept scalar, list and mapping forms", async () => {

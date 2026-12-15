@@ -1890,6 +1890,36 @@ class JobAttempt(models.Model):
         ]
 
 
+class ActionAttemptGraph(models.Model):
+    """Immutable job graph of one ActionAttempt: per-job templates and the control-plane contexts.
+
+    Job rows are created from these templates as their `needs` settle, so a rerun or a later
+    advance never re-reads the workflow. `cancel_requested_at` is the run-level cancel marker that
+    `cancelled()` reads; it can only be set once.
+    """
+
+    attempt = models.OneToOneField(ActionAttempt, on_delete=models.PROTECT, related_name="graph")
+    templates = models.JSONField()
+    contexts = models.JSONField()
+    max_jobs = models.PositiveIntegerField()
+    cancel_requested_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(max_jobs__gt=0), name="valid_action_attempt_graph"),
+        ]
+
+
+class ActionJobOutput(models.Model):
+    """Append-only job outputs, recorded once when the job reaches a terminal state."""
+
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="output")
+    outputs = models.JSONField()
+    dropped = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ActionStep(models.Model):
     """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
 

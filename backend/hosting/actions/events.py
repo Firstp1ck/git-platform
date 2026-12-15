@@ -25,7 +25,6 @@ from ..models import (
     ActionAttempt,
     ActionEvent,
     ActionEventCursor,
-    ActionJob,
     ActionPendingReceive,
     ActionPolicy,
     ActionRun,
@@ -1126,7 +1125,7 @@ def _resolve_event_source(work, ev):
 
 def _process_one_event(ev):
     """Evaluate one pending ActionEvent against enabled policies and persist diagnostics / admissions."""
-    from . import admission, definitions, scheduler, validator
+    from . import admission, definitions, graph, scheduler, validator
 
     if not ActionEvent.objects.filter(pk=ev.pk, status="pending").exists():
         return "already_processed"
@@ -1205,6 +1204,7 @@ def _process_one_event(ev):
 
     # Atomically claim the pending event before committing any admissions so concurrent workers cannot duplicate runs.
     diags = []
+    to_advance = []
     now = timezone.now()
     with transaction.atomic():
         claimed = ActionEvent.objects.filter(pk=ev.pk, status="pending").update(
@@ -1237,36 +1237,27 @@ def _process_one_event(ev):
 
             # Pre-plan automatic job before admission so ActionAttempt is inserted directly in "waiting"
             # (respecting the immutable pending->waiting SQLite transition guard).
-            planned_job = None
-            if (
-                val.get("status") == "valid"
-                and getattr(settings, "ACTIONS_ENABLED", False)
-                and len(val.get("job_plans") or []) == 1
-                and isinstance((val["job_plans"][0]).get("runs_on"), str)
-            ):
-                label = val["job_plans"][0]["runs_on"]
-                pool = scheduler.find_eligible_pool(repo.pk, label)
-                if pool is not None:
+            planned = None
+            if val.get("status") == "valid" and getattr(settings, "ACTIONS_ENABLED", False):
+                event_fields = {
+                    "event_name": ev.event_name,
+                    "event_action": ev.action,
+                    "event_ref": filter_ref,
+                    "merge_ref": src.get("merge_ref") or "",
+                    "historical": bool(src.get("historical")),
+                }
+                try:
+                    templates = graph.build_templates(
+                        val, scheduler._template_builder(val, {}, repo, pol, event=event_fields)
+                    )
+                except Problem:
+                    templates = None
+                if templates is not None:
                     current_waiting = ActionAttempt.objects.filter(
                         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
                     ).count()
-                    if current_waiting < min(scheduler.MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
-                        try:
-                            runner_label, plan, _base_digest = scheduler.build_m2_job_plan(
-                                val, {}, pool, repo=repo, policy=pol
-                            )
-                        except Problem:
-                            plan = None
-                        if plan is not None:
-                            plan["event_name"] = ev.event_name
-                            plan["event_action"] = ev.action
-                            plan["event_ref"] = filter_ref
-                            plan["merge_ref"] = src.get("merge_ref") or ""
-                            plan["historical"] = bool(src.get("historical"))
-                            job_digest = validator.sha256_bytes(
-                                validator.canonical_json(plan).encode("utf-8")
-                            )
-                            planned_job = (pool, runner_label, plan, job_digest)
+                    if current_waiting < scheduler.queue_limit(templates):
+                        planned = templates
 
             event_key = f"event:{ev.pk}"
             attempt = admission.admit(
@@ -1279,26 +1270,13 @@ def _process_one_event(ev):
                 validated=val,
                 trigger_kind="automatic",
                 inputs={"event_id": ev.pk, "action": ev.action, "ref": filter_ref},
-                initial_status="waiting" if planned_job is not None else "pending",
-                initial_reason="queued_from_event" if planned_job is not None else None,
+                initial_status="waiting" if planned is not None else "pending",
+                initial_reason="queued_from_event" if planned is not None else None,
             )
             queued_job = False
-            if attempt.status == "waiting" and planned_job is not None:
-                pool, runner_label, plan, job_digest = planned_job
-                ActionJob.objects.create(
-                    attempt=attempt,
-                    repo=repo,
-                    pool=pool,
-                    pool_policy_revision=pool.policy_revision,
-                    call_path=".",
-                    job_id=plan["job_id"],
-                    matrix_key="{}",
-                    runner_label=runner_label,
-                    job_digest=job_digest,
-                    plan=plan,
-                    status="waiting",
-                    reason="queued_from_event",
-                )
+            if attempt.status == "waiting" and planned is not None:
+                scheduler.start_graph(attempt, planned, advance_now=False)
+                to_advance.append(attempt.pk)
                 queued_job = True
             diags.append(
                 {
@@ -1316,6 +1294,8 @@ def _process_one_event(ev):
         ActionEventCursor.objects.filter(repo=repo).update(
             last_event_id=max(cursor.last_event_id, ev.pk), updated_at=now
         )
+    for attempt_id in to_advance:
+        graph.advance_quietly(attempt_id)
     return "processed"
 
 

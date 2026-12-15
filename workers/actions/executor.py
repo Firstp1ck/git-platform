@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import actions_runtime
+from . import actions_runtime, expressions
 from .client import ControlPlaneError
 from .confinement import IsolatedJobWorkspace
 
@@ -17,7 +17,6 @@ RESERVED_ENV_PREFIXES = ("GITHUB_", "RUNNER_", "ACTIONS_")
 # Sandbox paths: actions are mounted read-only here and run with the rootfs's measured Node.
 ACTION_MOUNT = "/gp-script/action"
 NODE_BIN = "/usr/bin/node"
-EXPR_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 WORKFLOW_CMD_RE = re.compile(r"^::([a-z-]+)(?:\s+([^:]*))?::(.*)$")
 
 
@@ -48,71 +47,84 @@ def parse_kv_command_file(text):
     return result
 
 
-def resolve_expr_value(expr, ctx):
-    """Evaluate simple M2 context paths and status functions without host shell evaluation."""
-    expr = expr.strip()
-    if expr == "true":
-        return True
-    if expr == "false":
-        return False
-    if expr == "success()":
-        return not ctx["cancelled"] and not ctx["failed"]
-    if expr == "failure()":
-        return not ctx["cancelled"] and ctx["failed"]
-    if expr == "always()":
-        return True
-    if expr == "cancelled()":
-        return bool(ctx["cancelled"])
-    if (expr.startswith("'") and expr.endswith("'")) or (expr.startswith('"') and expr.endswith('"')):
-        return expr[1:-1]
+class StepExpressionError(Exception):
+    """An expression in a step could not be evaluated; the step fails as it does on GitHub."""
 
-    for op in ("==", "!="):
-        if op in expr:
-            lhs, _, rhs = expr.partition(op)
-            lv = resolve_expr_value(lhs, ctx)
-            rv = resolve_expr_value(rhs, ctx)
-            eq = str(lv) == str(rv)
-            return eq if op == "==" else not eq
 
-    parts = expr.split(".")
-    if len(parts) == 2 and parts[0] == "inputs":
-        return ctx["inputs"].get(parts[1], "")
-    if len(parts) == 2 and parts[0] == "env":
-        return ctx["env"].get(parts[1], "")
-    if len(parts) == 2 and parts[0] == "github":
-        return ctx["github"].get(parts[1], "")
-    if len(parts) == 2 and parts[0] == "runner":
-        return ctx["runner"].get(parts[1], "")
-    if len(parts) == 4 and parts[0] == "steps" and parts[2] == "outputs":
-        return (ctx["steps"].get(parts[1]) or {}).get("outputs", {}).get(parts[3], "")
-    if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("outcome", "conclusion"):
-        return (ctx["steps"].get(parts[1]) or {}).get(parts[2], "")
-    return ""
+CONTEXT_NAMES = ("github", "env", "inputs", "steps", "runner", "matrix", "needs", "strategy", "job", "vars")
+
+
+def _contexts(ctx):
+    contexts = {name: ctx[name] for name in CONTEXT_NAMES if name in ctx}
+    contexts["job"] = {
+        "status": "cancelled" if ctx["cancelled"] else ("failure" if ctx["failed"] else "success")
+    }
+    return contexts
+
+
+def _status_functions(ctx):
+    return {
+        "success": lambda: not ctx["cancelled"] and not ctx["failed"],
+        "failure": lambda: not ctx["cancelled"] and ctx["failed"],
+        "cancelled": lambda: bool(ctx["cancelled"]),
+        "always": lambda: True,
+    }
 
 
 def interpolate_template(text, ctx):
+    """Replace every `${{ }}` span in `text` with its string value."""
     if not isinstance(text, str) or "${{" not in text:
         return text
-
-    def _sub(match):
-        val = resolve_expr_value(match.group(1), ctx)
-        if isinstance(val, bool):
-            return "true" if val else "false"
-        return str(val)
-
-    return EXPR_RE.sub(_sub, text)
+    try:
+        return expressions.interpolate(text, _contexts(ctx), _status_functions(ctx))
+    except expressions.ExpressionError as exc:
+        raise StepExpressionError(str(exc)) from None
 
 
 def evaluate_step_condition(if_expr, ctx):
-    if if_expr is None or not str(if_expr).strip():
-        return not ctx["cancelled"] and not ctx["failed"]
-    raw = str(if_expr).strip()
-    if raw.startswith("${{") and raw.endswith("}}"):
-        raw = raw[3:-2].strip()
-    val = resolve_expr_value(raw, ctx)
-    if isinstance(val, bool):
-        return val
-    return bool(val) and str(val).lower() != "false"
+    """Evaluate a step, pre or post `if:` with the implicit `success() &&` rule."""
+    try:
+        return expressions.evaluate_condition(if_expr, _contexts(ctx), _status_functions(ctx))
+    except expressions.ExpressionError as exc:
+        raise StepExpressionError(str(exc)) from None
+
+
+def condition_or_false(if_expr, ctx):
+    """Hook conditions whose evaluation error skips the hook instead of failing a step."""
+    try:
+        return evaluate_step_condition(if_expr, ctx)
+    except StepExpressionError:
+        return False
+
+
+def continue_on_error(value, ctx):
+    """Evaluate a step's `continue-on-error`, which may be a boolean or an expression."""
+    if isinstance(value, bool) or value is None:
+        return bool(value)
+    try:
+        return expressions.truthy(expressions.evaluate_template(str(value), _contexts(ctx), _status_functions(ctx)))
+    except expressions.ExpressionError:
+        return False
+
+
+def evaluate_job_outputs(templates, ctx, masks):
+    """Evaluate the job's `outputs:` after its steps; masked or oversized values are dropped."""
+    outputs = {}
+    budget = expressions.MAX_RESULT_CHARS
+    for name, template in (templates or {}).items():
+        try:
+            value = interpolate_template(str(template), ctx)
+        except StepExpressionError:
+            continue
+        if any(mask and mask in value for mask in masks):
+            # GitHub drops an output that would reveal a secret rather than masking it.
+            continue
+        size = len(name) + len(value)
+        if size > budget:
+            continue
+        budget -= size
+        outputs[name] = value
+    return outputs
 
 
 def process_log_and_commands(raw_output, masks, *, processor=None):
@@ -250,11 +262,12 @@ def execute_claimed_job(
         base_origin = (gateway_url or getattr(client, "base_url", "") or "").rstrip("/")
         repo_slug = plan.get("repository") or ""
         github_ctx = {
+            **(plan.get("github") or {}),
             "event_name": plan.get("event_name") or "workflow_dispatch",
             "sha": plan.get("source_commit") or "",
             "ref": plan.get("event_ref") or "",
             "repository": repo_slug,
-            "workflow": plan.get("workflow_path") or "",
+            "workflow": plan.get("workflow_name") or plan.get("workflow_path") or "",
             "job": plan.get("job_id") or "",
             "server_url": f"{base_origin}/_actions/git" if base_origin else "",
             "api_url": f"{base_origin}/_actions/api/v3" if base_origin else "",
@@ -267,6 +280,10 @@ def execute_claimed_job(
             "steps": {},
             "github": github_ctx,
             "runner": {"os": "Linux", "arch": "X64"},
+            "matrix": dict(plan.get("matrix") or {}),
+            "needs": dict(plan.get("needs") or {}),
+            "strategy": dict(plan.get("strategy") or {}),
+            "vars": {},
             "failed": False,
             "cancelled": False,
         }
@@ -300,6 +317,15 @@ def execute_claimed_job(
             env_map["GITHUB_WORKFLOW"] = github_ctx["workflow"]
             env_map["GITHUB_JOB"] = github_ctx["job"]
             env_map["GITHUB_EVENT_NAME"] = github_ctx["event_name"]
+            for env_name, key in (
+                ("GITHUB_RUN_ID", "run_id"),
+                ("GITHUB_RUN_NUMBER", "run_number"),
+                ("GITHUB_RUN_ATTEMPT", "run_attempt"),
+                ("GITHUB_ACTOR", "actor"),
+                ("GITHUB_REPOSITORY_OWNER", "repository_owner"),
+            ):
+                if github_ctx.get(key):
+                    env_map[env_name] = str(github_ctx[key])
             return env_map
 
         post_stack = []
@@ -403,7 +429,7 @@ def execute_claimed_job(
 
                 pre_rel = runs.get("pre")
                 pre_if = runs.get("pre-if")
-                if pre_rel and evaluate_step_condition(pre_if or "always()", ctx):
+                if pre_rel and condition_or_false(pre_if or "always()", ctx):
                     pre_argv = _entry_argv(pre_rel)
                     if pre_argv is None:
                         return 1, None, "actions_entry_escape: pre\n", {}, False
@@ -463,7 +489,12 @@ def execute_claimed_job(
                 for sub in runs.get("steps") or []:
                     sub_id = sub.get("id") or ""
                     sub_if = sub.get("if")
-                    if not evaluate_step_condition(sub_if, comp_ctx):
+                    try:
+                        run_sub = evaluate_step_condition(sub_if, comp_ctx)
+                    except StepExpressionError as exc:
+                        logs_buf.append(f"actions_expression_error: {exc}\n")
+                        return 1, None, "".join(logs_buf), {}, False
+                    if not run_sub:
                         if sub_id:
                             comp_ctx["steps"][sub_id] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
                         continue
@@ -515,7 +546,10 @@ def execute_claimed_job(
                 comp_outputs = []
                 for out_name, out_def in (meta.get("outputs") or {}).items():
                     val_expr = out_def.get("value") or ""
-                    resolved_val = interpolate_template(val_expr, comp_ctx)
+                    try:
+                        resolved_val = interpolate_template(val_expr, comp_ctx)
+                    except StepExpressionError:
+                        resolved_val = ""
                     comp_outputs.append(f"{out_name}={resolved_val}")
                 return (
                     0,
@@ -565,7 +599,12 @@ def execute_claimed_job(
                 or remaining_job <= 0
             )
 
-            if not evaluate_step_condition(step.get("if_expr"), ctx):
+            expr_error = None
+            try:
+                should_run = evaluate_step_condition(step.get("if_expr"), ctx)
+            except StepExpressionError as exc:
+                should_run, expr_error = True, exc
+            if not should_run:
                 next_obs("step_skip", {"ordinal": ordinal, "phase": "main", "name": step["name"]})
                 if step_id:
                     ctx["steps"][step_id] = {
@@ -586,23 +625,29 @@ def execute_claimed_job(
                 server_cancelled.set()
                 ws.request_cancel()
 
-            step_env = _base_action_env(step.get("env") or {})
-            step_limit = float(step.get("timeout_seconds") or effective_job_timeout)
-            remaining_for_step = max(0.1, job_deadline - time.monotonic())
-            if step.get("uses"):
-                exit_code, signal_num, raw_out, cmd_files, was_cancelled = _execute_action(
-                    step, step_env, min(step_limit, remaining_for_step)
-                )
-            else:
-                rendered_script = interpolate_template(step["run"], ctx)
-                exit_code, signal_num, raw_out, cmd_files, was_cancelled = _run_confined(
-                    ordinal,
-                    step_env,
-                    min(step_limit, remaining_for_step),
-                    script=rendered_script,
-                    shell=step.get("shell") or "bash",
-                    working_directory=step.get("working_directory") or "",
-                )
+            try:
+                if expr_error is not None:
+                    raise expr_error
+                step_env = _base_action_env(step.get("env") or {})
+                step_limit = float(step.get("timeout_seconds") or effective_job_timeout)
+                remaining_for_step = max(0.1, job_deadline - time.monotonic())
+                if step.get("uses"):
+                    exit_code, signal_num, raw_out, cmd_files, was_cancelled = _execute_action(
+                        step, step_env, min(step_limit, remaining_for_step)
+                    )
+                else:
+                    rendered_script = interpolate_template(step["run"], ctx)
+                    exit_code, signal_num, raw_out, cmd_files, was_cancelled = _run_confined(
+                        ordinal,
+                        step_env,
+                        min(step_limit, remaining_for_step),
+                        script=rendered_script,
+                        shell=step.get("shell") or "bash",
+                        working_directory=step.get("working_directory") or "",
+                    )
+            except StepExpressionError as exc:
+                exit_code, signal_num, was_cancelled = 1, None, False
+                raw_out, cmd_files = f"actions_expression_error: {exc}\n", {}
 
             # Parse file commands (protecting reserved prefixes, supporting multiline & truncation).
             new_env, _ = actions_runtime.parse_kv_file_bounded(cmd_files.get("GITHUB_ENV") or "")
@@ -662,7 +707,7 @@ def execute_claimed_job(
                 outcome, conclusion = "success", "success"
             else:
                 outcome = "failure"
-                conclusion = "success" if step.get("continue_on_error") else "failure"
+                conclusion = "success" if continue_on_error(step.get("continue_on_error"), ctx) else "failure"
                 if conclusion == "failure":
                     ctx["failed"] = True
 
@@ -676,7 +721,7 @@ def execute_claimed_job(
         # Run registered JS post hooks in LIFO order even after main failure!
         post_ordinal = 0
         for post_item in reversed(post_stack):
-            if not evaluate_step_condition(post_item["post_if"], ctx):
+            if not condition_or_false(post_item["post_if"], ctx):
                 continue
             post_ordinal += 1
             next_obs("step_start", {"ordinal": post_ordinal, "phase": "post", "name": post_item["name"]})
@@ -708,6 +753,7 @@ def execute_claimed_job(
             )
             if pec != 0 or psig is not None:
                 ctx["failed"] = True
+        job_outputs = evaluate_job_outputs(plan.get("job_outputs"), ctx, masks)
     finally:
         if gateway is not None:
             gateway.stop()
@@ -721,5 +767,8 @@ def execute_claimed_job(
 
     if not watchdog_tripped.is_set():
         next_obs("cleanup_proof", proof)
-        return next_obs("complete", {"observed_steps": len(plan.get("steps") or [])})
+        return next_obs(
+            "complete",
+            {"observed_steps": len(plan.get("steps") or []), "job_outputs": job_outputs},
+        )
     return {"ok": False, "watchdog_tripped": True, "cleanup_proof": proof}

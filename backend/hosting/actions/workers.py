@@ -26,7 +26,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, grants, validator
+from . import admission, graph, grants, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -345,6 +345,8 @@ def poll_and_claim(
 
     _check_enforcement(pool, enforcement)
 
+    finished = []
+    claimed = None
     with transaction.atomic():
         if _is_quarantined(pool, supervisor, machine_id, scope_id):
             raise Problem(
@@ -383,10 +385,8 @@ def poll_and_claim(
                 job.reason = "pool_policy_changed"
                 job.finished_at = now
                 job.save(update_fields=["status", "conclusion", "reason", "finished_at"])
-                if job.attempt.status == "waiting":
-                    job.attempt.status = "cancelled"
-                    job.attempt.reason = "pool_policy_changed"
-                    job.attempt.save(update_fields=["status", "reason"])
+                graph.refresh_attempt(job.attempt)
+                finished.append(job.attempt_id)
                 continue
             if job.cancel_requested:
                 job.status = "cancelled"
@@ -405,10 +405,12 @@ def poll_and_claim(
                         "log_expires_at",
                     ]
                 )
-                if job.attempt.status == "waiting":
-                    job.attempt.status = "cancelled"
-                    job.attempt.reason = "cancelled_before_claim"
-                    job.attempt.save(update_fields=["status", "reason"])
+                graph.refresh_attempt(job.attempt)
+                finished.append(job.attempt_id)
+                continue
+            max_parallel = (job.plan or {}).get("max_parallel")
+            if isinstance(max_parallel, int) and graph.active_siblings(job) >= max_parallel:
+                # Waiting for a sibling slot is not a capacity wait, so no capacity timeout here.
                 continue
             run_deadline = job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds)
             if job.created_at <= wait_cutoff or now >= run_deadline:
@@ -429,10 +431,8 @@ def poll_and_claim(
                         "log_expires_at",
                     ]
                 )
-                if job.attempt.status == "waiting":
-                    job.attempt.status = "failed"
-                    job.attempt.reason = timeout_reason
-                    job.attempt.save(update_fields=["status", "reason"])
+                graph.refresh_attempt(job.attempt)
+                finished.append(job.attempt_id)
                 continue
             if not admission.revalidate_attempt(job.attempt, allow_waiting=True):
                 job.status = "cancelled"
@@ -440,6 +440,8 @@ def poll_and_claim(
                 job.reason = job.attempt.reason or "authority_revoked"
                 job.finished_at = now
                 job.save(update_fields=["status", "conclusion", "reason", "finished_at"])
+                graph.refresh_attempt(job.attempt)
+                finished.append(job.attempt_id)
                 continue
 
             next_gen = (
@@ -467,11 +469,9 @@ def poll_and_claim(
             job.status = "leased"
             job.reason = "leased"
             job.save(update_fields=["status", "reason"])
-            job.attempt.status = "leased"
-            job.attempt.reason = "leased"
-            job.attempt.save(update_fields=["status", "reason"])
+            graph.refresh_attempt(job.attempt)
 
-            return {
+            claimed = {
                 "job": {
                     "claim_id": claim.claim_id,
                     "generation": claim.generation,
@@ -483,8 +483,13 @@ def poll_and_claim(
                     "plan": job.plan,
                 }
             }
+            break
 
-        return {"job": None, "reason": "no_waiting_jobs"}
+    for attempt_id in dict.fromkeys(finished):
+        graph.advance_quietly(attempt_id)
+    if claimed is not None:
+        return claimed
+    return {"job": None, "reason": "no_waiting_jobs"}
 
 
 def _deny_unconsumed_claim(claim, now, reason, *, publish_cancel=False):
@@ -506,11 +511,7 @@ def _deny_unconsumed_claim(claim, now, reason, *, publish_cancel=False):
             job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
             fields.extend(["published_at", "log_expires_at"])
         job.save(update_fields=fields)
-    attempt = job.attempt
-    if attempt.status in ("leased", "cancelling"):
-        attempt.status = "cancelled"
-        attempt.reason = reason
-        attempt.save(update_fields=["status", "reason"])
+    graph.refresh_attempt(job.attempt)
 
 
 def issue_permit(supervisor, claim_id, *, message_id):
@@ -683,10 +684,7 @@ def heartbeat(supervisor, claim_id, *, message_id):
                 if claim.status in ("leased", "running"):
                     claim.status = "cancelling"
                     claim.reason = "job_timeout"
-                if claim.job.attempt.status in ("leased", "running"):
-                    claim.job.attempt.status = "cancelling"
-                    claim.job.attempt.reason = "job_timeout"
-                    claim.job.attempt.save(update_fields=["status", "reason"])
+                graph.refresh_attempt(claim.job.attempt)
             next_lease = min(now + timedelta(seconds=LEASE_SECONDS), hard_stop)
         else:
             next_lease = min(now + timedelta(seconds=LEASE_SECONDS), setup_deadline)
@@ -717,8 +715,10 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         "fenced_claims": 0,
         "timed_out_waiting": 0,
         "purged_log_chunks": 0,
+        "advanced_graphs": 0,
         "operations": 0,
     }
+    advanced = []
 
     def _has_budget():
         return summary["operations"] < limit and time.monotonic() < deadline
@@ -792,12 +792,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 fresh.job.status = "recovery_required"
                 fresh.job.reason = reason
                 fresh.job.save(update_fields=["status", "reason"])
-            if fresh.job.attempt.status not in (
-                "succeeded", "failed", "cancelled", "invalidated", "rejected"
-            ):
-                fresh.job.attempt.status = "recovery_required"
-                fresh.job.attempt.reason = reason
-                fresh.job.attempt.save(update_fields=["status", "reason"])
+            graph.refresh_attempt(fresh.job.attempt)
             summary["fenced_claims"] += 1
             summary["operations"] += 1
 
@@ -819,6 +814,9 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 )
                 if fresh_job is None:
                     continue
+                max_parallel = (fresh_job.plan or {}).get("max_parallel")
+                if isinstance(max_parallel, int) and graph.active_siblings(fresh_job) >= max_parallel:
+                    continue
                 fresh_job.status = "failed"
                 fresh_job.conclusion = "failure"
                 fresh_job.reason = "capacity_timeout"
@@ -835,10 +833,8 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                         "log_expires_at",
                     ]
                 )
-                if fresh_job.attempt.status == "waiting":
-                    fresh_job.attempt.status = "failed"
-                    fresh_job.attempt.reason = "capacity_timeout"
-                    fresh_job.attempt.save(update_fields=["status", "reason"])
+                graph.refresh_attempt(fresh_job.attempt)
+                advanced.append(fresh_job.attempt_id)
                 summary["timed_out_waiting"] += 1
                 summary["operations"] += 1
 
@@ -863,6 +859,20 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 if updated:
                     summary["purged_log_chunks"] += 1
                     summary["operations"] += 1
+
+    # Create jobs whose needs settled while the evaluator was unavailable, or after timeouts above.
+    if _has_budget():
+        pending = list(dict.fromkeys(advanced))
+        pending += [
+            a for a in graph.incomplete_attempt_ids(repo=repo, limit=limit - summary["operations"])
+            if a not in pending
+        ]
+        for attempt_id in pending:
+            if not _has_budget():
+                break
+            graph.advance_quietly(attempt_id)
+            summary["advanced_graphs"] += 1
+            summary["operations"] += 1
 
     return summary
 
@@ -928,10 +938,7 @@ def resolve_recovery(
             job_fields.extend(["published_at", "log_expires_at"])
         job.save(update_fields=job_fields)
 
-        if job.attempt.status == "recovery_required":
-            job.attempt.status = outcome
-            job.attempt.reason = reason
-            job.attempt.save(update_fields=["status", "reason"])
+        graph.refresh_attempt(job.attempt)
 
         claim_ids = [c.pk for c in claims]
         JobAttempt.objects.filter(
@@ -951,4 +958,5 @@ def resolve_recovery(
             ActionLogChunk.objects.filter(job=job, published=False).update(
                 published=True, expires_at=job.log_expires_at
             )
-        return job
+    graph.advance_quietly(job.attempt_id)
+    return job

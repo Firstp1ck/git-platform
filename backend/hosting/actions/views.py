@@ -1,5 +1,7 @@
 """Versioned API v1 endpoints for Actions manifest, policy management, M2 dispatch/runs, and supervisor channel."""
 
+import re
+
 from django.db import transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -139,8 +141,13 @@ def run_detail(request, repo, run_id):
 
 @endpoint("GET", member=True, atomic_read=True)
 def run_logs(request, repo, run_id):
-    fields(request)
-    return scheduler.read_run_logs(repo, run_id)
+    selected = fields(request, *(["job"] if "job" in request.GET else []))
+    job_pk = None
+    if "job" in selected:
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", selected["job"]):
+            raise invalid("job must be a job id from the run detail.")
+        job_pk = int(selected["job"])
+    return scheduler.read_run_logs(repo, run_id, job_pk=job_pk)
 
 
 @endpoint("POST", post="can_push", atomic_post=True)

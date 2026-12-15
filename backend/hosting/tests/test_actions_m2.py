@@ -288,7 +288,8 @@ class ActionsM2ControlPlaneTests(LandingCase):
             self.assertEqual(r_conflict.status_code, 409)
             self.assertEqual(r_conflict.json()["code"], "request_id_conflict")
 
-            # Unreviewed remote uses-action bundle and unsupported job-level `if:` refused at dispatch
+            # An unreviewed remote uses-action bundle is refused at dispatch; a false job-level
+            # `if:` skips the job (M5 job graph) and the run succeeds without any claim.
             c2 = self.commit_files(
                 {".github/workflows/uses.yml": M2_UNSUPPORTED_USES_WORKFLOW}, "add uses"
             )
@@ -302,8 +303,16 @@ class ActionsM2ControlPlaneTests(LandingCase):
             )
             pol_if = self.approve(".github/workflows/job-if.yml", c3)
             r_if = self.dispatch(pol_if["id"], ref=c3, inputs={})
-            self.assertEqual(r_if.status_code, 400)
-            self.assertEqual(r_if.json()["code"], "actions_m2_unsupported")
+            self.assertEqual(r_if.status_code, 200, r_if.content)
+            skipped_run = ActionRun.objects.get(pk=r_if.json()["id"])
+            skipped_attempt = skipped_run.attempts.get()
+            self.assertEqual(skipped_attempt.status, "succeeded")
+            skipped_job = skipped_attempt.jobs.get()
+            self.assertEqual(
+                (skipped_job.status, skipped_job.conclusion, skipped_job.reason),
+                ("skipped", "skipped", "condition_false"),
+            )
+            self.assertFalse(skipped_job.claims.exists())
 
             # Supervisor token cannot access repo endpoints; user token cannot access supervisor endpoints
             self.assertEqual(

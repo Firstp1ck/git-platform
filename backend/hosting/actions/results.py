@@ -18,12 +18,13 @@ from django.utils import timezone
 from ..errors import Problem, invalid, missing
 from ..models import (
     ACTION_OBSERVATION_KINDS,
+    ActionJobOutput,
     ActionLogChunk,
     ActionObservation,
     ActionStep,
     JobAttempt,
 )
-from . import admission, grants, validator, workers
+from . import admission, expressions, graph, grants, validator, workers
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -40,14 +41,48 @@ def sanitize_log_text(raw):
 
 
 def _redacted_observation_payload(payload):
-    """Strip expirable raw log bytes from immutable ActionObservation rows while keeping digests."""
-    if "log" not in payload or not isinstance(payload["log"], str):
-        return payload
-    stored = {k: v for k, v in payload.items() if k != "log"}
-    raw = payload["log"].encode("utf-8")
-    stored["log_sha256"] = validator.sha256_bytes(raw)
-    stored["log_bytes"] = len(raw)
+    """Keep raw logs and job outputs out of immutable ActionObservation rows; keep their digests.
+
+    Logs live in expirable ActionLogChunk rows and outputs in ActionJobOutput.
+    """
+    stored = payload
+    if isinstance(payload.get("log"), str):
+        stored = {k: v for k, v in stored.items() if k != "log"}
+        raw = payload["log"].encode("utf-8")
+        stored["log_sha256"] = validator.sha256_bytes(raw)
+        stored["log_bytes"] = len(raw)
+    if "job_outputs" in payload:
+        stored = {k: v for k, v in stored.items() if k != "job_outputs"}
+        stored["job_outputs_sha256"] = validator.sha256_bytes(
+            validator.canonical_json(payload["job_outputs"]).encode("utf-8")
+        )
     return stored
+
+
+def accept_job_outputs(job, raw):
+    """Validate supervisor-reported job outputs against the job's declared output names.
+
+    Returns (outputs, dropped): undeclared names, non-string values and values past the size bound
+    are dropped rather than trusted.
+    """
+    declared = set(((job.plan or {}).get("job_outputs") or {}).keys())
+    outputs = {}
+    dropped = []
+    budget = graph.MAX_JOB_OUTPUT_BYTES
+    if not isinstance(raw, dict):
+        return outputs, (["<malformed>"] if raw is not None else [])
+    for name in sorted(raw):
+        value = raw[name]
+        if not isinstance(name, str) or name not in declared or not isinstance(value, str):
+            dropped.append(str(name)[:128])
+            continue
+        size = len(name.encode("utf-8")) + len(value.encode("utf-8"))
+        if size > budget:
+            dropped.append(name)
+            continue
+        budget -= size
+        outputs[name] = value
+    return outputs, dropped[:256]
 
 
 def _append_log_chunk(claim, *, phase, step_ordinal, text):
@@ -112,18 +147,7 @@ def _enter_recovery(claim, reason, quarantine_reason):
         job.status = "recovery_required"
         job.reason = reason
         job.save(update_fields=["status", "reason"])
-    attempt = job.attempt
-    if attempt.status not in (
-        "recovery_required",
-        "succeeded",
-        "failed",
-        "cancelled",
-        "invalidated",
-        "rejected",
-    ):
-        attempt.status = "recovery_required"
-        attempt.reason = reason
-        attempt.save(update_fields=["status", "reason"])
+    graph.refresh_attempt(job.attempt)
     workers.quarantine_resource(
         claim.pool,
         claim.supervisor,
@@ -140,56 +164,52 @@ def _expected_step_map(job):
     return {int(s["ordinal"]): s for s in steps}
 
 
-def _eval_control_expr(expr, ctx):
-    """Control-plane evaluator for independently validating M2 step skip conditions."""
-    expr = expr.strip()
-    if expr == "true":
-        return True
-    if expr == "false":
-        return False
-    if expr == "success()":
-        return not ctx["cancelled"] and not ctx["failed"]
-    if expr == "failure()":
-        return not ctx["cancelled"] and ctx["failed"]
-    if expr == "always()":
-        return True
-    if expr == "cancelled()":
-        return bool(ctx["cancelled"])
-    if (expr.startswith("'") and expr.endswith("'")) or (expr.startswith('"') and expr.endswith('"')):
-        return expr[1:-1]
-    for op in ("==", "!="):
-        if op in expr:
-            lhs, _, rhs = expr.partition(op)
-            lv = _eval_control_expr(lhs, ctx)
-            rv = _eval_control_expr(rhs, ctx)
-            if lv is None or rv is None:
-                return None
-            eq = str(lv) == str(rv)
-            return eq if op == "==" else not eq
-    parts = expr.split(".")
-    if len(parts) == 2 and parts[0] == "inputs":
-        return ctx["inputs"].get(parts[1], "")
-    if len(parts) == 2 and parts[0] == "runner":
-        return ctx["runner"].get(parts[1], "")
-    if len(parts) == 2 and parts[0] == "github":
-        return ctx["github"].get(parts[1], "")
-    if len(parts) == 4 and parts[0] == "steps" and parts[2] == "outputs":
-        return (ctx["steps"].get(parts[1]) or {}).get("outputs", {}).get(parts[3], "")
-    if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("outcome", "conclusion"):
-        return (ctx["steps"].get(parts[1]) or {}).get(parts[2], "")
-    return None
+# The executor's github context also carries gateway URLs and the job token, which the control
+# plane cannot reproduce. A condition that reads them, or the github object as a whole, cannot be
+# re-evaluated here, so the supervisor's skip is accepted for it.
+_KNOWN_GITHUB_KEYS = frozenset(
+    ("event_name", "sha", "ref", "repository", "workflow", "job", "run_id", "run_number",
+     "run_attempt", "actor", "repository_owner", "event", "head_ref", "base_ref", "ref_name",
+     "ref_type", "event_path", "action", "workspace", "triggering_actor")
+)
+_GITHUB_REF_RE = re.compile(r"\bgithub\b(\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*))?", re.IGNORECASE)
+
+
+def _reads_unknown_github(expr):
+    for match in _GITHUB_REF_RE.finditer(expr):
+        key = match.group(2)
+        if key is None or key.lower() not in _KNOWN_GITHUB_KEYS:
+            return True
+    return False
 
 
 def _can_skip_step(job, spec, prior_steps, cancelled):
-    """Return True only when the control plane independently confirms a step may be skipped."""
+    """Return True only when the control plane independently confirms a step may be skipped.
+
+    The condition is re-evaluated with the same expression port the executor uses. Contexts the
+    control plane does not hold (env, unknown github fields) make the condition undecidable here,
+    and an undecidable condition accepts the skip rather than failing a correct job.
+    """
     failed = any(s.conclusion == "failure" for s in prior_steps)
     if_expr = spec.get("if_expr")
     if if_expr is None or not str(if_expr).strip():
-        # Unconditional step may ONLY be skipped if a prior step failed or the job was cancelled.
+        # An unconditional step may only be skipped after a failure or a cancellation.
         return failed or cancelled
-    raw = str(if_expr).strip()
-    if raw.startswith("${{") and raw.endswith("}}"):
-        raw = raw[3:-2].strip()
+    if isinstance(if_expr, bool):
+        return not if_expr
+    raw = str(if_expr)
+    if _reads_unknown_github(raw):
+        return True
+    plan = job.plan or {}
+    github = {
+        **(plan.get("github") or {}),
+        "event_name": plan.get("event_name") or "workflow_dispatch",
+        "sha": plan.get("source_commit") or "",
+        "ref": plan.get("event_ref") or "",
+        "repository": plan.get("repository") or "",
+        "workflow": plan.get("workflow_name") or plan.get("workflow_path") or "",
+        "job": plan.get("job_id") or "",
+    }
     steps_ctx = {}
     for s in prior_steps:
         if s.step_id:
@@ -198,27 +218,28 @@ def _can_skip_step(job, spec, prior_steps, cancelled):
                 "conclusion": s.conclusion,
                 "outputs": s.outputs or {},
             }
-    plan = job.plan or {}
-    ctx = {
+    contexts = {
         "inputs": plan.get("inputs") or {},
+        "github": github,
         "runner": {"os": "Linux", "arch": "X64"},
-        "github": {
-            "event_name": "workflow_dispatch",
-            "sha": plan.get("source_commit") or "",
-            "workflow": plan.get("workflow_path") or "",
-            "job": plan.get("job_id") or "",
-        },
+        "matrix": plan.get("matrix") or {},
+        "needs": plan.get("needs") or {},
+        "strategy": plan.get("strategy") or {},
+        "vars": {},
         "steps": steps_ctx,
-        "failed": failed,
-        "cancelled": cancelled,
+        "job": {"status": "cancelled" if cancelled else ("failure" if failed else "success")},
     }
-    evaluated = _eval_control_expr(raw, ctx)
-    if evaluated is None:
-        # Unknown/deferred dynamic expression (e.g. env.*): cannot independently disprove skip.
+    functions = {
+        "success": lambda: not cancelled and not failed,
+        "failure": lambda: not cancelled and failed,
+        "cancelled": lambda: bool(cancelled),
+        "always": lambda: True,
+    }
+    port = expressions.module()
+    try:
+        return not port.evaluate_condition(raw, contexts, functions)
+    except port.ExpressionError:
         return True
-    if isinstance(evaluated, bool):
-        return not evaluated
-    return not (bool(evaluated) and str(evaluated).lower() != "false")
 
 
 def record_observation(
@@ -250,6 +271,7 @@ def record_observation(
 
     deferred_error = None
     response_payload = None
+    job_finished = False
 
     with transaction.atomic():
         claim = (
@@ -374,10 +396,7 @@ def record_observation(
                             job.reason = "running"
                             job.started_at = now
                             job.save(update_fields=["status", "reason", "started_at"])
-                        if attempt.status == "leased":
-                            attempt.status = "running"
-                            attempt.reason = "running"
-                            attempt.save(update_fields=["status", "reason"])
+                        graph.refresh_attempt(attempt)
 
                 elif kind == "step_start":
                     ordinal = int(payload.get("ordinal") or 0)
@@ -554,10 +573,7 @@ def record_observation(
                         job.status = "cleaning"
                         job.reason = claim.reason
                         job.save(update_fields=["status", "reason"])
-                    if attempt.status in ("leased", "running", "cancelling"):
-                        attempt.status = "cleaning"
-                        attempt.reason = claim.reason
-                        attempt.save(update_fields=["status", "reason"])
+                    graph.refresh_attempt(attempt)
                     if not verified:
                         _enter_recovery(claim, "cleanup_unverified", "cleanup_proof_failed")
 
@@ -668,39 +684,18 @@ def record_observation(
                                     "log_expires_at",
                                 ]
                             )
-                            attempt.status = final_job
-                            attempt.reason = final_reason
-                            attempt.save(update_fields=["status", "reason"])
+                            # A job whose authority lapsed publishes nothing, outputs included.
+                            outputs, dropped = accept_job_outputs(job, payload.get("job_outputs"))
+                            if authority_ok and (job.plan.get("job_outputs") or dropped):
+                                ActionJobOutput.objects.create(job=job, outputs=outputs, dropped=dropped)
+                            graph.fail_fast(job, now)
+                            graph.refresh_attempt(attempt)
+                            job_finished = True
 
                             if authority_ok and job.published_at is not None:
                                 ActionLogChunk.objects.filter(claim=claim, published=False).update(
                                     published=True, expires_at=job.log_expires_at
                                 )
-                            from . import events as actions_events
-                            from . import sources as actions_sources
-
-                            default_ref, default_oid = actions_sources.default_branch_info(job.repo)
-                            actions_events.capture_sql_event(
-                                job.repo,
-                                "workflow_run",
-                                "completed",
-                                f"workflow_run:{attempt.pk}:completed",
-                                actor=attempt.actor,
-                                ref=default_ref,
-                                peeled_commit=default_oid,
-                                origin_run_id=attempt.run_id,
-                                payload={
-                                    "run_id": attempt.run_id,
-                                    "attempt_id": attempt.pk,
-                                    "workflow_path": attempt.run.path,
-                                    "workflow_name": (job.plan or {}).get("workflow_name") or attempt.run.path,
-                                    "head_sha": attempt.run.source_commit,
-                                    "head_branch": (job.plan or {}).get("event_ref") or "",
-                                    "default_branch": default_ref,
-                                    "default_oid": default_oid,
-                                    "conclusion": final_conclusion,
-                                },
-                            )
 
                 if deferred_error is None:
                     obs_timed_out = bool(
@@ -716,6 +711,9 @@ def record_observation(
                         "timed_out": obs_timed_out,
                     }
 
+    if job_finished:
+        # Dependent jobs are created after the commit, so a slow evaluator never holds this write.
+        graph.advance_quietly(attempt.pk)
     if deferred_error is not None:
         raise deferred_error
     return response_payload

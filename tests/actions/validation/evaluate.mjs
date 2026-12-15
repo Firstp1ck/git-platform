@@ -1,0 +1,362 @@
+// Control-plane expression evaluation for the job graph.
+//
+//   node tests/actions/validation/evaluate.mjs < request.json
+//
+// Reads one JSON request on stdin and prints one JSON object on stdout. Nothing is executed
+// or fetched. Two modes:
+//
+//   { "mode": "gate", "jobs": [...], "contexts": {...}, "needs_map": {...}, "results": {...},
+//     "cancelled": bool, "limits": {...} }
+//     Evaluates each ready job's `if:` (with job-level status functions derived from its
+//     `needs` results and its ancestors' results), then its strategy: matrix expansion,
+//     fail-fast, max-parallel and the per-cell `continue-on-error`.
+//   { "mode": "expr", "cases": [{ "expr", "contexts", "status" }] }
+//     Evaluates single expressions; used to hold the supervisor's Python port to upstream.
+//
+// Exit 0 with a result, 2 for malformed requests ({ "error": { "code", "reason" } }).
+import { Evaluator, Lexer, Parser, data } from "@actions/expressions";
+import { equals, truthy } from "@actions/expressions/result";
+
+export const MAX_MATRIX_CELLS = 256;
+const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+const STATUS = ["success", "failure", "cancelled", "always"];
+const JOB_IF_CONTEXTS = ["github", "needs", "vars", "inputs"];
+const STRATEGY_CONTEXTS = ["github", "needs", "vars", "inputs"];
+const CELL_CONTEXTS = ["github", "needs", "strategy", "vars", "matrix", "inputs"];
+
+export class GateError extends Error {
+  constructor(code, reason) {
+    super(reason);
+    this.code = code;
+  }
+}
+
+function toData(value) {
+  return JSON.parse(JSON.stringify(value ?? null), data.reviver);
+}
+
+function fromData(value) {
+  return JSON.parse(JSON.stringify(value, data.replacer) ?? "null");
+}
+
+function statusFunctions(status) {
+  const map = new Map();
+  for (const name of STATUS) {
+    const result = Boolean(status?.[name]);
+    map.set(name, { name, description: "", minArgs: 0, maxArgs: 0, call: () => new data.BooleanData(result) });
+  }
+  return map;
+}
+
+function parse(body, contextNames, functions) {
+  const { tokens } = new Lexer(body).lex();
+  const tree = new Parser(tokens, contextNames, [...functions.values()]).parse();
+  if (!tree) throw new GateError("expression_error", "empty expression");
+  return tree;
+}
+
+/** Evaluate one expression body and return plain JSON. */
+export function evaluateExpression(body, contexts, status) {
+  const functions = statusFunctions(status);
+  const tree = parse(body, Object.keys(contexts), functions);
+  const dict = toData(contexts);
+  return fromData(new Evaluator(tree, dict, functions).evaluate());
+}
+
+function* templateSpans(text) {
+  let i = 0;
+  for (;;) {
+    const start = text.indexOf("${{", i);
+    if (start < 0) return;
+    let j = start + 3;
+    let inStr = false;
+    for (; j < text.length; j++) {
+      const c = text[j];
+      if (inStr) {
+        if (c === "'") {
+          if (text[j + 1] === "'") {
+            j++;
+            continue;
+          }
+          inStr = false;
+        }
+      } else if (c === "'") inStr = true;
+      else if (text.startsWith("}}", j)) break;
+    }
+    if (j >= text.length) throw new GateError("expression_error", "unterminated ${{ expression");
+    yield [start, j + 2, text.slice(start + 3, j)];
+    i = j + 2;
+  }
+}
+
+function coerceString(value) {
+  return toData(value).coerceString();
+}
+
+/** Interpolate a template; a string that is exactly one span keeps the value's type. */
+export function evaluateTemplate(text, contexts, status) {
+  if (typeof text !== "string" || !text.includes("${{")) return text;
+  const spans = [...templateSpans(text)];
+  if (spans.length === 1 && spans[0][0] === 0 && spans[0][1] === text.length) {
+    return evaluateExpression(spans[0][2], contexts, status);
+  }
+  let out = "";
+  let pos = 0;
+  for (const [start, end, body] of spans) {
+    out += text.slice(pos, start) + coerceString(evaluateExpression(body, contexts, status));
+    pos = end;
+  }
+  return out + text.slice(pos);
+}
+
+function evaluateDeep(value, contexts, status, depth = 0) {
+  if (depth > 16) throw new GateError("matrix_invalid", "matrix nesting exceeds 16 levels");
+  if (typeof value === "string") return evaluateTemplate(value, contexts, status);
+  if (Array.isArray(value)) return value.map((v) => evaluateDeep(v, contexts, status, depth + 1));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = evaluateDeep(v, contexts, status, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+function conditionBody(ifExpr) {
+  if (ifExpr === null || ifExpr === undefined || (typeof ifExpr === "string" && !ifExpr.trim())) return "success()";
+  if (typeof ifExpr === "boolean") return ifExpr ? "true" : "false";
+  let raw = String(ifExpr).trim();
+  if (raw.includes("${{")) {
+    const spans = [...templateSpans(raw)];
+    if (spans.length === 1 && spans[0][0] === 0 && spans[0][1] === raw.length) raw = spans[0][2].trim();
+  }
+  return raw;
+}
+
+function callsStatus(node) {
+  if (!node || typeof node !== "object") return false;
+  if (node.functionName && STATUS.includes(node.functionName.lexeme.toLowerCase())) return true;
+  for (const key of ["expr", "left", "right", "group", "index"]) if (callsStatus(node[key])) return true;
+  if (Array.isArray(node.args) && node.args.some(callsStatus)) return true;
+  return false;
+}
+
+/** Evaluate a job `if:` with GitHub's implicit `success() &&` rule. */
+export function evaluateCondition(ifExpr, contexts, status) {
+  const functions = statusFunctions(status);
+  const tree = parse(conditionBody(ifExpr), Object.keys(contexts), functions);
+  if (!callsStatus(tree) && !status.success) return false;
+  return truthy(new Evaluator(tree, toData(contexts), functions).evaluate());
+}
+
+function isTrue(value) {
+  return truthy(toData(value));
+}
+
+// Matrix include/exclude matching uses expression equality for scalars, so `1` matches `'1'`
+// as it does upstream, and structural equality for mappings and lists.
+function sameValue(a, b) {
+  if ((a !== null && typeof a === "object") || (b !== null && typeof b === "object")) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  return equals(toData(a), toData(b));
+}
+
+/**
+ * Expand an evaluated matrix object using GitHub's rules: cartesian product of the dimension
+ * vectors in key order, then `exclude` (partial match), then `include` (merge into every original
+ * combination it does not contradict, otherwise append it as a standalone combination).
+ */
+export function expandMatrix(matrix, limit = MAX_MATRIX_CELLS) {
+  if (matrix === null || typeof matrix !== "object" || Array.isArray(matrix)) {
+    throw new GateError("matrix_invalid", "strategy.matrix must evaluate to a mapping");
+  }
+  const dims = [];
+  let include = [];
+  let exclude = [];
+  for (const [key, value] of Object.entries(matrix)) {
+    if (key === "include" || key === "exclude") {
+      if (!Array.isArray(value) || value.some((v) => v === null || typeof v !== "object" || Array.isArray(v))) {
+        throw new GateError("matrix_invalid", `matrix ${key} must be a list of mappings`);
+      }
+      if (key === "include") include = value;
+      else exclude = value;
+      continue;
+    }
+    if (!Array.isArray(value)) throw new GateError("matrix_invalid", `matrix vector '${key}' must be a list`);
+    if (value.length === 0) throw new GateError("matrix_empty", `matrix vector '${key}' does not contain any values`);
+    dims.push([key, value]);
+  }
+  let product = dims.length ? 1 : 0;
+  for (const [, values] of dims) {
+    product *= values.length;
+    if (product > limit) throw new GateError("matrix_too_large", `matrix expands to more than ${limit} jobs`);
+  }
+  let combos = dims.length ? [{}] : [];
+  for (const [key, values] of dims) {
+    const next = [];
+    for (const combo of combos) for (const v of values) next.push({ ...combo, [key]: v });
+    combos = next;
+  }
+  combos = combos.filter((combo) => !exclude.some((ex) => Object.entries(ex).every(([k, v]) => k in combo && sameValue(combo[k], v))));
+  const originalKeys = new Set(dims.map(([k]) => k));
+  const cells = combos.map((c) => ({ ...c }));
+  const standalone = [];
+  for (const entry of include) {
+    let matched = false;
+    for (let i = 0; i < combos.length; i++) {
+      const fits = Object.entries(entry).every(([k, v]) => !originalKeys.has(k) || sameValue(combos[i][k], v));
+      if (!fits) continue;
+      matched = true;
+      for (const [k, v] of Object.entries(entry)) if (!originalKeys.has(k)) cells[i][k] = v;
+    }
+    if (!matched) standalone.push({ ...entry });
+  }
+  const all = cells.concat(standalone);
+  if (all.length === 0) throw new GateError("matrix_empty", "matrix does not produce any jobs");
+  if (all.length > limit) throw new GateError("matrix_too_large", `matrix expands to more than ${limit} jobs`);
+  return all;
+}
+
+// Job-level failure() is true when any ancestor failed, not only a direct need: a job that needs
+// a skipped job can still run `if: failure()` after a failure further up the chain.
+function ancestorFailed(jobId, needsMap, results) {
+  const seen = new Set();
+  const stack = [...(needsMap[jobId] ?? [])];
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (results[id] === "failure") return true;
+    stack.push(...(needsMap[id] ?? []));
+  }
+  return false;
+}
+
+function jobStatus(job, needsCtx, request, cancelled) {
+  const needs = Array.isArray(job.needs) ? job.needs : [];
+  const allSucceeded = needs.every((n) => needsCtx[n]?.result === "success");
+  const needsMap = request.needs_map ?? { [job.id]: needs };
+  const results = { ...(request.results ?? {}) };
+  for (const n of needs) results[n] ??= needsCtx[n]?.result;
+  const failed = ancestorFailed(job.id, { ...needsMap, [job.id]: needs }, results);
+  return { success: !cancelled && allSucceeded, failure: !cancelled && failed, cancelled, always: true };
+}
+
+function pick(contexts, names) {
+  const out = {};
+  for (const n of names) out[n] = contexts[n] ?? (n === "needs" ? {} : null);
+  return out;
+}
+
+function gateJob(job, request, contexts, limits) {
+  const needs = Array.isArray(job.needs) ? job.needs : [];
+  const needsCtx = {};
+  for (const n of needs) needsCtx[n] = contexts.needs?.[n] ?? { result: "skipped", outputs: {} };
+  const ctx = { ...contexts, needs: needsCtx };
+  const status = jobStatus(job, needsCtx, request, Boolean(request.cancelled));
+  const run = evaluateCondition(job.if_expr, pick(ctx, JOB_IF_CONTEXTS), status);
+  if (!run) {
+    // A skip is attributed to the needs when the (possibly implicit) success() gate is what failed.
+    const tree = parse(conditionBody(job.if_expr), JOB_IF_CONTEXTS, statusFunctions(status));
+    const gatedOnSuccess = conditionBody(job.if_expr) === "success()" || !callsStatus(tree);
+    return { run: false, cells: [], skip_reason: gatedOnSuccess && !status.success ? "needs_not_successful" : "condition_false" };
+  }
+
+  const strategy = job.strategy && typeof job.strategy === "object" ? job.strategy : null;
+  const sctx = pick(ctx, STRATEGY_CONTEXTS);
+  let matrixCells = [null];
+  let failFast = true;
+  let maxParallel = null;
+  if (strategy) {
+    if (strategy.matrix !== undefined && strategy.matrix !== null) {
+      const evaluated = evaluateDeep(strategy.matrix, sctx, status);
+      matrixCells = expandMatrix(evaluated, Math.min(MAX_MATRIX_CELLS, limits.max_matrix ?? MAX_MATRIX_CELLS));
+    }
+    if (strategy.fail_fast !== undefined && strategy.fail_fast !== null) {
+      const v = evaluateDeep(strategy.fail_fast, sctx, status);
+      failFast = isTrue(v);
+    }
+    if (strategy.max_parallel !== undefined && strategy.max_parallel !== null) {
+      const v = Number(evaluateDeep(strategy.max_parallel, sctx, status));
+      if (!Number.isFinite(v) || v < 1) throw new GateError("strategy_invalid", "max-parallel must be a positive number");
+      maxParallel = Math.floor(v);
+    }
+  }
+  const total = matrixCells.length;
+  const cells = matrixCells.map((matrix, index) => {
+    const strategyCtx = { "fail-fast": failFast, "job-index": index, "job-total": total, "max-parallel": maxParallel ?? total };
+    let coe = false;
+    if (job.continue_on_error !== undefined && job.continue_on_error !== null) {
+      const cctx = pick({ ...ctx, matrix: matrix ?? {}, strategy: strategyCtx }, CELL_CONTEXTS);
+      coe = isTrue(evaluateDeep(job.continue_on_error, cctx, status));
+    }
+    return { matrix, continue_on_error: coe, strategy: strategyCtx };
+  });
+  return { run: true, cells, fail_fast: failFast, max_parallel: maxParallel };
+}
+
+/** Evaluate a gate request; each job reports either a result or its own error. */
+export function gate(request) {
+  const contexts = request.contexts && typeof request.contexts === "object" ? request.contexts : {};
+  const limits = request.limits && typeof request.limits === "object" ? request.limits : {};
+  const out = {};
+  for (const job of request.jobs ?? []) {
+    try {
+      out[job.id] = gateJob(job, request, contexts, limits);
+    } catch (err) {
+      const code = err instanceof GateError ? err.code : "expression_error";
+      out[job.id] = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
+    }
+  }
+  return { jobs: out };
+}
+
+/**
+ * Evaluate expression cases for differential testing. `string` is the upstream string coercion
+ * of the result, which also pins NaN, Infinity and number formatting that JSON cannot carry.
+ */
+export function expr(request) {
+  return {
+    results: (request.cases ?? []).map((c) => {
+      try {
+        const functions = statusFunctions(c.status ?? {});
+        const contexts = c.contexts ?? {};
+        const tree = parse(c.expr, Object.keys(contexts), functions);
+        const result = new Evaluator(tree, toData(contexts), functions).evaluate();
+        return { ok: true, value: fromData(result), string: result.coerceString(), truthy: truthy(result) };
+      } catch (err) {
+        return { ok: false, error: String(err.message).slice(0, 200) };
+      }
+    }),
+  };
+}
+
+async function readStdin() {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > MAX_INPUT_BYTES) throw new GateError("request_too_large", "request exceeds 4 MiB");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function main() {
+  let request;
+  try {
+    request = JSON.parse(await readStdin());
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ error: { code: err.code ?? "request_invalid", reason: "request is not valid JSON" } }));
+    process.exitCode = 2;
+    return;
+  }
+  if (request?.mode === "gate") process.stdout.write(JSON.stringify(gate(request)));
+  else if (request?.mode === "expr") process.stdout.write(JSON.stringify(expr(request)));
+  else {
+    process.stdout.write(JSON.stringify({ error: { code: "request_invalid", reason: "mode must be gate or expr" } }));
+    process.exitCode = 2;
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) await main();

@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { MAX_MATRIX_CELLS, expandMatrix, expr, gate } from "./evaluate.mjs";
+
+const script = fileURLToPath(new URL("./evaluate.mjs", import.meta.url));
+const ok = { result: "success", outputs: {} };
+
+function run(input) {
+  const done = spawnSync(process.execPath, [script], { input, encoding: "utf8" });
+  return { code: done.status, body: JSON.parse(done.stdout) };
+}
+
+test("matrix product follows key order, then exclude, then include", () => {
+  const cells = expandMatrix({
+    os: ["linux", "mac"],
+    node: [18, 20],
+    exclude: [{ os: "mac", node: 18 }],
+    include: [{ node: 20, experimental: true }, { os: "windows", node: 20 }],
+  });
+  assert.deepEqual(cells, [
+    { os: "linux", node: 18 },
+    { os: "linux", node: 20, experimental: true },
+    { os: "mac", node: 20, experimental: true },
+    { os: "windows", node: 20 },
+  ]);
+});
+
+test("include never overwrites an original matrix value and adds unmatched entries standalone", () => {
+  const cells = expandMatrix({
+    fruit: ["apple", "pear"],
+    animal: ["cat"],
+    include: [
+      { color: "green" },
+      { color: "pink", animal: "cat" },
+      { fruit: "apple", shape: "circle" },
+      { fruit: "banana" },
+      { fruit: "banana", animal: "cat" },
+    ],
+  });
+  assert.deepEqual(cells, [
+    { fruit: "apple", animal: "cat", color: "pink", shape: "circle" },
+    { fruit: "pear", animal: "cat", color: "pink" },
+    { fruit: "banana" },
+    { fruit: "banana", animal: "cat" },
+  ]);
+});
+
+test("include-only and exclude matching use expression equality", () => {
+  assert.deepEqual(expandMatrix({ include: [{ a: 1 }, { a: 2 }] }), [{ a: 1 }, { a: 2 }]);
+  assert.deepEqual(expandMatrix({ v: [1, 2], exclude: [{ v: "1" }] }), [{ v: 2 }]);
+  assert.deepEqual(expandMatrix({ v: ["A"], exclude: [{ v: "a" }], include: [{ v: "b" }] }), [{ v: "b" }]);
+});
+
+test("matrix bounds are checked before expansion", () => {
+  const wide = Array.from({ length: 1000 }, (_, i) => i);
+  assert.throws(() => expandMatrix({ a: wide, b: wide, c: wide }), (e) => e.code === "matrix_too_large");
+  assert.throws(() => expandMatrix({ a: wide.slice(0, 16), b: wide.slice(0, 17) }), (e) => e.code === "matrix_too_large");
+  assert.equal(expandMatrix({ a: wide.slice(0, 16), b: wide.slice(0, 16) }).length, MAX_MATRIX_CELLS);
+  assert.throws(() => expandMatrix({ a: [] }), (e) => e.code === "matrix_empty");
+  assert.throws(() => expandMatrix({ a: [1], exclude: [{ a: 1 }] }), (e) => e.code === "matrix_empty");
+  assert.throws(() => expandMatrix({ a: "x" }), (e) => e.code === "matrix_invalid");
+  assert.throws(() => expandMatrix([1]), (e) => e.code === "matrix_invalid");
+});
+
+test("dynamic matrix reads needs outputs through fromJSON", () => {
+  const out = gate({
+    contexts: { github: {}, needs: { define: { result: "success", outputs: { colors: '["red","green"]' } } } },
+    jobs: [{ id: "produce", needs: ["define"], strategy: { matrix: { color: "${{ fromJSON(needs.define.outputs.colors) }}" } } }],
+  });
+  assert.deepEqual(
+    out.jobs.produce.cells.map((c) => c.matrix),
+    [{ color: "red" }, { color: "green" }],
+  );
+  assert.equal(out.jobs.produce.fail_fast, true);
+  assert.equal(out.jobs.produce.max_parallel, null);
+  assert.deepEqual(out.jobs.produce.cells[1].strategy, { "fail-fast": true, "job-index": 1, "job-total": 2, "max-parallel": 2 });
+});
+
+test("a whole-matrix expression may produce the mapping", () => {
+  const out = gate({
+    contexts: { needs: { d: { result: "success", outputs: { m: '{"include":[{"x":1},{"x":2}]}' } } } },
+    jobs: [{ id: "j", needs: ["d"], strategy: { matrix: "${{ fromJSON(needs.d.outputs.m) }}" } }],
+  });
+  assert.deepEqual(out.jobs.j.cells.map((c) => c.matrix), [{ x: 1 }, { x: 2 }]);
+});
+
+test("job if uses the implicit success() gate and attributes the skip", () => {
+  const out = gate({
+    contexts: { github: { ref: "refs/heads/main" }, needs: { a: ok, f: { result: "failure", outputs: {} } } },
+    jobs: [
+      { id: "plain", needs: ["f"] },
+      { id: "ref", needs: ["a"], if_expr: "github.ref == 'refs/heads/dev'" },
+      { id: "refAfterFail", needs: ["f"], if_expr: "github.ref == 'refs/heads/main'" },
+      { id: "always", needs: ["f"], if_expr: "${{ always() }}" },
+      { id: "onFailure", needs: ["f"], if_expr: "failure()" },
+      { id: "onSuccess", needs: ["a"], if_expr: "success() && github.ref == 'refs/heads/main'" },
+      { id: "falseLiteral", needs: [], if_expr: false },
+      { id: "root", needs: [] },
+    ],
+  });
+  const view = Object.fromEntries(Object.entries(out.jobs).map(([k, v]) => [k, v.run || v.skip_reason]));
+  assert.deepEqual(view, {
+    plain: "needs_not_successful",
+    ref: "condition_false",
+    refAfterFail: "needs_not_successful",
+    always: true,
+    onFailure: true,
+    onSuccess: true,
+    falseLiteral: "condition_false",
+    root: true,
+  });
+});
+
+test("failure() sees failed ancestors behind skipped needs; cancelled() follows the run", () => {
+  const request = {
+    contexts: { needs: { mid: { result: "skipped", outputs: {} } } },
+    needs_map: { top: [], mid: ["top"], leaf: ["mid"] },
+    results: { top: "failure", mid: "skipped" },
+    jobs: [
+      { id: "leaf", needs: ["mid"], if_expr: "failure()" },
+      { id: "leaf2", needs: ["mid"], if_expr: "cancelled()" },
+    ],
+  };
+  assert.equal(gate(request).jobs.leaf.run, true);
+  assert.equal(gate(request).jobs.leaf2.run, false);
+  const cancelled = gate({ ...request, cancelled: true });
+  assert.equal(cancelled.jobs.leaf.run, false);
+  assert.equal(cancelled.jobs.leaf2.run, true);
+});
+
+test("strategy fields and per-cell continue-on-error are evaluated", () => {
+  const out = gate({
+    contexts: { inputs: { parallel: 2 }, vars: { FF: "false" } },
+    jobs: [
+      {
+        id: "j",
+        strategy: { matrix: { v: [1, 2, 3] }, fail_fast: "${{ vars.FF == 'true' }}", max_parallel: "${{ inputs.parallel }}" },
+        continue_on_error: "${{ matrix.v == 2 || strategy.job-index == 2 }}",
+      },
+    ],
+  });
+  assert.equal(out.jobs.j.fail_fast, false);
+  assert.equal(out.jobs.j.max_parallel, 2);
+  assert.deepEqual(out.jobs.j.cells.map((c) => c.continue_on_error), [false, true, true]);
+});
+
+test("errors stay scoped to the failing job", () => {
+  const out = gate({
+    contexts: {},
+    jobs: [
+      { id: "bad", if_expr: "github.ref ==" },
+      { id: "unknown", if_expr: "secrets.TOKEN" },
+      { id: "par", strategy: { max_parallel: 0 } },
+      { id: "good" },
+    ],
+  });
+  assert.equal(out.jobs.bad.error.code, "expression_error");
+  assert.equal(out.jobs.unknown.error.code, "expression_error");
+  assert.equal(out.jobs.par.error.code, "strategy_invalid");
+  assert.equal(out.jobs.good.run, true);
+});
+
+test("expr mode reports values, strings and errors", () => {
+  const out = expr({ cases: [{ expr: "1 == '1'" }, { expr: "NaN" }, { expr: "nope(" }, { expr: "success()", status: { success: true } }] });
+  assert.deepEqual(out.results[0], { ok: true, value: true, string: "true", truthy: true });
+  assert.equal(out.results[1].string, "NaN");
+  assert.equal(out.results[2].ok, false);
+  assert.equal(out.results[3].value, true);
+});
+
+test("the shared corpus evaluates without crashing the CLI", () => {
+  const corpus = JSON.parse(readFileSync(new URL("./expression-corpus.json", import.meta.url), "utf8"));
+  const cases = corpus.cases.map((c) => ({ expr: c.expr, contexts: corpus.contexts, status: corpus.status }));
+  const { code, body } = run(JSON.stringify({ mode: "expr", cases }));
+  assert.equal(code, 0);
+  assert.equal(body.results.length, corpus.cases.length);
+});
+
+test("CLI rejects malformed requests with exit 2", () => {
+  assert.deepEqual(run("not json"), { code: 2, body: { error: { code: "request_invalid", reason: "request is not valid JSON" } } });
+  assert.equal(run('{"mode":"other"}').code, 2);
+});

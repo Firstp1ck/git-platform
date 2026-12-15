@@ -8,28 +8,23 @@ native runner.
 
 import math
 import re
-from datetime import timedelta
 
 from django.conf import settings
-from django.db import transaction
-from django.db.models import Max
 from django.utils import timezone
 
 from .. import merges
 from ..access import authorized, forbidden
 from ..errors import Problem, invalid, missing
 from ..membership import log
+from ..models import ActionAttemptGraph as graph_model
 from ..models import (
     ActionAttempt,
-    ActionJob,
     ActionLogChunk,
     ActionPool,
     ActionRun,
-    ActionStep,
-    JobAttempt,
     Repository,
 )
-from . import admission, bundles, definitions, grants, manifest, validator
+from . import admission, bundles, definitions, grants, graph, manifest
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
 SUPPORTED_M2_SHELLS = ("sh", "bash")
@@ -165,33 +160,17 @@ def validate_dispatch_inputs(declared, supplied):
     return normalized
 
 
-def build_m2_job_plan(validated, normalized_inputs, pool, *, repo=None, policy=None):
-    """Build the immutable single-job Linux plan (shell + M4 pinned local/remote actions) and job_digest."""
-    job_plans = validated.get("job_plans") or []
-    if len(job_plans) != 1:
-        raise Problem(
-            400,
-            "actions_m2_single_job_only",
-            "Execution currently supports one Linux job per workflow.",
-        )
-    jp = job_plans[0]
+def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=None):
+    """Build one job's immutable Linux plan (shell steps and pinned local/remote actions).
+
+    Matrix values, `needs` and strategy are added per cell when the job graph materializes it.
+    Returns (runner_label, plan).
+    """
     if jp.get("uses"):
         raise Problem(
             400,
             "actions_m2_unsupported",
             "Reusable workflow calls are not enabled for execution yet.",
-        )
-    if jp.get("has_strategy"):
-        raise Problem(
-            400,
-            "actions_m2_unsupported",
-            "Matrix strategies are not enabled for execution yet.",
-        )
-    if jp.get("if_expr") is not None and str(jp.get("if_expr")).strip():
-        raise Problem(
-            400,
-            "actions_m2_unsupported",
-            "Job-level if conditions are not enabled for execution yet.",
         )
     runner_label = jp.get("runs_on")
     if not isinstance(runner_label, str) or not runner_label:
@@ -372,8 +351,54 @@ def build_m2_job_plan(validated, normalized_inputs, pool, *, repo=None, policy=N
             "egress_policy": pool.egress_policy,
         },
     }
-    digest = validator.sha256_bytes(validator.canonical_json(plan).encode("utf-8"))
-    return runner_label, plan, digest
+    return runner_label, plan
+
+
+def _template_builder(validated, normalized_inputs, repo, policy, event=None):
+    """Return a callable that resolves one job's pool and plan for graph.build_templates."""
+
+    def build(jp):
+        label = jp.get("runs_on")
+        if not isinstance(label, str) or not label:
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                "Execution requires a single literal Linux runner label.",
+            )
+        pool = find_eligible_pool(repo.pk, label)
+        if pool is None:
+            raise Problem(
+                409,
+                "actions_pool_unavailable",
+                f"No enabled eligible Linux runner pool is enrolled for label {label!r}.",
+            )
+        runner_label, plan = build_job_plan(
+            validated, jp, normalized_inputs, pool, repo=repo, policy=policy
+        )
+        if event:
+            plan.update(event)
+        return pool, runner_label, plan
+
+    return build
+
+
+def queue_limit(templates):
+    pools = ActionPool.objects.filter(pk__in={t["pool_id"] for t in templates.values()})
+    return min([MAX_WAITING_RUNS_DEFAULT, *(p.max_waiting_runs for p in pools)])
+
+
+def start_graph(attempt, templates, *, advance_now=True):
+    """Store the attempt's graph and create its ready jobs."""
+    run = attempt.run
+    first_plan = next(iter(templates.values()))["plan"]
+    contexts = {
+        "github": graph.github_context(run=run, attempt=attempt, plan=first_plan, repo=attempt.repo),
+        "inputs": dict(attempt.inputs or {}) if run.event_name == "workflow_dispatch" else {},
+        "vars": {},
+    }
+    graph.create_graph(attempt, templates, contexts)
+    if advance_now:
+        graph.advance(attempt.pk)
 
 
 def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigger_kind="manual"):
@@ -421,35 +446,20 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
         validated.get("dispatch_inputs") or {}, raw_inputs
     )
 
-    job_plans = validated.get("job_plans") or []
-    if len(job_plans) != 1 or not isinstance(job_plans[0].get("runs_on"), str):
-        raise Problem(
-            400,
-            "actions_m2_single_job_only",
-            "M2 execution supports exactly one Linux shell job with a literal runner label.",
-        )
-    runner_label = job_plans[0]["runs_on"]
-    pool = find_eligible_pool(repo.pk, runner_label)
-    if pool is None:
-        raise Problem(
-            409,
-            "actions_pool_unavailable",
-            f"No enabled eligible Linux runner pool is enrolled for label {runner_label!r}.",
-        )
+    templates = graph.build_templates(
+        validated, _template_builder(validated, normalized_inputs, repo, policy)
+    )
 
     waiting_count = ActionAttempt.objects.filter(
         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
     ).count()
-    if waiting_count >= min(MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
+    if waiting_count >= queue_limit(templates):
         raise Problem(
             409,
             "actions_queue_full",
             "Repository has reached its waiting Actions run limit.",
         )
 
-    runner_label, plan, job_digest = build_m2_job_plan(
-        validated, normalized_inputs, pool, repo=repo, policy=policy
-    )
     defn = definitions.record_definition(repo, validated)
 
     run = ActionRun.objects.create(
@@ -482,21 +492,7 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
         diagnostics=[],
         **cred,
     )
-    ActionJob.objects.create(
-        attempt=attempt,
-        repo=repo,
-        pool=pool,
-        pool_policy_revision=pool.policy_revision,
-        call_path=".",
-        job_id=plan["job_id"],
-        matrix_key="",
-        runner_label=runner_label,
-        job_digest=job_digest,
-        plan=plan,
-        status="waiting",
-        conclusion="",
-        reason="queued",
-    )
+    start_graph(attempt, templates)
     log(repo, actor_user, "Dispatch Actions workflow", f"{policy.path} run #{run.number}")
     return serialize_run(run)
 
@@ -514,98 +510,25 @@ def cancel_run(repo, actor, run_id):
         raise Problem(409, "actions_run_finished", "Run attempt has already finished.")
 
     now = timezone.now()
-    jobs = list(attempt.jobs.order_by("id"))
-
-    if attempt.status in ("pending", "waiting"):
-        for job in jobs:
-            if job.status == "waiting":
-                job.cancel_requested = True
-                job.status = "cancelled"
-                job.conclusion = "cancelled"
-                job.reason = "cancelled_before_permit"
-                job.finished_at = now
-                job.published_at = now
-                job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
-                job.save(
-                    update_fields=[
-                        "cancel_requested",
-                        "status",
-                        "conclusion",
-                        "reason",
-                        "finished_at",
-                        "published_at",
-                        "log_expires_at",
-                    ]
-                )
-        attempt.status = "invalidated" if attempt.status == "pending" else "cancelled"
+    if attempt.status == "pending":
+        attempt.status = "invalidated"
         attempt.reason = "cancelled_before_permit"
         attempt.save(update_fields=["status", "reason"])
         log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before launch")
         return serialize_run(run)
 
-    # If all claims are leased with no permit released yet, cancel atomically before launch.
-    if attempt.status == "leased" and all(
-        not j.claims.filter(
-            status__in=("leased", "running", "cleaning", "cancelling"),
-            permit_id__isnull=False,
-        ).exists()
-        for j in jobs
-    ):
-        for job in jobs:
-            for claim in job.claims.filter(
-                status__in=("leased", "cancelling"), permit_id__isnull=True
-            ):
-                claim.status = "cancelled"
-                claim.reason = "cancelled_before_permit"
-                claim.finished_at = now
-                claim.save(update_fields=["status", "reason", "finished_at"])
-            if job.status in ("waiting", "leased", "cancelling"):
-                job.cancel_requested = True
-                job.status = "cancelled"
-                job.conclusion = "cancelled"
-                job.reason = "cancelled_before_permit"
-                job.finished_at = now
-                job.published_at = now
-                job.log_expires_at = now + timedelta(days=settings.ACTIONS_LOG_DAYS)
-                job.save(
-                    update_fields=[
-                        "cancel_requested",
-                        "status",
-                        "conclusion",
-                        "reason",
-                        "finished_at",
-                        "published_at",
-                        "log_expires_at",
-                    ]
-                )
-        attempt.status = "cancelled"
-        attempt.reason = "cancelled_before_permit"
-        attempt.save(update_fields=["status", "reason"])
-        log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before permit")
-        return serialize_run(run)
-
-    # Active execution (permit already issued): mark cancelling, revoke grants immediately, and require verified teardown.
-    for job in jobs:
-        grants.revoke_job_grants(job, "cancel_requested")
-        if job.status in ("leased", "running", "cleaning", "cancelling"):
-            job.cancel_requested = True
-            if job.status in ("leased", "running"):
-                job.status = "cancelling"
-                job.reason = "cancel_requested"
-            job.save(update_fields=["cancel_requested", "status", "reason"])
-            active_claim = job.claims.filter(
-                status__in=("leased", "running", "cleaning", "cancelling")
-            ).first()
-            if active_claim is not None and active_claim.status in ("leased", "running"):
-                active_claim.status = "cancelling"
-                active_claim.reason = "cancel_requested"
-                active_claim.save(update_fields=["status", "reason"])
-
-    if attempt.status in ("leased", "running"):
-        attempt.status = "cancelling"
-        attempt.reason = "cancel_requested"
-        attempt.save(update_fields=["status", "reason"])
-    log(repo, actor.user, "Request Actions cancel", f"run #{run.number}")
+    launched = attempt.status not in ("waiting",)
+    graph.request_run_cancel(attempt, now)
+    graph.refresh_attempt(attempt)
+    # Jobs gated on always() or cancelled() may still be created for a cancelled run; cancelling
+    # itself must not depend on the evaluator, so the reconciler retries a failed advance.
+    graph.advance_quietly(attempt.pk)
+    log(
+        repo,
+        actor.user,
+        "Request Actions cancel" if launched else "Cancel Actions run",
+        f"run #{run.number}",
+    )
     return serialize_run(run)
 
 
@@ -626,9 +549,29 @@ def rerun(repo, actor, run_id):
     if prev_attempt.status not in ("succeeded", "failed", "cancelled", "invalidated", "rejected"):
         raise Problem(409, "actions_run_active", "Wait for the current attempt to finish before rerunning.")
 
-    prev_job = prev_attempt.jobs.order_by("id").first()
-    if prev_job is None or run.definition is None:
+    prev_graph = graph_model.objects.filter(attempt=prev_attempt).first()
+    prev_jobs = list(prev_attempt.jobs.order_by("id"))
+    if run.definition is None or (prev_graph is None and not prev_jobs):
         raise Problem(409, "actions_rerun_unavailable", "Original run has no executable job plan.")
+    if prev_graph is not None:
+        templates = prev_graph.templates
+    else:
+        # Attempts admitted before the job graph existed hold exactly one job row.
+        prev_job = prev_jobs[0]
+        templates = {
+            prev_job.job_id: {
+                "name": (prev_job.plan or {}).get("job_name") or prev_job.job_id,
+                "needs": [],
+                "if_expr": None,
+                "strategy": None,
+                "continue_on_error": None,
+                "outputs": {},
+                "pool_id": prev_job.pool_id,
+                "pool_policy_revision": prev_job.pool_policy_revision,
+                "runner_label": prev_job.runner_label,
+                "plan": prev_job.plan,
+            }
+        }
 
     latest_policy = definitions.latest_for_path(repo, run.path)
     if latest_policy is None or not latest_policy.enabled:
@@ -646,19 +589,20 @@ def rerun(repo, actor, run_id):
             "Active policy no longer permits this run's trigger.",
         )
 
-    pool = prev_job.pool
-    if not _pool_matches(pool, repo.pk, prev_job.runner_label):
-        raise Problem(
-            409,
-            "actions_pool_unavailable",
-            f"Original execution pool {pool.name!r} is no longer enabled or eligible.",
-        )
-    if pool.policy_revision != prev_job.pool_policy_revision:
-        raise Problem(
-            409,
-            "actions_pool_policy_changed",
-            "Pool resource policy changed since the original run; dispatch a new run instead.",
-        )
+    for tpl in templates.values():
+        pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
+        if pool is None or not _pool_matches(pool, repo.pk, tpl["runner_label"]):
+            raise Problem(
+                409,
+                "actions_pool_unavailable",
+                "An original execution pool is no longer enabled or eligible.",
+            )
+        if pool.policy_revision != tpl["pool_policy_revision"]:
+            raise Problem(
+                409,
+                "actions_pool_policy_changed",
+                "Pool resource policy changed since the original run; dispatch a new run instead.",
+            )
     from . import sources as actions_sources
 
     if not actions_sources.has_pinned_source(repo, run.source_commit):
@@ -670,7 +614,7 @@ def rerun(repo, actor, run_id):
     waiting_count = ActionAttempt.objects.filter(
         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
     ).count()
-    if waiting_count >= min(MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
+    if waiting_count >= queue_limit(templates):
         raise Problem(409, "actions_queue_full", "Repository has reached its waiting Actions run limit.")
 
     cred = merges.credential(actor)
@@ -694,21 +638,7 @@ def rerun(repo, actor, run_id):
         diagnostics=[],
         **cred,
     )
-    ActionJob.objects.create(
-        attempt=attempt,
-        repo=repo,
-        pool=pool,
-        pool_policy_revision=pool.policy_revision,
-        call_path=prev_job.call_path,
-        job_id=prev_job.job_id,
-        matrix_key=prev_job.matrix_key,
-        runner_label=prev_job.runner_label,
-        job_digest=prev_job.job_digest,
-        plan=prev_job.plan,
-        status="waiting",
-        conclusion="",
-        reason="rerun_queued",
-    )
+    start_graph(attempt, templates)
     log(
         repo,
         actor.user,
@@ -748,6 +678,7 @@ def serialize_job(job):
         "id": job.pk,
         "call_path": job.call_path,
         "job_id": job.job_id,
+        "name": (job.plan or {}).get("job_name") or job.job_id,
         "matrix_key": job.matrix_key,
         "runner_label": job.runner_label,
         "job_digest": job.job_digest,
@@ -826,8 +757,11 @@ def lookup_run(repo, run_id):
     return row
 
 
-def read_run_logs(repo, run_id, *, attempt_number=None):
-    """Return published, non-expired sanitized logs for a run's job.
+def read_run_logs(repo, run_id, *, attempt_number=None, job_pk=None):
+    """Return published, non-expired sanitized logs for one job of a run attempt.
+
+    `job_pk` selects a job of the attempt; without it the attempt's first job is read, which is
+    the only job of a single-job workflow.
 
     Refuses reads while execution is in progress or before cleanup verification
     publishes the job, and refuses expired logs with HTTP 410.
@@ -839,7 +773,13 @@ def read_run_logs(repo, run_id, *, attempt_number=None):
         attempt = run.attempts.order_by("-attempt_number").first()
     if attempt is None:
         raise missing()
-    job = attempt.jobs.order_by("id").first()
+    jobs = attempt.jobs.order_by("id")
+    if job_pk is not None:
+        job = jobs.filter(pk=job_pk).first()
+        if job is None:
+            raise missing()
+    else:
+        job = jobs.first()
     if job is None:
         raise Problem(409, "actions_logs_unavailable", "No job exists for this run attempt.")
 

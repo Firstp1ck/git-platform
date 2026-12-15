@@ -347,6 +347,41 @@ function extractEnvMap(doc, val) {
   return env;
 }
 
+const STRATEGY_MAX_DEPTH = 16;
+const STRATEGY_MAX_NODES = 20000;
+
+/**
+ * Convert a guarded YAML node to plain JSON for the job graph: scalars keep their YAML type and
+ * expression strings stay unevaluated. Throws when the value exceeds the depth or node bounds.
+ */
+function nodeToJson(doc, node, budget = { nodes: STRATEGY_MAX_NODES }, depth = 0) {
+  const v = deref(doc, node);
+  if (depth > STRATEGY_MAX_DEPTH || --budget.nodes < 0) throw new Error("strategy value exceeds the local bounds");
+  if (isMap(v)) {
+    const out = {};
+    for (const pair of v.items) {
+      const k = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+      if (k) out[k] = nodeToJson(doc, pair.value, budget, depth + 1);
+    }
+    return out;
+  }
+  if (isSeq(v)) return v.items.map((item) => nodeToJson(doc, item, budget, depth + 1));
+  if (isScalar(v)) {
+    const x = v.value;
+    if (x === null || x === undefined) return null;
+    if (typeof x === "number") return Number.isFinite(x) ? x : String(x);
+    if (typeof x === "boolean" || typeof x === "string") return x;
+    return String(x);
+  }
+  return null;
+}
+
+/** Job `needs` as a list of job ids. */
+function extractNeeds(doc, val) {
+  if (isScalar(val) && typeof val.value === "string" && val.value) return [val.value];
+  return extractStringList(doc, val);
+}
+
 function extractDefaults(doc, val) {
   const out = { shell: null, working_directory: null };
   if (!isMap(val)) return out;
@@ -420,6 +455,10 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobTimeout = null;
         let jobPermissions = null;
         let hasStrategy = false;
+        let jobStrategy = null;
+        let jobNeeds = [];
+        let jobOutputs = {};
+        let jobContinueOnError = null;
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
         const steps = [];
@@ -460,6 +499,34 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             );
           } else if (fk === "strategy") {
             hasStrategy = true;
+            if (isMap(fv)) {
+              try {
+                const raw = nodeToJson(doc, fv);
+                jobStrategy = {
+                  matrix: raw.matrix ?? null,
+                  fail_fast: raw["fail-fast"] ?? null,
+                  max_parallel: raw["max-parallel"] ?? null,
+                };
+              } catch (err) {
+                extraDiagnostics.push({
+                  file,
+                  ...nodeLocation(guard.lineCounter, field.value),
+                  path: `jobs.${jobId}.strategy`,
+                  key: "strategy",
+                  kind: "invalid",
+                  code: "strategy-too-large",
+                  reason: err.message,
+                  capability: "validation.limits",
+                });
+              }
+            }
+          } else if (fk === "needs") {
+            jobNeeds = extractNeeds(doc, fv);
+          } else if (fk === "outputs") {
+            jobOutputs = extractEnvMap(doc, fv);
+          } else if (fk === "continue-on-error" && isScalar(fv)) {
+            if (typeof fv.value === "boolean") jobContinueOnError = fv.value;
+            else if (typeof fv.value === "string") jobContinueOnError = fv.value;
           } else if (fk === "env") {
             jobEnv = { ...jobEnv, ...extractEnvMap(doc, fv) };
           } else if (fk === "defaults") {
@@ -500,7 +567,8 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
                 else if (sk === "working-directory" && isScalar(sv) && typeof sv.value === "string") s.working_directory = sv.value;
                 else if (sk === "env") s.env = extractEnvMap(doc, sv);
                 else if (sk === "if" && isScalar(sv) && sv.value !== null && sv.value !== undefined) s.if_expr = String(sv.value);
-                else if (sk === "continue-on-error" && isScalar(sv) && typeof sv.value === "boolean") s.continue_on_error = sv.value;
+                else if (sk === "continue-on-error" && isScalar(sv) && (typeof sv.value === "boolean" || typeof sv.value === "string"))
+                  s.continue_on_error = sv.value;
                 else if (sk === "timeout-minutes" && isScalar(sv) && typeof sv.value === "number") s.timeout_minutes = sv.value;
               }
               if (!s.name) s.name = s.id || (s.uses ? `Run ${s.uses}` : `Step ${ordinal}`);
@@ -516,6 +584,10 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             runs_on: runsOn,
             uses,
             has_strategy: hasStrategy,
+            strategy: jobStrategy,
+            needs: jobNeeds,
+            outputs: jobOutputs,
+            continue_on_error: jobContinueOnError,
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
             permissions: jobPermissions,
