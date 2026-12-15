@@ -5,12 +5,12 @@ import re
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from ..errors import GIT_LIMIT, Limit, Problem, Unavailable
 from ..git import GitFailure, GitTimeout, git
-from ..models import ActionAttempt, ActionSourcePin
+from ..models import ActionAttempt, ActionEvent, ActionSourcePin
 
 logger = logging.getLogger(__name__)
 
@@ -285,9 +285,11 @@ def diff_changed_files(repo, *, mode, before_oid="", after_oid="", base_oid="", 
 
     paths = [p.decode("utf-8", errors="surrogateescape") for p in diff_raw.split(b"\x00") if p]
     if len(paths) > MAX_DIFF_FILES:
+        # Per GitHub diff limits: evaluate path filters against the first 3,000 files
+        # rather than bypassing path filters unconditionally.
         result["files"] = paths[:MAX_DIFF_FILES]
         result["truncated"] = True
-        result["run_on_timeout"] = True
+        result["run_on_timeout"] = False
         result["reason"] = "file_limit_exceeded"
     else:
         result["files"] = paths
@@ -348,29 +350,53 @@ def build_test_merge(repo, base_oid, head_oid):
     return {"ok": True, "conflict": False, "merge_oid": merge_oid, "tree_oid": tree_oid}
 
 
-def _estimate_commit_bytes(repo, commit_oid):
-    """Estimate commit/tree pack footprint (bounded) for per-repository source retention quota."""
+def _estimate_commit_bytes(repo, object_oid):
+    """Measure retained commit/tag plus tree/blob footprint for per-repository source quota."""
+    total = 0
     try:
-        raw = git("cat-file", "-s", commit_oid, repo=repo, timeout=2).decode("ascii").strip()
-        return max(512, int(raw))
+        raw = git("cat-file", "-s", object_oid, repo=repo, timeout=2).decode("ascii").strip()
+        total += max(512, int(raw))
     except (GitFailure, GitTimeout, Problem, OSError, ValueError):
-        return 1024
+        total += 1024
+    try:
+        # Measure every blob in the commit's tree (works for both commits and annotated tags).
+        tree_out = git(
+            "ls-tree", "-r", "-l", f"{object_oid}^{{tree}}", repo=repo, timeout=3, limit=GIT_LIMIT
+        )
+        for line in tree_out.splitlines():
+            meta, _, _path = line.partition(b"\t")
+            parts = meta.split()
+            if len(parts) >= 4 and parts[3].isdigit():
+                total += int(parts[3])
+    except (GitFailure, GitTimeout, Problem, OSError, ValueError):
+        pass
+    return max(512, total)
 
 
-def pin_source_commit(repo, *, event, ref, commit_oid, base_oid="", head_oid="", tree_oid=""):
-    """Retain `commit_oid` privately under `refs/git-platform/actions/pins/<id>` within repo quota.
+def pin_source_commit(
+    repo, *, event, ref, commit_oid, base_oid="", head_oid="", tree_oid="", tag_oid=""
+):
+    """Retain `commit_oid` (and optional annotated `tag_oid`) privately under `refs/git-platform/actions/pins/<id>`.
 
     Caller should hold the repository lock when mutating refs. Returns the
-    created `ActionSourcePin` or raises `Problem(507/409)` when quota is full.
+    created `ActionSourcePin` or raises `Problem`/`Limit`/`Unavailable`.
     """
     if not OID_RE.fullmatch(commit_oid):
         raise Problem(400, "actions_invalid_source_commit", "Source pin requires a 40-hex commit OID.")
+    if tag_oid and not OID_RE.fullmatch(tag_oid):
+        tag_oid = ""
     if not tree_oid:
         try:
             tree_oid = git("rev-parse", "--verify", f"{commit_oid}^{{tree}}", repo=repo, timeout=2).decode("ascii").strip()
         except (GitFailure, GitTimeout, Problem, OSError):
             tree_oid = ""
     byte_est = _estimate_commit_bytes(repo, commit_oid)
+    if tag_oid and tag_oid != commit_oid:
+        try:
+            tag_sz = int(git("cat-file", "-s", tag_oid, repo=repo, timeout=2).decode("ascii").strip())
+            byte_est += max(256, tag_sz)
+        except (GitFailure, GitTimeout, Problem, OSError, ValueError):
+            byte_est += 256
     used = (
         ActionSourcePin.objects.filter(repo=repo, purged=False).aggregate(t=Sum("byte_length"))["t"]
         or 0
@@ -398,6 +424,8 @@ def pin_source_commit(repo, *, event, ref, commit_oid, base_oid="", head_oid="",
 
     try:
         git("update-ref", pin_ref, commit_oid, repo=repo, timeout=3)
+        if tag_oid and tag_oid != commit_oid:
+            git("update-ref", f"{pin_ref}-tag", tag_oid, repo=repo, timeout=3)
     except (GitFailure, GitTimeout, Problem, OSError) as err:
         logger.warning("Failed to install private Actions source pin %s: %s", pin_ref, err)
         ActionSourcePin.objects.filter(pk=pin.pk).update(purged=True, pin_ref="")
@@ -429,7 +457,20 @@ def expire_pins(*, repo=None, limit=32):
 
     purged = 0
     for pin in qs.order_by("expires_at")[: max(1, min(int(limit), 32))]:
-        # Keep pin alive while any active/waiting attempt still references this commit
+        # Keep pin alive while any pending event consumer or active/waiting attempt references it.
+        event_pending = (
+            pin.event_id is not None
+            and ActionEvent.objects.filter(pk=pin.event_id, status="pending").exists()
+        ) or ActionEvent.objects.filter(
+            repo=pin.repo,
+            status="pending",
+        ).filter(
+            Q(peeled_commit=pin.commit_oid)
+            | Q(after_oid=pin.commit_oid)
+            | Q(head_oid=pin.commit_oid)
+        ).exists()
+        if event_pending:
+            continue
         in_use = ActionAttempt.objects.filter(
             repo=pin.repo,
             run__source_commit=pin.commit_oid,
@@ -438,10 +479,11 @@ def expire_pins(*, repo=None, limit=32):
         if in_use:
             continue
         if pin.pin_ref:
-            try:
-                git("update-ref", "-d", pin.pin_ref, repo=pin.repo, timeout=2)
-            except (GitFailure, GitTimeout, Problem, OSError):
-                pass
+            for ref_to_del in (pin.pin_ref, f"{pin.pin_ref}-tag"):
+                try:
+                    git("update-ref", "-d", ref_to_del, repo=pin.repo, timeout=2)
+                except (GitFailure, GitTimeout, Problem, OSError):
+                    pass
         ActionSourcePin.objects.filter(pk=pin.pk, purged=False).update(purged=True)
         purged += 1
     return purged

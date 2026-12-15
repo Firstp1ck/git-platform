@@ -73,10 +73,19 @@ def _bounded_payload(payload):
 # ---------------------------------------------------------------------------
 
 def _glob_to_regex(pattern):
-    """Compile a single positive GitHub Actions glob pattern (`*`, `**`, `?`, `[...]`) to regex."""
+    """Compile a single positive GitHub Actions glob pattern (`*`, `**`, `?`, `+`, `[...]`) to regex.
+
+    Per GitHub filter pattern syntax:
+    - `*` matches zero or more non-`/` characters
+    - `**` matches zero or more characters including `/`
+    - `?` matches zero or one of the preceding character/atom
+    - `+` matches one or more of the preceding character/atom
+    - `[...]` matches a character class
+    """
     i = 0
     n = len(pattern)
     out = ["^"]
+    has_atom = False
     while i < n:
         ch = pattern[i]
         if ch == "*":
@@ -90,8 +99,14 @@ def _glob_to_regex(pattern):
             else:
                 out.append("[^/]*")
                 i += 1
-        elif ch == "?":
-            out.append("[^/]")
+            has_atom = False
+        elif ch in ("?", "+"):
+            if has_atom:
+                out.append(ch)
+                has_atom = False
+            else:
+                out.append(re.escape(ch))
+                has_atom = True
             i += 1
         elif ch == "[":
             j = i + 1
@@ -110,8 +125,10 @@ def _glob_to_regex(pattern):
                     inner = "^" + inner[1:]
                 out.append("[" + inner + "]")
                 i = j + 1
+            has_atom = True
         else:
             out.append(re.escape(ch))
+            has_atom = True
             i += 1
     out.append(r"\Z")
     return re.compile("".join(out))
@@ -356,8 +373,10 @@ def _cron_matches_local(spec, dt_local):
 def next_cron_utc(spec, after_utc):
     """Return the earliest UTC datetime strictly after `after_utc` matching `spec`.
 
-    Walks UTC monotonically so DST spring-forward gaps never fabricate a local
-    wall time and autumn repeated local times (`fold == 1`) fire only once.
+    Walks UTC monotonically so:
+    - Spring-forward DST gaps advance any skipped local occurrence to the first
+      valid instant immediately after the gap (matching GitHub / IANA cron semantics).
+    - Autumn repeated local times (`fold == 1`) fire only once at `fold == 0`.
     """
     if after_utc.tzinfo is None:
         after_utc = after_utc.replace(tzinfo=dt_timezone.utc)
@@ -366,13 +385,29 @@ def next_cron_utc(spec, after_utc):
     cur = after_utc.replace(second=0, microsecond=0) + timedelta(minutes=1)
     limit = cur + timedelta(days=366 * 4)
     tz = spec["tz"]
+    prev_local = (cur - timedelta(minutes=1)).astimezone(tz)
 
     while cur < limit:
         local = cur.astimezone(tz)
+        # Detect DST spring-forward jump between `prev_local` and `local`:
+        # if local clocks jumped forward by > 1 minute, check every skipped wall minute!
+        prev_off = prev_local.utcoffset() or timedelta(0)
+        cur_off = local.utcoffset() or timedelta(0)
+        if cur_off > prev_off:
+            gap_start = prev_local.replace(tzinfo=None) + timedelta(minutes=1)
+            gap_end = local.replace(tzinfo=None)
+            probe = gap_start
+            while probe < gap_end:
+                if _cron_matches_local(spec, probe):
+                    return cur
+                probe += timedelta(minutes=1)
+
         if local.fold == 1:
             # Skip repeated local wall time during autumn fallback transition.
+            prev_local = local
             cur += timedelta(minutes=1)
             continue
+
         if local.month not in spec["months"]:
             if local.day < 28:
                 cur += timedelta(hours=12)
@@ -380,7 +415,9 @@ def next_cron_utc(spec, after_utc):
                 cur += timedelta(hours=1)
             else:
                 cur += timedelta(minutes=1)
+            prev_local = (cur - timedelta(minutes=1)).astimezone(tz)
             continue
+
         cron_dow = (local.weekday() + 1) % 7
         dom_ok = local.day in spec["doms"]
         dow_ok = cron_dow in spec["dows"]
@@ -392,15 +429,13 @@ def next_cron_utc(spec, after_utc):
                 cur += timedelta(minutes=15)
             else:
                 cur += timedelta(minutes=1)
+            prev_local = (cur - timedelta(minutes=1)).astimezone(tz)
             continue
-        if local.hour not in spec["hours"]:
-            if local.minute < 30:
-                cur += timedelta(minutes=15)
-            else:
-                cur += timedelta(minutes=1)
-            continue
-        if local.minute in spec["minutes"]:
+
+        # On a matching day, step minute-by-minute so DST spring-forward gaps are never skipped.
+        if local.hour in spec["hours"] and local.minute in spec["minutes"]:
             return cur
+        prev_local = local
         cur += timedelta(minutes=1)
     return None
 
@@ -599,11 +634,17 @@ def finish_receive(work, *, accept_gap=False):
         return [ev]
 
     changes = sources.classify_ref_changes(repo, pending.ref_baseline, after_map)
+    pre_default_ref = pending.default_branch or default_ref
+    pre_default_oid = (
+        (pending.ref_baseline.get(pre_default_ref) or {}).get("peeled")
+        if isinstance(pending.ref_baseline, dict) and pre_default_ref
+        else ""
+    ) or default_oid
     created_events = []
     occurrence = 0
     origin_op = f"receive:{pending.operation_id}"
 
-    # Pre-compute commits to pin after transaction commit (we hold the writer lock!)
+    # Pre-compute commits/tags to pin BEFORE deleting ActionPendingReceive so pin I/O failure keeps a recovery blocker!
     pins_to_install = []
 
     with transaction.atomic():
@@ -633,6 +674,7 @@ def finish_receive(work, *, accept_gap=False):
                             "ref": ref,
                             "ref_type": ref_type,
                             "default_branch": default_ref,
+                            "default_oid": pre_default_oid,
                             "objecttype": ch["objecttype"],
                             "non_commit": ch["non_commit"],
                         },
@@ -687,8 +729,8 @@ def finish_receive(work, *, accept_gap=False):
                         "ref": ref,
                         "ref_type": ref_type,
                         "change_kind": kind,
-                        "default_branch": default_ref or pending.default_branch,
-                        "default_oid": default_oid,
+                        "default_branch": pre_default_ref,
+                        "default_oid": pre_default_oid if kind == "created" else default_oid,
                         "objecttype": ch["objecttype"],
                         "non_commit": ch["non_commit"],
                         "origin": pending.origin,
@@ -698,9 +740,10 @@ def finish_receive(work, *, accept_gap=False):
             created_events.append(ev_push)
             occurrence += 1
             if ch["peeled_commit"]:
-                pins_to_install.append((ev_push, ref, ch["peeled_commit"]))
+                tag_oid = ch["after_oid"] if ch["objecttype"] == "tag" and ch["after_oid"] != ch["peeled_commit"] else ""
+                pins_to_install.append((ev_push, ref, ch["peeled_commit"], tag_oid))
             elif kind == "deleted" and default_oid:
-                pins_to_install.append((ev_push, default_ref or ref, default_oid))
+                pins_to_install.append((ev_push, default_ref or ref, default_oid, ""))
 
             if kind == "updated" and ref_type == "branch" and ch["peeled_commit"]:
                 branch_name = ref.removeprefix("refs/heads/")
@@ -742,14 +785,28 @@ def finish_receive(work, *, accept_gap=False):
                     created_events.append(ev_sync)
                     occurrence += 1
 
-        pending.delete()
-
-    # Install private source pins outside SQL under the same writer lock so commits survive force-push/delete.
-    for ev_obj, pin_ref_name, commit_oid in pins_to_install:
+    # Install private source pins BEFORE clearing ActionPendingReceive so any I/O failure leaves a recovery blocker!
+    for ev_obj, pin_ref_name, commit_oid, tag_oid in pins_to_install:
+        if repo.action_source_pins.filter(event=ev_obj, commit_oid=commit_oid, purged=False).exists():
+            continue
         try:
-            sources.pin_source_commit(repo, event=ev_obj, ref=pin_ref_name, commit_oid=commit_oid)
+            sources.pin_source_commit(
+                repo,
+                event=ev_obj,
+                ref=pin_ref_name,
+                commit_oid=commit_oid,
+                tag_oid=tag_oid,
+            )
         except (Problem, OSError) as err:
-            logger.warning("Actions source pin skipped for repo=%s commit=%s: %s", repo.pk, commit_oid, err)
+            if not accept_gap:
+                raise
+            with transaction.atomic():
+                gap_ev = _record_gap_event(repo, pending, f"pin_install_failed:{err}")
+                pending.delete()
+            return [gap_ev]
+
+    with transaction.atomic():
+        ActionPendingReceive.objects.filter(repo=repo, operation_id=pending.operation_id).delete()
 
     return created_events
 
@@ -803,6 +860,27 @@ def capture_sql_event(
     status = "suppressed" if suppressed else "pending"
     diags = [{"reason": "recursive_event_suppressed", "origin_run_id": origin_run_id}] if suppressed else []
 
+    # Capture event-time default branch tip for default-branch SQL events so later pushes cannot shift their source.
+    payload_dict = dict(payload) if isinstance(payload, dict) else {}
+    if not peeled_commit and event_name in (
+        "issues",
+        "issue_comment",
+        "discussion",
+        "discussion_comment",
+        "repository_dispatch",
+        "schedule",
+        "workflow_run",
+        "pull_request_review",
+        "release",
+    ):
+        dref, doid = sources.default_branch_info(repo)
+        if doid:
+            peeled_commit = doid
+            payload_dict.setdefault("default_oid", doid)
+        if not ref and dref:
+            ref = dref
+            payload_dict.setdefault("default_branch", dref)
+
     ev, _ = ActionEvent.objects.get_or_create(
         repo=repo,
         origin_op=origin_op[:96],
@@ -814,7 +892,7 @@ def capture_sql_event(
             "occurred_at": occurred_at or timezone.now(),
             "visibility_version": repo.visibility_version,
             "mode_version": repo.mode_record.version,
-            "payload": _bounded_payload(payload),
+            "payload": _bounded_payload(payload_dict),
             "ref": (ref or "")[:255],
             "before_oid": (before_oid or "")[:40],
             "after_oid": (after_oid or "")[:40],
@@ -920,8 +998,9 @@ def _resolve_event_source(work, ev):
         if ev.ref.startswith("refs/tags/"):
             diff_info = {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False}
         elif change_kind == "created":
+            captured_default_oid = payload.get("default_oid") or default_oid
             diff_info = sources.diff_changed_files(
-                repo, mode="new_branch", after_oid=commit_oid, default_oid=default_oid
+                repo, mode="new_branch", after_oid=commit_oid, default_oid=captured_default_oid
             )
         else:
             diff_info = sources.diff_changed_files(
@@ -1002,20 +1081,36 @@ def _resolve_event_source(work, ev):
         }
 
     # create, delete, schedule, release, issues, issue_comment, pull_request_review, discussion, repository_dispatch, workflow_run
-    commit_oid = ev.peeled_commit or default_oid
-    if not sources.OID_RE.fullmatch(commit_oid or ""):
-        return {"ok": False, "reason": "missing_default_branch"}
-    extra_diff = {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False}
     if ev.event_name == "workflow_run":
+        # Per GitHub Actions event table: workflow_run always evaluates workflow/source on the default branch,
+        # while filtering branches against the producing run's head_branch.
+        commit_oid = payload.get("default_oid") or default_oid or ev.peeled_commit
+        if not sources.OID_RE.fullmatch(commit_oid or ""):
+            return {"ok": False, "reason": "missing_default_branch"}
         wf_path = str(payload.get("workflow_path") or "")
         wf_name = str(payload.get("workflow_name") or "")
         cands = [x for x in (wf_name, wf_path, wf_path.rsplit("/", 1)[-1] if wf_path else "") if x]
-        extra_diff["workflow_candidates"] = cands
+        return {
+            "ok": True,
+            "source_commit": commit_oid,
+            "filter_ref": str(payload.get("head_branch") or ev.ref or default_ref),
+            "diff_info": {
+                "files": [],
+                "truncated": False,
+                "run_on_timeout": False,
+                "unavailable": False,
+                "workflow_candidates": cands,
+            },
+        }
+
+    commit_oid = ev.peeled_commit or payload.get("default_oid") or default_oid
+    if not sources.OID_RE.fullmatch(commit_oid or ""):
+        return {"ok": False, "reason": "missing_default_branch"}
     return {
         "ok": True,
         "source_commit": commit_oid,
         "filter_ref": ev.ref or default_ref,
-        "diff_info": extra_diff,
+        "diff_info": {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False},
     }
 
 
@@ -1023,20 +1118,36 @@ def _process_one_event(ev):
     """Evaluate one pending ActionEvent against enabled policies and persist diagnostics / admissions."""
     from . import admission, definitions, scheduler, validator
 
+    if not ActionEvent.objects.filter(pk=ev.pk, status="pending").exists():
+        return "already_processed"
+
     repo = Repository.objects.select_related("owner", "mode_record").get(pk=ev.repo_id)
     cursor, _ = ActionEventCursor.objects.get_or_create(repo=repo)
     if cursor.unresolved_gap:
         ev.diagnostics = [{"reason": "blocked_by_unresolved_gap", "gap_event_id": cursor.gap_event_id}]
         ev.save(update_fields=["diagnostics"])
+        ActionEventCursor.objects.filter(repo=repo).update(updated_at=timezone.now())
         return "blocked_gap"
 
     policies = [p for p in definitions.latest(repo) if p.enabled]
+    if ev.event_name == "schedule":
+        # A schedule event belongs strictly to its captured policy_id (never triggers unrelated scheduled workflows).
+        target_policy_id = (ev.payload or {}).get("policy_id")
+        policies = [p for p in policies if p.pk == target_policy_id]
+
     if not policies:
-        ev.status = "processed"
-        ev.processed_at = timezone.now()
-        ev.diagnostics = [{"reason": "no_enabled_policies"}]
-        ev.save(update_fields=["status", "processed_at", "diagnostics"])
-        ActionEventCursor.objects.filter(repo=repo).update(last_event_id=max(cursor.last_event_id, ev.pk))
+        now = timezone.now()
+        with transaction.atomic():
+            claimed = ActionEvent.objects.filter(pk=ev.pk, status="pending").update(
+                status="processed",
+                processed_at=now,
+                diagnostics=[{"reason": "no_enabled_policies"}],
+            )
+            if not claimed:
+                return "already_processed"
+            ActionEventCursor.objects.filter(repo=repo).update(
+                last_event_id=max(cursor.last_event_id, ev.pk), updated_at=now
+            )
         return "processed"
 
     # Backpressure check before validating/admitting
@@ -1046,17 +1157,25 @@ def _process_one_event(ev):
     if active_waiting >= scheduler.MAX_WAITING_RUNS_DEFAULT:
         ev.diagnostics = [{"reason": "queue_full", "waiting": active_waiting}]
         ev.save(update_fields=["diagnostics"])
+        ActionEventCursor.objects.filter(repo=repo).update(updated_at=timezone.now())
         return "deferred_backpressure"
 
     # Read Git outside SQL under repository lock
     with locked(repo) as work:
         src = _resolve_event_source(work, ev)
         if not src["ok"]:
-            ev.status = "processed"
-            ev.processed_at = timezone.now()
-            ev.diagnostics = [{"reason": src["reason"]}]
-            ev.save(update_fields=["status", "processed_at", "diagnostics"])
-            ActionEventCursor.objects.filter(repo=repo).update(last_event_id=max(cursor.last_event_id, ev.pk))
+            now = timezone.now()
+            with transaction.atomic():
+                claimed = ActionEvent.objects.filter(pk=ev.pk, status="pending").update(
+                    status="processed",
+                    processed_at=now,
+                    diagnostics=[{"reason": src["reason"]}],
+                )
+                if not claimed:
+                    return "already_processed"
+                ActionEventCursor.objects.filter(repo=repo).update(
+                    last_event_id=max(cursor.last_event_id, ev.pk), updated_at=now
+                )
             return "processed"
 
         source_commit = src["source_commit"]
@@ -1074,10 +1193,16 @@ def _process_one_event(ev):
                 continue
             validated_by_policy.append((pol, val, None))
 
-    # Commit admissions & diagnostics inside one short transaction
+    # Atomically claim the pending event before committing any admissions so concurrent workers cannot duplicate runs.
     diags = []
     now = timezone.now()
     with transaction.atomic():
+        claimed = ActionEvent.objects.filter(pk=ev.pk, status="pending").update(
+            status="processed", processed_at=now
+        )
+        if not claimed:
+            return "already_processed"
+
         repo = Repository.objects.select_related("owner", "mode_record").get(pk=repo.pk)
         for pol, val, err_reason in validated_by_policy:
             if err_reason is not None:
@@ -1100,22 +1225,11 @@ def _process_one_event(ev):
                 diags.append({"path": pol.path, "policy_id": pol.pk, "matched": False, "reason": reason})
                 continue
 
-            # Persist durable admission (handles fingerprint mismatch, owner inactive, invalid diagnostics)
-            event_key = f"event:{ev.pk}"
-            attempt = admission.admit(
-                repo,
-                None,
-                event_key=event_key,
-                event_name=ev.event_name,
-                path=pol.path,
-                source_commit=source_commit,
-                validated=val,
-                trigger_kind="automatic",
-                inputs={"event_id": ev.pk, "action": ev.action, "ref": filter_ref},
-            )
-            queued_job = False
+            # Pre-plan automatic job before admission so ActionAttempt is inserted directly in "waiting"
+            # (respecting the immutable pending->waiting SQLite transition guard).
+            planned_job = None
             if (
-                attempt.status == "pending"
+                val.get("status") == "valid"
                 and getattr(settings, "ACTIONS_ENABLED", False)
                 and len(val.get("job_plans") or []) == 1
                 and isinstance((val["job_plans"][0]).get("runs_on"), str)
@@ -1128,35 +1242,54 @@ def _process_one_event(ev):
                     ).count()
                     if current_waiting < min(scheduler.MAX_WAITING_RUNS_DEFAULT, pool.max_waiting_runs):
                         try:
-                            runner_label, plan, _base_digest = scheduler.build_m2_job_plan(val, {}, pool)
+                            runner_label, plan, _base_digest = scheduler.build_m2_job_plan(
+                                val, {}, pool, repo=repo, policy=pol
+                            )
                         except Problem:
                             plan = None
                         if plan is not None:
                             plan["event_name"] = ev.event_name
                             plan["event_action"] = ev.action
                             plan["event_ref"] = filter_ref
+                            plan["merge_ref"] = src.get("merge_ref") or ""
                             plan["historical"] = bool(src.get("historical"))
                             job_digest = validator.sha256_bytes(
                                 validator.canonical_json(plan).encode("utf-8")
                             )
-                            attempt.status = "waiting"
-                            attempt.reason = "queued_from_event"
-                            attempt.save(update_fields=["status", "reason"])
-                            ActionJob.objects.create(
-                                attempt=attempt,
-                                repo=repo,
-                                pool=pool,
-                                pool_policy_revision=pool.policy_revision,
-                                call_path=".",
-                                job_id=plan["job_id"],
-                                matrix_key="{}",
-                                runner_label=runner_label,
-                                job_digest=job_digest,
-                                plan=plan,
-                                status="waiting",
-                                reason="queued_from_event",
-                            )
-                            queued_job = True
+                            planned_job = (pool, runner_label, plan, job_digest)
+
+            event_key = f"event:{ev.pk}"
+            attempt = admission.admit(
+                repo,
+                None,
+                event_key=event_key,
+                event_name=ev.event_name,
+                path=pol.path,
+                source_commit=source_commit,
+                validated=val,
+                trigger_kind="automatic",
+                inputs={"event_id": ev.pk, "action": ev.action, "ref": filter_ref},
+                initial_status="waiting" if planned_job is not None else "pending",
+                initial_reason="queued_from_event" if planned_job is not None else None,
+            )
+            queued_job = False
+            if attempt.status == "waiting" and planned_job is not None:
+                pool, runner_label, plan, job_digest = planned_job
+                ActionJob.objects.create(
+                    attempt=attempt,
+                    repo=repo,
+                    pool=pool,
+                    pool_policy_revision=pool.policy_revision,
+                    call_path=".",
+                    job_id=plan["job_id"],
+                    matrix_key="{}",
+                    runner_label=runner_label,
+                    job_digest=job_digest,
+                    plan=plan,
+                    status="waiting",
+                    reason="queued_from_event",
+                )
+                queued_job = True
             diags.append(
                 {
                     "path": pol.path,
@@ -1169,11 +1302,10 @@ def _process_one_event(ev):
                 }
             )
 
-        ev.status = "processed"
-        ev.processed_at = now
-        ev.diagnostics = diags
-        ev.save(update_fields=["status", "processed_at", "diagnostics"])
-        ActionEventCursor.objects.filter(repo=repo).update(last_event_id=max(cursor.last_event_id, ev.pk))
+        ActionEvent.objects.filter(pk=ev.pk).update(diagnostics=diags)
+        ActionEventCursor.objects.filter(repo=repo).update(
+            last_event_id=max(cursor.last_event_id, ev.pk), updated_at=now
+        )
     return "processed"
 
 
@@ -1194,11 +1326,17 @@ def process_events(*, repo=None, limit=MAX_EVENT_OPS, deadline_seconds=MAX_EVENT
     summary["schedules_fired"] = fired
     summary["operations"] += fired
 
-    # Round-robin fairness across repositories with pending events
+    # Durable fair ordering across repositories: least-recently-served cursor first so later repos never starve.
     pending_qs = ActionEvent.objects.filter(status="pending")
     if repo is not None:
         pending_qs = pending_qs.filter(repo=repo)
-    repo_ids = list(pending_qs.order_by("repo_id").values_list("repo_id", flat=True).distinct())
+    raw_repo_ids = list(pending_qs.values_list("repo_id", flat=True).distinct())
+    cursors = {
+        c.repo_id: c.updated_at
+        for c in ActionEventCursor.objects.filter(repo_id__in=raw_repo_ids).only("repo_id", "updated_at")
+    }
+    epoch = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+    repo_ids = sorted(raw_repo_ids, key=lambda rid: (cursors.get(rid, epoch), rid))
 
     queues = {
         rid: list(

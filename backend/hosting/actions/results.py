@@ -659,21 +659,27 @@ def record_observation(
                                     published=True, expires_at=job.log_expires_at
                                 )
                             from . import events as actions_events
+                            from . import sources as actions_sources
 
+                            default_ref, default_oid = actions_sources.default_branch_info(job.repo)
                             actions_events.capture_sql_event(
                                 job.repo,
                                 "workflow_run",
                                 "completed",
                                 f"workflow_run:{attempt.pk}:completed",
                                 actor=attempt.actor,
-                                ref=(job.plan or {}).get("event_ref") or "",
-                                peeled_commit=attempt.run.source_commit,
+                                ref=default_ref,
+                                peeled_commit=default_oid,
                                 origin_run_id=attempt.run_id,
                                 payload={
                                     "run_id": attempt.run_id,
                                     "attempt_id": attempt.pk,
                                     "workflow_path": attempt.run.path,
                                     "workflow_name": (job.plan or {}).get("workflow_name") or attempt.run.path,
+                                    "head_sha": attempt.run.source_commit,
+                                    "head_branch": (job.plan or {}).get("event_ref") or "",
+                                    "default_branch": default_ref,
+                                    "default_oid": default_oid,
                                     "conclusion": final_conclusion,
                                 },
                             )

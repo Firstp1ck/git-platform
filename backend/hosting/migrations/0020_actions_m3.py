@@ -47,11 +47,23 @@ TRIGGERS = [
           OR NEW.occurrence != OLD.occurrence
           OR NEW.event_name != OLD.event_name
           OR NEW.action != OLD.action
+          OR NEW.actor_id IS NOT OLD.actor_id
+          OR NEW.occurred_at != OLD.occurred_at
+          OR NEW.visibility_version != OLD.visibility_version
+          OR NEW.mode_version != OLD.mode_version
+          OR NEW.payload_schema != OLD.payload_schema
+          OR NEW.payload != OLD.payload
           OR NEW.ref != OLD.ref
           OR NEW.before_oid != OLD.before_oid
           OR NEW.after_oid != OLD.after_oid
           OR NEW.peeled_commit != OLD.peeled_commit
+          OR NEW.forced != OLD.forced
+          OR NEW.pull_number IS NOT OLD.pull_number
+          OR NEW.pull_generation IS NOT OLD.pull_generation
+          OR NEW.head_oid != OLD.head_oid
+          OR NEW.base_oid != OLD.base_oid
           OR NEW.is_gap != OLD.is_gap
+          OR NEW.origin_run_id IS NOT OLD.origin_run_id
         BEGIN
             SELECT RAISE(ABORT, 'action_event_immutable');
         END

@@ -568,11 +568,11 @@ class ActionsM3Tests(LandingCase):
         self.assertEqual(entries[0].cron_expr, "*/15 * * * *")
         self.assertEqual(entries[1].timezone_name, "Europe/Berlin")
 
-        # 3. IANA DST spring-forward gap (Europe/Berlin 2026-03-29 skips 02:00..02:59 -> 02:30 MUST skip to 2026-03-30!)
+        # 3. IANA DST spring-forward gap (Europe/Berlin 2026-03-29 skips 02:00..02:59 -> 02:30 advances to 03:00 CEST = 01:00Z!)
         spec_berlin = actions_events.parse_cron("30 2 * * *", timezone_name="Europe/Berlin")
         before_spring = datetime(2026, 3, 29, 0, 0, tzinfo=dt_timezone.utc)  # 01:00 CET
         nxt_spring = actions_events.next_cron_utc(spec_berlin, before_spring)
-        self.assertEqual(nxt_spring, datetime(2026, 3, 30, 0, 30, tzinfo=dt_timezone.utc))  # 02:30 CEST next day!
+        self.assertEqual(nxt_spring, datetime(2026, 3, 29, 1, 0, tzinfo=dt_timezone.utc))  # 03:00 CEST after gap!
 
         # 4. IANA DST autumn repeated local time (Europe/Berlin 2026-10-25 has two 02:30s -> fires ONCE at fold=0!)
         before_autumn = datetime(2026, 10, 25, 0, 0, tzinfo=dt_timezone.utc)  # 02:00 CEST (fold=0)
@@ -608,3 +608,223 @@ class ActionsM3Tests(LandingCase):
         self.assertEqual(
             ActionScheduleRun.objects.filter(policy_id=pol["id"], entry_index=0).count(), 1
         )
+
+    def test_m3_round1_review_regressions(self):
+        """Regression suite covering all 15 Round 1 Codex findings on M3."""
+        from django.test import override_settings
+        from hosting.actions import workers as actions_workers
+        from hosting.models import ActionJob
+
+        # 1. GitHub glob ? and + repetition operators
+        self.assertTrue(actions_events.match_ordered_globs("v11", ["v[0-9]+"]))
+        self.assertFalse(actions_events.match_ordered_globs("v", ["v[0-9]+"]))
+        self.assertTrue(actions_events.match_ordered_globs("README.md", ["*.md?"]))
+        self.assertTrue(actions_events.match_ordered_globs("README.m", ["*.md?"]))
+        self.assertFalse(actions_events.match_ordered_globs("README.mdd", ["*.md?"]))
+
+        # 2. Automatic execution queues ActionAttempt(status='waiting') + ActionJob without trigger violation
+        wf_auto = """name: Auto Queue
+on:
+  push:
+    branches: ['main']
+    paths: ['src/**']
+  issues:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo auto
+"""
+        wf_sched_b = """name: Sched B
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+jobs:
+  sb:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo sb
+"""
+        c1 = self.commit_files(
+            {
+                ".github/workflows/auto.yml": wf_auto,
+                ".github/workflows/sched_a.yml": SCHEDULE_WORKFLOW,
+                ".github/workflows/sched_b.yml": wf_sched_b,
+                "src/a.txt": "v1\n",
+            },
+            "seed workflows",
+        )
+        self.approve(".github/workflows/auto.yml", c1)
+        pol_a = self.approve(".github/workflows/sched_a.yml", c1)
+        pol_b = self.approve(".github/workflows/sched_b.yml", c1)
+
+        # Enroll eligible pool + enable Actions
+        actions_workers.enroll_pool(
+            name="m3-reg-pool",
+            labels=["ubuntu-latest"],
+            eligible_repos=[self.repo_row.pk],
+            image_digest="b" * 64,
+            enabled=True,
+        )
+
+        # 3. SQL-native event captures event-time default tip C1 before later push C2
+        iss = self.member.post(
+            self.url + "/issues",
+            json.dumps({"title": "At C1", "body": "body", "request_id": key()}),
+            content_type="application/json",
+        )
+        self.assertEqual(iss.status_code, 200)
+        iss_ev = ActionEvent.objects.get(repo=self.repo_row, event_name="issues", action="opened")
+        self.assertEqual(iss_ev.peeled_commit, c1)
+
+        # Push C2 to main BEFORE processing iss_ev
+        c2_holder = []
+
+        def _push_c2():
+            c2_holder.append(self.commit_files({"src/a.txt": "v2\n"}, "push c2"))
+
+        self.simulate_receive(_push_c2)
+        c2 = c2_holder[0]
+        self.assertNotEqual(c1, c2)
+
+        with override_settings(ACTIONS_ENABLED=True):
+            # 4. Concurrent event processing on two pre-loaded copies creates ONLY 1 attempt
+            copy_a = ActionEvent.objects.get(pk=iss_ev.pk)
+            copy_b = ActionEvent.objects.get(pk=iss_ev.pk)
+            r_a = actions_events._process_one_event(copy_a)
+            r_b = actions_events._process_one_event(copy_b)
+            self.assertEqual(r_a, "processed")
+            self.assertEqual(r_b, "already_processed")
+
+        iss_run = ActionRun.objects.get(repo=self.repo_row, event_name="issues")
+        self.assertEqual(iss_run.source_commit, c1)  # Event-time tip C1, NOT live C2!
+        self.assertEqual(iss_run.attempts.count(), 1)  # No duplicate attempt!
+        att = iss_run.attempts.first()
+        self.assertEqual(att.status, "waiting")  # Directly inserted waiting!
+        self.assertEqual(ActionJob.objects.filter(attempt=att, status="waiting").count(), 1)
+
+        # 5. One workflow's timer fires ONLY that workflow (not sched_b)
+        entry_a = ActionScheduleEntry.objects.filter(policy_id=pol_a["id"]).first()
+        due_t = datetime(2026, 7, 1, 12, 0, tzinfo=dt_timezone.utc)
+        ActionScheduleEntry.objects.filter(pk=entry_a.pk).update(next_due_utc=due_t)
+        ActionScheduleEntry.objects.filter(policy_id=pol_b["id"]).update(
+            next_due_utc=due_t + timedelta(days=5)
+        )
+        actions_events.evaluate_due_schedules(repo=self.repo_row, now=due_t + timedelta(minutes=1))
+        sched_ev = ActionEvent.objects.filter(repo=self.repo_row, event_name="schedule").order_by("-id").first()
+        actions_events._process_one_event(sched_ev)
+        self.assertTrue(ActionRun.objects.filter(repo=self.repo_row, path=".github/workflows/sched_a.yml").exists())
+        self.assertFalse(ActionRun.objects.filter(repo=self.repo_row, path=".github/workflows/sched_b.yml").exists())
+
+        # 6. New-branch diff survives later main fast-forward before processing
+        def _create_feat():
+            git(self.work, "checkout", "-b", "feat-ff")
+            self.commit_files({"src/new_feat.py": "x = 1\n"}, "feat commit", branch="feat-ff")
+            git(self.work, "checkout", "main")
+
+        self.simulate_receive(_create_feat)
+        feat_push = ActionEvent.objects.filter(
+            repo=self.repo_row, event_name="push", ref="refs/heads/feat-ff"
+        ).order_by("-id").first()
+
+        # Fast-forward main to feat-ff BEFORE feat_push is processed
+        def _ff_main():
+            git(self.work, "merge", "--ff-only", "feat-ff")
+            git(self.work, "push", "origin", "HEAD:refs/heads/main")
+
+        self.simulate_receive(_ff_main)
+
+        # 7. Pin expiry MUST NOT purge a pin while a pending event still consumes it
+        feat_pin = ActionSourcePin.objects.filter(repo=self.repo_row, event=feat_push).first()
+        self.assertIsNotNone(feat_pin)
+        ActionSourcePin.objects.filter(pk=feat_pin.pk).update(expires_at=timezone.now() - timedelta(minutes=10))
+        self.assertEqual(actions_sources.expire_pins(repo=self.repo_row), 0)
+
+        # Processing feat_push uses captured pre-push default_oid and still sees src/new_feat.py
+        with locked(self.repo_row) as work:
+            src_feat = actions_events._resolve_event_source(work, feat_push)
+        self.assertIn("src/new_feat.py", src_feat["diff_info"]["files"])
+
+        # 8. Annotated tag object survives tag deletion + git prune
+        def _push_ann_tag():
+            git(self.work, "tag", "-a", "v9.9.9", "-m", "annotated tag")
+            git(self.work, "push", "origin", "refs/tags/v9.9.9")
+
+        self.simulate_receive(_push_ann_tag)
+        ann_ev = ActionEvent.objects.get(repo=self.repo_row, event_name="push", ref="refs/tags/v9.9.9")
+        orig_tag_oid = ann_ev.after_oid
+        self.assertNotEqual(orig_tag_oid, ann_ev.peeled_commit)
+        git(self.work, "push", "origin", ":refs/tags/v9.9.9")
+        git(self.bare, "prune")
+        # Both commit AND original tag object survive in bare repo!
+        from hosting.git import git as repo_git
+
+        repo_git("cat-file", "-e", orig_tag_oid, repo=self.repo_row)
+        repo_git("cat-file", "-e", ann_ev.peeled_commit, repo=self.repo_row)
+
+        # 9. Source quota measures retained blob sizes (2 MiB blob -> byte_length >= 2 MiB)
+        big_oid = self.commit_files({"big.bin": "Z" * (2 * 1024 * 1024)}, "add 2MB blob")
+        big_pin = actions_sources.pin_source_commit(
+            self.repo_row, event=None, ref="refs/heads/main", commit_oid=big_oid
+        )
+        self.assertGreaterEqual(big_pin.byte_length, 2 * 1024 * 1024)
+
+        # 10. Full action_event_immutable trigger protects payload, visibility_version, origin_run_id
+        for sql, params in (
+            ("UPDATE hosting_actionevent SET payload='{\"tampered\":1}' WHERE id=?", (iss_ev.pk,)),
+            ("UPDATE hosting_actionevent SET visibility_version=99 WHERE id=?", (iss_ev.pk,)),
+            ("UPDATE hosting_actionevent SET origin_run_id=123 WHERE id=?", (iss_ev.pk,)),
+        ):
+            with self.subTest(sql=sql), self.assertRaises(IntegrityError):
+                with transaction.atomic(), connection.cursor() as cur:
+                    cur.execute(sql, params)
+
+        # 11. Failed pin installation keeps ActionPendingReceive as a recovery blocker (accept_gap=False)
+        with locked(self.repo_row) as work:
+            cap = actions_events.begin_receive(self.repo_row, actor=self.owner_user)
+            actions_events.persist_pending_receive(self.repo_row, cap)
+            self.commit_files({"src/failpin.py": "y = 2\n"}, "failpin")
+            with patch("hosting.actions.sources.pin_source_commit", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    actions_events.finish_receive(work, accept_gap=False)
+            self.assertTrue(ActionPendingReceive.objects.filter(repo=self.repo_row).exists())
+            ActionPendingReceive.objects.filter(repo=self.repo_row).delete()
+
+        # 12. >3,000 files does NOT bypass path filters (evaluates first 3,000 files)
+        fake_paths = b"\x00".join(f"docs/f{i}.md".encode() for i in range(3005)) + b"\x00"
+        with patch("hosting.actions.sources.git") as mock_git:
+            mock_git.side_effect = [b"", b"", b"a" * 40 + b"\n", fake_paths]
+            dinfo = actions_sources.diff_changed_files(
+                self.repo_row, mode="push_two_dot", before_oid="a" * 40, after_oid="b" * 40
+            )
+        self.assertTrue(dinfo["truncated"])
+        self.assertFalse(dinfo["run_on_timeout"])
+        self.assertEqual(len(dinfo["files"]), 3000)
+        matched_3k, reason_3k = actions_events.evaluate_trigger_filters(
+            "push", "updated", "refs/heads/main", dinfo["files"], {"paths": ["src/**"]}, diff_info=dinfo
+        )
+        self.assertFalse(matched_3k)
+        self.assertEqual(reason_3k, "paths_filtered")
+
+        # 13. Fair durable cursor rotation prevents starving repository #33 across batches
+        from hosting.models import Repository
+
+        repos_extra = []
+        for idx in range(33):
+            r = Repository.objects.create(owner=self.owner_user, name=f"fair-{idx:02d}", ready=True)
+            repos_extra.append(r)
+            actions_events.capture_sql_event(
+                r, "issues", "opened", f"fair-b1-{idx}", actor=self.owner_user, force_capture=True
+            )
+        # Clear pending events in self.repo_row so only fair-00..32 compete
+        ActionEvent.objects.filter(repo=self.repo_row, status="pending").update(status="processed")
+        actions_events.process_events(limit=32)
+        # Replenish the first 32 repos; repo 33 MUST still get processed in batch 2 (zero starvation!)
+        for idx in range(32):
+            actions_events.capture_sql_event(
+                repos_extra[idx], "issues", "opened", f"fair-b2-{idx}", actor=self.owner_user, force_capture=True
+            )
+        actions_events.process_events(limit=32)
+        ev_33 = ActionEvent.objects.get(repo=repos_extra[32], origin_op="fair-b1-32")
+        self.assertEqual(ev_33.status, "processed")

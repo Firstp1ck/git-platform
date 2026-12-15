@@ -44,6 +44,8 @@ def admit(
     validated,
     trigger_kind="manual",
     inputs=None,
+    initial_status="pending",
+    initial_reason=None,
 ):
     """Record an ActionRun (or append a rerun ActionAttempt) inside an IMMEDIATE transaction.
 
@@ -97,8 +99,8 @@ def admit(
             reason = "owner_inactive"
         else:
             active_policy = latest_policy
-            status = "pending"
-            reason = "execution_disabled_m1"
+            status = initial_status if initial_status in ("pending", "waiting") else "pending"
+            reason = initial_reason or ("queued_from_event" if status == "waiting" else "execution_disabled_m1")
 
     run = ActionRun.objects.filter(repo=repo, event_key=event_key, path=path).first()
     if run is None:
