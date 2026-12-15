@@ -430,10 +430,6 @@ def execute_claimed_job(
                 logs_buf.append(out)
                 st_kv, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_STATE") or "")
                 saved_state.update(st_kv)
-                # ::save-state:: from stdout also feeds the post hook.
-                state_proc = actions_runtime.WorkflowCommandProcessor(masks=masks)
-                state_proc.process_output(out)
-                saved_state.update(state_proc.states)
                 for k in merged_cmds:
                     merged_cmds[k] = cf.get(k) or ""
 
@@ -443,6 +439,7 @@ def execute_claimed_job(
                         post_stack.append(
                             {
                                 "name": f"Post {step['name']}",
+                                "step_ordinal": int(step["ordinal"]),
                                 "post_if": post_if,
                                 "argv": post_argv,
                                 "action_dir": action_dir,
@@ -631,6 +628,11 @@ def execute_claimed_job(
                     extra_path_entries.insert(0, p_line)
             if proc.annotations:
                 step_outputs["_annotations"] = proc.annotations
+            # `::save-state::` on stdout feeds this step's post hook. It is taken from the job-scoped
+            # processor so an active stop-commands token suppresses it like every other command.
+            for post_item in post_stack:
+                if post_item.get("step_ordinal") == ordinal and proc.states:
+                    post_item["state"].update(proc.states)
 
             end_res = next_obs(
                 "step_end",

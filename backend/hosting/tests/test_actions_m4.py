@@ -153,6 +153,7 @@ console.log("leaked=super-secret-inline-99 token=" + (process.env.GITHUB_TOKEN |
 console.log("::warning file=src/app.py,line=12::deprecated API call");
 fs.appendFileSync(process.env.GITHUB_OUTPUT, "multi<<EOF\nline-a\nline-b\nEOF\n");
 fs.appendFileSync(process.env.GITHUB_STATE, "from_main=done_99\n");
+console.log("::save-state name=stdout_state::via_stdout");
 console.log("::add-mask::mline-first%0Amline-second");
 console.log("second-line=mline-second");
 // Confinement evidence: these must describe the sandbox, not the supervisor host.
@@ -166,12 +167,12 @@ sock.on("error", (e) => console.log("EXTERNAL_NET=" + e.code));
 """
     post_js = (
         r"""
-console.log("PHASE=post state=" + (process.env.STATE_from_main || ""));
+console.log("PHASE=post state=" + (process.env.STATE_from_main || "") + " stdout_state=" + (process.env.STATE_stdout_state || "none"));
 process.exit(1);
 """
         if fail_post
         else r"""
-console.log("PHASE=post state=" + (process.env.STATE_from_main || ""));
+console.log("PHASE=post state=" + (process.env.STATE_from_main || "") + " stdout_state=" + (process.env.STATE_stdout_state || "none"));
 """
     )
     return actions_bundles.pack_files_tar_gz(
@@ -909,6 +910,7 @@ jobs:
   fp:
     runs-on: ubuntu-latest
     steps:
+      - run: echo "::stop-commands::resume-tok"
       - uses: example/lifecycle-failpost@__LIFE_FAIL__
 '''.replace("__LIFE_FAIL__", life_fail_commit)
 wf_nested = '''name: M4 Nested Uses
@@ -1123,7 +1125,8 @@ combined = "\\n".join(c["content"] for c in logs["chunks"])
 fp_job = ActionRun.objects.get(pk={seeded['run_fp_id']}).attempts.first().jobs.first()
 nested_logs = "\\n".join(c["content"] for c in scheduler.read_run_logs(repo, {seeded['run_nested_id']})["chunks"])
 nested_job = ActionRun.objects.get(pk={seeded['run_nested_id']}).attempts.first().jobs.first()
-print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_logs": nested_logs, "nested_reason": nested_job.reason}}))
+fp_logs = "\\n".join(c["content"] for c in scheduler.read_run_logs(repo, {seeded['run_fp_id']})["chunks"])
+print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_logs": nested_logs, "nested_reason": nested_job.reason, "fp_logs": fp_logs}}))
 """
             ver = json.loads(
                 subprocess.check_output(
@@ -1134,7 +1137,9 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             self.assertIn("GREET=hello-actions-m4", combined_logs)
             self.assertIn("PHASE=pre", combined_logs)
             self.assertIn("PHASE=main state=ready_42", combined_logs)
-            self.assertIn("PHASE=post state=done_99", combined_logs)
+            self.assertIn("PHASE=post state=done_99 stdout_state=via_stdout", combined_logs)
+            # With stop-commands active, the action's stdout save-state is inert for its post hook.
+            self.assertIn("PHASE=post state=done_99 stdout_state=none", ver["fp_logs"])
             self.assertIn("POST_CLEANED_CREDENTIALS=true", combined_logs)
             self.assertIn("##[group]Checkout summary", combined_logs)
             self.assertIn("deprecated API call", combined_logs)
