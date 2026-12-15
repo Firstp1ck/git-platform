@@ -499,6 +499,7 @@ def validate_at_commit(work, ref, path):
     limits = preview.get("limits") or {}
     jobs = preview.get("jobs") or []
     dispatch_inputs = preview.get("dispatch_inputs") or {}
+    trigger_configs = preview.get("trigger_configs") or {}
     job_plans = preview.get("job_plans") or []
     local_dependencies = preview.get("local_dependencies") or []
 
@@ -525,6 +526,7 @@ def validate_at_commit(work, ref, path):
         "pins": pins,
         "local_dependencies": local_dependencies,
         "triggers": triggers,
+        "trigger_configs": trigger_configs,
         "runner_pools": runner_pools,
         "max_permissions": max_permissions,
         "jobs": jobs,

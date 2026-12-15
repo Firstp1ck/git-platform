@@ -1996,3 +1996,169 @@ class ActionQuarantine(models.Model):
             models.Index(fields=["pool", "machine_id", "resolved_at"]),
             models.Index(fields=["pool", "scope_id", "resolved_at"]),
         ]
+
+
+ACTION_EVENT_NAMES = (
+    "push",
+    "create",
+    "delete",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_target",
+    "issues",
+    "issue_comment",
+    "release",
+    "discussion",
+    "discussion_comment",
+    "schedule",
+    "repository_dispatch",
+    "workflow_run",
+    "workflow_dispatch",
+    "discovery_gap",
+)
+ACTION_EVENT_STATUSES = ("pending", "processed", "gap", "suppressed")
+ACTION_PENDING_ORIGINS = ("http_receive", "mirror_pull", "hybrid_direct", "hybrid_publish")
+
+
+class ActionPendingReceive(models.Model):
+    """Pre-receive ref baseline captured before Git mutation so M3 never fabricates pushes."""
+
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    operation_id = models.CharField(max_length=64)
+    origin = models.CharField(max_length=24, default="http_receive")
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    ref_baseline = models.JSONField(null=True)
+    default_branch = models.CharField(max_length=255, default="")
+    started = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(origin__in=ACTION_PENDING_ORIGINS),
+                name="valid_action_pending_origin",
+            ),
+        ]
+
+
+class ActionEvent(models.Model):
+    """Durable, deduplicated Git or SQL-native event record for Actions scheduling (M3)."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_events")
+    origin_op = models.CharField(max_length=96)
+    occurrence = models.PositiveIntegerField(default=0)
+    event_name = models.CharField(max_length=48)
+    action = models.CharField(max_length=32, default="")
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    occurred_at = models.DateTimeField()
+    visibility_version = models.PositiveBigIntegerField(default=0)
+    mode_version = models.PositiveBigIntegerField(default=0)
+    payload_schema = models.CharField(max_length=32, default="v1")
+    payload = models.JSONField(default=dict)
+    ref = models.CharField(max_length=255, default="")
+    before_oid = models.CharField(max_length=40, default="")
+    after_oid = models.CharField(max_length=40, default="")
+    peeled_commit = models.CharField(max_length=40, default="")
+    forced = models.BooleanField(default=False)
+    pull_number = models.PositiveIntegerField(null=True)
+    pull_generation = models.PositiveIntegerField(null=True)
+    head_oid = models.CharField(max_length=40, default="")
+    base_oid = models.CharField(max_length=40, default="")
+    is_gap = models.BooleanField(default=False)
+    origin_run_id = models.PositiveBigIntegerField(null=True)
+    status = models.CharField(max_length=20, default="pending")
+    processed_at = models.DateTimeField(null=True)
+    diagnostics = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "origin_op", "occurrence"],
+                name="action_event_unique_occurrence",
+            ),
+            models.CheckConstraint(
+                condition=Q(event_name__in=ACTION_EVENT_NAMES) & Q(status__in=ACTION_EVENT_STATUSES),
+                name="valid_action_event",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "repo", "id"]),
+            models.Index(fields=["repo", "event_name", "id"]),
+        ]
+
+
+class ActionSourcePin(models.Model):
+    """Quota-bound private Git object pin retaining exact event commits until consumers close."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_source_pins")
+    event = models.ForeignKey(
+        ActionEvent, null=True, on_delete=models.PROTECT, related_name="source_pins"
+    )
+    ref = models.CharField(max_length=255)
+    commit_oid = models.CharField(max_length=40)
+    base_oid = models.CharField(max_length=40, default="")
+    head_oid = models.CharField(max_length=40, default="")
+    tree_oid = models.CharField(max_length=40, default="")
+    pin_ref = models.CharField(max_length=255, default="")
+    byte_length = models.PositiveBigIntegerField(default=0)
+    expires_at = models.DateTimeField(null=True, db_index=True)
+    purged = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["repo", "purged", "expires_at"]),
+            models.Index(fields=["repo", "commit_oid"]),
+        ]
+
+
+class ActionEventCursor(models.Model):
+    """Durable per-repository event processing cursor and unresolved discovery-gap marker."""
+
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    last_event_id = models.PositiveBigIntegerField(default=0)
+    unresolved_gap = models.BooleanField(default=False)
+    gap_event = models.ForeignKey(
+        ActionEvent, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ActionScheduleEntry(models.Model):
+    """Validated five-field cron schedule entry bound to an enabled ActionPolicy."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_schedules")
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT, related_name="schedules")
+    entry_index = models.PositiveIntegerField()
+    cron_expr = models.CharField(max_length=128)
+    timezone_name = models.CharField(max_length=64, default="UTC")
+    last_due_utc = models.DateTimeField(null=True)
+    next_due_utc = models.DateTimeField(null=True, db_index=True)
+    skipped_slots = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["policy", "entry_index"], name="action_schedule_entry_unique"
+            ),
+        ]
+
+
+class ActionScheduleRun(models.Model):
+    """Unique UTC schedule occurrence ledger preventing duplicate fires across competing timers."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT)
+    entry_index = models.PositiveIntegerField()
+    scheduled_utc = models.DateTimeField()
+    event = models.ForeignKey(ActionEvent, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["policy", "entry_index", "scheduled_utc"],
+                name="action_schedule_run_unique_slot",
+            ),
+        ]

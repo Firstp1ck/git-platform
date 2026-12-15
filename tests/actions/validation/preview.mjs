@@ -32,6 +32,181 @@ function isEscapingEntry(entry) {
   return normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/");
 }
 
+const M3_ENABLED_EVENTS = new Set([
+  "push",
+  "create",
+  "delete",
+  "pull_request",
+  "pull_request_review",
+  "issues",
+  "issue_comment",
+  "release",
+  "discussion",
+  "discussion_comment",
+  "schedule",
+  "repository_dispatch",
+  "workflow_run",
+  "workflow_dispatch",
+  "workflow_call",
+]);
+
+const M3_EVENT_OPTIONS = {
+  push: new Set(["branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"]),
+  pull_request: new Set(["types", "branches", "branches-ignore", "paths", "paths-ignore"]),
+  pull_request_review: new Set(["types"]),
+  issues: new Set(["types"]),
+  issue_comment: new Set(["types"]),
+  release: new Set(["types"]),
+  discussion: new Set(["types"]),
+  discussion_comment: new Set(["types"]),
+  repository_dispatch: new Set(["types"]),
+  workflow_run: new Set(["workflows", "types", "branches", "branches-ignore"]),
+};
+
+function extractStringList(doc, node) {
+  if (!node) return [];
+  const val = deref(doc, node);
+  if (isScalar(val) && val.value !== null && val.value !== undefined) {
+    return [String(val.value)];
+  }
+  if (!isSeq(val)) return [];
+  const out = [];
+  for (const item of val.items) {
+    const iv = deref(doc, item);
+    if (isScalar(iv) && iv.value !== null && iv.value !== undefined) {
+      out.push(String(iv.value));
+    }
+  }
+  return out;
+}
+
+function extractTriggerConfigs(doc, onVal, file, lineCounter, extraDiagnostics) {
+  const configs = {};
+  if (isScalar(onVal) && typeof onVal.value === "string" && onVal.value) {
+    configs[onVal.value] = {};
+    return configs;
+  }
+  if (isSeq(onVal)) {
+    for (const item of onVal.items) {
+      const v = deref(doc, item);
+      if (isScalar(v) && typeof v.value === "string" && v.value) {
+        configs[v.value] = {};
+      }
+    }
+    return configs;
+  }
+  if (!isMap(onVal)) return configs;
+
+  for (const ev of onVal.items) {
+    const evName = isScalar(ev.key) ? String(ev.key.value ?? "") : "";
+    if (!evName) continue;
+    const evCfg = deref(doc, ev.value);
+    if (evName === "schedule") {
+      const schedules = [];
+      if (isSeq(evCfg)) {
+        for (const item of evCfg.items) {
+          const entry = deref(doc, item);
+          if (!isMap(entry)) continue;
+          let cron = "";
+          let tz = "UTC";
+          for (const field of entry.items) {
+            const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
+            const fv = deref(doc, field.value);
+            if (fk === "cron" && isScalar(fv) && typeof fv.value === "string") cron = fv.value.trim();
+            else if (fk === "timezone" && isScalar(fv) && typeof fv.value === "string") tz = fv.value.trim() || "UTC";
+            else if (fk) {
+              const loc = nodeLocation(lineCounter, field.key);
+              extraDiagnostics.push({
+                file,
+                line: loc.line,
+                column: loc.column,
+                path: `on.schedule.${fk}`,
+                key: fk,
+                kind: "unsupported",
+                code: "event-option",
+                reason: `schedule option ${fk} is outside the local profile`,
+                capability: `event.schedule.${fk}`,
+              });
+            }
+          }
+          if (cron) schedules.push({ cron, timezone: tz });
+        }
+      }
+      configs.schedule = { schedules };
+      continue;
+    }
+    const parsed = {};
+    if (isMap(evCfg)) {
+      const allowedOpts = M3_EVENT_OPTIONS[evName];
+      const keys = new Set();
+      for (const field of evCfg.items) {
+        const fk = isScalar(field.key) ? String(field.key.value ?? "") : "";
+        if (!fk) continue;
+        keys.add(fk);
+        if (M3_ENABLED_EVENTS.has(evName) && evName !== "workflow_dispatch" && evName !== "workflow_call") {
+          if (!allowedOpts || !allowedOpts.has(fk)) {
+            const loc = nodeLocation(lineCounter, field.key);
+            extraDiagnostics.push({
+              file,
+              line: loc.line,
+              column: loc.column,
+              path: `on.${evName}.${fk}`,
+              key: fk,
+              kind: "unsupported",
+              code: "event-option",
+              reason: `event option ${fk} is outside the local profile`,
+              capability: `event.${evName}.${fk}`,
+            });
+          }
+        }
+        if (["branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore", "types", "workflows"].includes(fk)) {
+          parsed[fk.replace(/-/g, "_")] = extractStringList(doc, field.value);
+        }
+      }
+      for (const [pos, neg] of [
+        ["branches", "branches-ignore"],
+        ["tags", "tags-ignore"],
+        ["paths", "paths-ignore"],
+      ]) {
+        if (keys.has(pos) && keys.has(neg)) {
+          const loc = nodeLocation(lineCounter, ev.key);
+          extraDiagnostics.push({
+            file,
+            line: loc.line,
+            column: loc.column,
+            path: `on.${evName}`,
+            key: neg,
+            kind: "invalid",
+            code: "conflicting_filter",
+            reason: `on.${evName} cannot combine ${pos} and ${neg}`,
+            capability: `event.${evName}.${neg}`,
+          });
+        }
+      }
+    }
+    configs[evName] = parsed;
+  }
+  return configs;
+}
+
+function isM3PromotedDiagnostic(diag) {
+  if (!diag || diag.kind !== "unsupported") return false;
+  const cap = String(diag.capability || "");
+  if (diag.code === "event" && cap.startsWith("event.")) {
+    return M3_ENABLED_EVENTS.has(cap.slice("event.".length));
+  }
+  if (diag.code === "event-option" && cap.startsWith("event.")) {
+    const rest = cap.slice("event.".length);
+    const dot = rest.indexOf(".");
+    if (dot > 0) {
+      const ev = rest.slice(0, dot);
+      const opt = rest.slice(dot + 1);
+      return Boolean(M3_EVENT_OPTIONS[ev] && M3_EVENT_OPTIONS[ev].has(opt));
+    }
+  }
+  return false;
+}
+
 function extractDispatchInputs(doc, onVal) {
   const inputs = {};
   if (!isMap(onVal)) return inputs;
@@ -108,7 +283,7 @@ function extractDefaults(doc, val) {
   return out;
 }
 
-function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, rootMeta) {
+function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, rootMeta, extraDiagnostics) {
   const guard = guardDocument(bytes, file);
   if (!guard.doc || !isMap(deref(guard.doc, guard.doc.contents))) return;
   const doc = guard.doc;
@@ -121,7 +296,10 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
       const val = deref(doc, pair.value);
       if (key === "env") workflowEnv = extractEnvMap(doc, val);
       else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
-      else if (key === "on") rootMeta.dispatchInputs = extractDispatchInputs(doc, val);
+      else if (key === "on") {
+        rootMeta.dispatchInputs = extractDispatchInputs(doc, val);
+        rootMeta.triggerConfigs = extractTriggerConfigs(doc, val, file, guard.lineCounter, extraDiagnostics);
+      }
     }
   }
   for (const pair of root.items) {
@@ -294,7 +472,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   const jobs = [];
   const localDeps = [];
   const extraDiagnostics = [];
-  const rootMeta = { dispatchInputs: {}, jobPlans: [] };
+  const rootMeta = { dispatchInputs: {}, triggerConfigs: {}, jobPlans: [] };
 
   for (const entry of report.files) {
     const isWorkflow = checkedWorkflows.has(entry.file);
@@ -302,7 +480,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
     const bytes = await readFile(join(repoDir, ...entry.file.split("/")));
 
     if (isWorkflow) {
-      parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs, rootMeta);
+      parseWorkflowPreview(entry.file, bytes, entry.file === rootPath, triggers, runnerPools, jobs, rootMeta, extraDiagnostics);
       if (entry.file !== rootPath) {
         localDeps.push({
           file: entry.file,
@@ -338,6 +516,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
       max_permissions: { contents: "read" },
       jobs,
       dispatch_inputs: rootMeta.dispatchInputs,
+      trigger_configs: rootMeta.triggerConfigs,
       job_plans: rootMeta.jobPlans,
       local_dependencies: localDeps,
       local_references: localReferences,
@@ -404,11 +583,11 @@ async function run(argv) {
       checkedActions,
       localRefMap,
     );
-    const diagnostics = extraDiagnostics.length > 0 ? [...report.diagnostics, ...extraDiagnostics] : report.diagnostics;
-    const status =
-      extraDiagnostics.length > 0 && report.status !== "invalid"
-        ? "invalid"
-        : report.status;
+    const baseDiagnostics = (report.diagnostics || []).filter((d) => !isM3PromotedDiagnostic(d));
+    const diagnostics = extraDiagnostics.length > 0 ? [...baseDiagnostics, ...extraDiagnostics] : baseDiagnostics;
+    let status = "valid";
+    if (diagnostics.some((d) => d.kind === "invalid")) status = "invalid";
+    else if (diagnostics.some((d) => d.kind === "unsupported")) status = "unsupported";
     return {
       code: status === "valid" ? 0 : 1,
       report: { ...report, status, diagnostics, preview },
