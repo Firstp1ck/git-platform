@@ -5,7 +5,7 @@ import re
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q
 from django.utils import timezone
 
 from ..errors import GIT_LIMIT, Limit, Problem, Unavailable
@@ -350,27 +350,48 @@ def build_test_merge(repo, base_oid, head_oid):
     return {"ok": True, "conflict": False, "merge_oid": merge_oid, "tree_oid": tree_oid}
 
 
-def _estimate_commit_bytes(repo, object_oid):
-    """Measure retained commit/tag plus tree/blob footprint for per-repository source quota."""
-    total = 0
-    try:
-        raw = git("cat-file", "-s", object_oid, repo=repo, timeout=2).decode("ascii").strip()
-        total += max(512, int(raw))
-    except (GitFailure, GitTimeout, Problem, OSError, ValueError):
-        total += 1024
-    try:
-        # Measure every blob in the commit's tree (works for both commits and annotated tags).
-        tree_out = git(
-            "ls-tree", "-r", "-l", f"{object_oid}^{{tree}}", repo=repo, timeout=3, limit=GIT_LIMIT
+def _rev_list_objects(repo, *args):
+    return [
+        line.strip()
+        for line in git(
+            "rev-list", "--objects", "--no-object-names", *args, repo=repo, timeout=10, limit=GIT_LIMIT
         )
-        for line in tree_out.splitlines():
-            meta, _, _path = line.partition(b"\t")
-            parts = meta.split()
-            if len(parts) >= 4 and parts[3].isdigit():
-                total += int(parts[3])
-    except (GitFailure, GitTimeout, Problem, OSError, ValueError):
-        pass
-    return max(512, total)
+        .decode("ascii")
+        .splitlines()
+        if line.strip()
+    ]
+
+
+def _measure_pin_retention(repo, tips):
+    """Return `(pin_bytes, total_bytes)` of logical object bytes that pins retain beyond ordinary refs.
+
+    `pin_bytes` covers every object reachable from `tips` (full history, not only the tip tree) that no
+    non-pin ref reaches. `total_bytes` adds every object that existing pins retain the same way, so the
+    quota bounds what Actions keeps alive after branches are rewritten or deleted. Raises `Unavailable`
+    when Git cannot measure, so an unmeasured pin is never installed.
+    """
+    live = ("--not", f"--exclude={PIN_REF_PREFIX}*", "--all")
+    try:
+        own = set(_rev_list_objects(repo, *tips, *live))
+        retained = _rev_list_objects(repo, *tips, f"--glob={PIN_REF_PREFIX}*", *live)
+        sizes = {}
+        if retained:
+            out = git(
+                "cat-file",
+                "--batch-check=%(objectname) %(objectsize)",
+                body=("\n".join(retained) + "\n").encode("ascii"),
+                repo=repo,
+                timeout=10,
+                limit=GIT_LIMIT,
+            )
+            for line in out.decode("ascii").splitlines():
+                oid, _, size = line.partition(" ")
+                sizes[oid] = int(size)
+    except (GitFailure, GitTimeout, Problem, OSError, ValueError, UnicodeDecodeError) as err:
+        raise Unavailable("Actions source retention") from err
+    if any(oid not in sizes for oid in retained):
+        raise Unavailable("Actions source retention")
+    return sum(sizes[oid] for oid in own if oid in sizes), sum(sizes.values())
 
 
 def pin_source_commit(
@@ -390,18 +411,9 @@ def pin_source_commit(
             tree_oid = git("rev-parse", "--verify", f"{commit_oid}^{{tree}}", repo=repo, timeout=2).decode("ascii").strip()
         except (GitFailure, GitTimeout, Problem, OSError):
             tree_oid = ""
-    byte_est = _estimate_commit_bytes(repo, commit_oid)
-    if tag_oid and tag_oid != commit_oid:
-        try:
-            tag_sz = int(git("cat-file", "-s", tag_oid, repo=repo, timeout=2).decode("ascii").strip())
-            byte_est += max(256, tag_sz)
-        except (GitFailure, GitTimeout, Problem, OSError, ValueError):
-            byte_est += 256
-    used = (
-        ActionSourcePin.objects.filter(repo=repo, purged=False).aggregate(t=Sum("byte_length"))["t"]
-        or 0
-    )
-    if used + byte_est > MAX_SOURCE_BYTES_PER_REPO:
+    tips = [commit_oid] + ([tag_oid] if tag_oid and tag_oid != commit_oid else [])
+    byte_est, retained_total = _measure_pin_retention(repo, tips)
+    if retained_total > MAX_SOURCE_BYTES_PER_REPO:
         raise Limit()
 
     expires = timezone.now() + timedelta(days=SOURCE_RETENTION_DAYS)
@@ -433,12 +445,45 @@ def pin_source_commit(
     return pin
 
 
+def _ref_target(repo, ref):
+    try:
+        out = git("rev-parse", "--verify", "--quiet", ref, repo=repo, timeout=2, missing_ok=True)
+    except (GitFailure, GitTimeout, Problem, OSError):
+        return ""
+    oid = (out or b"").decode("ascii", "replace").strip()
+    return oid if OID_RE.fullmatch(oid) else ""
+
+
+def ensure_pin_refs(repo, pin, *, tag_oid=""):
+    """Verify that `pin`'s private refs point at its commit (and `tag_oid`), repairing them when absent.
+
+    A pin row is committed before its refs are written, so a crash between the two leaves a row without
+    a ref. Recovery must not trust the row alone. Marks the pin purged and raises `Unavailable` when the
+    objects are gone or the refs cannot be written.
+    """
+    if not pin.pin_ref:
+        raise Unavailable("Actions source retention")
+    wanted = [(pin.pin_ref, pin.commit_oid)]
+    if tag_oid and OID_RE.fullmatch(tag_oid) and tag_oid != pin.commit_oid:
+        wanted.append((f"{pin.pin_ref}-tag", tag_oid))
+    try:
+        for ref, oid in wanted:
+            if _ref_target(repo, ref) != oid:
+                git("update-ref", ref, oid, repo=repo, timeout=3)
+    except (GitFailure, GitTimeout, Problem, OSError) as err:
+        logger.warning("Failed to repair private Actions source pin %s: %s", pin.pin_ref, err)
+        ActionSourcePin.objects.filter(pk=pin.pk).update(purged=True)
+        raise Unavailable("Actions source retention") from err
+    return pin
+
+
 def has_pinned_source(repo, commit_oid):
-    """Return True if an unpurged source pin or live Git object exists for `commit_oid`."""
+    """Return True if a verified pin ref or a live Git object exists for `commit_oid`."""
     if not OID_RE.fullmatch(commit_oid or ""):
         return False
-    if ActionSourcePin.objects.filter(repo=repo, commit_oid=commit_oid, purged=False).exists():
-        return True
+    for pin in ActionSourcePin.objects.filter(repo=repo, commit_oid=commit_oid, purged=False).exclude(pin_ref=""):
+        if _ref_target(repo, pin.pin_ref) == commit_oid:
+            return True
     try:
         git("cat-file", "-e", f"{commit_oid}^{{commit}}", repo=repo, timeout=2)
         return True
@@ -468,6 +513,9 @@ def expire_pins(*, repo=None, limit=32):
             Q(peeled_commit=pin.commit_oid)
             | Q(after_oid=pin.commit_oid)
             | Q(head_oid=pin.commit_oid)
+            | Q(before_oid=pin.commit_oid)
+            | Q(base_oid=pin.commit_oid)
+            | Q(payload__default_oid=pin.commit_oid)
         ).exists()
         if event_pending:
             continue

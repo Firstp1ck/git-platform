@@ -787,9 +787,16 @@ def finish_receive(work, *, accept_gap=False):
 
     # Install private source pins BEFORE clearing ActionPendingReceive so any I/O failure leaves a recovery blocker!
     for ev_obj, pin_ref_name, commit_oid, tag_oid in pins_to_install:
-        if repo.action_source_pins.filter(event=ev_obj, commit_oid=commit_oid, purged=False).exists():
-            continue
+        existing = (
+            repo.action_source_pins.filter(event=ev_obj, commit_oid=commit_oid, purged=False)
+            .exclude(pin_ref="")
+            .first()
+        )
         try:
+            if existing is not None:
+                # A previous attempt may have committed the row and crashed before writing its refs.
+                sources.ensure_pin_refs(repo, existing, tag_oid=tag_oid)
+                continue
             sources.pin_source_commit(
                 repo,
                 event=ev_obj,
@@ -963,14 +970,17 @@ def _resolve_event_source(work, ev):
     """Resolve exact commit, filter ref, and bounded diff info for one event under the writer lock."""
     repo = work.repo
     payload = ev.payload or {}
-    default_ref, default_oid = sources.default_branch_info(repo)
+    # Only event-time captures are trusted: a live default tip would let a later push, or a recreated
+    # default branch, change which commit an older event runs.
+    default_ref = str(payload.get("default_branch") or "")
+    default_oid = str(payload.get("default_oid") or "")
 
     if ev.event_name == "push":
         if payload.get("non_commit"):
             return {"ok": False, "reason": "non_commit_ref_rejected"}
         change_kind = payload.get("change_kind") or ev.action
         if change_kind == "deleted":
-            src_oid = payload.get("default_oid") or default_oid
+            src_oid = default_oid
             if not sources.OID_RE.fullmatch(src_oid or ""):
                 return {"ok": False, "reason": "missing_default_branch"}
             return {
@@ -998,7 +1008,7 @@ def _resolve_event_source(work, ev):
         if ev.ref.startswith("refs/tags/"):
             diff_info = {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False}
         elif change_kind == "created":
-            captured_default_oid = payload.get("default_oid") or default_oid
+            captured_default_oid = default_oid
             diff_info = sources.diff_changed_files(
                 repo, mode="new_branch", after_oid=commit_oid, default_oid=captured_default_oid
             )
@@ -1070,7 +1080,7 @@ def _resolve_event_source(work, ev):
             if retained is not None and sources.OID_RE.fullmatch(retained.commit_oid or ""):
                 commit_oid = retained.commit_oid
         if not commit_oid:
-            commit_oid = ev.peeled_commit or ev.after_oid or ev.head_oid or default_oid
+            commit_oid = ev.peeled_commit or ev.after_oid or ev.head_oid
         if not sources.OID_RE.fullmatch(commit_oid or ""):
             return {"ok": False, "reason": "closed_pr_source_unavailable"}
         return {
@@ -1084,7 +1094,7 @@ def _resolve_event_source(work, ev):
     if ev.event_name == "workflow_run":
         # Per GitHub Actions event table: workflow_run always evaluates workflow/source on the default branch,
         # while filtering branches against the producing run's head_branch.
-        commit_oid = payload.get("default_oid") or default_oid or ev.peeled_commit
+        commit_oid = default_oid or ev.peeled_commit
         if not sources.OID_RE.fullmatch(commit_oid or ""):
             return {"ok": False, "reason": "missing_default_branch"}
         wf_path = str(payload.get("workflow_path") or "")
@@ -1103,7 +1113,7 @@ def _resolve_event_source(work, ev):
             },
         }
 
-    commit_oid = ev.peeled_commit or payload.get("default_oid") or default_oid
+    commit_oid = ev.peeled_commit or default_oid
     if not sources.OID_RE.fullmatch(commit_oid or ""):
         return {"ok": False, "reason": "missing_default_branch"}
     return {

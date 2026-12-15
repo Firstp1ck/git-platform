@@ -763,12 +763,14 @@ jobs:
         repo_git("cat-file", "-e", orig_tag_oid, repo=self.repo_row)
         repo_git("cat-file", "-e", ann_ev.peeled_commit, repo=self.repo_row)
 
-        # 9. Source quota measures retained blob sizes (2 MiB blob -> byte_length >= 2 MiB)
+        # 9. Source quota charges only what pins retain beyond ordinary refs: main still holds the 2 MiB
+        # blob, so this pin adds nothing. History retained after branch deletion is covered by the
+        # round-2 regression test.
         big_oid = self.commit_files({"big.bin": "Z" * (2 * 1024 * 1024)}, "add 2MB blob")
         big_pin = actions_sources.pin_source_commit(
             self.repo_row, event=None, ref="refs/heads/main", commit_oid=big_oid
         )
-        self.assertGreaterEqual(big_pin.byte_length, 2 * 1024 * 1024)
+        self.assertLess(big_pin.byte_length, 2 * 1024 * 1024)
 
         # 10. Full action_event_immutable trigger protects payload, visibility_version, origin_run_id
         for sql, params in (
@@ -828,3 +830,99 @@ jobs:
         actions_events.process_events(limit=32)
         ev_33 = ActionEvent.objects.get(repo=repos_extra[32], origin_op="fair-b1-32")
         self.assertEqual(ev_33.status, "processed")
+
+    def test_m3_round2_review_regressions(self):
+        """Regressions for M3 Round 2: event-time default tips, history quota, expiry guards, pin recovery."""
+        from hosting.errors import Limit
+        from hosting.git import git as repo_git
+
+        def ref_target(ref):
+            out = repo_git("rev-parse", "--verify", "--quiet", ref, repo=self.repo_row, missing_ok=True)
+            return (out or b"").decode().strip()
+
+        c1 = self.commit_files(
+            {".github/workflows/tag.yml": TAG_AND_PR_WORKFLOW, "src/a.txt": "v1\n"}, "seed"
+        )
+        self.approve(".github/workflows/tag.yml", c1)
+
+        # Finding 3: an event captured while the default branch is missing never adopts a later tip.
+        git(self.bare, "update-ref", "-d", "refs/heads/main")
+        missing_ev = actions_events.capture_sql_event(
+            self.repo_row, "issues", "opened", "r2-missing-default", actor=self.owner_user, force_capture=True
+        )
+        self.assertEqual(missing_ev.peeled_commit, "")
+        git(self.bare, "update-ref", "refs/heads/main", c1)
+        with locked(self.repo_row) as work:
+            resolved = actions_events._resolve_event_source(work, missing_ev)
+        self.assertEqual(resolved, {"ok": False, "reason": "missing_default_branch"})
+
+        # Finding 7: the quota measures full retained history, not only the pinned tip tree.
+        git(self.work, "checkout", "-b", "bigtmp")
+        self.commit_files({"big.bin": "Q" * (2 * 1024 * 1024)}, "add big blob", branch="bigtmp")
+        (self.work / "big.bin").unlink()
+        tip = self.commit_files({}, "drop big blob", branch="bigtmp")
+        git(self.work, "checkout", "main")
+        git(self.bare, "update-ref", "-d", "refs/heads/bigtmp")
+        with patch.object(actions_sources, "MAX_SOURCE_BYTES_PER_REPO", 1024 * 1024):
+            with self.assertRaises(Limit):
+                actions_sources.pin_source_commit(self.repo_row, event=None, ref="refs/heads/bigtmp", commit_oid=tip)
+        self.assertFalse(ActionSourcePin.objects.filter(repo=self.repo_row, commit_oid=tip).exists())
+        hist_pin = actions_sources.pin_source_commit(
+            self.repo_row, event=None, ref="refs/heads/bigtmp", commit_oid=tip
+        )
+        self.assertGreaterEqual(hist_pin.byte_length, 2 * 1024 * 1024)
+        # Existing pins count toward the total, so a second small pin is refused once the quota is full.
+        with patch.object(actions_sources, "MAX_SOURCE_BYTES_PER_REPO", 1024 * 1024):
+            with self.assertRaises(Limit):
+                actions_sources.pin_source_commit(self.repo_row, event=None, ref="refs/heads/main", commit_oid=c1)
+
+        # Finding 6: expiry keeps a pin that a pending event still needs through before/base/default OIDs.
+        ActionSourcePin.objects.filter(pk=hist_pin.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+        for field, kwargs in (
+            ("before_oid", {"before_oid": tip, "after_oid": c1, "peeled_commit": c1, "ref": "refs/heads/x"}),
+            ("base_oid", {"base_oid": tip, "head_oid": c1}),
+            ("payload.default_oid", {"payload": {"default_oid": tip}}),
+        ):
+            with self.subTest(field=field):
+                ev = actions_events.capture_sql_event(
+                    self.repo_row, "push", "updated", f"r2-expiry-{field}", actor=self.owner_user,
+                    force_capture=True, **kwargs,
+                )
+                self.assertEqual(actions_sources.expire_pins(repo=self.repo_row), 0)
+                self.assertEqual(ref_target(hist_pin.pin_ref), tip)
+                ActionEvent.objects.filter(pk=ev.pk).update(status="processed")
+        self.assertEqual(actions_sources.expire_pins(repo=self.repo_row), 1)
+        self.assertEqual(ref_target(hist_pin.pin_ref), "")
+
+        # Finding 15: a crash after the pin row commits but before its refs exist is repaired on recovery.
+        class Crash(BaseException):
+            pass
+
+        real_git = actions_sources.git
+
+        def crashing_git(*args, **kwargs):
+            if args and args[0] == "update-ref":
+                raise Crash()
+            return real_git(*args, **kwargs)
+
+        with locked(self.repo_row) as work:
+            cap = actions_events.begin_receive(self.repo_row, actor=self.owner_user)
+            actions_events.persist_pending_receive(self.repo_row, cap)
+            git(self.work, "tag", "-a", "v7.0.0", "-m", "crash tag")
+            git(self.work, "push", "origin", "refs/tags/v7.0.0")
+            with patch("hosting.actions.sources.git", side_effect=crashing_git):
+                with self.assertRaises(Crash):
+                    actions_events.finish_receive(work, accept_gap=False)
+            self.assertTrue(ActionPendingReceive.objects.filter(repo=self.repo_row).exists())
+            torn = ActionSourcePin.objects.get(repo=self.repo_row, event__ref="refs/tags/v7.0.0", purged=False)
+            self.assertEqual(ref_target(torn.pin_ref), "")
+            self.assertFalse(actions_sources.has_pinned_source(self.repo_row, "f" * 40))
+
+            actions_events.finish_receive(work, accept_gap=False)
+        self.assertFalse(ActionPendingReceive.objects.filter(repo=self.repo_row).exists())
+        tag_ev = ActionEvent.objects.get(repo=self.repo_row, event_name="push", ref="refs/tags/v7.0.0")
+        self.assertEqual(ref_target(torn.pin_ref), tag_ev.peeled_commit)
+        self.assertEqual(ref_target(f"{torn.pin_ref}-tag"), tag_ev.after_oid)
+        self.assertEqual(
+            ActionSourcePin.objects.filter(repo=self.repo_row, event=tag_ev, purged=False).count(), 1
+        )
