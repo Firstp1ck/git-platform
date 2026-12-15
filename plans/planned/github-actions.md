@@ -877,6 +877,8 @@ On 16 December 2026, M5b (concurrency groups, checklist item 30) landed on `feat
 
   Four regression tests fail on `d4e7fba` and pass after the fix. The fix also broke an import cycle (`concurrency` read a `graph` constant at import time) that only the parallel suite exposed. After the fix: the full hosting suite (510 tests, 28 skipped), `makemigrations --check --dry-run` and 217 offline validation tests.
 
+  Round 2 (Sol, at `929c532`): BLOCKED (98/100). Fixes 1, 3 and 4 were confirmed; fix 2 was partial. The deadline scan took the oldest `limit × 4` waiting jobs by run creation and only then skipped runs whose workflow group was acquired recently, so four old runs that started late hid an overdue one until their own deadlines. Accepted: the scan now filters on the actual deadline start in SQL. Its regression test fails on `929c532` and passes after the fix; the full hosting suite passed (511 tests, 28 skipped). This closes the M5b review (two rounds).
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.

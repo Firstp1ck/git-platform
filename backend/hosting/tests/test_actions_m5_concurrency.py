@@ -456,3 +456,64 @@ class ActionsM5ConcurrencyReviewTests(ConcurrencyHelpers, LandingCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(concurrency.sweep(limit=1), 1)
         self.assertEqual(self.slot(victim).status, "released")
+
+
+class ActionsM5ConcurrencyRound2Tests(ConcurrencyHelpers, LandingCase):
+    """Regression for the M5b Sol round-2 review finding."""
+
+    def test_deadline_scan_is_not_filled_by_runs_that_started_late(self):
+        from hosting.actions import graph as actions_graph
+
+        now = timezone.now()
+        long_pool = actions_workers.enroll_pool(
+            name="long-pool",
+            labels=["ubuntu-latest"],
+            eligible_repos=[self.repo_row.pk],
+            image_digest=self.pool.image_digest,
+            enabled=True,
+            job_timeout_seconds=21600,
+            run_timeout_seconds=21600,
+        )
+        _sup, long_token = actions_workers.enroll_supervisor(long_pool, "sup-long", machine_id="m-durable")
+        shared = "    concurrency:\n      group: shared\n      queue: max\n"
+        holder_pol, holder_commit = self.approved(workflow("Holder", "", job_concurrency=shared), "holder.yml")
+        self.pool.enabled = False
+        self.pool.save(update_fields=["enabled"])
+        with mock.patch("django.utils.timezone.now", return_value=now - timedelta(hours=5)), override_settings(
+            ACTIONS_ENABLED=True
+        ):
+            self.run_once(holder_pol, holder_commit)
+            claimed = self.poll(long_token, "sc-holder")
+            self.observe(long_token, claimed, "sc-holder", [])
+        self.pool.enabled = True
+        self.pool.save(update_fields=["enabled"])
+        # Four runs created four hours ago acquire their workflow groups only now, so their
+        # deadlines are far off; they sort ahead of the overdue victim by creation time.
+        owners, late = [], []
+        for i in range(4):
+            pol, commit = self.approved(
+                workflow("Late", f"concurrency: late-{i}\n", job_concurrency=shared), f"late-{i}.yml"
+            )
+            with mock.patch("django.utils.timezone.now", return_value=now - timedelta(hours=4, seconds=1)):
+                owners.append(self.run_once(pol, commit))
+            with mock.patch("django.utils.timezone.now", return_value=now - timedelta(hours=4)):
+                late.append(self.run_once(pol, commit))
+        victim_pol, victim_commit = self.approved(
+            workflow("Victim", "concurrency: victim-${{ github.run_id }}\n", job_concurrency=shared), "victim.yml"
+        )
+        with mock.patch("django.utils.timezone.now", return_value=now - timedelta(hours=2, seconds=1)):
+            victim = self.run_once(victim_pol, victim_commit)
+        with mock.patch("django.utils.timezone.now", return_value=now), self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                for owner in owners:
+                    actions_graph.request_run_cancel(owner, now)
+                    actions_graph.refresh_attempt(owner)
+        self.assertTrue(all(concurrency.run_started_at(a) == now for a in late))
+        self.assertEqual(self.slot(victim, self.rows(victim)[0]).status, "pending")
+        JobAttempt.objects.filter(claim_id=claimed["claim_id"]).update(lease_expires_at=now + timedelta(seconds=30))
+        with override_settings(ACTIONS_ENABLED=True), mock.patch(
+            "django.utils.timezone.now", return_value=now
+        ), self.captureOnCommitCallbacks(execute=True):
+            actions_workers.reconcile(limit=1)
+        job = self.rows(victim)[0]
+        self.assertEqual((job.status, job.reason), ("failed", "run_timeout"))

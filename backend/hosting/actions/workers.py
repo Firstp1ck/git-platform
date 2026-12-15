@@ -858,7 +858,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
 
     if _has_budget():
         # Jobs waiting for a job-level group are invisible to polls, so their run deadline is
-        # enforced here. A run's deadline never starts before it was created, which bounds the scan.
+        # enforced here.
         pool_ids = (
             ActionJob.objects.filter(status="waiting", concurrency_slots__status="pending")
             .values_list("pool_id", flat=True)
@@ -875,6 +875,12 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 pool=pool,
                 concurrency_slots__status="pending",
                 attempt__created_at__lte=started_cutoff,
+            ).exclude(
+                # A run's deadline starts when it acquired its workflow group; filtering on it here
+                # keeps runs that started late from filling the scan window ahead of overdue ones.
+                attempt_id__in=concurrency.ActionConcurrency.objects.filter(
+                    job__isnull=True, acquired_at__gt=started_cutoff
+                ).values("attempt_id")
             )
             if repo is not None:
                 overdue = overdue.filter(repo=repo)
