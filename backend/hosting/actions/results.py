@@ -161,11 +161,17 @@ def _eval_control_expr(expr, ctx):
             lhs, _, rhs = expr.partition(op)
             lv = _eval_control_expr(lhs, ctx)
             rv = _eval_control_expr(rhs, ctx)
+            if lv is None or rv is None:
+                return None
             eq = str(lv) == str(rv)
             return eq if op == "==" else not eq
     parts = expr.split(".")
     if len(parts) == 2 and parts[0] == "inputs":
         return ctx["inputs"].get(parts[1], "")
+    if len(parts) == 2 and parts[0] == "runner":
+        return ctx["runner"].get(parts[1], "")
+    if len(parts) == 2 and parts[0] == "github":
+        return ctx["github"].get(parts[1], "")
     if len(parts) == 4 and parts[0] == "steps" and parts[2] == "outputs":
         return (ctx["steps"].get(parts[1]) or {}).get("outputs", {}).get(parts[3], "")
     if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("outcome", "conclusion"):
@@ -191,8 +197,16 @@ def _can_skip_step(job, spec, prior_steps, cancelled):
                 "conclusion": s.conclusion,
                 "outputs": s.outputs or {},
             }
+    plan = job.plan or {}
     ctx = {
-        "inputs": (job.plan or {}).get("inputs") or {},
+        "inputs": plan.get("inputs") or {},
+        "runner": {"os": "Linux", "arch": "X64"},
+        "github": {
+            "event_name": "workflow_dispatch",
+            "sha": plan.get("source_commit") or "",
+            "workflow": plan.get("workflow_path") or "",
+            "job": plan.get("job_id") or "",
+        },
         "steps": steps_ctx,
         "failed": failed,
         "cancelled": cancelled,

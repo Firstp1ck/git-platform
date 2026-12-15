@@ -2,11 +2,22 @@
 
 import json
 import socket
+from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
 from hosting.actions import workers
 from hosting.errors import Problem
+
+
+def default_machine_id():
+    """Return the durable host machine identity matching workers.actions.supervisor.default_machine_id()."""
+    mid_file = Path("/etc/machine-id")
+    if mid_file.is_file():
+        raw = mid_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if raw:
+            return f"{socket.gethostname()}-{raw[:16]}"
+    return socket.gethostname()
 
 
 class Command(BaseCommand):
@@ -34,7 +45,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--machine-id",
             default="",
-            help="Durable machine identity bound to the enrolled supervisor (defaults to hostname).",
+            help="Durable machine identity bound to the enrolled supervisor (defaults to host machine-id).",
         )
 
     def handle(self, *args, **options):
@@ -63,7 +74,7 @@ class Command(BaseCommand):
             )
             output = {"pool": pool.name, "enabled": pool.enabled, "labels": pool.labels}
             if options["supervisor"]:
-                machine_id = options["machine_id"].strip() or socket.gethostname()
+                machine_id = options["machine_id"].strip() or default_machine_id()
                 sup, raw_token = workers.enroll_supervisor(
                     pool, options["supervisor"], machine_id=machine_id
                 )

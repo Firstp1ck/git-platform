@@ -113,6 +113,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 """
 
+M2_CONDITIONAL_SKIP_WORKFLOW = """name: Conditional Skips
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - id: s1
+        name: Non-linux skip
+        if: runner.os != 'Linux'
+        run: echo never
+      - id: s2
+        name: Dynamic env skip
+        if: env.DYNAMIC_FLAG == 'yes'
+        run: echo never
+      - id: s3
+        name: Linux must run
+        if: runner.os == 'Linux'
+        run: echo must-run
+"""
+
 M2_JOB_IF_WORKFLOW = """name: Job If
 on:
   workflow_dispatch:
@@ -826,7 +847,7 @@ class ActionsM2ControlPlaneTests(LandingCase):
             self.assertEqual(perm_denied.status_code, 409)
             self.assertEqual(perm_denied.json()["code"], "actions_permit_denied")
 
-            # 2. Permit replay MUST revalidate current pool & authority (disabled pool blocks replay)
+            # 2. Permit replay MUST revalidate current pool & eligibility (disabled pool OR removed eligible_repos blocks replay)
             run_rep = self.dispatch(pol["id"], ref=c1, inputs={}).json()
             rep_claim = self.sup_post(
                 tok_a,
@@ -854,6 +875,128 @@ class ActionsM2ControlPlaneTests(LandingCase):
             self.assertEqual(p_replay_blocked.status_code, 409)
             self.assertEqual(p_replay_blocked.json()["code"], "actions_permit_denied")
             ActionPool.objects.filter(pk=pool_a.pk).update(enabled=True)
+
+            # Removing eligible_repos via enroll_pool (updating policy_revision) revokes issued permit replay
+            run_elig = self.dispatch(pol["id"], ref=c1, inputs={}).json()
+            elig_claim = self.sup_post(
+                tok_a,
+                "/api/v1/actions/supervisor/poll",
+                {
+                    "machine_id": "m-a",
+                    "scope_id": "sc-elig",
+                    "image_digest": IMAGE_DIGEST,
+                    "protocol_version": 1,
+                    "enforcement": _valid_enforcement(memory_mib=1024),
+                },
+            ).json()["job"]
+            p_elig = self.sup_post(
+                tok_a,
+                f"/api/v1/actions/supervisor/claims/{elig_claim['claim_id']}/permit",
+                {"message_id": "elig-pm"},
+            )
+            self.assertEqual(p_elig.status_code, 200)
+            old_rev = ActionPool.objects.get(pk=pool_a.pk).policy_revision
+            pool_a = actions_workers.enroll_pool(
+                name="pool-a",
+                labels=["ubuntu-latest"],
+                eligible_repos=[],
+                image_digest=IMAGE_DIGEST,
+                enabled=True,
+                memory_mib=2048,
+                job_timeout_seconds=10,
+                setup_timeout_seconds=10,
+                cleanup_timeout_seconds=5,
+            )
+            self.assertNotEqual(pool_a.policy_revision, old_rev)
+            p_elig_blocked = self.sup_post(
+                tok_a,
+                f"/api/v1/actions/supervisor/claims/{elig_claim['claim_id']}/permit",
+                {"message_id": "elig-pm"},
+            )
+            self.assertEqual(p_elig_blocked.status_code, 409)
+            self.assertEqual(p_elig_blocked.json()["code"], "actions_permit_denied")
+            pool_a = actions_workers.enroll_pool(
+                name="pool-a",
+                labels=["ubuntu-latest"],
+                eligible_repos=[self.repo_row.pk],
+                image_digest=IMAGE_DIGEST,
+                enabled=True,
+                memory_mib=2048,
+                job_timeout_seconds=10,
+                setup_timeout_seconds=10,
+                cleanup_timeout_seconds=5,
+            )
+
+            # 2b. Valid conditional skips (runner.os != 'Linux', dynamic env.*) succeed; false skip (runner.os == 'Linux') fails
+            c_cond = self.commit_files(
+                {".github/workflows/cond.yml": M2_CONDITIONAL_SKIP_WORKFLOW}, "add cond"
+            )
+            pol_cond = self.approve(".github/workflows/cond.yml", c_cond)
+            r_cond = self.dispatch(pol_cond["id"], ref=c_cond, inputs={}).json()
+            cl_cond = self.sup_post(
+                tok_a,
+                "/api/v1/actions/supervisor/poll",
+                {
+                    "machine_id": "m-a",
+                    "scope_id": "sc-cond",
+                    "image_digest": IMAGE_DIGEST,
+                    "protocol_version": 1,
+                    "enforcement": _valid_enforcement(memory_mib=1024),
+                },
+            ).json()["job"]
+            pm_cond = self.sup_post(
+                tok_a,
+                f"/api/v1/actions/supervisor/claims/{cl_cond['claim_id']}/permit",
+                {"message_id": "pm-cond"},
+            ).json()
+
+            def cond_obs(seq, kind, payload):
+                return self.sup_post(
+                    tok_a,
+                    f"/api/v1/actions/supervisor/claims/{cl_cond['claim_id']}/observe",
+                    {
+                        "sequence": seq,
+                        "message_id": f"cm-{seq}",
+                        "kind": kind,
+                        "job_digest": cl_cond["job_digest"],
+                        "machine_id": "m-a",
+                        "scope_id": "sc-cond",
+                        "payload": payload,
+                    },
+                )
+
+            self.assertEqual(cond_obs(1, "launch_ack", {"permit_id": pm_cond["permit_id"]}).status_code, 200)
+            self.assertEqual(cond_obs(2, "step_skip", {"ordinal": 1, "phase": "main"}).status_code, 200)
+            self.assertEqual(cond_obs(3, "step_skip", {"ordinal": 2, "phase": "main"}).status_code, 200)
+            # Step 3 has `if: runner.os == 'Linux'` which evaluates True on Linux -> cannot be skipped!
+            bad_s3 = cond_obs(4, "step_skip", {"ordinal": 3, "phase": "main"})
+            self.assertEqual(bad_s3.status_code, 409)
+            self.assertEqual(bad_s3.json()["code"], "actions_invalid_step_skip")
+            actions_workers.resolve_recovery(
+                ActionJob.objects.get(attempt__run_id=r_cond["id"]).pk,
+                cleanup_proof=_valid_cleanup_proof("m-a", "sc-cond"),
+                outcome="failed",
+            )
+
+            # 2c. Default machine_id in enroll_actions_pool matches supervisor.default_machine_id()
+            from workers.actions.supervisor import default_machine_id as sup_default_machine_id
+
+            out_enroll = io.StringIO()
+            call_command(
+                "enroll_actions_pool",
+                "pool-default-mid",
+                "--image-digest",
+                IMAGE_DIGEST,
+                "--labels",
+                "ubuntu-latest",
+                "--repos",
+                str(self.repo_row.pk),
+                "--supervisor",
+                "sup-default-mid",
+                stdout=out_enroll,
+            )
+            enrolled_default = json.loads(out_enroll.getvalue())
+            self.assertEqual(enrolled_default["machine_id"], sup_default_machine_id())
 
             # 3. Unmatched step_end and unjustified step_skip both enter recovery_required (409)
             for mode in ("unmatched_end", "unjustified_skip", "overwrite_step"):
@@ -1327,12 +1470,18 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                 {"vcpus": 1, "memory_mib": 256, "pids_max": 64, "scratch_mib": 1},
             )
             try:
-                # 1. Step attempts to tamper with /gp-script/run.sh (must fail read-only),
-                #    plants a symlink in /workspace/sub -> /etc, and swaps /gp-cmd/env -> /etc/hostname.
+                # 1. Step verifies:
+                #    - /workspace is a kernel-enforced tmpfs
+                #    - unmeasured host binaries like /usr/bin/python3 are absent from default rootfs
+                #    - /gp-script/run.sh is read-only
+                #    - symlinked /gp-cmd/env -> /etc/hostname does not leak host data
+                #    - /workspace/sub -> /etc symlink cannot be traversed by next step
                 rc1, sig1, out1, files1, _canc1 = ws.run_shell_step(
                     ordinal=1,
                     shell="bash",
                     script=(
+                        'test "$(stat -f -c %T /workspace)" = "tmpfs"\n'
+                        'test ! -e /usr/bin/python3\n'
                         "if echo hacked >> /gp-script/run.sh 2>/dev/null; then exit 99; fi\n"
                         "ln -s /etc /workspace/sub\n"
                         "rm -f /gp-cmd/env && ln -s /etc/hostname /gp-cmd/env\n"
@@ -1347,7 +1496,7 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                 self.assertEqual(files1["GITHUB_ENV"], "")
                 self.assertEqual(files1["GITHUB_OUTPUT"].strip(), "SAFE=ok")
 
-                # 2. Next step with working_directory="sub" MUST refuse symlink traversal on host
+                # 2. Next step with working_directory="sub" MUST refuse symlink traversal inside workspace
                 rc2, _sig2, out2, _files2, _canc2 = ws.run_shell_step(
                     ordinal=2,
                     shell="bash",
@@ -1359,15 +1508,19 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                 self.assertEqual(rc2, 126)
                 self.assertIn("confinement error", out2)
 
-                # 3. Exceeding 1 MiB scratch limit in /workspace is terminated with exit 125 (or SIGXFSZ)
+                # 3. Kernel-enforced aggregate 1 MiB tmpfs scratch limit on /workspace fails immediately with ENOSPC
                 rc3, sig3, out3, _files3, _canc3 = ws.run_shell_step(
                     ordinal=3,
                     shell="bash",
-                    script="dd if=/dev/zero of=/workspace/big1 bs=1024 count=700 2>/dev/null; dd if=/dev/zero of=/workspace/big2 bs=1024 count=700 2>/dev/null; sleep 0.3\n",
+                    script=(
+                        "dd if=/dev/zero of=/workspace/big1 bs=1024 count=650 2>/dev/null\n"
+                        "dd if=/dev/zero of=/workspace/big2 bs=1024 count=650\n"
+                    ),
                     env={},
                     timeout_seconds=15,
                 )
-                self.assertTrue(rc3 == 125 or sig3 == signal.SIGXFSZ, f"rc={rc3} sig={sig3} out={out3}")
+                self.assertNotEqual(rc3, 0, f"expected kernel ENOSPC failure, got rc=0 out={out3}")
+                self.assertIn("No space left on device", out3)
             finally:
                 proof = ws.teardown()
                 self.assertTrue(proof["workspace_removed"])
@@ -1397,29 +1550,60 @@ class ActionsM2ConfinementSecurityTests(unittest.TestCase):
                         rootfs_dir=rootfs,
                     )
 
-    def test_teardown_fails_closed_when_systemctl_fails_or_returns_empty(self):
+    def test_teardown_fails_closed_on_incomplete_properties_errors_and_timeout(self):
         from unittest.mock import patch
 
         from workers.actions.confinement import IsolatedJobWorkspace
 
+        bad_responses = (
+            ("empty_ok", subprocess.CompletedProcess(["systemctl"], 0, stdout="", stderr="")),
+            ("error_rc", subprocess.CompletedProcess(["systemctl"], 1, stdout="", stderr="bus error")),
+            (
+                "missing_control_group",
+                subprocess.CompletedProcess(
+                    ["systemctl"], 0, stdout="LoadState=loaded\nActiveState=inactive\n", stderr=""
+                ),
+            ),
+            (
+                "empty_load_state",
+                subprocess.CompletedProcess(
+                    ["systemctl"],
+                    0,
+                    stdout="LoadState=\nActiveState=inactive\nSubState=dead\nControlGroup=\n",
+                    stderr="",
+                ),
+            ),
+            (
+                "bad_control_group",
+                subprocess.CompletedProcess(
+                    ["systemctl"],
+                    0,
+                    stdout="LoadState=loaded\nActiveState=inactive\nSubState=dead\nControlGroup=relative/path\n",
+                    stderr="",
+                ),
+            ),
+        )
+        for label, resp in bad_responses:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                os.chmod(tmp, 0o700)
+                ws = IsolatedJobWorkspace(tmp, f"claim-fc-{label[:8]}", f"scope-{label}", {})
+                ws._units_launched.append(f"gp-act-{label}.scope")
+                with patch("workers.actions.confinement.subprocess.run", return_value=resp):
+                    proof = ws.teardown()
+                self.assertFalse(proof["scope_stopped"], proof)
+                self.assertEqual(proof["residual_processes"], -1, proof)
+
+        # Slow shutil.rmtree exceeding cleanup timeout MUST fail closed
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o700)
-            ws = IsolatedJobWorkspace(tmp, "claim-fail-closed-1234", "scope-fc-1", {})
-            ws._units_launched.append("gp-act-fake.scope")
+            ws_slow = IsolatedJobWorkspace(tmp, "claim-slow-rm-1234", "scope-slow-1", {})
 
-            empty_ok = subprocess.CompletedProcess(["systemctl"], 0, stdout="", stderr="")
-            with patch("workers.actions.confinement.subprocess.run", return_value=empty_ok):
-                proof = ws.teardown()
-            self.assertFalse(proof["scope_stopped"])
-            self.assertEqual(proof["residual_processes"], -1)
+            def _slow_rmtree(_path, **_kwargs):
+                time.sleep(0.4)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chmod(tmp, 0o700)
-            ws2 = IsolatedJobWorkspace(tmp, "claim-fail-closed-5678", "scope-fc-2", {})
-            ws2._units_launched.append("gp-act-fake2.scope")
-
-            err_res = subprocess.CompletedProcess(["systemctl"], 1, stdout="", stderr="bus error")
-            with patch("workers.actions.confinement.subprocess.run", return_value=err_res):
-                proof2 = ws2.teardown()
-            self.assertFalse(proof2["scope_stopped"])
-            self.assertEqual(proof2["residual_processes"], -1)
+            with patch("workers.actions.confinement.shutil.rmtree", side_effect=_slow_rmtree):
+                proof_slow = ws_slow.teardown(timeout_seconds=0.1)
+            self.assertTrue(proof_slow["cleanup_timed_out"], proof_slow)
+            self.assertFalse(proof_slow["workspace_removed"], proof_slow)
+            self.assertFalse(proof_slow["scope_stopped"], proof_slow)
+            self.assertEqual(proof_slow["residual_processes"], -1, proof_slow)

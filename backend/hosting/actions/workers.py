@@ -43,6 +43,8 @@ def compute_pool_policy_revision(
     name,
     tenant,
     trust_class,
+    labels,
+    eligible_repos,
     image_digest,
     protocol_version,
     egress_policy,
@@ -63,6 +65,8 @@ def compute_pool_policy_revision(
                 "name": name,
                 "tenant": tenant,
                 "trust_class": trust_class,
+                "labels": sorted(set(str(x) for x in (labels or []))),
+                "eligible_repos": sorted(set(str(x) for x in (eligible_repos or []))),
                 "image_digest": image_digest,
                 "protocol_version": int(protocol_version),
                 "egress_policy": egress_policy,
@@ -79,6 +83,15 @@ def compute_pool_policy_revision(
             }
         ).encode("utf-8")
     )
+
+
+def _pool_allows_job(pool, job):
+    if job.runner_label not in (pool.labels or []):
+        return False
+    eligible = pool.eligible_repos or []
+    if "*" in eligible:
+        return True
+    return job.repo_id in {int(r) for r in eligible if str(r).isdigit()}
 
 
 def enroll_pool(
@@ -116,6 +129,8 @@ def enroll_pool(
         name=name,
         tenant=tenant,
         trust_class=trust_class,
+        labels=labels,
+        eligible_repos=eligible_repos,
         image_digest=image_digest,
         protocol_version=protocol_version,
         egress_policy=egress_policy,
@@ -542,7 +557,9 @@ def issue_permit(supervisor, claim_id, *, message_id):
             deferred_error = Problem(
                 409, "actions_permit_denied", "Launch permit denied (pool_disabled)."
             )
-        elif claim.job.pool_policy_revision != claim.pool.policy_revision:
+        elif claim.job.pool_policy_revision != claim.pool.policy_revision or not _pool_allows_job(
+            claim.pool, claim.job
+        ):
             _deny_unconsumed_claim(claim, now, "pool_policy_changed", publish_cancel=False)
             deferred_error = Problem(
                 409, "actions_permit_denied", "Launch permit denied (pool_policy_changed)."
