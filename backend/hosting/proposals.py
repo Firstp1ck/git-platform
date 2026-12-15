@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Q, Sum
 
 from . import merges, reviews
+from .actions import events as actions_events
 from . import proposal_store as store
 from .access import SLUG, authorized, forbidden
 from .api import endpoint, fields, optional_fields, positive, read_snapshot
@@ -206,6 +207,24 @@ def admit(selection, user, data, pack, ref):
         size=len(pack),
         sha256=hashlib.sha256(pack).hexdigest(),
         pack=pack,
+    )
+    actions_events.capture_sql_event(
+        repo,
+        "pull_request",
+        "opened" if kind == "fork_pull" else "synchronize",
+        f"proposal:{pull.pk}:{generation}",
+        actor=user,
+        ref=f"refs/heads/{pull.base}",
+        pull_number=pull.number,
+        pull_generation=generation,
+        base_oid=data["base_oid"],
+        head_oid=data["head_oid"],
+        payload={
+            "number": pull.number,
+            "generation": generation,
+            "proposal_ref": ref,
+            "external": True,
+        },
     )
     deliver(repo, kind, pull.number, user, repo.owner_id)
     return dict(number=pull.number, generation=generation, head_oid=data["head_oid"])

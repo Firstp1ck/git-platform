@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from . import receives
+from .actions import events as actions_events
 from .access import authorized, named, principal, reauthorize
 from .api import read_snapshot
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable, invalid, missing
@@ -133,9 +134,13 @@ def smart_http(request, owner, name, endpoint, *, pk=None):
             args.extend(["-c", "receive.hideRefs=HEAD"])
             protect_branches(work, protected, args, env)
             baseline = receives.baseline(repo)
+            actions_capture = actions_events.begin_receive(
+                repo, actor=actor.user if actor else None, origin="http_receive"
+            )
             with transaction.atomic():
                 reauthorize(actor, repo, capability)
                 PendingReceive.objects.create(repo=repo, baseline=baseline)
+                actions_events.persist_pending_receive(repo, actions_capture)
             try:
                 result = git(*args, "http-backend", pass_fds=(work.fd,), **options)
             except (Problem, OSError) as error:

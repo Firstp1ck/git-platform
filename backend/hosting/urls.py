@@ -144,6 +144,8 @@ urlpatterns = [
     re_path(ACTIONS + r"\Z", actions.collection),
     re_path(ACTIONS + r"/validate\Z", actions.validate),
     re_path(ACTIONS + r"/approve\Z", actions.approve),
+    re_path(ACTIONS + r"/events\Z", actions.repo_events),
+    re_path(ACTIONS + r"/dispatches\Z", actions.repo_dispatch),
     re_path(ACTIONS + r"/runs\Z", actions.runs),
     re_path(ACTION_RUN + r"\Z", actions.run_detail),
     re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),

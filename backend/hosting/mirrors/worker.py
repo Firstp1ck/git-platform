@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .. import membership, merges, receives
+from ..actions import events as actions_events
 from ..errors import Limit, Problem
 from ..git import budget, repository_path
 from ..management.locks import exclusive
@@ -103,6 +104,11 @@ def admit(link, plan, deadline):
     preview = link.state == "checking" or link.first_sync and refs.digest(plan) != link.approval
     mutation = not preview and bool(plan["changes"])
     baseline = receives.snapshot(link.repo) if mutation and link.direction == "pull" else None
+    actions_capture = (
+        actions_events.begin_receive(link.repo, actor=link.repo.owner, origin="mirror_pull")
+        if mutation and link.direction == "pull"
+        else None
+    )
     with transaction.atomic():
         endpoint(link)
         remaining(deadline)
@@ -114,6 +120,7 @@ def admit(link, plan, deadline):
             return None
         if baseline is not None:
             PendingReceive.objects.create(repo=link.repo, baseline=baseline)
+            actions_events.persist_pending_receive(link.repo, actions_capture)
         return link.attempts.create(version=link.version, plan=plan, approval=link.approval)
 
 

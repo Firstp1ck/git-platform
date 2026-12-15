@@ -9,7 +9,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from ..errors import GIT_LIMIT, Limit, Problem, Unavailable
-from ..git import GitError, GitTimeout, git
+from ..git import GitFailure, GitTimeout, git
 from ..models import ActionAttempt, ActionSourcePin
 
 logger = logging.getLogger(__name__)
@@ -30,13 +30,13 @@ def default_branch_info(repo):
     """Resolve symbolic HEAD to `(branch_ref, commit_oid)` or `('', '')` if missing/unborn."""
     try:
         sym = git("symbolic-ref", "--quiet", "HEAD", repo=repo, timeout=2).decode("utf-8").strip()
-    except (GitError, GitTimeout, Problem, OSError):
+    except (GitFailure, GitTimeout, Problem, OSError):
         return "", ""
     if not sym.startswith("refs/heads/"):
         return "", ""
     try:
         oid = git("rev-parse", "--verify", "--quiet", f"{sym}^{{commit}}", repo=repo, timeout=2).decode("ascii").strip()
-    except (GitError, GitTimeout, Problem, OSError):
+    except (GitFailure, GitTimeout, Problem, OSError):
         return sym, ""
     return (sym, oid) if OID_RE.fullmatch(oid) else (sym, "")
 
@@ -88,7 +88,7 @@ def _is_ancestor(repo, old_commit, new_commit):
     try:
         git("merge-base", "--is-ancestor", old_commit, new_commit, repo=repo, timeout=2)
         return True
-    except GitError:
+    except GitFailure:
         return False
     except (GitTimeout, Problem, OSError):
         return False
@@ -232,7 +232,7 @@ def diff_changed_files(repo, *, mode, before_oid="", after_oid="", base_oid="", 
                     mb = git("merge-base", default_oid, after_oid, repo=repo, timeout=2).decode("ascii").strip()
                     if OID_RE.fullmatch(mb):
                         base_ref = mb
-                except GitError:
+                except GitFailure:
                     base_ref = ""
             if base_ref:
                 commits_raw = git(
@@ -248,7 +248,7 @@ def diff_changed_files(repo, *, mode, before_oid="", after_oid="", base_oid="", 
                     deepest = commits[-1].decode("ascii")
                     try:
                         parent = git("rev-parse", "--verify", "--quiet", f"{deepest}^", repo=repo, timeout=2).decode("ascii").strip()
-                    except GitError:
+                    except GitFailure:
                         parent = ""
                     diff_target = f"{parent}..{after_oid}" if OID_RE.fullmatch(parent) else f"{base_ref}..{after_oid}"
                     diff_raw = git(
@@ -279,7 +279,7 @@ def diff_changed_files(repo, *, mode, before_oid="", after_oid="", base_oid="", 
     except (GitTimeout, Limit):
         result.update(truncated=True, run_on_timeout=True, reason="diff_timeout_or_size_limit")
         return result
-    except (GitError, Problem, OSError):
+    except (GitFailure, Problem, OSError):
         result.update(unavailable=True, reason="source_object_unavailable")
         return result
 
@@ -305,7 +305,7 @@ def build_test_merge(repo, base_oid, head_oid):
         return {"ok": False, "conflict": False, "reason": "invalid_oids"}
     try:
         mt = git("merge-tree", "--write-tree", base_oid, head_oid, repo=repo, timeout=DIFF_TIMEOUT_SECONDS)
-    except GitError:
+    except GitFailure:
         return {"ok": False, "conflict": True, "reason": "merge_conflict"}
     except (GitTimeout, Problem, OSError) as err:
         return {"ok": False, "conflict": False, "reason": f"merge_unavailable:{err}"}
@@ -341,7 +341,7 @@ def build_test_merge(repo, base_oid, head_oid):
             .decode("ascii")
             .strip()
         )
-    except (GitError, GitTimeout, Problem, OSError):
+    except (GitFailure, GitTimeout, Problem, OSError):
         return {"ok": False, "conflict": False, "reason": "commit_tree_failed"}
     if not OID_RE.fullmatch(merge_oid):
         return {"ok": False, "conflict": False, "reason": "invalid_merge_oid"}
@@ -353,7 +353,7 @@ def _estimate_commit_bytes(repo, commit_oid):
     try:
         raw = git("cat-file", "-s", commit_oid, repo=repo, timeout=2).decode("ascii").strip()
         return max(512, int(raw))
-    except (GitError, GitTimeout, Problem, OSError, ValueError):
+    except (GitFailure, GitTimeout, Problem, OSError, ValueError):
         return 1024
 
 
@@ -368,7 +368,7 @@ def pin_source_commit(repo, *, event, ref, commit_oid, base_oid="", head_oid="",
     if not tree_oid:
         try:
             tree_oid = git("rev-parse", "--verify", f"{commit_oid}^{{tree}}", repo=repo, timeout=2).decode("ascii").strip()
-        except (GitError, GitTimeout, Problem, OSError):
+        except (GitFailure, GitTimeout, Problem, OSError):
             tree_oid = ""
     byte_est = _estimate_commit_bytes(repo, commit_oid)
     used = (
@@ -398,7 +398,7 @@ def pin_source_commit(repo, *, event, ref, commit_oid, base_oid="", head_oid="",
 
     try:
         git("update-ref", pin_ref, commit_oid, repo=repo, timeout=3)
-    except (GitError, GitTimeout, Problem, OSError) as err:
+    except (GitFailure, GitTimeout, Problem, OSError) as err:
         logger.warning("Failed to install private Actions source pin %s: %s", pin_ref, err)
         ActionSourcePin.objects.filter(pk=pin.pk).update(purged=True, pin_ref="")
         raise Unavailable("Actions source retention") from err
@@ -414,7 +414,7 @@ def has_pinned_source(repo, commit_oid):
     try:
         git("cat-file", "-e", f"{commit_oid}^{{commit}}", repo=repo, timeout=2)
         return True
-    except (GitError, GitTimeout, Problem, OSError):
+    except (GitFailure, GitTimeout, Problem, OSError):
         return False
 
 
@@ -440,7 +440,7 @@ def expire_pins(*, repo=None, limit=32):
         if pin.pin_ref:
             try:
                 git("update-ref", "-d", pin.pin_ref, repo=pin.repo, timeout=2)
-            except (GitError, GitTimeout, Problem, OSError):
+            except (GitFailure, GitTimeout, Problem, OSError):
                 pass
         ActionSourcePin.objects.filter(pk=pin.pk, purged=False).update(purged=True)
         purged += 1

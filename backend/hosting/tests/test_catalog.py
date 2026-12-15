@@ -103,6 +103,7 @@ def expected_access(view, method, params):
             "member": {
                 "actions.views.collection",
                 "actions.views.detail",
+                "actions.views.repo_events",
                 "actions.views.runs",
                 "actions.views.run_detail",
                 "actions.views.run_logs",
@@ -168,6 +169,7 @@ def expected_access(view, method, params):
             },
             "push": {
                 "actions.views.dispatch",
+                "actions.views.repo_dispatch",
                 "actions.views.run_cancel",
                 "actions.views.run_rerun",
                 "community.control",

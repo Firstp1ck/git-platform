@@ -4,6 +4,7 @@ from django.db import transaction
 
 from . import merges, proposal_store
 from . import review_rules as rules
+from .actions import events as actions_events
 from .access import authorized, forbidden, permissions, reauthorize
 from .api import endpoint, fields, newest, read_snapshot
 from .collaboration import cursor, positive, replay, submission, validate_body
@@ -253,10 +254,35 @@ def write(request, repo, action, number=None, attempt_id=None):
                 rules.edit_policy(current, actor.user, data, exists)
             elif action == "state":
                 change_state(pull, data["state"])
+                ev_act = "closed" if data["state"] == "closed" else "reopened"
+                actions_events.capture_sql_event(
+                    current,
+                    "pull_request",
+                    ev_act,
+                    f"pull:{pull.pk}:{ev_act}:{receipt.request_id}",
+                    actor=actor.user,
+                    ref=f"refs/heads/{pull.base}",
+                    pull_number=pull.number,
+                    pull_generation=pull.lifecycle.generation,
+                    payload={"number": pull.number, "state": data["state"], "merged": False},
+                )
             elif action == "cancel":
                 merges.cancel(find_attempt(current, attempt_id))
             elif action == "decisions":
                 rules.decide(pull, actor.user, revision, data["decision"], data["body"])
+                actions_events.capture_sql_event(
+                    current,
+                    "pull_request_review",
+                    "submitted",
+                    f"pull_review:{pull.pk}:{receipt.request_id}",
+                    actor=actor.user,
+                    ref=f"refs/heads/{pull.base}",
+                    pull_number=pull.number,
+                    pull_generation=pull.lifecycle.generation,
+                    base_oid=revision["base_oid"],
+                    head_oid=revision["head_oid"],
+                    payload={"number": pull.number, "decision": data["decision"]},
+                )
             elif action == "checks":
                 rules.report(pull, actor.user, revision, data["name"], data["status"])
             else:

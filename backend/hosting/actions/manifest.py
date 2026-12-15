@@ -9,8 +9,8 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m2-1"
-ENGINE_REVISION = "m2-rust-worker-v1"
+MANIFEST_VERSION = "m3-1"
+ENGINE_REVISION = "m3-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
     "@actions/expressions": "0.3.62",
@@ -95,9 +95,14 @@ CAPABILITIES = (
     {
         "id": "events.git_and_lifecycle",
         "area": "events",
-        "status": "unsupported",
-        "conditions": "Durable pre/post-receive and SQL event capture starts in M3.",
-        "evidence": None,
+        "status": "limited",
+        "conditions": (
+            "Durable pre/post-receive ref capture, SQL-native PR/issue/review/release/"
+            "discussion/mirror/Hybrid-public events, ordered glob and bounded diff filters, "
+            "and 5-field IANA cron schedules (min 5-minute interval). pull_request_target "
+            "remains held until M8; private space events are excluded."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m3.py",
         "target_milestone": "M3",
     },
     {

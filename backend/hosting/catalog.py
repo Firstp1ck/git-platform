@@ -362,6 +362,8 @@ def operations():
     yield get(ACTIONS, "member", response="items")
     yield post(ACTIONS + "/validate", "owner", "path", "ref", replay="none")
     yield post(ACTIONS + "/approve", "owner", "path", "ref", "version")
+    yield page(ACTIONS + "/events", "member")
+    yield post(ACTIONS + "/dispatches", "push", "event_type", "client_payload")
     yield page(ACTIONS + "/runs", "member")
     yield get(ACTION_RUN, "member")
     yield get(ACTION_RUN + "/logs", "member")

@@ -793,3 +793,28 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Removing Actions M2 execution tables would discard", result.stderr)
             self.assertEqual(list(db.iterdump()), before_refusal)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+            # Upgrade from 0019 -> 0020 (M3 events), verify empty roundtrip, then guard populated downgrade
+            before_0020_schema = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+            self.migrate("hosting", "0020")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.migrate("hosting", "0019")
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), before_0020_schema)
+            self.migrate("hosting", "0020")
+
+            db.execute(
+                """INSERT INTO hosting_actionevent
+                   (repo_id,origin_op,occurrence,event_name,action,occurred_at,visibility_version,
+                    mode_version,payload_schema,payload,ref,before_oid,after_oid,peeled_commit,
+                    forced,head_oid,base_oid,is_gap,status,diagnostics,created_at)
+                   VALUES(1,'receive:op1',0,'push','updated',CURRENT_TIMESTAMP,0,1,'v1','{}',
+                          'refs/heads/main','','','',0,'','',0,'pending','[]',CURRENT_TIMESTAMP)"""
+            )
+            db.commit()
+            before_m3_refusal = list(db.iterdump())
+            res_m3 = self.migrate("hosting", "0019", check=False)
+            self.assertNotEqual(res_m3.returncode, 0)
+            self.assertIn(b"Cannot reverse 0020_actions_m3 while ActionEvent rows exist", res_m3.stderr)
+            self.assertEqual(list(db.iterdump()), before_m3_refusal)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

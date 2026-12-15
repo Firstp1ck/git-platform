@@ -7,6 +7,8 @@ from django.db import transaction
 from django.db.models import Max, Q
 
 from .. import languages, receives
+from ..actions import events as actions_events
+from ..actions import sources as actions_sources
 from ..errors import Unavailable
 from ..git import HTTP_TIMEOUT, repository_path
 from ..models import GatewayUpdate, PrivateCommit, Receipt
@@ -124,6 +126,19 @@ def finish(update):
             )
         if not update.space_id:
             receives.observe(repo, "push", update.created_at)
+            actions_events.capture_sql_event(
+                repo,
+                "push",
+                "updated" if update.old else "created",
+                f"hybrid_direct:{update.pk}",
+                actor=update.actor,
+                occurred_at=update.created_at,
+                ref=f"refs/heads/{update.branch}",
+                before_oid=update.old or actions_sources.ZERO_OID,
+                after_oid=update.oid,
+                peeled_commit=update.oid,
+                payload={"origin": "hybrid_direct", "branch": update.branch},
+            )
             languages.invalidate(repo)
             update.state = "direct"
         elif update.rule_id:

@@ -296,6 +296,11 @@ def approve(repo, actor, expected_version, validated):
     admission.invalidate_pending(
         repo, path=policy.path, exclude_policy_id=policy.pk, reason="policy_superseded"
     )
+    schedule_cfg = (validated.get("trigger_configs") or {}).get("schedule")
+    if schedule_cfg:
+        from . import events as actions_events
+
+        actions_events.sync_policy_schedules(policy, schedule_cfg)
     log(repo, actor.user, "Approve Actions policy", f"{policy.path} v{policy.version}")
     return serialize_policy(policy, include_pins=True)
 

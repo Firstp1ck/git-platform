@@ -10,8 +10,9 @@ from ..access import authorized
 from ..api import endpoint, fields, json_object, newest
 from ..collaboration import cursor, make_submission, record, replay, submission
 from ..errors import invalid, missing
+from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, manifest, results, scheduler, validator, workers
+from . import definitions, events, manifest, results, scheduler, validator, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -152,6 +153,38 @@ def run_cancel(request, repo, run_id):
 def run_rerun(request, repo, run_id):
     attempt, _data = submission(request)
     return record(attempt, scheduler.rerun, repo, request.principal, run_id)
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def repo_events(request, repo):
+    return newest(
+        ActionEvent.objects.filter(repo=repo).select_related("actor"),
+        cursor(request),
+        events.serialize_event,
+    )
+
+
+@endpoint("POST", post="can_push", atomic_post=True)
+def repo_dispatch(request, repo):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    raw = json_object(request)
+    if set(raw) != {"request_id", "event_type", "client_payload"}:
+        raise invalid()
+    if not isinstance(raw["request_id"], str) or not isinstance(raw["event_type"], str):
+        raise invalid()
+    if not isinstance(raw["client_payload"], dict):
+        raise invalid("Expected a JSON object for client_payload.")
+    attempt, data = make_submission(request, dict(raw))
+    return record(
+        attempt,
+        events.dispatch_repository_event,
+        repo,
+        request.principal,
+        event_type=data["event_type"],
+        client_payload=data["client_payload"],
+        request_id=str(attempt.request_id),
+    )
 
 
 def _supervisor_post(request, required_keys):

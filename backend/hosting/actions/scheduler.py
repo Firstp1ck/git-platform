@@ -580,6 +580,14 @@ def rerun(repo, actor, run_id):
             "actions_pool_policy_changed",
             "Pool resource policy changed since the original run; dispatch a new run instead.",
         )
+    from . import sources as actions_sources
+
+    if not actions_sources.has_pinned_source(repo, run.source_commit):
+        raise Problem(
+            409,
+            "actions_source_pin_missing",
+            "Pinned source commit is no longer available for rerun.",
+        )
     waiting_count = ActionAttempt.objects.filter(
         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
     ).count()

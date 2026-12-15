@@ -658,6 +658,23 @@ def record_observation(
                                 ActionLogChunk.objects.filter(claim=claim, published=False).update(
                                     published=True, expires_at=job.log_expires_at
                                 )
+                            from . import events as actions_events
+
+                            actions_events.capture_sql_event(
+                                job.repo,
+                                "workflow_run",
+                                "completed",
+                                f"workflow_run:{attempt.pk}:completed",
+                                actor=attempt.actor,
+                                peeled_commit=attempt.run.source_commit,
+                                origin_run_id=attempt.run_id,
+                                payload={
+                                    "run_id": attempt.run_id,
+                                    "attempt_id": attempt.pk,
+                                    "workflow_path": attempt.run.path,
+                                    "conclusion": final_conclusion,
+                                },
+                            )
 
                 if deferred_error is None:
                     obs_timed_out = bool(

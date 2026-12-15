@@ -6,6 +6,7 @@ from django.db import connection, transaction
 from django.db.models import Q
 
 from . import events, languages, proposal_store, receives
+from .actions import events as actions_events
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
 from .git import GitTimeout, budget, repository_path
@@ -133,6 +134,38 @@ def resolve(work, attempt):
             languages.invalidate(work.repo)
             transition(attempt, "merged")
             events.merged(attempt)
+            actions_events.capture_sql_event(
+                work.repo,
+                "pull_request",
+                "closed",
+                f"merge:{attempt.pk}",
+                occurrence=0,
+                actor=attempt.actor,
+                occurred_at=attempt.publicationstart.started,
+                ref=attempt.target_ref,
+                before_oid=attempt.base_oid,
+                after_oid=attempt.candidate_oid,
+                peeled_commit=attempt.candidate_oid,
+                pull_number=attempt.pull.number,
+                pull_generation=attempt.generation,
+                base_oid=attempt.base_oid,
+                head_oid=attempt.head_oid,
+                payload={"number": attempt.pull.number, "merged": True, "method": attempt.method},
+            )
+            actions_events.capture_sql_event(
+                work.repo,
+                "push",
+                "updated",
+                f"merge:{attempt.pk}",
+                occurrence=1,
+                actor=attempt.actor,
+                occurred_at=attempt.publicationstart.started,
+                ref=attempt.target_ref,
+                before_oid=attempt.base_oid,
+                after_oid=attempt.candidate_oid,
+                peeled_commit=attempt.candidate_oid,
+                payload={"origin": "pull_merge", "pull_number": attempt.pull.number},
+            )
             log(
                 work.repo,
                 attempt.actor,
