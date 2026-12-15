@@ -1920,6 +1920,62 @@ class ActionJobOutput(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class ActionConcurrency(models.Model):
+    """One run's or one job's place in a repository concurrency group.
+
+    `job` is null for a workflow-level slot. At most one slot per (repo, group) holds the group;
+    the others wait in creation order. A slot moves pending → holding → released, or ends
+    cancelled while pending; it is released only once its owner is terminal (after cleanup).
+    `group_key` is the SHA-256 of the case-folded group, since groups compare case-insensitively.
+    """
+
+    STATUSES = ("pending", "holding", "released", "cancelled")
+    QUEUES = ("single", "max")
+
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE, related_name="action_concurrency")
+    group_key = models.CharField(max_length=64)
+    group = models.CharField(max_length=400)
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="concurrency_slots")
+    job = models.ForeignKey(
+        ActionJob, null=True, on_delete=models.PROTECT, related_name="concurrency_slots"
+    )
+    queue = models.CharField(max_length=8, default="single")
+    cancel_in_progress = models.BooleanField(default=False)
+    status = models.CharField(max_length=16)
+    reason = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    acquired_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "group_key"],
+                condition=Q(status="holding"),
+                name="one_action_concurrency_holder",
+            ),
+            models.UniqueConstraint(
+                fields=["attempt"],
+                condition=Q(job__isnull=True),
+                name="one_action_workflow_concurrency",
+            ),
+            models.UniqueConstraint(
+                fields=["job"],
+                condition=Q(job__isnull=False),
+                name="one_action_job_concurrency",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("pending", "holding", "released", "cancelled"))
+                & Q(queue__in=("single", "max"))
+                & ~(Q(cancel_in_progress=True) & Q(queue="max"))
+                & (Q(status="pending") | Q(status="cancelled") | Q(acquired_at__isnull=False))
+                & (Q(status__in=("pending", "holding")) | Q(finished_at__isnull=False)),
+                name="valid_action_concurrency",
+            ),
+        ]
+        indexes = [models.Index(fields=["repo", "group_key", "status", "id"])]
+
+
 class ActionStep(models.Model):
     """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
 

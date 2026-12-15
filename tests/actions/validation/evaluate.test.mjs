@@ -207,3 +207,33 @@ test("CLI rejects malformed requests with exit 2", () => {
   assert.deepEqual(run("not json"), { code: 2, body: { error: { code: "request_invalid", reason: "request is not valid JSON" } } });
   assert.equal(run('{"mode":"other"}').code, 2);
 });
+
+test("concurrency groups evaluate per cell and for the workflow", () => {
+  const report = gate({
+    mode: "gate",
+    jobs: [
+      {
+        id: "deploy",
+        needs: [],
+        strategy: { matrix: { env: ["a", "b"] } },
+        concurrency: { group: "deploy-${{ matrix.env }}-${{ github.ref }}", cancel_in_progress: "${{ matrix.env == 'a' }}", queue: "single" },
+      },
+      { id: "bad", needs: [], concurrency: { group: "${{ '' }}" } },
+      { id: "clash", needs: [], concurrency: { group: "x", cancel_in_progress: true, queue: "max" } },
+    ],
+    contexts: { github: { ref: "refs/heads/main" }, inputs: { lane: "Fast" } },
+    workflow_concurrency: { group: "wf-${{ inputs.lane }}", cancel_in_progress: false, queue: "max" },
+    needs_map: { deploy: [], bad: [], clash: [] },
+    results: {},
+    cancelled: false,
+  });
+  assert.deepEqual(report.jobs.deploy.cells.map((c) => c.concurrency), [
+    { group: "deploy-a-refs/heads/main", cancel_in_progress: true, queue: "single" },
+    { group: "deploy-b-refs/heads/main", cancel_in_progress: false, queue: "single" },
+  ]);
+  assert.equal(report.jobs.bad.error.code, "concurrency_invalid");
+  assert.equal(report.jobs.clash.error.code, "concurrency_invalid");
+  assert.deepEqual(report.workflow_concurrency, { group: "wf-Fast", cancel_in_progress: false, queue: "max" });
+  const long = gate({ mode: "gate", jobs: [], contexts: {}, workflow_concurrency: { group: "x".repeat(401) } });
+  assert.equal(long.workflow_concurrency.error.code, "concurrency_invalid");
+});

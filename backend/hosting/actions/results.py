@@ -24,7 +24,7 @@ from ..models import (
     ActionStep,
     JobAttempt,
 )
-from . import admission, expressions, graph, grants, validator, workers
+from . import admission, concurrency, expressions, graph, grants, validator, workers
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -381,7 +381,7 @@ def record_observation(
                         run_sec = int(limits.get("run_timeout_seconds") or claim.pool.run_timeout_seconds)
                         job_dl = min(
                             now + timedelta(seconds=job_sec),
-                            attempt.created_at + timedelta(seconds=run_sec),
+                            concurrency.run_started_at(attempt) + timedelta(seconds=run_sec),
                         )
                         claim.permit_consumed_at = now
                         claim.job_deadline_at = job_dl
@@ -578,7 +578,9 @@ def record_observation(
                     claim.save(update_fields=["cleanup_verified", "cleanup_proof", "status", "reason"])
                     if job.status in ("leased", "running", "cancelling"):
                         job.status = "cleaning"
-                        job.reason = claim.reason
+                        # A group cancellation's reason must survive until completion reports it.
+                        if job.reason not in concurrency.CANCEL_REASONS:
+                            job.reason = claim.reason
                         job.save(update_fields=["status", "reason"])
                     graph.refresh_attempt(attempt)
                     if not verified:
@@ -636,7 +638,9 @@ def record_observation(
                                 final_claim = "cancelled"
                                 final_job = "cancelled"
                                 final_conclusion = "cancelled"
-                                final_reason = "cancelled"
+                                final_reason = (
+                                    job.reason if job.reason in concurrency.CANCEL_REASONS else "cancelled"
+                                )
                             elif not authority_ok:
                                 final_claim = "failed"
                                 final_job = "failed"

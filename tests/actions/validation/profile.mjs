@@ -12,11 +12,12 @@ const set = (...xs) => new Set(xs);
 
 // allowed: inside the profile. known: valid GitHub syntax outside it, so it
 // can be named unsupported even when the GitHub parser did not run.
-const WORKFLOW = { allowed: set("name", "run-name", "on", "env", "jobs"), known: set("permissions", "concurrency", "defaults") };
-const JOB_KNOWN = set("permissions", "concurrency", "timeout-minutes", "environment", "services", "container",
+const WORKFLOW = { allowed: set("name", "run-name", "on", "env", "jobs", "concurrency"), known: set("permissions", "defaults") };
+const JOB_KNOWN = set("permissions", "timeout-minutes", "environment", "services", "container",
   "continue-on-error", "defaults", "secrets", "snapshot");
-const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env", "continue-on-error"), known: JOB_KNOWN };
-const CALL_JOB = { allowed: set("name", "uses", "with", "needs", "if", "strategy"), known: JOB_KNOWN };
+const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env", "continue-on-error", "concurrency"), known: JOB_KNOWN };
+const CALL_JOB_KNOWN = new Set([...JOB_KNOWN, "concurrency"]);
+const CALL_JOB = { allowed: set("name", "uses", "with", "needs", "if", "strategy"), known: CALL_JOB_KNOWN };
 const STRATEGY = { allowed: set("matrix", "fail-fast", "max-parallel"), known: set() };
 const STEP = { allowed: set("id", "if", "name", "uses", "run", "working-directory", "shell", "with", "env", "continue-on-error", "timeout-minutes"), known: set() };
 const COMPOSITE_STEP = { allowed: set("id", "if", "name", "uses", "run", "shell", "working-directory", "with", "env", "continue-on-error"), known: set() };

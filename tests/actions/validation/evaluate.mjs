@@ -9,7 +9,8 @@
 //     "cancelled": bool, "limits": {...} }
 //     Evaluates each ready job's `if:` (with job-level status functions derived from its
 //     `needs` results and its ancestors' results), then its strategy: matrix expansion,
-//     fail-fast, max-parallel and the per-cell `continue-on-error`.
+//     fail-fast, max-parallel and the per-cell `continue-on-error` and `concurrency`. An optional
+//     `workflow_concurrency` spec is evaluated with the github, inputs and vars contexts.
 //   { "mode": "expr", "cases": [{ "expr", "contexts", "status" }] }
 //     Evaluates single expressions; used to hold the supervisor's Python port to upstream.
 //
@@ -150,6 +151,31 @@ export function evaluateCondition(ifExpr, contexts, status) {
 
 function isTrue(value) {
   return truthy(toData(value));
+}
+
+export const MAX_CONCURRENCY_GROUP = 400;
+const WORKFLOW_CONCURRENCY_CONTEXTS = ["github", "inputs", "vars"];
+
+/**
+ * Evaluate a `concurrency` spec ({ group, cancel_in_progress, queue }) to concrete values.
+ * Throws GateError("concurrency_invalid") for an empty or oversized group, an unknown queue
+ * mode, or cancel-in-progress combined with queue: max.
+ */
+export function evaluateConcurrency(spec, contexts, status) {
+  if (!spec || typeof spec !== "object") return null;
+  const group = coerceString(evaluateTemplate(spec.group, contexts, status));
+  if (!group) throw new GateError("concurrency_invalid", "concurrency group evaluated to an empty string");
+  if (group.length > MAX_CONCURRENCY_GROUP) {
+    throw new GateError("concurrency_invalid", `concurrency group exceeds ${MAX_CONCURRENCY_GROUP} characters`);
+  }
+  const raw = spec.cancel_in_progress;
+  const cancelInProgress = raw === undefined || raw === null ? false : isTrue(evaluateTemplate(raw, contexts, status));
+  const queue = spec.queue ?? "single";
+  if (queue !== "single" && queue !== "max") throw new GateError("concurrency_invalid", "queue must be single or max");
+  if (cancelInProgress && queue === "max") {
+    throw new GateError("concurrency_invalid", "cancel-in-progress cannot be combined with queue: max");
+  }
+  return { group, cancel_in_progress: cancelInProgress, queue };
 }
 
 // Matrix include/exclude matching uses expression equality for scalars, so `1` matches `'1'`
@@ -293,7 +319,12 @@ function gateJob(job, request, contexts, limits) {
       const cctx = pick({ ...ctx, matrix: matrix ?? {}, strategy: strategyCtx }, CELL_CONTEXTS);
       coe = isTrue(evaluateDeep(job.continue_on_error, cctx, status));
     }
-    return { matrix, continue_on_error: coe, strategy: strategyCtx };
+    const cell = { matrix, continue_on_error: coe, strategy: strategyCtx };
+    if (job.concurrency) {
+      const cctx = pick({ ...ctx, matrix: matrix ?? {}, strategy: strategyCtx }, CELL_CONTEXTS);
+      cell.concurrency = evaluateConcurrency(job.concurrency, cctx, status);
+    }
+    return cell;
   });
   return { run: true, cells, fail_fast: failFast, max_parallel: maxParallel };
 }
@@ -311,7 +342,21 @@ export function gate(request) {
       out[job.id] = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
     }
   }
-  return { jobs: out };
+  const report = { jobs: out };
+  if (request.workflow_concurrency) {
+    try {
+      const status = { success: true, failure: false, cancelled: false, always: true };
+      report.workflow_concurrency = evaluateConcurrency(
+        request.workflow_concurrency,
+        pick(contexts, WORKFLOW_CONCURRENCY_CONTEXTS),
+        status,
+      );
+    } catch (err) {
+      const code = err instanceof GateError ? err.code : "concurrency_invalid";
+      report.workflow_concurrency = { error: { code, reason: String(err.message).slice(0, 500) } };
+    }
+  }
+  return report;
 }
 
 /**

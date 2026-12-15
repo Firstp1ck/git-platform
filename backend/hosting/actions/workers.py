@@ -26,7 +26,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, graph, grants, validator
+from . import admission, concurrency, graph, grants, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -371,7 +371,7 @@ def poll_and_claim(
             status="waiting",
             pool=pool,
             runner_label__in=(pool.labels or []),
-        )
+        ).exclude(concurrency_slots__status="pending")
         if "*" not in eligible_repos:
             repo_ids = [int(r) for r in eligible_repos if str(r).isdigit()]
             if not repo_ids:
@@ -416,7 +416,7 @@ def poll_and_claim(
             if isinstance(max_parallel, int) and graph.active_siblings(job) >= max_parallel:
                 # Waiting for a sibling slot is not a capacity wait, so no capacity timeout here.
                 continue
-            run_deadline = job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds)
+            run_deadline = concurrency.run_started_at(job.attempt) + timedelta(seconds=pool.run_timeout_seconds)
             if graph.capacity_wait_started_at(job) <= wait_cutoff or now >= run_deadline:
                 timeout_reason = "run_timeout" if now >= run_deadline else "capacity_timeout"
                 job.status = "failed"
@@ -455,7 +455,7 @@ def poll_and_claim(
             ) + 1
             setup_deadline = min(
                 now + timedelta(seconds=pool.setup_timeout_seconds),
-                job.attempt.created_at + timedelta(seconds=pool.run_timeout_seconds),
+                concurrency.run_started_at(job.attempt) + timedelta(seconds=pool.run_timeout_seconds),
             )
             claim = JobAttempt.objects.create(
                 job=job,
@@ -545,7 +545,7 @@ def issue_permit(supervisor, claim_id, *, message_id):
         now = timezone.now()
         setup_deadline = min(
             claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
-            claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+            concurrency.run_started_at(claim.job.attempt) + timedelta(seconds=claim.pool.run_timeout_seconds),
         )
 
         # Explicit response when cancelled before launch (including between claim and permit).
@@ -669,7 +669,7 @@ def heartbeat(supervisor, claim_id, *, message_id):
         else:
             setup_deadline = min(
                 claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
-                claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+                concurrency.run_started_at(claim.job.attempt) + timedelta(seconds=claim.pool.run_timeout_seconds),
             )
             if now >= setup_deadline:
                 raise Problem(409, "actions_setup_timeout", "Setup timeout expired before launch.")
@@ -722,6 +722,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         "timed_out_waiting": 0,
         "purged_log_chunks": 0,
         "advanced_graphs": 0,
+        "concurrency_slots": 0,
         "operations": 0,
     }
     advanced = []
@@ -747,7 +748,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             and now
             >= min(
                 claim.created_at + timedelta(seconds=claim.pool.setup_timeout_seconds),
-                claim.job.attempt.created_at + timedelta(seconds=claim.pool.run_timeout_seconds),
+                concurrency.run_started_at(claim.job.attempt) + timedelta(seconds=claim.pool.run_timeout_seconds),
             )
         )
         if claim.lease_expires_at > now and not hard_deadline_past and not setup_deadline_past:
@@ -769,7 +770,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 and now
                 >= min(
                     fresh.created_at + timedelta(seconds=fresh.pool.setup_timeout_seconds),
-                    fresh.job.attempt.created_at + timedelta(seconds=fresh.pool.run_timeout_seconds),
+                    concurrency.run_started_at(fresh.job.attempt) + timedelta(seconds=fresh.pool.run_timeout_seconds),
                 )
             )
             if fresh.lease_expires_at > now and not fresh_hard_past and not fresh_setup_past:
@@ -803,9 +804,16 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             summary["operations"] += 1
 
     if _has_budget():
+        changed = concurrency.sweep(repo=repo, limit=limit - summary["operations"], now=now)
+        summary["concurrency_slots"] += changed
+        summary["operations"] += changed
+
+    if _has_budget():
         wait_cutoff = now - timedelta(seconds=CAPACITY_WAIT_SECONDS)
-        waiting_qs = ActionJob.objects.select_related("attempt").filter(
-            status="waiting", created_at__lte=wait_cutoff
+        waiting_qs = (
+            ActionJob.objects.select_related("attempt")
+            .filter(status="waiting", created_at__lte=wait_cutoff)
+            .exclude(concurrency_slots__status="pending")
         )
         if repo is not None:
             waiting_qs = waiting_qs.filter(repo=repo)

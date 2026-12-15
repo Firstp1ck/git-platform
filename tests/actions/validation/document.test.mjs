@@ -101,14 +101,15 @@ test("M0 positive fixtures match the profile with all references", async () => {
 });
 
 const negative = (name) => read(`../spike/repos/negative/.github/workflows/${name}`);
-const IGNORED = ["permissions@5", "concurrency@8", "jobs.bounded.timeout-minutes@15", "jobs.bounded.environment@16"];
+// `concurrency@8` left this list when M5 added concurrency groups; the fixture bytes stay frozen.
+const IGNORED = ["permissions@5", "jobs.bounded.timeout-minutes@15", "jobs.bounded.environment@16"];
 const pathsAt = (r) => r.diagnostics.map((d) => `${d.path}@${d.line}`);
 
 test("combined ignored keys are each refused at their line", async () => {
   const r = await checkDocument(".github/workflows/ignored-keys.yml", negative("ignored-keys.yml"), "workflow");
   assert.deepEqual(pathsAt(r), IGNORED);
   assert.ok(r.diagnostics.every((d) => d.kind === "unsupported"));
-  assert.deepEqual(r.diagnostics.map((d) => d.key), ["permissions", "concurrency", "timeout-minutes", "environment"]);
+  assert.deepEqual(r.diagnostics.map((d) => d.key), ["permissions", "timeout-minutes", "environment"]);
 });
 
 test("combined ignored keys survive unrelated invalid input", async () => {
@@ -123,7 +124,8 @@ test("single-key refusals from revision 2", async () => {
   const { cases } = JSON.parse(read("../spike/negative/refusals-r3.json"));
   for (const c of cases.filter((x) => x.inline_workflow)) {
     const r = await check(c.inline_workflow, "workflow", ".github/workflows/ignored-keys.yml");
-    assert.deepEqual(pathsAt(r), [`${c.key}@${c.line}`], c.id);
+    const expected = c.key.split(".").pop() === "concurrency" ? [] : [`${c.key}@${c.line}`];
+    assert.deepEqual(pathsAt(r), expected, c.id);
   }
 });
 
@@ -259,6 +261,11 @@ test("the job graph profile admits strategy controls, matrix include/exclude and
   assert.deepEqual(brief(await check(workflow("    strategy:\n      bogus: 1\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:unknown-key"]);
 });
 
+test("the profile admits workflow and job concurrency", async () => {
+  const text = "name: t\non: push\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    concurrency:\n      group: deploy-${{ matrix.x }}\n      queue: max\n    strategy:\n      matrix:\n        x: [1]\n    steps:\n      - run: echo\n  b:\n    runs-on: ubuntu-latest\n    concurrency: b-group\n    steps:\n      - run: echo\n";
+  assert.deepEqual(brief(await check(text)), []);
+});
+
 test("events accept scalar, list and mapping forms", async () => {
   const body = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
   assert.deepEqual(brief(await check(`on: [push, schedule]\n${body}`)), ["unsupported:event@1:on[1]"]);
@@ -297,7 +304,6 @@ test("multiple errors accumulate in deterministic order", async () => {
   const two = await check(text);
   assert.deepEqual(one, two);
   assert.deepEqual(brief(one), [
-    "unsupported:workflow-key@3:concurrency",
     "unsupported:runner-label@6:jobs.a.runs-on",
     "unsupported:job-key@7:jobs.a.services",
     "invalid:unknown-key@10:jobs.a.retry",

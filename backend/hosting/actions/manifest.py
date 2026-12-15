@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m5-1"
+MANIFEST_VERSION = "m5-2"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -128,9 +128,23 @@ CAPABILITIES = (
             "At most 256 jobs per workflow, 256 cells per matrix, and 512 jobs per run attempt; "
             "job outputs are capped at 960 KiB JSON-encoded and dropped when they would reveal a "
             "masked value, and a job whose needs context exceeds 1 MiB fails. "
-            "Reusable workflow calls, concurrency groups, and partial reruns are not yet supported."
+            "Reusable workflow calls and partial reruns are not yet supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5.py",
+        "target_milestone": "M5",
+    },
+    {
+        "id": "graph.concurrency",
+        "area": "graph_and_containers",
+        "status": "limited",
+        "conditions": (
+            "Workflow- and job-level concurrency groups per repository, compared case-insensitively, "
+            "with cancel-in-progress and queue: single or max. A group name has at most 400 "
+            "characters, a max queue holds at most 100 pending entries, and an entry pending for "
+            "6 hours is cancelled, as is a job that joins its own run's workflow group. Groups on "
+            "reusable workflow call jobs are not yet supported."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m5_concurrency.py",
         "target_milestone": "M5",
     },
     {

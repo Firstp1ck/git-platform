@@ -397,7 +397,7 @@ def queue_limit(templates):
     return min([MAX_WAITING_RUNS_DEFAULT, *(p.max_waiting_runs for p in pools)])
 
 
-def start_graph(attempt, templates):
+def start_graph(attempt, templates, *, workflow_concurrency=None):
     """Store the attempt's graph. Its jobs are created by `advance_after_commit` (or the
     reconciler) once the caller's transaction commits, so the evaluator never runs under it."""
     run = attempt.run
@@ -407,6 +407,8 @@ def start_graph(attempt, templates):
         "inputs": dict(attempt.inputs or {}) if run.event_name == "workflow_dispatch" else {},
         "vars": {},
     }
+    if workflow_concurrency:
+        contexts[graph.WORKFLOW_CONCURRENCY_KEY] = workflow_concurrency
     graph.create_graph(attempt, templates, contexts)
 
 
@@ -512,7 +514,7 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
         diagnostics=[],
         **cred,
     )
-    start_graph(attempt, templates)
+    start_graph(attempt, templates, workflow_concurrency=validated.get("workflow_concurrency"))
     log(repo, actor_user, "Dispatch Actions workflow", f"{policy.path} run #{run.number}")
     return serialize_run(run)
 
@@ -657,7 +659,13 @@ def rerun(repo, actor, run_id):
         diagnostics=[],
         **cred,
     )
-    start_graph(attempt, templates)
+    start_graph(
+        attempt,
+        templates,
+        workflow_concurrency=(prev_graph.contexts or {}).get(graph.WORKFLOW_CONCURRENCY_KEY)
+        if prev_graph is not None
+        else None,
+    )
     log(
         repo,
         actor.user,

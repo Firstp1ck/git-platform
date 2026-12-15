@@ -601,6 +601,7 @@ def validate_at_commit(work, ref, path):
         "path": workflow_path,
         "workflow_name": preview.get("workflow_name") or workflow_path,
         "workflow_permissions": preview.get("workflow_permissions"),
+        "workflow_concurrency": preview.get("workflow_concurrency"),
         "source_commit": commit_oid,
         "status": status,
         "root_bytes": root_bytes,

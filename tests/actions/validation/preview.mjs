@@ -376,6 +376,42 @@ function nodeToJson(doc, node, budget = { nodes: STRATEGY_MAX_NODES }, depth = 0
   return null;
 }
 
+/**
+ * `concurrency` as `{ group, cancel_in_progress, queue }` with expressions unevaluated, or null
+ * when absent or malformed (the GitHub parser reports malformed values). `cancel-in-progress: true`
+ * with `queue: max` is refused here because the two modes contradict each other.
+ */
+function extractConcurrency(doc, val, path, file, lineCounter, diagnostics) {
+  if (isScalar(val) && typeof val.value === "string" && val.value) {
+    return { group: val.value, cancel_in_progress: false, queue: "single" };
+  }
+  if (!isMap(val)) return null;
+  const out = { group: null, cancel_in_progress: false, queue: "single" };
+  for (const pair of val.items) {
+    const k = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    const v = deref(doc, pair.value);
+    if (!isScalar(v)) continue;
+    if (k === "group" && typeof v.value === "string" && v.value) out.group = v.value;
+    else if (k === "cancel-in-progress" && (typeof v.value === "boolean" || typeof v.value === "string")) {
+      out.cancel_in_progress = v.value;
+    } else if (k === "queue" && (v.value === "single" || v.value === "max")) out.queue = v.value;
+  }
+  if (out.group === null) return null;
+  if (out.cancel_in_progress === true && out.queue === "max") {
+    diagnostics.push({
+      file,
+      ...nodeLocation(lineCounter, val),
+      path,
+      key: "queue",
+      kind: "invalid",
+      code: "concurrency-incompatible",
+      reason: "cancel-in-progress: true cannot be combined with queue: max",
+      capability: "graph.concurrency",
+    });
+  }
+  return out;
+}
+
 /** Job `needs` as a list of job ids. */
 function extractNeeds(doc, val) {
   if (isScalar(val) && typeof val.value === "string" && val.value) return [val.value];
@@ -416,7 +452,9 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         rootMeta.workflowName = val.value;
       } else if (key === "env") workflowEnv = extractEnvMap(doc, val);
       else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
-      else if (key === "permissions") {
+      else if (key === "concurrency") {
+        rootMeta.workflowConcurrency = extractConcurrency(doc, val, "concurrency", file, guard.lineCounter, extraDiagnostics);
+      } else if (key === "permissions") {
         workflowPermissions = extractPermissions(doc, val, "permissions", file, guard.lineCounter, extraDiagnostics);
         rootMeta.workflowPermissions = workflowPermissions;
       } else if (key === "on") {
@@ -459,6 +497,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobNeeds = [];
         let jobOutputs = {};
         let jobContinueOnError = null;
+        let jobConcurrency = null;
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
         const steps = [];
@@ -520,6 +559,10 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
                 });
               }
             }
+          } else if (fk === "concurrency") {
+            jobConcurrency = extractConcurrency(
+              doc, fv, `jobs.${jobId}.concurrency`, file, guard.lineCounter, extraDiagnostics,
+            );
           } else if (fk === "needs") {
             jobNeeds = extractNeeds(doc, fv);
           } else if (fk === "outputs") {
@@ -588,6 +631,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             needs: jobNeeds,
             outputs: jobOutputs,
             continue_on_error: jobContinueOnError,
+            concurrency: jobConcurrency,
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
             permissions: jobPermissions,
@@ -648,6 +692,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   const rootMeta = {
     workflowName: "",
     workflowPermissions: null,
+    workflowConcurrency: null,
     dispatchInputs: {},
     triggerConfigs: {},
     jobPlans: [],
@@ -695,6 +740,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
       max_permissions: { contents: "read" },
       workflow_name: rootMeta.workflowName,
       workflow_permissions: rootMeta.workflowPermissions,
+      workflow_concurrency: rootMeta.workflowConcurrency,
       jobs,
       dispatch_inputs: rootMeta.dispatchInputs,
       trigger_configs: rootMeta.triggerConfigs,

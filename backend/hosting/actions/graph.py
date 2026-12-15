@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from ..errors import Problem, Unavailable
 from ..models import ActionAttemptGraph, ActionJob, ActionJobOutput, ActionPool, JobAttempt
-from . import grants, validator
+from . import concurrency, grants, validator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EVALUATOR_SCRIPT = REPO_ROOT / "tests" / "actions" / "validation" / "evaluate.mjs"
@@ -41,6 +41,9 @@ MAX_MATRIX_KEY = 128
 # evaluate.mjs's 4 MiB input bound; an oversized needs context fails the job instead of retrying.
 MAX_NEEDS_CONTEXT_BYTES = 1024 * 1024
 MAX_GATE_NEEDS_BYTES = 3 * 1024 * 1024
+# The workflow-level `concurrency:` spec rides in the graph contexts under this key; it is not an
+# expression context and never reaches the evaluator as one.
+WORKFLOW_CONCURRENCY_KEY = "_workflow_concurrency"
 
 ACTIVE_ATTEMPT = ("waiting", "leased", "running", "cleaning", "cancelling")
 ACTIVE_JOB = ("leased", "running", "cleaning", "cancelling")
@@ -147,6 +150,7 @@ def build_templates(validated, build_plan):
             "strategy": jp.get("strategy"),
             "continue_on_error": jp.get("continue_on_error"),
             "outputs": dict(jp.get("outputs") or {}),
+            "concurrency": jp.get("concurrency"),
             "pool_id": pool.pk,
             "pool_policy_revision": pool.policy_revision,
             "runner_label": runner_label,
@@ -279,19 +283,24 @@ def plan_batch(graph, rows_by_template, ready, outputs_by_job):
     return batch, oversized
 
 
-def fit_request(graph, rows_by_template, batch, outputs_by_job):
+def fit_request(graph, rows_by_template, batch, outputs_by_job, *, workflow_concurrency=None):
     """Build the gate request for `batch`, dropping jobs from its end until it fits the
     evaluator's input bound. Returns (request or None, batch, too_large).
 
     `too_large` names a job whose request exceeds the bound on its own (its strategy, plus the
-    shared contexts, is too big); it fails instead of being retried forever.
+    shared contexts, is too big); it fails instead of being retried forever. With
+    `workflow_concurrency`, a request is built even for an empty batch so the group is evaluated.
     """
     batch = list(batch)
     too_large = []
-    while batch:
-        request = gate_request(graph, rows_by_template, batch, outputs_by_job)
+    while batch or workflow_concurrency is not None:
+        request = gate_request(
+            graph, rows_by_template, batch, outputs_by_job, workflow_concurrency=workflow_concurrency
+        )
         if encoded_size(request) <= EVALUATOR_MAX_INPUT:
             return request, batch, too_large
+        if not batch:
+            break
         if len(batch) == 1:
             too_large.append(batch.pop())
         else:
@@ -299,12 +308,12 @@ def fit_request(graph, rows_by_template, batch, outputs_by_job):
     return None, batch, too_large
 
 
-def gate_request(graph, rows_by_template, ready, outputs_by_job):
+def gate_request(graph, rows_by_template, ready, outputs_by_job, *, workflow_concurrency=None):
     templates = graph.templates
     needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
-    contexts = dict(graph.contexts)
+    contexts = {k: v for k, v in graph.contexts.items() if k != WORKFLOW_CONCURRENCY_KEY}
     contexts["needs"] = _needs_context(needed, rows_by_template, outputs_by_job)
-    return {
+    request = {
         "mode": "gate",
         "jobs": [
             {
@@ -313,6 +322,7 @@ def gate_request(graph, rows_by_template, ready, outputs_by_job):
                 "if_expr": templates[job_id]["if_expr"],
                 "strategy": templates[job_id]["strategy"],
                 "continue_on_error": templates[job_id]["continue_on_error"],
+                "concurrency": templates[job_id].get("concurrency"),
             }
             for job_id in ready
         ],
@@ -322,6 +332,9 @@ def gate_request(graph, rows_by_template, ready, outputs_by_job):
         "cancelled": graph.cancel_requested_at is not None,
         "limits": {"max_matrix": MAX_MATRIX_CELLS},
     }
+    if workflow_concurrency is not None:
+        request["workflow_concurrency"] = workflow_concurrency
+    return request
 
 
 # --------------------------------------------------------------------------- materialization
@@ -452,12 +465,69 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
                     "fail_fast": bool(result.get("fail_fast", True)),
                     "max_parallel": result.get("max_parallel"),
                 }
+                spec = cell.get("concurrency")
+                if spec:
+                    plan["concurrency"] = spec
                 row = _insert(attempt, tpl, job_id, matrix_key(index, matrix), plan, pool)
                 if stale_pool:
                     _finish(row, "cancelled", "cancelled", "pool_policy_changed", now)
+                elif spec and concurrency.holds_group(attempt, spec):
+                    # The job would wait forever for a group its own run holds.
+                    _finish(row, "cancelled", "cancelled", "concurrency_deadlock", now)
+                elif spec:
+                    slot = concurrency.reserve(attempt, row, spec, now)
+                    if slot.status == "cancelled":
+                        _finish(row, "cancelled", "cancelled", slot.reason, now)
                 total += 1
         made += 1
     return made
+
+
+def finish_unstarted(graph, now, status, conclusion, reason, *, error=None):
+    """End every template that has no job row yet with one terminal row.
+
+    Used when the run cannot start at all: its workflow group was replaced, timed out, refused or
+    invalid, or the run was cancelled while it waited for the group.
+    """
+    attempt = graph.attempt
+    existing = set(ActionJob.objects.filter(attempt=attempt).values_list("job_id", flat=True))
+    for job_id, tpl in graph.templates.items():
+        if job_id in existing:
+            continue
+        pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
+        if pool is None:
+            raise Unavailable("Actions pool for a graph template is missing")
+        plan = {
+            **tpl["plan"],
+            "needs": {},
+            "job_outputs": tpl["outputs"],
+            "github": graph.contexts.get("github") or {},
+        }
+        if error is not None:
+            plan["graph_error"] = error
+        row = _insert(attempt, tpl, job_id, "", plan, pool)
+        _finish(row, status, conclusion, reason, now, cancel=status == "cancelled")
+
+
+def _workflow_gate(graph, report, now):
+    """Reserve the run's workflow group from an evaluated report. Returns True when it holds."""
+    attempt = graph.attempt
+    if graph.cancel_requested_at is not None:
+        finish_unstarted(graph, now, "cancelled", "cancelled", "cancelled")
+        return False
+    evaluated = (report or {}).get("workflow_concurrency")
+    if not isinstance(evaluated, dict) or evaluated.get("error") or not evaluated.get("group"):
+        detail = (evaluated or {}).get("error") if isinstance(evaluated, dict) else None
+        error = {
+            "code": "concurrency_invalid",
+            "reason": str((detail or {}).get("reason") or "The workflow concurrency group is invalid.")[:500],
+        }
+        finish_unstarted(graph, now, "failed", "failure", "concurrency_invalid", error=error)
+        return False
+    slot = concurrency.reserve(attempt, None, evaluated, now)
+    if slot.status == "cancelled":
+        request_run_cancel(attempt, now, reason=slot.reason)
+    return slot.status == "holding"
 
 
 # --------------------------------------------------------------------------- advance / refresh
@@ -476,6 +546,13 @@ def advance(attempt_id):
                 return
             if graph.attempt.status not in (*ACTIVE_ATTEMPT, "recovery_required"):
                 return
+            spec = graph.contexts.get(WORKFLOW_CONCURRENCY_KEY)
+            slot = concurrency.workflow_slot(graph.attempt) if spec else None
+            if slot is not None and slot.status != "holding":
+                # Waiting for the workflow group, or ended without it: nothing may start.
+                refresh_attempt(graph.attempt, graph=graph, rows=rows)
+                return
+            needs_slot = bool(spec) and slot is None
             grouped = _group(rows)
             ready = _ready(graph, grouped)
             if not ready:
@@ -483,7 +560,9 @@ def advance(attempt_id):
                 return
             outputs = _outputs_for(rows)
             batch, oversized = plan_batch(graph, grouped, ready, outputs)
-            request, batch, too_large = fit_request(graph, grouped, batch, outputs)
+            request, batch, too_large = fit_request(
+                graph, grouped, batch, outputs, workflow_concurrency=spec if needs_slot else None
+            )
             cancel_seen = graph.cancel_requested_at
 
         report = run_evaluator(request) if request is not None else {"jobs": {}}
@@ -518,6 +597,12 @@ def advance(attempt_id):
             now_ready = _ready(graph, grouped)
             if [j for j in chosen if j in now_ready] != chosen:
                 continue
+            if needs_slot:
+                if concurrency.workflow_slot(graph.attempt) is not None:
+                    continue
+                if not _workflow_gate(graph, report, timezone.now()):
+                    refresh_attempt(graph.attempt, graph=graph)
+                    return
             try:
                 with transaction.atomic():
                     _materialize(graph, grouped, chosen, report, _outputs_for(rows))
@@ -545,7 +630,7 @@ def _failed_without_continue(row):
     return row.conclusion == "failure" and not (row.plan or {}).get("continue_on_error")
 
 
-def derive_status(rows, *, complete, cancel_requested):
+def derive_status(rows, *, complete, cancel_requested, concurrency_pending=False):
     """Return (status, reason) for an attempt from its job rows."""
     statuses = {r.status for r in rows}
     for status in ("recovery_required", "cancelling", "running", "leased", "cleaning"):
@@ -553,6 +638,8 @@ def derive_status(rows, *, complete, cancel_requested):
             reason = next(r.reason for r in rows if r.status == status)
             return status, reason or status
     if "waiting" in statuses or not complete:
+        if concurrency_pending:
+            return "waiting", "concurrency_pending"
         return "waiting", "waiting_for_jobs" if rows else "queued"
     if cancel_requested:
         cancelled = [r for r in rows if r.status == "cancelled"]
@@ -580,14 +667,20 @@ def refresh_attempt(attempt, *, graph=None, rows=None):
         rows = list(ActionJob.objects.filter(attempt=attempt).order_by("id"))
     complete = graph is None or set(graph.templates) <= {r.job_id for r in rows}
     cancel_requested = graph is not None and graph.cancel_requested_at is not None
-    status, reason = derive_status(rows, complete=complete, cancel_requested=cancel_requested)
-    if status == attempt.status and reason == attempt.reason:
-        return status
-    attempt.status = status
-    attempt.reason = reason[:64]
-    attempt.save(update_fields=["status", "reason"])
-    if status in ("succeeded", "failed", "cancelled"):
-        _emit_workflow_run(attempt, rows, status)
+    status, reason = derive_status(
+        rows,
+        complete=complete,
+        cancel_requested=cancel_requested,
+        concurrency_pending=concurrency.has_pending(attempt),
+    )
+    if status != attempt.status or reason != attempt.reason:
+        attempt.status = status
+        attempt.reason = reason[:64]
+        attempt.save(update_fields=["status", "reason"])
+        if status in ("succeeded", "failed", "cancelled"):
+            _emit_workflow_run(attempt, rows, status)
+    # Groups are released only once their owner is terminal, which this refresh may just have seen.
+    concurrency.release_finished(attempt)
     return status
 
 
@@ -662,14 +755,24 @@ def cancel_job(job, now, reason):
     return False
 
 
-def request_run_cancel(attempt, now):
-    """Mark the attempt's run cancelled and cancel every unfinished job."""
-    graph = ActionAttemptGraph.objects.filter(attempt=attempt).first()
+def request_run_cancel(attempt, now, *, reason=None):
+    """Mark the attempt's run cancelled and cancel every unfinished job.
+
+    A run that never acquired its workflow concurrency group has nothing to run, so all of its
+    templates end cancelled here. `reason` overrides the per-job default reasons.
+    """
+    graph = ActionAttemptGraph.objects.select_related("attempt").filter(attempt=attempt).first()
     if graph is not None and graph.cancel_requested_at is None:
         graph.cancel_requested_at = now
         graph.save(update_fields=["cancel_requested_at"])
     for job in ActionJob.objects.filter(attempt=attempt).order_by("id"):
-        cancel_job(job, now, "cancel_requested" if job.status in ACTIVE_JOB else "cancelled_before_permit")
+        default = "cancel_requested" if job.status in ACTIVE_JOB else "cancelled_before_permit"
+        cancel_job(job, now, reason or default)
+    slot = concurrency.workflow_slot(attempt) if graph is not None else None
+    if slot is not None and slot.status in ("pending", "cancelled"):
+        if slot.status == "pending":
+            concurrency.cancel_slot(slot, reason or "cancelled", now)
+        finish_unstarted(graph, now, "cancelled", "cancelled", reason or "cancelled")
 
 
 def fail_fast(job, now):
@@ -696,11 +799,15 @@ def active_siblings(job):
 def capacity_wait_started_at(job):
     """When a waiting job started waiting for pool capacity.
 
-    Time spent behind `max-parallel` is not a capacity wait: the clock restarts when the latest
-    matrix sibling finished, but only if `max-parallel` was saturated at that moment, since only
-    then did that sibling hold the slot this job waits on.
+    Time spent behind `max-parallel` or a concurrency group is not a capacity wait: the clock
+    restarts when the job acquired its group, and when the latest matrix sibling finished if
+    `max-parallel` was saturated at that moment, since only then did that sibling hold the slot
+    this job waits on.
     """
     started = job.created_at
+    acquired = concurrency.acquired_at(job)
+    if acquired is not None and acquired > started:
+        started = acquired
     max_parallel = (job.plan or {}).get("max_parallel")
     if not isinstance(max_parallel, int):
         return started
@@ -717,7 +824,14 @@ def capacity_wait_started_at(job):
 
 def incomplete_attempt_ids(*, repo=None, limit=32):
     """Active graph-backed attempts with no active job: candidates for the reconciler to advance."""
-    qs = ActionAttemptGraph.objects.filter(attempt__status__in=(*ACTIVE_ATTEMPT, "recovery_required"))
+    qs = ActionAttemptGraph.objects.filter(
+        attempt__status__in=(*ACTIVE_ATTEMPT, "recovery_required")
+    ).exclude(
+        # Runs waiting for their workflow group advance when the group frees, not on every pass.
+        attempt_id__in=concurrency.ActionConcurrency.objects.filter(
+            job__isnull=True, status="pending"
+        ).values("attempt_id")
+    )
     if repo is not None:
         qs = qs.filter(attempt__repo=repo)
     out = []

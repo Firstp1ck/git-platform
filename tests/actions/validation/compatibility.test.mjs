@@ -20,6 +20,10 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const CASES = readJson(path.join(HERE, 'cases.json'));
 const MANIFEST = readJson(path.join(ACTIONS, 'compatibility', 'manifest.json'));
 const REFUSALS = readJson(path.join(ACTIONS, 'spike', 'negative', 'refusals.json'));
+// Keys the frozen M0 refusal fixtures list that later milestones support. The fixtures stay
+// byte-identical; these keys are expected to validate instead of being refused.
+const NOW_SUPPORTED = new Set(['concurrency']);
+const stillRefused = (p) => !NOW_SUPPORTED.has(p.split('.').pop());
 const REFUSALS_R3 = readJson(path.join(ACTIONS, 'spike', 'negative', 'refusals-r3.json'));
 
 const TIMEOUT_MS = 20_000;
@@ -241,7 +245,7 @@ test('revision 1 refusals are unsupported at the frozen path and line', async (t
   for (const c of REFUSALS.cases) {
     await t.test(c.id, () => {
       const { report } = validate(root, c.workflow, 'unsupported');
-      const keys = c.keys ?? [{ path: c.expect.path, line: c.expect.line }];
+      const keys = (c.keys ?? [{ path: c.expect.path, line: c.expect.line }]).filter((k) => stillRefused(k.path));
       for (const k of keys) {
         const d = findDiagnostic(report, { file: c.workflow, path: k.path, line: k.line, key: lastKey(k.path) }, 'unsupported');
         assertKeyOnLine(root, d);
@@ -262,6 +266,10 @@ test('revision 3 inline single-key refusals name exactly their key', async (t) =
       assert.equal(sha256(Buffer.from(c.inline_workflow, 'utf8')), c.sha256, 'frozen inline bytes');
       const workflow = '.github/workflows/ignored-keys.yml';
       const repo = makeRepo({ [workflow]: c.inline_workflow });
+      if (!stillRefused(c.key)) {
+        assert.deepEqual(validate(repo, workflow, 'valid').report.diagnostics, []);
+        return;
+      }
       const { report } = validate(repo, workflow, 'unsupported');
       const d = findDiagnostic(report, { file: workflow, path: c.key, line: c.line, key: lastKey(c.key) }, 'unsupported');
       assertKeyOnLine(repo, d);
@@ -276,7 +284,7 @@ test('the combined revision 3 workflow refuses every stated key', () => {
   const root = path.join(REPOS, REFUSALS.repo);
   const lines = Object.fromEntries(REFUSALS.cases.find((x) => x.id === 'ignored-keys').keys.map((k) => [k.path, k.line]));
   const { report } = validate(root, c.workflow, 'unsupported');
-  for (const key of c.keys) {
+  for (const key of c.keys.filter(stillRefused)) {
     findDiagnostic(report, { file: c.workflow, path: key, line: lines[key], key: lastKey(key) }, 'unsupported');
   }
 });

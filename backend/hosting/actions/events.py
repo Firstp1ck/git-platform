@@ -1275,7 +1275,7 @@ def _process_one_event(ev):
             )
             queued_job = False
             if attempt.status == "waiting" and planned is not None:
-                scheduler.start_graph(attempt, planned)
+                scheduler.start_graph(attempt, planned, workflow_concurrency=val.get("workflow_concurrency"))
                 to_advance.append(attempt.pk)
                 queued_job = True
             diags.append(
