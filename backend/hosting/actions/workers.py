@@ -26,7 +26,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, validator
+from . import admission, grants, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -246,6 +246,14 @@ def _check_enforcement(pool, enforcement):
             400,
             "actions_enforcement_unverified",
             "Kernel-enforced network denial is required for this pool.",
+        )
+    if pool.egress_policy == "gateway_only" and not (
+        enforcement.get("gateway_only") or enforcement.get("network_deny")
+    ):
+        raise Problem(
+            400,
+            "actions_enforcement_unverified",
+            "Gateway-only egress confinement is required for this pool.",
         )
     pids_max = enforcement.get("pids_max")
     memory_mib = enforcement.get("memory_mib")
@@ -480,6 +488,7 @@ def poll_and_claim(
 
 
 def _deny_unconsumed_claim(claim, now, reason, *, publish_cancel=False):
+    grants.revoke_claim_grants(claim, reason)
     if claim.status in ("leased", "cancelling"):
         claim.status = "cancelled"
         claim.reason = reason
@@ -596,6 +605,11 @@ def issue_permit(supervisor, claim_id, *, message_id):
                     "lease_expires_at",
                 ]
             )
+            issued = grants.issue_claim_grants(
+                claim,
+                scopes=(claim.job.plan or {}).get("permissions") or grants.DEFAULT_JOB_PERMISSIONS,
+                audience="local-compat",
+            )
             response_payload = {
                 "permit_id": permit_id,
                 "claim_id": claim.claim_id,
@@ -603,6 +617,13 @@ def issue_permit(supervisor, claim_id, *, message_id):
                 "job_digest": claim.job_digest,
                 "lease_expires_at": claim.lease_expires_at,
                 "replayed": False,
+                "grants": {
+                    "github_token": issued["api_token"],
+                    "github_token_expires_at": issued["api_grant"].expires_at.isoformat(),
+                    "transfer_token": issued["transfer_token"],
+                    "transfer_token_expires_at": issued["transfer_grant"].expires_at.isoformat(),
+                    "scopes": issued["api_grant"].scopes,
+                },
             }
 
     if deferred_error is not None:
@@ -750,6 +771,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             fresh.reason = reason
             fresh.finished_at = now
             fresh.save(update_fields=["status", "reason", "finished_at"])
+            grants.revoke_claim_grants(fresh, reason)
 
             quarantine_resource(
                 fresh.pool,

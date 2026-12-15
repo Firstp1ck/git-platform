@@ -1,10 +1,10 @@
 # GitHub Actions compatibility
 
-Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definitions and owner approval policies under `/api/v1/repos/{id}/actions`. M2 adds manual single-job secret-free Linux shell dispatch via an enrolled supervisor, and M3 adds durable pre/post-receive Git event capture, SQL-native lifecycle events, ordered glob/path filters, and 5-field IANA cron schedules, keeping execution **disabled by default** (`GIT_PLATFORM_ACTIONS_ENABLED=0`, independent of `GIT_PLATFORM_RUNNER`). Native workflows under `/api/v1/repos/{id}/automation` remain separate and unchanged.
+Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definitions and owner approval policies under `/api/v1/repos/{id}/actions`. M2 adds manual single-job secret-free Linux shell dispatch via an enrolled supervisor, M3 adds durable pre/post-receive Git event capture, SQL-native lifecycle events, ordered glob/path filters, and 5-field IANA cron schedules, and M4 adds reviewed local/mirrored JS (`node20`/`node24`) and composite action execution, scoped smart-HTTP Git checkout, short-lived `GITHUB_TOKEN`/transfer grants, and bounded local REST/GraphQL compatibility APIs — keeping execution **disabled by default** (`GIT_PLATFORM_ACTIONS_ENABLED=0`, independent of `GIT_PLATFORM_RUNNER`). Native workflows under `/api/v1/repos/{id}/automation` remain separate and unchanged.
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m3-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m4-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `policy.owner_approval` | `limited` | Unrestricted repository owners validate, preview, approve, list, inspect history, and disable workflow policies bound by content fingerprint. | M1 |
 | `execution.linux_shell` | `limited` | Single-job secret-free Linux shell manual dispatch (`workflow_dispatch`) when `GIT_PLATFORM_ACTIONS_ENABLED=1` and an eligible `ActionPool` + supervisor are enrolled. Uses cgroup v2 limits, kernel network denial, single-use permits, verified teardown, and delayed 30-day log publication. | M2 |
 | `events.git_and_lifecycle` | `limited` | Durable pre/post-receive ref capture, SQL-native PR/issue/review/release/discussion/mirror/Hybrid-public events, ordered glob/diff filters, and 5-field IANA cron schedules (≥5 min). `pull_request_target` is held until M8; private space events are excluded. | M3 |
-| `actions.js_and_composite_runtime` | `unsupported` | Scoped Git/REST/GraphQL APIs and pinned action execution start in M4. | M4 |
+| `actions.js_and_composite_runtime` | `limited` | Reviewed local and mirrored JS (`node20`/`node24`) and composite actions (`pre`/`main`/`post`), post-checkout local tree digest verification, scoped smart-HTTP Git (`/_actions/git/`), short-lived `GITHUB_TOKEN`/transfer grants, and bounded local REST (`/_actions/api/v3/`) & GraphQL (`/_actions/graphql`). Hardcoded GitHub endpoints are blocked by default. | M4 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. Production storage starts in M6. | M6 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |

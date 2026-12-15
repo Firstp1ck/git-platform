@@ -2162,3 +2162,131 @@ class ActionScheduleRun(models.Model):
                 name="action_schedule_run_unique_slot",
             ),
         ]
+
+
+ACTION_BUNDLE_REF_KINDS = ("commit", "tag", "branch")
+ACTION_BUNDLE_RUNTIMES = ("node20", "node24", "composite", "docker")
+ACTION_GRANT_KINDS = ("api_git", "transfer", "oidc", "runtime")
+ACTION_DEPLOYMENT_STATES = (
+    "error",
+    "failure",
+    "inactive",
+    "in_progress",
+    "queued",
+    "pending",
+    "success",
+)
+ACTION_COMPAT_SURFACES = ("rest", "graphql", "git", "runtime", "egress")
+
+
+class ActionBundle(models.Model):
+    """Reviewed immutable local/mirrored action bundle pinned by commit and content SHA-256 (M4)."""
+
+    repository = models.CharField(max_length=128)
+    subpath = models.CharField(max_length=255, default="")
+    requested_ref = models.CharField(max_length=128)
+    ref_kind = models.CharField(max_length=16, default="commit")
+    resolved_commit = models.CharField(max_length=40)
+    content_sha256 = models.CharField(max_length=64, db_index=True)
+    runtime = models.CharField(max_length=16, default="node20")
+    license_name = models.CharField(max_length=64, default="MIT")
+    archive_bytes = models.BinaryField()
+    approved = models.BooleanField(default=True)
+    reviewed_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "subpath", "requested_ref", "ref_kind"],
+                name="action_bundle_ref_unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(ref_kind__in=ACTION_BUNDLE_REF_KINDS)
+                & Q(runtime__in=ACTION_BUNDLE_RUNTIMES),
+                name="valid_action_bundle",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repository", "subpath", "requested_ref"]),
+        ]
+
+
+class ActionGrant(models.Model):
+    """Short-lived job-scoped credential strictly isolated from native session and bearer tokens (M4)."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_grants")
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="grants")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="grants")
+    kind = models.CharField(max_length=16)
+    token_digest = models.CharField(max_length=64, unique=True)
+    scopes = models.JSONField(default=dict)
+    audience = models.CharField(max_length=128, default="local-compat")
+    authority_version = models.PositiveBigIntegerField(default=1)
+    generation = models.PositiveBigIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True)
+    revoke_reason = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=ACTION_GRANT_KINDS) & Q(generation__gt=0),
+                name="valid_action_grant",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["claim", "kind", "revoked_at"]),
+            models.Index(fields=["job", "revoked_at"]),
+        ]
+
+
+class ActionDeploymentStatus(models.Model):
+    """Deployment status entries written through the scoped Actions compatibility API (M4/M7)."""
+
+    repo = models.ForeignKey(
+        Repository, on_delete=models.PROTECT, related_name="action_deployment_statuses"
+    )
+    deployment_id = models.PositiveBigIntegerField()
+    run = models.ForeignKey(ActionRun, null=True, on_delete=models.PROTECT)
+    job = models.ForeignKey(ActionJob, null=True, on_delete=models.PROTECT)
+    environment = models.CharField(max_length=128, default="default")
+    state = models.CharField(max_length=16)
+    description = models.CharField(max_length=255, default="")
+    target_url = models.CharField(max_length=512, default="")
+    creator = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=ACTION_DEPLOYMENT_STATES) & Q(deployment_id__gt=0),
+                name="valid_action_deployment_status",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "deployment_id", "id"]),
+        ]
+
+
+class ActionCompatFailure(models.Model):
+    """Durable record of unsupported or denied compatibility API/GraphQL/Git calls per job claim."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="compat_failures")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="compat_failures")
+    surface = models.CharField(max_length=16)
+    method = models.CharField(max_length=16, default="")
+    path = models.CharField(max_length=255, default="")
+    code = models.CharField(max_length=64)
+    detail = models.CharField(max_length=512, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(surface__in=ACTION_COMPAT_SURFACES),
+                name="valid_action_compat_failure",
+            ),
+        ]

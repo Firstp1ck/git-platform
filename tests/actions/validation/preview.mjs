@@ -189,9 +189,91 @@ function extractTriggerConfigs(doc, onVal, file, lineCounter, extraDiagnostics) 
   return configs;
 }
 
+const M4_SUPPORTED_SCOPES = new Set([
+  "actions",
+  "attestations",
+  "checks",
+  "contents",
+  "deployments",
+  "id-token",
+  "issues",
+  "models",
+  "packages",
+  "pages",
+  "pull-requests",
+  "repository-projects",
+  "security-events",
+  "statuses",
+]);
+
+function extractPermissions(doc, val, path, file, lineCounter, extraDiagnostics) {
+  if (isScalar(val) && typeof val.value === "string") {
+    if (val.value === "read-all" || val.value === "write-all") {
+      return val.value;
+    }
+    const loc = nodeLocation(lineCounter, val);
+    extraDiagnostics.push({
+      file,
+      line: loc.line,
+      column: loc.column,
+      path,
+      key: "permissions",
+      kind: "invalid",
+      code: "invalid_permissions",
+      reason: `unsupported permissions shorthand ${val.value}`,
+      capability: "permissions",
+    });
+    return null;
+  }
+  if (!isMap(val)) {
+    return null;
+  }
+  const out = {};
+  for (const pair of val.items) {
+    const scope = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    const levelNode = deref(doc, pair.value);
+    const level = isScalar(levelNode) ? String(levelNode.value ?? "") : "";
+    if (!M4_SUPPORTED_SCOPES.has(scope)) {
+      const loc = nodeLocation(lineCounter, pair.key);
+      extraDiagnostics.push({
+        file,
+        line: loc.line,
+        column: loc.column,
+        path: `${path}.${scope}`,
+        key: scope,
+        kind: "unsupported",
+        code: "unsupported_permission_scope",
+        reason: `unsupported permission scope ${scope}`,
+        capability: `permissions.${scope}`,
+      });
+      continue;
+    }
+    if (!["none", "read", "write"].includes(level)) {
+      const loc = nodeLocation(lineCounter, pair.value ?? pair.key);
+      extraDiagnostics.push({
+        file,
+        line: loc.line,
+        column: loc.column,
+        path: `${path}.${scope}`,
+        key: scope,
+        kind: "invalid",
+        code: "invalid_permission_level",
+        reason: `invalid permission level ${level} for ${scope}`,
+        capability: `permissions.${scope}`,
+      });
+      continue;
+    }
+    out[scope] = level;
+  }
+  return out;
+}
+
 function isM3PromotedDiagnostic(diag) {
   if (!diag || diag.kind !== "unsupported") return false;
   const cap = String(diag.capability || "");
+  if (cap === "workflow.permissions" || cap === "job.permissions" || cap === "workflow.defaults" || cap === "job.defaults") {
+    return true;
+  }
   if (diag.code === "event" && cap.startsWith("event.")) {
     return M3_ENABLED_EVENTS.has(cap.slice("event.".length));
   }
@@ -290,13 +372,19 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
   const root = deref(doc, doc.contents);
   let workflowEnv = {};
   let workflowDefaults = { shell: null, working_directory: null };
+  let workflowPermissions = null;
   if (isRoot) {
     for (const pair of root.items) {
       const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
       const val = deref(doc, pair.value);
-      if (key === "env") workflowEnv = extractEnvMap(doc, val);
+      if (key === "name" && isScalar(val) && typeof val.value === "string") {
+        rootMeta.workflowName = val.value;
+      } else if (key === "env") workflowEnv = extractEnvMap(doc, val);
       else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
-      else if (key === "on") {
+      else if (key === "permissions") {
+        workflowPermissions = extractPermissions(doc, val, "permissions", file, guard.lineCounter, extraDiagnostics);
+        rootMeta.workflowPermissions = workflowPermissions;
+      } else if (key === "on") {
         rootMeta.dispatchInputs = extractDispatchInputs(doc, val);
         rootMeta.triggerConfigs = extractTriggerConfigs(doc, val, file, guard.lineCounter, extraDiagnostics);
       }
@@ -330,6 +418,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobName = jobId;
         let jobIf = null;
         let jobTimeout = null;
+        let jobPermissions = null;
         let hasStrategy = false;
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
@@ -360,6 +449,15 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             jobIf = String(fv.value);
           } else if (fk === "timeout-minutes" && isScalar(fv) && typeof fv.value === "number") {
             jobTimeout = fv.value;
+          } else if (fk === "permissions") {
+            jobPermissions = extractPermissions(
+              doc,
+              fv,
+              `jobs.${jobId}.permissions`,
+              file,
+              guard.lineCounter,
+              extraDiagnostics,
+            );
           } else if (fk === "strategy") {
             hasStrategy = true;
           } else if (fk === "env") {
@@ -382,6 +480,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
                 name: "",
                 run: null,
                 uses: null,
+                with_inputs: {},
                 shell: jobDefaults.shell,
                 working_directory: jobDefaults.working_directory,
                 env: {},
@@ -396,6 +495,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
                 else if (sk === "name" && isScalar(sv) && typeof sv.value === "string") s.name = sv.value;
                 else if (sk === "run" && isScalar(sv) && typeof sv.value === "string") s.run = sv.value;
                 else if (sk === "uses" && isScalar(sv) && typeof sv.value === "string") s.uses = sv.value;
+                else if (sk === "with") s.with_inputs = extractEnvMap(doc, sv);
                 else if (sk === "shell" && isScalar(sv) && typeof sv.value === "string") s.shell = sv.value;
                 else if (sk === "working-directory" && isScalar(sv) && typeof sv.value === "string") s.working_directory = sv.value;
                 else if (sk === "env") s.env = extractEnvMap(doc, sv);
@@ -418,6 +518,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             has_strategy: hasStrategy,
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
+            permissions: jobPermissions,
             env: jobEnv,
             steps,
           });
@@ -472,7 +573,13 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   const jobs = [];
   const localDeps = [];
   const extraDiagnostics = [];
-  const rootMeta = { dispatchInputs: {}, triggerConfigs: {}, jobPlans: [] };
+  const rootMeta = {
+    workflowName: "",
+    workflowPermissions: null,
+    dispatchInputs: {},
+    triggerConfigs: {},
+    jobPlans: [],
+  };
 
   for (const entry of report.files) {
     const isWorkflow = checkedWorkflows.has(entry.file);
@@ -514,6 +621,8 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
       triggers: [...triggers].sort(),
       runner_pools: [...runnerPools].sort(),
       max_permissions: { contents: "read" },
+      workflow_name: rootMeta.workflowName,
+      workflow_permissions: rootMeta.workflowPermissions,
       jobs,
       dispatch_inputs: rootMeta.dispatchInputs,
       trigger_configs: rootMeta.triggerConfigs,

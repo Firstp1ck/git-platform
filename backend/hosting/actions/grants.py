@@ -1,0 +1,395 @@
+"""Exclusive owner of GITHUB_TOKEN permission matrices and short-lived ActionGrant lifecycle (M4).
+
+Strictly separates job credentials (`api_git`, `transfer`, `oidc`, `runtime`) from
+native user sessions, native personal/package/dispatch tokens, and supervisor tokens.
+"""
+
+import hmac
+import secrets
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from ..access import auth_required, digest, forbidden
+from ..errors import Problem, invalid
+from ..models import ACTION_GRANT_KINDS, ActionGrant, JobAttempt
+from . import admission
+
+SUPPORTED_SCOPES = (
+    "actions",
+    "attestations",
+    "checks",
+    "contents",
+    "deployments",
+    "id-token",
+    "issues",
+    "models",
+    "packages",
+    "pages",
+    "pull-requests",
+    "repository-projects",
+    "security-events",
+    "statuses",
+)
+
+LEVEL_RANK = {"none": 0, "read": 1, "write": 2}
+RANK_LEVEL = {0: "none", 1: "read", 2: "write"}
+
+DEFAULT_JOB_PERMISSIONS = {s: ("read" if s == "contents" else "none") for s in SUPPORTED_SCOPES}
+
+# Operator hard ceiling: jobs can NEVER write checks, manage repository policy, or mutate grants.
+OPERATOR_MAX_CEILING = {
+    "actions": "read",
+    "attestations": "none",
+    "checks": "none",
+    "contents": "write",
+    "deployments": "write",
+    "id-token": "write",
+    "issues": "write",
+    "models": "none",
+    "packages": "read",
+    "pages": "none",
+    "pull-requests": "write",
+    "repository-projects": "none",
+    "security-events": "read",
+    "statuses": "read",
+}
+
+DEFAULT_REPO_POLICY_CEILING = {
+    "actions": "read",
+    "attestations": "none",
+    "checks": "none",
+    "contents": "read",
+    "deployments": "read",
+    "id-token": "none",
+    "issues": "read",
+    "models": "none",
+    "packages": "read",
+    "pages": "none",
+    "pull-requests": "read",
+    "repository-projects": "none",
+    "security-events": "read",
+    "statuses": "read",
+}
+
+UNTRUSTED_FORK_CEILING = {s: ("read" if s == "contents" else "none") for s in SUPPORTED_SCOPES}
+
+TRANSFER_GRANT_TTL_SECONDS = 300  # 5 minutes per M4 spec
+MAX_API_GRANT_TTL_SECONDS = 7200
+
+
+def parse_permissions_spec(spec, *, default_if_none=None):
+    """Parse GitHub workflow/job `permissions` (`None`, `{}`, `read-all`, `write-all`, or map).
+
+    In an explicit mapping (including `{}`), every unspecified scope becomes `"none"`.
+    Unsupported scope names or values raise a `Problem(400, "actions_unsupported_permission")`.
+    """
+    if spec is None:
+        return dict(default_if_none or DEFAULT_JOB_PERMISSIONS)
+    if isinstance(spec, str):
+        if spec == "read-all":
+            return {s: "read" for s in SUPPORTED_SCOPES}
+        if spec == "write-all":
+            return {s: "write" for s in SUPPORTED_SCOPES}
+        raise Problem(
+            400,
+            "actions_unsupported_permission",
+            f"Unsupported permissions shorthand {spec!r}.",
+        )
+    if not isinstance(spec, dict):
+        raise Problem(
+            400,
+            "actions_unsupported_permission",
+            "Permissions must be 'read-all', 'write-all', or a mapping of scope to none/read/write.",
+        )
+    # Explicit map (including `{}`): all unspecified scopes become "none"
+    resolved = {s: "none" for s in SUPPORTED_SCOPES}
+    for scope, level in spec.items():
+        if scope not in SUPPORTED_SCOPES:
+            raise Problem(
+                400,
+                "actions_unsupported_permission",
+                f"Unsupported permission scope {scope!r}.",
+            )
+        if level not in LEVEL_RANK:
+            raise Problem(
+                400,
+                "actions_unsupported_permission",
+                f"Unsupported permission level {level!r} for scope {scope!r}.",
+            )
+        resolved[scope] = level
+    return resolved
+
+
+def intersect_permissions(*maps):
+    """Intersect multiple scope maps by taking the minimum level per scope."""
+    result = {s: "write" for s in SUPPORTED_SCOPES}
+    for m in maps:
+        if m is None:
+            continue
+        for s in SUPPORTED_SCOPES:
+            cur = LEVEL_RANK[result[s]]
+            cap = LEVEL_RANK.get(m.get(s, "none"), 0)
+            result[s] = RANK_LEVEL[min(cur, cap)]
+    return result
+
+
+def compute_effective_permissions(
+    workflow_spec=None,
+    job_spec=None,
+    *,
+    operator_ceiling=None,
+    repo_policy_ceiling=None,
+    event_trust="trusted",
+    actor_can_push=True,
+    caller_ceiling=None,
+    env_ceiling=None,
+):
+    """Compute effective GITHUB_TOKEN permissions applying GitHub overrides and all ceilings.
+
+    Job-level `permissions` replaces workflow-level `permissions` (when specified),
+    then the requested map is intersected with operator, repo policy, event trust,
+    original principal, reusable caller, and environment ceilings.
+    """
+    if job_spec is not None:
+        requested = parse_permissions_spec(job_spec)
+    elif workflow_spec is not None:
+        requested = parse_permissions_spec(workflow_spec)
+    else:
+        requested = dict(DEFAULT_JOB_PERMISSIONS)
+
+    op_cap = parse_permissions_spec(operator_ceiling) if isinstance(operator_ceiling, (dict, str)) else dict(OPERATOR_MAX_CEILING)
+    # Hard invariant: jobs can NEVER receive checks: write regardless of overrides
+    op_cap["checks"] = "none"
+
+    repo_cap = (
+        parse_permissions_spec(repo_policy_ceiling)
+        if isinstance(repo_policy_ceiling, (dict, str))
+        else dict(DEFAULT_REPO_POLICY_CEILING)
+    )
+    trust_cap = UNTRUSTED_FORK_CEILING if event_trust != "trusted" else None
+    actor_cap = (
+        None
+        if actor_can_push
+        else {s: ("read" if LEVEL_RANK[op_cap[s]] >= 1 else "none") for s in SUPPORTED_SCOPES}
+    )
+    caller_cap = parse_permissions_spec(caller_ceiling) if caller_ceiling is not None else None
+    env_cap = parse_permissions_spec(env_ceiling) if env_ceiling is not None else None
+
+    return intersect_permissions(
+        requested,
+        op_cap,
+        repo_cap,
+        trust_cap,
+        actor_cap,
+        caller_cap,
+        env_cap,
+    )
+
+
+TRANSFER_SCOPES = ("artifacts", "cache", "bundles")
+
+
+def scope_allows(scopes, scope_name, required_level="read"):
+    if scope_name not in SUPPORTED_SCOPES and scope_name not in TRANSFER_SCOPES:
+        return False
+    have = LEVEL_RANK.get((scopes or {}).get(scope_name, "none"), 0)
+    need = LEVEL_RANK.get(required_level, 2)
+    return have >= need
+
+
+def _create_grant(claim, *, kind, scopes, ttl_seconds, audience="local-compat"):
+    if kind not in ACTION_GRANT_KINDS:
+        raise invalid(f"Unsupported grant kind {kind!r}.")
+    now = timezone.now()
+    attempt = claim.job.attempt
+    authority_version = (
+        (attempt.policy_version or 1) * 100000
+        + attempt.visibility_version * 100
+        + attempt.mode_version
+    )
+    limits = (claim.job.plan or {}).get("limits") or {}
+    job_max_ttl = int(limits.get("job_timeout_seconds") or claim.pool.job_timeout_seconds)
+    effective_ttl = max(1, min(int(ttl_seconds), job_max_ttl, MAX_API_GRANT_TTL_SECONDS))
+    expires_at = now + timedelta(seconds=effective_ttl)
+    if claim.job_deadline_at is not None and expires_at > claim.job_deadline_at:
+        expires_at = max(now + timedelta(seconds=1), claim.job_deadline_at)
+
+    raw_token = f"gpact_{kind}_{secrets.token_urlsafe(32)}"
+    grant = ActionGrant.objects.create(
+        repo=claim.repo,
+        job=claim.job,
+        claim=claim,
+        kind=kind,
+        token_digest=digest(raw_token),
+        scopes=dict(scopes),
+        audience=audience,
+        authority_version=authority_version,
+        generation=claim.generation,
+        expires_at=expires_at,
+    )
+    return grant, raw_token
+
+
+def issue_claim_grants(claim, *, scopes=None, audience="local-compat"):
+    """Revoke prior-generation grants for this job and issue fresh distinct api_git and transfer grants."""
+    now = timezone.now()
+    effective_scopes = dict(scopes) if scopes is not None else dict(DEFAULT_JOB_PERMISSIONS)
+    with transaction.atomic():
+        # Rotate per claim: revoke any earlier-generation active grants for this job
+        ActionGrant.objects.filter(job=claim.job, revoked_at__isnull=True).update(
+            revoked_at=now, revoke_reason="rotated_new_claim"
+        )
+        limits = (claim.job.plan or {}).get("limits") or {}
+        api_ttl = int(limits.get("job_timeout_seconds") or claim.pool.job_timeout_seconds)
+        api_grant, api_token = _create_grant(
+            claim,
+            kind="api_git",
+            scopes=effective_scopes,
+            ttl_seconds=api_ttl,
+            audience=audience,
+        )
+        transfer_grant, transfer_token = _create_grant(
+            claim,
+            kind="transfer",
+            scopes={"artifacts": "write", "cache": "write", "bundles": "read"},
+            ttl_seconds=TRANSFER_GRANT_TTL_SECONDS,
+            audience=f"{audience}:transfer",
+        )
+    return {
+        "api_grant": api_grant,
+        "api_token": api_token,
+        "transfer_grant": transfer_grant,
+        "transfer_token": transfer_token,
+    }
+
+
+def revoke_claim_grants(claim, reason="claim_finished"):
+    """Immediately revoke all unrevoked grants bound to a claim."""
+    return ActionGrant.objects.filter(claim=claim, revoked_at__isnull=True).update(
+        revoked_at=timezone.now(), revoke_reason=reason[:64]
+    )
+
+
+def revoke_job_grants(job, reason="job_finished"):
+    """Immediately revoke all unrevoked grants bound to a job."""
+    return ActionGrant.objects.filter(job=job, revoked_at__isnull=True).update(
+        revoked_at=timezone.now(), revoke_reason=reason[:64]
+    )
+
+
+def _extract_token(request):
+    auth = request.META.get("HTTP_AUTHORIZATION", "").strip()
+    if not auth or " " not in auth:
+        return ""
+    scheme, _, value = auth.partition(" ")
+    scheme_low = scheme.lower()
+    value = value.strip()
+    if scheme_low in ("bearer", "token"):
+        return value
+    if scheme_low == "basic":
+        import base64
+
+        try:
+            decoded = base64.b64decode(value, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return ""
+        if ":" in decoded:
+            _user, _, pw = decoded.partition(":")
+            return pw.strip()
+    return ""
+
+
+def authenticate_grant(
+    request,
+    *,
+    kind="api_git",
+    repo=None,
+    required_scope=None,
+    required_level="read",
+    allow_expired_for_renewal=False,
+):
+    """Authenticate an ActionGrant on compatibility routes with live claim, expiry, and authority checks."""
+    raw = _extract_token(request)
+    if not raw or not raw.startswith("gpact_") or len(raw) < 32 or len(raw) > 256:
+        raise auth_required()
+    hashed = digest(raw)
+    grant = (
+        ActionGrant.objects.select_related("repo", "job", "job__attempt", "claim", "claim__pool")
+        .filter(token_digest=hashed)
+        .first()
+    )
+    if grant is None or not hmac.compare_digest(grant.token_digest, hashed):
+        raise auth_required()
+    if grant.kind != kind:
+        raise forbidden()
+    if grant.revoked_at is not None:
+        raise auth_required()
+
+    now = timezone.now()
+    if not allow_expired_for_renewal and grant.expires_at <= now:
+        raise auth_required()
+
+    claim = grant.claim
+    job = grant.job
+    if claim.status not in ("leased", "running", "cleaning") or job.cancel_requested:
+        revoke_claim_grants(claim, "claim_inactive_or_cancelled")
+        raise auth_required()
+    if claim.lease_expires_at <= now:
+        revoke_claim_grants(claim, "lease_expired")
+        raise auth_required()
+    if claim.job_deadline_at is not None and now >= claim.job_deadline_at:
+        revoke_claim_grants(claim, "job_deadline_expired")
+        raise auth_required()
+    if not claim.pool.enabled:
+        revoke_claim_grants(claim, "pool_disabled")
+        raise auth_required()
+    if not admission.revalidate_attempt(job.attempt, allow_active=True):
+        revoke_claim_grants(claim, job.attempt.reason or "authority_revoked")
+        raise auth_required()
+
+    if repo is not None and grant.repo_id != repo.pk:
+        raise Problem(
+            403,
+            "actions_cross_repo_forbidden",
+            "Job grant is scoped strictly to its originating repository.",
+        )
+
+    if required_scope is not None:
+        if not scope_allows(grant.scopes, required_scope, required_level):
+            raise Problem(
+                403,
+                "actions_insufficient_scope",
+                f"Job grant lacks {required_scope}:{required_level} permission.",
+            )
+
+    return grant
+
+
+def renew_transfer_grant(request):
+    """Issue a fresh 5-minute transfer grant ONLY after fresh active claim & authority verification."""
+    # Allow an active (or recently expired within grace) transfer grant to be renewed ONLY if
+    # claim, lease, cancellation, and authority all pass live checks!
+    old = authenticate_grant(request, kind="transfer", allow_expired_for_renewal=True)
+    now = timezone.now()
+    # Refuse renewal if expired more than 60s ago (stale replay protection)
+    if old.expires_at + timedelta(seconds=60) < now:
+        raise auth_required()
+    with transaction.atomic():
+        ActionGrant.objects.filter(pk=old.pk, revoked_at__isnull=True).update(
+            revoked_at=now, revoke_reason="renewed"
+        )
+        fresh, raw = _create_grant(
+            old.claim,
+            kind="transfer",
+            scopes=old.scopes,
+            ttl_seconds=TRANSFER_GRANT_TTL_SECONDS,
+            audience=old.audience,
+        )
+    return {
+        "grant_id": fresh.pk,
+        "token": raw,
+        "expires_at": fresh.expires_at.isoformat(),
+        "ttl_seconds": TRANSFER_GRANT_TTL_SECONDS,
+    }

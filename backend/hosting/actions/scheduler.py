@@ -29,7 +29,7 @@ from ..models import (
     JobAttempt,
     Repository,
 )
-from . import admission, definitions, manifest, validator
+from . import admission, bundles, definitions, grants, manifest, validator
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
 SUPPORTED_M2_SHELLS = ("sh", "bash")
@@ -165,69 +165,65 @@ def validate_dispatch_inputs(declared, supplied):
     return normalized
 
 
-def build_m2_job_plan(validated, normalized_inputs, pool):
-    """Build the immutable single-job Linux shell plan and canonical job_digest for M2."""
+def build_m2_job_plan(validated, normalized_inputs, pool, *, repo=None, policy=None):
+    """Build the immutable single-job Linux plan (shell + M4 pinned local/remote actions) and job_digest."""
     job_plans = validated.get("job_plans") or []
     if len(job_plans) != 1:
         raise Problem(
             400,
             "actions_m2_single_job_only",
-            "M2 execution supports exactly one Linux shell job per workflow.",
+            "Execution currently supports one Linux job per workflow.",
         )
     jp = job_plans[0]
     if jp.get("uses"):
         raise Problem(
             400,
             "actions_m2_unsupported",
-            "Reusable workflow calls are not enabled for execution in M2.",
+            "Reusable workflow calls are not enabled for execution yet.",
         )
     if jp.get("has_strategy"):
         raise Problem(
             400,
             "actions_m2_unsupported",
-            "Matrix strategies are not enabled for execution in M2.",
+            "Matrix strategies are not enabled for execution yet.",
         )
     if jp.get("if_expr") is not None and str(jp.get("if_expr")).strip():
         raise Problem(
             400,
             "actions_m2_unsupported",
-            "Job-level if conditions are not enabled for execution in M2.",
+            "Job-level if conditions are not enabled for execution yet.",
         )
     runner_label = jp.get("runs_on")
     if not isinstance(runner_label, str) or not runner_label:
         raise Problem(
             400,
             "actions_m2_unsupported",
-            "M2 requires a single literal Linux runner label.",
+            "Execution requires a single literal Linux runner label.",
         )
     steps_raw = jp.get("steps") or []
     if not steps_raw:
         raise Problem(
             400,
             "actions_m2_unsupported",
-            "Workflow job must declare at least one shell step.",
+            "Workflow job must declare at least one step.",
         )
+
+    # Index approved local action content digests by relative directory
+    local_action_digests = {}
+    for dep in validated.get("local_dependencies") or []:
+        if dep.get("kind") == "local_action":
+            action_file = dep.get("file") or ""
+            action_dir = action_file.rsplit("/", 1)[0] if "/" in action_file else ""
+            if action_dir and dep.get("content_tree_sha256"):
+                local_action_digests[action_dir] = dep["content_tree_sha256"]
+
+    # Index approved remote pins from the validated workflow/policy
+    approved_pin_commits = {
+        p["ref"]: p["commit"] for p in (validated.get("pins") or []) if p.get("ref") and p.get("commit")
+    }
+
     steps = []
     for item in steps_raw:
-        if item.get("uses"):
-            raise Problem(
-                400,
-                "actions_m2_unsupported",
-                "Action uses steps are not enabled in M2; only shell run steps are executable.",
-            )
-        if not isinstance(item.get("run"), str) or not item["run"].strip():
-            raise Problem(
-                400,
-                "actions_m2_unsupported",
-                "Every M2 step must declare a non-empty run script.",
-            )
-        shell = item.get("shell") or "bash"
-        if shell not in SUPPORTED_M2_SHELLS:
-            raise Problem(
-                400,
-                "actions_m2_unsupported",
-                f"M2 supports only bash and sh shells (got {shell!r}).",
-            )
         wd = item.get("working_directory")
         if wd is not None:
             if (
@@ -248,12 +244,70 @@ def build_m2_job_plan(validated, normalized_inputs, pool):
             if timeout_min is not None and int(timeout_min) > 0
             else pool.job_timeout_seconds
         )
+        if item.get("uses"):
+            parsed_ref = bundles.parse_action_ref(item["uses"])
+            if parsed_ref["kind"] == "docker":
+                raise Problem(
+                    400,
+                    "actions_docker_unsupported_m4",
+                    "Docker container actions start in M5.",
+                )
+            step_spec = {
+                "ordinal": int(item["ordinal"]),
+                "phase": "main",
+                "id": item.get("id") or "",
+                "name": item.get("name") or f"Run {item['uses']}",
+                "uses": item["uses"],
+                "action_kind": parsed_ref["kind"],
+                "with_inputs": dict(item.get("with_inputs") or {}),
+                "run": None,
+                "shell": "",
+                "working_directory": wd or "",
+                "env": dict(item.get("env") or {}),
+                "if_expr": item.get("if_expr"),
+                "continue_on_error": bool(item.get("continue_on_error")),
+                "timeout_seconds": step_timeout,
+            }
+            if parsed_ref["kind"] == "local":
+                rel_dir = parsed_ref["path"]
+                expected_sha = local_action_digests.get(rel_dir)
+                if not expected_sha:
+                    raise Problem(
+                        409,
+                        "actions_local_unapproved",
+                        f"Local action ./{rel_dir} has no approved content digest.",
+                    )
+                step_spec["local_path"] = rel_dir
+                step_spec["expected_content_sha256"] = expected_sha
+            else:
+                expected_commit = approved_pin_commits.get(item["uses"])
+                resolved = bundles.resolve_remote_action(
+                    item["uses"], expected_commit=expected_commit
+                )
+                step_spec["resolved_action"] = resolved
+            steps.append(step_spec)
+            continue
+
+        if not isinstance(item.get("run"), str) or not item["run"].strip():
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                "Every run step must declare a non-empty run script.",
+            )
+        shell = item.get("shell") or "bash"
+        if shell not in SUPPORTED_M2_SHELLS:
+            raise Problem(
+                400,
+                "actions_m2_unsupported",
+                f"Supports only bash and sh shells (got {shell!r}).",
+            )
         steps.append(
             {
                 "ordinal": int(item["ordinal"]),
                 "phase": "main",
                 "id": item.get("id") or "",
                 "name": item.get("name") or f"Step {item['ordinal']}",
+                "uses": None,
                 "run": item["run"],
                 "shell": shell,
                 "working_directory": wd or "",
@@ -264,6 +318,12 @@ def build_m2_job_plan(validated, normalized_inputs, pool):
             }
         )
 
+    effective_permissions = grants.compute_effective_permissions(
+        workflow_spec=validated.get("workflow_permissions"),
+        job_spec=jp.get("permissions"),
+        repo_policy_ceiling=(policy.max_permissions if policy is not None else None),
+    )
+
     job_timeout_min = jp.get("timeout_minutes")
     job_timeout_seconds = (
         min(int(job_timeout_min) * 60, pool.job_timeout_seconds)
@@ -271,13 +331,17 @@ def build_m2_job_plan(validated, normalized_inputs, pool):
         else pool.job_timeout_seconds
     )
 
+    repo_slug = f"{repo.owner.username}/{repo.name}" if repo is not None else ""
     plan = {
         "version": 1,
         "workflow_path": validated["path"],
+        "workflow_name": validated.get("workflow_name") or validated["path"],
+        "repository": repo_slug,
         "source_commit": validated["source_commit"],
         "job_id": jp["id"],
         "job_name": jp.get("name") or jp["id"],
         "runner_label": runner_label,
+        "permissions": effective_permissions,
         "inputs": normalized_inputs,
         "env": dict(jp.get("env") or {}),
         "steps": steps,
@@ -371,7 +435,9 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
             "Repository has reached its waiting Actions run limit.",
         )
 
-    runner_label, plan, job_digest = build_m2_job_plan(validated, normalized_inputs, pool)
+    runner_label, plan, job_digest = build_m2_job_plan(
+        validated, normalized_inputs, pool, repo=repo, policy=policy
+    )
     defn = definitions.record_definition(repo, validated)
 
     run = ActionRun.objects.create(
@@ -506,8 +572,9 @@ def cancel_run(repo, actor, run_id):
         log(repo, actor.user, "Cancel Actions run", f"run #{run.number} before permit")
         return serialize_run(run)
 
-    # Active execution (permit already issued): mark cancelling and require verified teardown.
+    # Active execution (permit already issued): mark cancelling, revoke grants immediately, and require verified teardown.
     for job in jobs:
+        grants.revoke_job_grants(job, "cancel_requested")
         if job.status in ("leased", "running", "cleaning", "cancelling"):
             job.cancel_requested = True
             if job.status in ("leased", "running"):

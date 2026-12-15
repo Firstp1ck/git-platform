@@ -1,0 +1,920 @@
+"""M4 Actions tests: reviewed action bundles, permissions/grants, scoped smart-HTTP Git,
+local REST/GraphQL compatibility APIs, egress gateway, and JS/composite pre/main/post lifecycle.
+"""
+
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import timedelta
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
+
+from django.contrib.auth.models import User
+from django.db import IntegrityError, connection, transaction
+from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
+
+from hosting.actions import bundles as actions_bundles
+from hosting.actions import events as actions_events
+from hosting.actions import grants as actions_grants
+from hosting.actions import results as actions_results
+from hosting.actions import sources as actions_sources
+from hosting.actions import workers as actions_workers
+from hosting.models import (
+    ActionBundle,
+    ActionCompatFailure,
+    ActionDeploymentStatus,
+    ActionGrant,
+    ActionJob,
+    ActionRun,
+    JobAttempt,
+    Repository,
+)
+
+from .base import git
+from .test_actions_m1 import ActionsM1Case
+from .test_reviews import key
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from workers.actions import actions_runtime, client as worker_client, executor as worker_executor
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _make_node_checkout_bundle(version_tag="v4"):
+    """Build a realistic MIT-licensed Node.js checkout action bundle with main + post credential cleanup."""
+    action_yml = f"""name: Checkout ({version_tag})
+inputs:
+  ref:
+    default: ''
+  persist-credentials:
+    default: 'true'
+  fetch-depth:
+    default: '1'
+runs:
+  using: node20
+  main: main.js
+  post: post.js
+"""
+    main_js = r"""
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
+
+const serverUrl = process.env.GITHUB_SERVER_URL;
+const repo = process.env.GITHUB_REPOSITORY;
+const token = process.env.GITHUB_TOKEN || "";
+const ref = process.env.INPUT_REF || process.env.GITHUB_SHA || "HEAD";
+const persist = (process.env.INPUT_PERSIST_CREDENTIALS || "true") !== "false";
+const depth = process.env.INPUT_FETCH_DEPTH || "1";
+const ws = process.env.GITHUB_WORKSPACE || process.cwd();
+
+const auth = Buffer.from("x-access-token:" + token).toString("base64");
+const url = `${serverUrl}/${repo}.git`;
+const authHeader = `AUTHORIZATION: basic ${auth}`;
+
+execFileSync("git", ["init", "-q"], { cwd: ws, stdio: "inherit" });
+execFileSync("git", ["remote", "add", "origin", url], { cwd: ws, stdio: "inherit" });
+const fetchArgs = ["-c", `http.${serverUrl}/.extraheader=${authHeader}`, "fetch", "--no-tags"];
+if (depth !== "0") {
+  fetchArgs.push("--depth", depth);
+}
+fetchArgs.push("origin", ref);
+execFileSync("git", fetchArgs, { cwd: ws, stdio: "inherit" });
+execFileSync("git", ["checkout", "-q", "FETCH_HEAD"], { cwd: ws, stdio: "inherit" });
+
+if (persist) {
+  execFileSync("git", ["config", `http.${serverUrl}/.extraheader`, authHeader], { cwd: ws, stdio: "inherit" });
+  fs.appendFileSync(process.env.GITHUB_STATE, "persisted=true\n");
+} else {
+  fs.appendFileSync(process.env.GITHUB_STATE, "persisted=false\n");
+}
+console.log("::group::Checkout summary");
+console.log(`Checked out ${ref} (persist=${persist})`);
+console.log("::endgroup::");
+"""
+    post_js = r"""
+const { execFileSync } = require("child_process");
+const serverUrl = process.env.GITHUB_SERVER_URL;
+const ws = process.env.GITHUB_WORKSPACE || process.cwd();
+if (process.env.STATE_persisted === "true") {
+  try {
+    execFileSync("git", ["config", "--unset-all", `http.${serverUrl}/.extraheader`], { cwd: ws });
+  } catch (e) {}
+  console.log("POST_CLEANED_CREDENTIALS=true");
+} else {
+  console.log("POST_NO_CREDENTIALS_TO_CLEAN=true");
+}
+"""
+    return actions_bundles.pack_files_tar_gz(
+        {"action.yml": action_yml, "main.js": main_js, "post.js": post_js},
+        root_prefix=f"actions-checkout-{version_tag}",
+    )
+
+
+def _make_pre_main_post_bundle(*, fail_post=False):
+    action_yml = """name: Lifecycle Test
+inputs:
+  greeting:
+    default: hello
+runs:
+  using: node20
+  pre: pre.js
+  main: main.js
+  post: post.js
+  post-if: always()
+"""
+    pre_js = r"""
+const fs = require("fs");
+console.log("PHASE=pre");
+fs.appendFileSync(process.env.GITHUB_STATE, "from_pre=ready_42\n");
+"""
+    main_js = r"""
+const fs = require("fs");
+console.log("PHASE=main state=" + (process.env.STATE_from_pre || ""));
+console.log("::add-mask::super-secret-inline-99");
+console.log("leaked=super-secret-inline-99 token=" + (process.env.GITHUB_TOKEN || ""));
+console.log("::warning file=src/app.py,line=12::deprecated API call");
+fs.appendFileSync(process.env.GITHUB_OUTPUT, "multi<<EOF\nline-a\nline-b\nEOF\n");
+fs.appendFileSync(process.env.GITHUB_STATE, "from_main=done_99\n");
+"""
+    post_js = (
+        r"""
+console.log("PHASE=post state=" + (process.env.STATE_from_main || ""));
+process.exit(1);
+"""
+        if fail_post
+        else r"""
+console.log("PHASE=post state=" + (process.env.STATE_from_main || ""));
+"""
+    )
+    return actions_bundles.pack_files_tar_gz(
+        {"action.yml": action_yml, "pre.js": pre_js, "main.js": main_js, "post.js": post_js},
+        root_prefix="lifecycle-action",
+    )
+
+
+class _SimpleWorkspace:
+    """Lightweight workspace for unit-testing M4 action executor against live Waitress."""
+
+    def __init__(self, scratch_root, claim_id, scope_id, limits, rootfs_dir=None):
+        self.base_dir = Path(tempfile.mkdtemp(prefix=f"gp-m4-ws-{claim_id[:8]}-", dir=scratch_root))
+        self.workspace_dir = self.base_dir / "workspace"
+        self.workspace_dir.mkdir(mode=0o700)
+        self._cancelled = threading.Event()
+        self.claim_id = claim_id
+        self.scope_id = scope_id
+
+    def request_cancel(self):
+        self._cancelled.set()
+
+    def run_shell_step(self, *, ordinal, shell, script, env, working_directory, timeout_seconds):
+        cwd = self.workspace_dir / working_directory if working_directory else self.workspace_dir
+        cwd.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="gp-m4-cmd-") as cd:
+            cmd_paths = {}
+            for k in ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+                p = Path(cd) / k.lower()
+                p.write_text("", encoding="utf-8")
+                cmd_paths[k] = str(p)
+            run_env = dict(env)
+            run_env.update(cmd_paths)
+            proc = subprocess.run(
+                [shell or "bash", "-e", "-c", script],
+                cwd=str(cwd),
+                env=run_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=max(1.0, float(timeout_seconds)),
+            )
+            cmd_files = {k: Path(p).read_text(encoding="utf-8", errors="replace") for k, p in cmd_paths.items()}
+            return proc.returncode, None, proc.stdout.decode("utf-8", errors="replace"), cmd_files, False
+
+    def teardown(self, timeout_seconds=60):
+        shutil.rmtree(self.base_dir, ignore_errors=True)
+        return {
+            "workspace_removed": not self.base_dir.exists(),
+            "scope_stopped": True,
+            "residual_processes": 0,
+            "verified_by": "m4-test-workspace",
+        }
+
+
+class ActionsM4Tests(ActionsM1Case):
+    def setUp(self):
+        super().setUp()
+        self.repo_row = Repository.objects.get(pk=self.repo["id"])
+        self.image_digest = "a" * 64
+        self.pool = actions_workers.enroll_pool(
+            name="linux-m4",
+            labels=["ubuntu-latest"],
+            eligible_repos=[self.repo_row.pk],
+            image_digest=self.image_digest,
+            enabled=True,
+            egress_policy="gateway_only",
+            max_concurrent_jobs=2,
+            job_timeout_seconds=120,
+            run_timeout_seconds=300,
+        )
+        self.sup, self.sup_token = actions_workers.enroll_supervisor(
+            self.pool, "sup-m4", machine_id="machine-m4-01"
+        )
+        self.enforcement = {
+            "cgroup_v2": True,
+            "swap_zero": True,
+            "io_controller": True,
+            "scratch_enforced": True,
+            "effective_limits_verified": True,
+            "gateway_only": True,
+            "pids_max": 256,
+            "memory_mib": 1024,
+            "scratch_mib": 1024,
+        }
+
+    def _approve(self, path, ref, version=0):
+        r = self.approve_req(path, ref=ref, version=version)
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def _create_active_claim_and_grants(self, *, permissions=None, merge_ref="", source_commit=None):
+        wf = """name: M4 Helper
+on:
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        c = source_commit or self.commit_files({".github/workflows/m4h.yml": wf, "base.txt": "from-base\n"}, "m4h")
+        pol = self._approve(".github/workflows/m4h.yml", c)
+        with override_settings(ACTIONS_ENABLED=True):
+            d = self.owner.post(
+                f"{self.actions_url}/{pol['id']}/dispatch",
+                json.dumps({"request_id": key(), "ref": c, "inputs": {}}),
+                content_type="application/json",
+            )
+            self.assertEqual(d.status_code, 200, d.content)
+            claimed = actions_workers.poll_and_claim(
+                self.sup,
+                machine_id="machine-m4-01",
+                scope_id=f"scope-{key()[:8]}",
+                image_digest=self.image_digest,
+                protocol_version=1,
+                enforcement=self.enforcement,
+            )
+            self.assertIsNotNone(claimed["job"])
+            claim = JobAttempt.objects.select_related("job").get(claim_id=claimed["job"]["claim_id"])
+            permit = actions_workers.issue_permit(
+                self.sup, claim.claim_id, message_id=f"p-{key()[:8]}"
+            )
+            if permissions is not None:
+                issued = actions_grants.issue_claim_grants(claim, scopes=permissions)
+                permit["grants"]["github_token"] = issued["api_token"]
+                permit["grants"]["transfer_token"] = issued["transfer_token"]
+            if merge_ref:
+                # Attach synthetic merge ref via ActionSourcePin for the dispatched source_commit
+                actions_sources.pin_source_commit(
+                    self.repo_row, event=None, ref=merge_ref, commit_oid=c
+                )
+            return claim, permit
+
+    def test_bundle_precedence_moved_pins_and_local_rehash(self):
+        b_tag = _make_node_checkout_bundle("v4-tag")
+        b_branch = _make_node_checkout_bundle("v4-branch")
+        tag_commit = "1" * 40
+        branch_commit = "2" * 40
+        actions_bundles.register_bundle(
+            repository="actions/checkout",
+            requested_ref="v4",
+            ref_kind="branch",
+            resolved_commit=branch_commit,
+            archive_bytes=b_branch,
+            reviewed_by=self.owner_user,
+        )
+        actions_bundles.register_bundle(
+            repository="actions/checkout",
+            requested_ref="v4",
+            ref_kind="tag",
+            resolved_commit=tag_commit,
+            archive_bytes=b_tag,
+            reviewed_by=self.owner_user,
+        )
+        # Documented precedence: tag beats branch when both exist
+        res = actions_bundles.resolve_remote_action("actions/checkout@v4")
+        self.assertEqual(res["ref_kind"], "tag")
+        self.assertEqual(res["resolved_commit"], tag_commit)
+
+        # Moved mapping rejected when expected_commit differs
+        with self.assertRaises(Exception) as ctx:
+            actions_bundles.resolve_remote_action("actions/checkout@v4", expected_commit="3" * 40)
+        self.assertEqual(getattr(ctx.exception, "code", ""), "actions_pin_moved")
+
+        # Unreviewed remote action fails closed
+        with self.assertRaises(Exception) as ctx2:
+            actions_bundles.resolve_remote_action("evil/unreviewed@v1")
+        self.assertEqual(getattr(ctx2.exception, "code", ""), "actions_bundle_unreviewed")
+
+        # Local action directory re-hashing detects post-checkout tampering
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / ".github" / "actions" / "local"
+            d.mkdir(parents=True)
+            (d / "action.yml").write_text("name: L\nruns:\n  using: node20\n  main: index.js\n")
+            (d / "index.js").write_text("console.log('clean');\n")
+            h1 = actions_runtime.hash_workspace_action_dir(td, ".github/actions/local")
+            (d / "index.js").write_text("console.log('TAMPERED');\n")
+            h2 = actions_runtime.hash_workspace_action_dir(td, ".github/actions/local")
+            self.assertNotEqual(h1, h2)
+
+    def test_permissions_matrix_ceilings_rotation_revocation_and_renewal(self):
+        # Default is contents: read only
+        p_def = actions_grants.compute_effective_permissions()
+        self.assertEqual(p_def["contents"], "read")
+        self.assertEqual(p_def["issues"], "none")
+        self.assertEqual(p_def["checks"], "none")
+
+        # {} -> everything none
+        p_empty = actions_grants.compute_effective_permissions(workflow_spec={})
+        self.assertTrue(all(v == "none" for v in p_empty.values()))
+
+        # Explicit map: unspecified scopes become none
+        p_explicit = actions_grants.compute_effective_permissions(
+            workflow_spec="read-all",
+            job_spec={"pull-requests": "read"},
+        )
+        self.assertEqual(p_explicit["pull-requests"], "read")
+        self.assertEqual(p_explicit["contents"], "none")
+
+        # write-all is capped by operator (checks NEVER write!) and repo policy ceiling
+        p_capped = actions_grants.compute_effective_permissions(
+            workflow_spec="write-all",
+            repo_policy_ceiling={"contents": "write", "checks": "write", "deployments": "write"},
+        )
+        self.assertEqual(p_capped["checks"], "none")
+        self.assertEqual(p_capped["contents"], "write")
+        self.assertEqual(p_capped["deployments"], "write")
+
+        # Untrusted fork ceiling restricts to contents: read only
+        p_fork = actions_grants.compute_effective_permissions(
+            workflow_spec="write-all",
+            repo_policy_ceiling="write-all",
+            event_trust="untrusted_fork",
+        )
+        self.assertEqual(p_fork["contents"], "read")
+        self.assertEqual(p_fork["deployments"], "none")
+
+        # Unsupported scope rejected
+        with self.assertRaises(Exception) as bad:
+            actions_grants.compute_effective_permissions(workflow_spec={"admin": "write"})
+        self.assertEqual(getattr(bad.exception, "code", ""), "actions_unsupported_permission")
+
+        # Live grants: distinct api_git vs transfer, renewal, revocation on cancel, native route rejection
+        claim, permit = self._create_active_claim_and_grants(
+            permissions=actions_grants.compute_effective_permissions(
+                workflow_spec={"contents": "read", "deployments": "write", "pull-requests": "read", "actions": "read"},
+                repo_policy_ceiling="write-all",
+            )
+        )
+        gh_tok = permit["grants"]["github_token"]
+        tr_tok = permit["grants"]["transfer_token"]
+        self.assertNotEqual(gh_tok, tr_tok)
+
+        # Compatibility token MUST NOT authenticate on native /api/v1/* endpoints!
+        native_res = self.client.get(
+            f"/api/v1/repos/{self.repo_row.pk}", HTTP_AUTHORIZATION=f"Bearer {gh_tok}"
+        )
+        self.assertEqual(native_res.status_code, 401)
+
+        # Transfer token cannot access REST compat API; api_git token cannot renew transfer grant
+        wrong_kind = self.client.get(
+            f"/_actions/api/v3/repos/lab/{self.repo_row.name}",
+            HTTP_AUTHORIZATION=f"Bearer {tr_tok}",
+        )
+        self.assertEqual(wrong_kind.status_code, 403)
+
+        # Renew transfer grant succeeds while active and revokes old transfer grant
+        renew = self.client.post(
+            "/_actions/runtime/grants/renew",
+            data=b"{}",
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {tr_tok}",
+        )
+        self.assertEqual(renew.status_code, 200, renew.content)
+        new_tr = renew.json()["token"]
+        self.assertNotEqual(new_tr, tr_tok)
+        # Old transfer token is immediately invalid after renewal
+        old_renew = self.client.post(
+            "/_actions/runtime/grants/renew",
+            data=b"{}",
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {tr_tok}",
+        )
+        self.assertEqual(old_renew.status_code, 401)
+
+        # Direct SQLite triggers block DELETE and immutable tampering on ActionGrant
+        g = ActionGrant.objects.filter(claim=claim).first()
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic(), connection.cursor() as cur:
+                cur.execute("DELETE FROM hosting_actiongrant WHERE id=?", (g.pk,))
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic(), connection.cursor() as cur:
+                cur.execute("UPDATE hosting_actiongrant SET kind='oidc' WHERE id=?", (g.pk,))
+
+        # Cancellation immediately revokes all grants
+        with override_settings(ACTIONS_ENABLED=True):
+            cancel_r = self.owner.post(
+                f"{self.actions_url}/runs/{claim.job.attempt.run_id}/cancel",
+                json.dumps({"request_id": key()}),
+                content_type="application/json",
+            )
+            self.assertEqual(cancel_r.status_code, 200)
+        after_cancel = self.client.get(
+            f"/_actions/api/v3/repos/lab/{self.repo_row.name}",
+            HTTP_AUTHORIZATION=f"Bearer {gh_tok}",
+        )
+        self.assertEqual(after_cancel.status_code, 401)
+
+    def test_compat_rest_graphql_pagination_limits_and_egress_gateway(self):
+        # Create second repository to prove cross-repo refusal
+        other = self.owner.post(
+            "/api/v1/repos",
+            json.dumps({"name": "other-repo"}),
+            content_type="application/json",
+        )
+        self.assertEqual(other.status_code, 200)
+
+        # Create 2 PRs to test pagination & Link headers
+        c1 = self.commit_files({"base.txt": "base\n", ".github/workflows/m4h.yml": "name: H\non:\n  workflow_dispatch:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"}, "base")
+        git(self.work, "checkout", "-b", "feat-1")
+        self.commit_files({"f1.txt": "1\n"}, "f1", branch="feat-1")
+        git(self.work, "checkout", "main")
+        git(self.work, "checkout", "-b", "feat-2")
+        self.commit_files({"f2.txt": "2\n"}, "f2", branch="feat-2")
+        git(self.work, "checkout", "main")
+        for br, title in (("feat-1", "PR One"), ("feat-2", "PR Two")):
+            pr = self.owner.post(
+                self.url + "/pulls",
+                json.dumps({"title": title, "body": "b", "base": "main", "head": br, "request_id": key()}),
+                content_type="application/json",
+            )
+            self.assertEqual(pr.status_code, 200)
+
+        claim, permit = self._create_active_claim_and_grants(
+            permissions=actions_grants.compute_effective_permissions(
+                workflow_spec={"contents": "read", "pull-requests": "read", "actions": "read", "deployments": "write"},
+                repo_policy_ceiling="write-all",
+            ),
+            source_commit=c1,
+        )
+        gh_tok = permit["grants"]["github_token"]
+        hdr = {"HTTP_AUTHORIZATION": f"Bearer {gh_tok}"}
+
+        # REST repo, ref, commit, paginated pulls, actions runs, artifacts, deployment statuses
+        r_repo = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}", **hdr)
+        self.assertEqual(r_repo.status_code, 200)
+        self.assertEqual(r_repo.json()["full_name"], f"lab/{self.repo_row.name}")
+
+        r_ref = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}/git/ref/heads/main", **hdr)
+        self.assertEqual(r_ref.status_code, 200)
+        self.assertEqual(r_ref.json()["object"]["sha"], c1)
+
+        r_commit = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}/commits/{c1}", **hdr)
+        self.assertEqual(r_commit.status_code, 200)
+        self.assertEqual(r_commit.json()["sha"], c1)
+
+        r_pulls = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}/pulls?per_page=1&page=1", **hdr)
+        self.assertEqual(r_pulls.status_code, 200)
+        self.assertEqual(len(r_pulls.json()["items"]), 1)
+        self.assertIn('rel="next"', r_pulls["Link"])
+
+        r_runs = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}/actions/runs", **hdr)
+        self.assertEqual(r_runs.status_code, 200)
+        self.assertGreaterEqual(r_runs.json()["total_count"], 1)
+
+        # Deployment status write + read
+        r_dep = self.client.post(
+            f"/_actions/api/v3/repos/lab/{self.repo_row.name}/deployments/1/statuses",
+            json.dumps({"state": "success", "environment": "staging", "description": "ok"}),
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(r_dep.status_code, 201, r_dep.content)
+        self.assertEqual(ActionDeploymentStatus.objects.filter(repo=self.repo_row, deployment_id=1).count(), 1)
+
+        # Cross-repo request refused with 403
+        r_cross = self.client.get("/_actions/api/v3/repos/lab/other-repo", **hdr)
+        self.assertEqual(r_cross.status_code, 403)
+
+        # Unsupported REST route fails explicitly with 501 + records ActionCompatFailure
+        r_unsup = self.client.get(f"/_actions/api/v3/repos/lab/{self.repo_row.name}/checks/runs", **hdr)
+        self.assertEqual(r_unsup.status_code, 501)
+        self.assertTrue(
+            ActionCompatFailure.objects.filter(claim=claim, surface="rest", code="actions_compat_unsupported").exists()
+        )
+
+        # Bounded GraphQL: allowed query succeeds
+        gql_ok = self.client.post(
+            "/_actions/graphql",
+            json.dumps(
+                {
+                    "query": (
+                        f'query {{ repository(owner: "lab", name: "{self.repo_row.name}") '
+                        f'{{ id name nameWithOwner defaultBranchRef {{ name target {{ oid }} }} '
+                        f'pullRequest(number: 1) {{ number title state headRefOid baseRefOid }} }} }}'
+                    )
+                }
+            ),
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(gql_ok.status_code, 200, gql_ok.content)
+        gdata = gql_ok.json()["data"]["repository"]
+        self.assertEqual(gdata["defaultBranchRef"]["target"]["oid"], c1)
+        self.assertEqual(gdata["pullRequest"]["number"], 1)
+
+        # GraphQL rejects mutations, introspection, cross-repo, unknown field, and excess cost
+        for bad_q, expected_code in (
+            ('mutation { deleteRepository(id: "1") { id } }', 403),
+            ('{ __schema { types { name } } }', 403),
+            ('{ repository(owner: "lab", name: "other-repo") { name } }', 403),
+            (f'{{ repository(owner: "lab", name: "{self.repo_row.name}") {{ secretField }} }}', 400),
+        ):
+            r_bad = self.client.post(
+                "/_actions/graphql",
+                json.dumps({"query": bad_q}),
+                content_type="application/json",
+                **hdr,
+            )
+            self.assertEqual(r_bad.status_code, expected_code, r_bad.content)
+
+        # PrivateOrigin enforces JSON_LIMIT on /_actions/graphql without widening /api/
+        oversized = b"x" * (128 * 1024)
+        r_big = self.client.post(
+            "/_actions/graphql",
+            data=oversized,
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(r_big.status_code, 413)
+
+        # Egress gateway blocks hardcoded github.com / api.github.com by default
+        gw = actions_runtime.JobEgressGateway("http://127.0.0.1:9")
+        gw_url = gw.start()
+        try:
+            opener = build_opener(ProxyHandler({"http": gw_url, "https": gw_url}))
+            with self.assertRaises(HTTPError) as blocked:
+                opener.open("http://api.github.com/repos/actions/checkout", timeout=5)
+            self.assertEqual(blocked.exception.code, 403)
+        finally:
+            gw.stop()
+
+class ActionsM4LiveServerTests(SimpleTestCase):
+    """Real Waitress + on-disk WAL SQLite + real git smart-HTTP + real Node.js JS/composite E2E."""
+
+    def test_scoped_git_checkout_synthetic_merge_and_end_to_end_js_composite_lifecycle(self):
+        python_bin = sys.executable
+        backend_dir = REPO_ROOT / "backend"
+        with tempfile.TemporaryDirectory(prefix="gp-m4-e2e-") as tmp:
+            tmp_path = Path(tmp)
+            data_dir = tmp_path / "data"
+            data_dir.mkdir(mode=0o700)
+            work_dir = tmp_path / "work"
+            work_dir.mkdir(mode=0o700)
+            scratch = tmp_path / "scratch"
+            scratch.mkdir(mode=0o700)
+
+            port = _free_port()
+            base_url = f"http://127.0.0.1:{port}"
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(tmp_path),
+                "GIT_PLATFORM_DATA": str(data_dir),
+                "GIT_PLATFORM_ACTIONS_ENABLED": "1",
+                "DJANGO_SETTINGS_MODULE": "hosting.settings",
+            }
+
+            subprocess.check_call(
+                [python_bin, "-B", "manage.py", "migrate", "--noinput"],
+                cwd=backend_dir,
+                env=env,
+                stdout=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                [python_bin, "-B", "manage.py", "create_user", "lab", "--password-stdin"],
+                input="pw-lab-123456\n",
+                text=True,
+                cwd=backend_dir,
+                env=env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+
+            # Seed repo, branches, synthetic merge M, reviewed bundles, policies, pool, and supervisor in on-disk DB
+            b_co4_b64 = base64.b64encode(_make_node_checkout_bundle("v4")).decode("ascii")
+            b_life_ok_b64 = base64.b64encode(_make_pre_main_post_bundle(fail_post=False)).decode("ascii")
+            b_life_fail_b64 = base64.b64encode(_make_pre_main_post_bundle(fail_post=True)).decode("ascii")
+
+            seed_code = f"""
+import base64, json, subprocess
+from pathlib import Path
+import django
+django.setup()
+from django.contrib.auth.models import User
+from django.test import Client
+from hosting.actions import bundles, grants, sources, workers
+from hosting.git import initialize, repository_path
+from hosting.models import JobAttempt, Repository
+from uuid import uuid4
+
+owner = User.objects.get(username="lab")
+c = Client(HTTP_HOST="127.0.0.1")
+assert c.login(username="lab", password="pw-lab-123456")
+r = c.post("/api/v1/repos", json.dumps({{"name": "relay"}}), content_type="application/json")
+assert r.status_code == 200, r.content
+repo_row = Repository.objects.get(pk=r.json()["id"])
+bare = repository_path(repo_row)
+work = Path({str(work_dir)!r}) / "clone"
+subprocess.check_call(["git", "clone", "-q", str(bare), str(work)])
+subprocess.check_call(["git", "config", "user.name", "Owner"], cwd=work)
+subprocess.check_call(["git", "config", "user.email", "owner@example.test"], cwd=work)
+
+def commit_files(files, msg, branch="main"):
+    for rel, txt in files.items():
+        p = work / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(txt, encoding="utf-8")
+    subprocess.check_call(["git", "add", "-A"], cwd=work)
+    subprocess.check_call(["git", "commit", "-q", "-m", msg], cwd=work)
+    subprocess.check_call(["git", "push", "-q", "origin", f"HEAD:refs/heads/{{branch}}"], cwd=work)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+
+base_oid = commit_files({{
+    "base_only.txt": "base-content\\n",
+    ".github/workflows/m4h.yml": "name: M4 Helper\\non:\\n  workflow_dispatch:\\njobs:\\n  run:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: echo ok\\n",
+    ".github/actions/greet/action.yml": "name: Greet\\ndescription: Greet locally\\ninputs:\\n  who:\\n    default: world\\noutputs:\\n  msg:\\n    value: ${{{{ steps.say.outputs.msg }}}}\\nruns:\\n  using: composite\\n  steps:\\n    - id: say\\n      shell: bash\\n      run: echo \\"msg=hello-${{{{ inputs.who }}}}\\" >> \\"$GITHUB_OUTPUT\\"\\n",
+}}, "base")
+subprocess.check_call(["git", "checkout", "-q", "-b", "feature-m4"], cwd=work)
+head_oid = commit_files({{"head_only.txt": "head-content\\n"}}, "head", branch="feature-m4")
+subprocess.check_call(["git", "checkout", "-q", "main"], cwd=work)
+subprocess.check_call(["git", "tag", "-a", "v4.0.0", base_oid, "-m", "v4"], cwd=work)
+subprocess.check_call(["git", "push", "-q", "origin", "refs/tags/v4.0.0"], cwd=work)
+
+merged = sources.build_test_merge(repo_row, base_oid, head_oid)
+assert merged["ok"], merged
+merge_oid = merged["merge_oid"]
+sources.pin_source_commit(repo_row, event=None, ref="refs/pull/1/merge", commit_oid=merge_oid, base_oid=base_oid, head_oid=head_oid)
+
+co4_commit = "11d5960a326750d5838078e36cf38b85af677262"
+life_commit = "7777777777777777777777777777777777777777"
+life_fail_commit = "8888888888888888888888888888888888888888"
+bundles.register_bundle(repository="actions/checkout", requested_ref=co4_commit, ref_kind="commit", resolved_commit=co4_commit, archive_bytes=base64.b64decode({b_co4_b64!r}), reviewed_by=owner)
+bundles.register_bundle(repository="example/lifecycle", requested_ref=life_commit, ref_kind="commit", resolved_commit=life_commit, archive_bytes=base64.b64decode({b_life_ok_b64!r}), reviewed_by=owner)
+bundles.register_bundle(repository="example/lifecycle-failpost", requested_ref=life_fail_commit, ref_kind="commit", resolved_commit=life_fail_commit, archive_bytes=base64.b64decode({b_life_fail_b64!r}), reviewed_by=owner)
+
+wf_ok = '''name: M4 Full E2E
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@__CO4__
+        with:
+          persist-credentials: 'true'
+          fetch-depth: '0'
+      - id: greet
+        uses: ./.github/actions/greet
+        with:
+          who: actions-m4
+      - id: life
+        uses: example/lifecycle@__LIFE__
+      - run: |
+          test -f base_only.txt
+          echo "GREET=${{{{ steps.greet.outputs.msg }}}}"
+          echo "MULTI=${{{{ steps.life.outputs.multi }}}}"
+'''.replace("__CO4__", co4_commit).replace("__LIFE__", life_commit)
+wf_fp = '''name: M4 Fail Post
+on:
+  workflow_dispatch:
+jobs:
+  fp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/lifecycle-failpost@__LIFE_FAIL__
+'''.replace("__LIFE_FAIL__", life_fail_commit)
+c_wf = commit_files({{".github/workflows/m4-e2e.yml": wf_ok, ".github/workflows/m4-failpost.yml": wf_fp}}, "m4 workflows")
+
+def approve(path, ref):
+    resp = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/approve", json.dumps({{"path": path, "ref": ref, "version": "0", "request_id": str(uuid4())}}), content_type="application/json")
+    assert resp.status_code == 200, resp.content
+    return resp.json()["id"]
+
+pol_m4h = approve(".github/workflows/m4h.yml", merge_oid)
+pol_ok = approve(".github/workflows/m4-e2e.yml", c_wf)
+pol_fp = approve(".github/workflows/m4-failpost.yml", c_wf)
+
+pool = workers.enroll_pool(name="linux-m4-live", labels=["ubuntu-latest"], eligible_repos=[repo_row.pk], image_digest="a"*64, enabled=True, egress_policy="gateway_only", max_concurrent_jobs=2, job_timeout_seconds=120, run_timeout_seconds=300)
+sup, sup_token = workers.enroll_supervisor(pool, "sup-m4-live", machine_id="machine-m4-01")
+enf = {{"cgroup_v2": True, "swap_zero": True, "io_controller": True, "scratch_enforced": True, "effective_limits_verified": True, "gateway_only": True, "pids_max": 256, "memory_mib": 1024, "scratch_mib": 1024}}
+
+# Dispatch merge_oid job & issue active grant for smart-HTTP test
+d0 = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/{{pol_m4h}}/dispatch", json.dumps({{"request_id": str(uuid4()), "ref": merge_oid, "inputs": {{}}}}), content_type="application/json")
+assert d0.status_code == 200, d0.content
+cl0 = workers.poll_and_claim(sup, machine_id="machine-m4-01", scope_id="scope-git-1", image_digest="a"*64, protocol_version=1, enforcement=enf)
+p0 = workers.issue_permit(sup, cl0["job"]["claim_id"], message_id="pm-git-1")
+
+# Dispatch E2E OK and Fail-Post workflows
+d_ok = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/{{pol_ok}}/dispatch", json.dumps({{"request_id": str(uuid4()), "ref": c_wf, "inputs": {{}}}}), content_type="application/json")
+assert d_ok.status_code == 200, d_ok.content
+d_fp = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/{{pol_fp}}/dispatch", json.dumps({{"request_id": str(uuid4()), "ref": c_wf, "inputs": {{}}}}), content_type="application/json")
+assert d_fp.status_code == 200, d_fp.content
+
+print(json.dumps({{
+    "repo_id": repo_row.pk,
+    "sup_token": sup_token,
+    "git_token": p0["grants"]["github_token"],
+    "run_ok_id": d_ok.json()["id"],
+    "run_fp_id": d_fp.json()["id"],
+}}))
+"""
+            seeded = json.loads(
+                subprocess.check_output(
+                    [python_bin, "-B", "-c", seed_code], cwd=backend_dir, env=env, text=True
+                ).strip().splitlines()[-1]
+            )
+
+            server_proc = subprocess.Popen(
+                [python_bin, "-B", "manage.py", "serve", "--port", str(port)],
+                cwd=backend_dir,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                # Wait for Waitress manifest readiness
+                opener = build_opener(ProxyHandler({}))
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    try:
+                        with opener.open(f"{base_url}/api/v1/actions/manifest", timeout=1) as resp:
+                            if resp.status == 200:
+                                break
+                    except Exception:
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError("Waitress server failed to start")
+
+                # A. Real smart-HTTP Git tests (protocol v2, refs/pull/1/merge, hidden ref denial, push denial)
+                gh_tok = seeded["git_token"]
+                auth_b64 = base64.b64encode(f"x-access-token:{gh_tok}".encode()).decode()
+                git_url = f"{base_url}/_actions/git/lab/relay.git"
+                clone_dir = tmp_path / "git-client"
+                clone_dir.mkdir()
+                git_env = {"PATH": os.environ["PATH"], "HOME": str(clone_dir), "GIT_TERMINAL_PROMPT": "0"}
+
+                ls_out = subprocess.check_output(
+                    [
+                        "git",
+                        "-c", f"http.{base_url}/_actions/git/.extraheader=AUTHORIZATION: basic {auth_b64}",
+                        "-c", "protocol.version=2",
+                        "ls-remote", git_url,
+                    ],
+                    env=git_env,
+                    text=True,
+                )
+                self.assertIn("refs/pull/1/merge", ls_out)
+                self.assertIn("refs/tags/v4.0.0", ls_out)
+                self.assertNotIn("refs/git-platform", ls_out)
+
+                work_m = clone_dir / "merge-check"
+                work_m.mkdir()
+                subprocess.check_call(["git", "init", "-q"], cwd=work_m, env=git_env)
+                subprocess.check_call(
+                    [
+                        "git",
+                        "-c", f"http.{base_url}/_actions/git/.extraheader=AUTHORIZATION: basic {auth_b64}",
+                        "fetch", "--depth", "1", git_url, "refs/pull/1/merge",
+                    ],
+                    cwd=work_m,
+                    env=git_env,
+                )
+                subprocess.check_call(["git", "checkout", "-q", "FETCH_HEAD"], cwd=work_m, env=git_env)
+                self.assertEqual((work_m / "base_only.txt").read_text(), "base-content\n")
+                self.assertEqual((work_m / "head_only.txt").read_text(), "head-content\n")
+
+                push_proc = subprocess.run(
+                    [
+                        "git",
+                        "-c", f"http.{base_url}/_actions/git/.extraheader=AUTHORIZATION: basic {auth_b64}",
+                        "push", git_url, "HEAD:refs/heads/forbidden-push",
+                    ],
+                    cwd=work_m,
+                    env=git_env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(push_proc.returncode, 0)
+
+                # B. End-to-end JS checkout + local composite + pre/main/post + masking + annotations
+                wclient = worker_client.SupervisorClient(base_url, seeded["sup_token"])
+                enf = {
+                    "cgroup_v2": True, "swap_zero": True, "io_controller": True,
+                    "scratch_enforced": True, "effective_limits_verified": True,
+                    "gateway_only": True, "pids_max": 256, "memory_mib": 1024, "scratch_mib": 1024,
+                }
+                poll1 = wclient.poll(
+                    machine_id="machine-m4-01", scope_id="scope-m4-e2e-1",
+                    image_digest="a" * 64, protocol_version=1, enforcement=enf,
+                )
+                self.assertIsNotNone(poll1["job"])
+                res1 = worker_executor.execute_claimed_job(
+                    wclient,
+                    claim_info=poll1["job"],
+                    machine_id="machine-m4-01",
+                    scope_id="scope-m4-e2e-1",
+                    scratch_root=scratch,
+                    workspace_factory=_SimpleWorkspace,
+                )
+                if res1["job_status"] != "succeeded":
+                    dbg = subprocess.check_output(
+                        [
+                            python_bin, "-B", "-c",
+                            f"import django; django.setup(); from hosting.actions import scheduler; from hosting.models import Repository; "
+                            f"r=Repository.objects.get(pk={seeded['repo_id']}); "
+                            f"print('\\n'.join(c['content'] for c in scheduler.read_run_logs(r, {seeded['run_ok_id']})['chunks']))",
+                        ],
+                        cwd=backend_dir, env=env, text=True,
+                    )
+                    self.fail(f"res1 failed: {res1}\nLOGS:\n{dbg}")
+                self.assertEqual(res1["job_status"], "succeeded", res1)
+
+                # C. Failing post hook causes overall job failure (post_step_failed)
+                poll2 = wclient.poll(
+                    machine_id="machine-m4-01", scope_id="scope-m4-e2e-2",
+                    image_digest="a" * 64, protocol_version=1, enforcement=enf,
+                )
+                self.assertIsNotNone(poll2["job"])
+                res2 = worker_executor.execute_claimed_job(
+                    wclient,
+                    claim_info=poll2["job"],
+                    machine_id="machine-m4-01",
+                    scope_id="scope-m4-e2e-2",
+                    scratch_root=scratch,
+                    workspace_factory=_SimpleWorkspace,
+                )
+                self.assertEqual(res2["job_status"], "failed", res2)
+            finally:
+                server_proc.terminate()
+                try:
+                    server_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server_proc.kill()
+                    server_proc.wait(timeout=5)
+
+            # Verify published logs, masking, post-hook cleanup, and post_step_failed in on-disk DB
+            verify_code = f"""
+import json
+import django
+django.setup()
+from hosting.actions import scheduler
+from hosting.models import ActionRun, Repository
+repo = Repository.objects.get(pk={seeded['repo_id']})
+logs = scheduler.read_run_logs(repo, {seeded['run_ok_id']})
+combined = "\\n".join(c["content"] for c in logs["chunks"])
+fp_job = ActionRun.objects.get(pk={seeded['run_fp_id']}).attempts.first().jobs.first()
+print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason}}))
+"""
+            ver = json.loads(
+                subprocess.check_output(
+                    [python_bin, "-B", "-c", verify_code], cwd=backend_dir, env=env, text=True
+                ).strip().splitlines()[-1]
+            )
+            combined_logs = ver["combined"]
+            self.assertIn("GREET=hello-actions-m4", combined_logs)
+            self.assertIn("PHASE=pre", combined_logs)
+            self.assertIn("PHASE=main state=ready_42", combined_logs)
+            self.assertIn("PHASE=post state=done_99", combined_logs)
+            self.assertIn("POST_CLEANED_CREDENTIALS=true", combined_logs)
+            self.assertIn("##[group]Checkout summary", combined_logs)
+            self.assertIn("deprecated API call", combined_logs)
+            self.assertNotIn("super-secret-inline-99", combined_logs)
+            self.assertNotIn("gpact_api_git_", combined_logs)
+            self.assertIn("leaked=*** token=***", combined_logs)
+            self.assertEqual(ver["fp_reason"], "post_step_failed")

@@ -818,3 +818,27 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Cannot reverse 0020_actions_m3 while ActionEvent rows exist", res_m3.stderr)
             self.assertEqual(list(db.iterdump()), before_m3_refusal)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+            # Upgrade from 0020 -> 0021 (M4 bundles/grants/compat), verify empty roundtrip, then guard populated downgrade
+            before_0021_schema = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+            self.migrate("hosting", "0021")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.migrate("hosting", "0020")
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), before_0021_schema)
+            self.migrate("hosting", "0021")
+
+            db.execute(
+                f"""INSERT INTO hosting_actionbundle
+                    (repository,subpath,requested_ref,ref_kind,resolved_commit,content_sha256,
+                     runtime,license_name,archive_bytes,approved,created_at)
+                    VALUES('actions/checkout','','v4','tag','{oid}','{sha}',
+                           'node20','MIT',X'1f8b',1,CURRENT_TIMESTAMP)"""
+            )
+            db.commit()
+            before_m4_refusal = list(db.iterdump())
+            res_m4 = self.migrate("hosting", "0020", check=False)
+            self.assertNotEqual(res_m4.returncode, 0)
+            self.assertIn(b"Cannot reverse 0021_actions_m4 while ActionBundle rows exist", res_m4.stderr)
+            self.assertEqual(list(db.iterdump()), before_m4_refusal)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())

@@ -27,6 +27,8 @@ from . import (
     transport,
 )
 from .access import SLUG
+from .actions import compat_api as actions_compat
+from .actions import git_compat as actions_git
 from .actions import views as actions
 from .collaboration import ID
 from .mirrors import views as mirrors
@@ -246,6 +248,55 @@ urlpatterns = [
         rf"^git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
         transport.remote,
     ),
+    re_path(
+        rf"^_actions/git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
+        actions_git.scoped_remote,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})\Z",
+        actions_compat.rest_repo,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/git/ref/(?P<ref>.+)\Z",
+        actions_compat.rest_git_ref,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/commits/(?P<sha>[0-9a-fA-F]+)\Z",
+        actions_compat.rest_commit,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/pulls\Z",
+        actions_compat.rest_pulls,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/pulls/(?P<number>{ID})\Z",
+        actions_compat.rest_pulls,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs\Z",
+        actions_compat.rest_actions_runs,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs/(?P<run_id>{ID})\Z",
+        actions_compat.rest_actions_runs,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs/(?P<run_id>{ID})/artifacts\Z",
+        actions_compat.rest_actions_runs,
+        {"artifacts": True},
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/deployments/(?P<dep_id>{ID})/statuses\Z",
+        actions_compat.rest_deployment_statuses,
+    ),
+    re_path(r"^_actions/api/v3/(?P<rest>.*)\Z", actions_compat.rest_unsupported),
+    path("_actions/graphql", actions_compat.graphql_endpoint),
+    path("_actions/runtime/grants/renew", actions_compat.runtime_renew_transfer_grant),
+    re_path(
+        r"^_actions/runtime/bundles/(?P<digest_hex>[0-9a-f]{64})\Z",
+        actions_compat.runtime_bundle_download,
+    ),
+    re_path(r"^_actions/runtime/(?P<rest>.*)\Z", actions_compat.runtime_unsupported),
     path("assets/<path:asset>", http.web),
-    re_path(r"^(?!(?:api|assets|git)(?:/|$)).*\Z", http.web),
+    re_path(r"^(?!(?:api|assets|git|_actions)(?:/|$)).*\Z", http.web),
 ]

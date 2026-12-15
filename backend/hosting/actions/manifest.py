@@ -9,8 +9,8 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m3-1"
-ENGINE_REVISION = "m3-rust-worker-v1"
+MANIFEST_VERSION = "m4-1"
+ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
     "@actions/expressions": "0.3.62",
@@ -108,9 +108,14 @@ CAPABILITIES = (
     {
         "id": "actions.js_and_composite_runtime",
         "area": "actions_and_apis",
-        "status": "unsupported",
-        "conditions": "Scoped Git/REST/GraphQL APIs and pinned action execution start in M4.",
-        "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
+        "status": "limited",
+        "conditions": (
+            "Reviewed local and mirrored JS (node20/node24) and composite actions with "
+            "pre/main/post lifecycle, post-checkout local tree digest verification, scoped "
+            "smart-HTTP Git checkout, short-lived GITHUB_TOKEN/transfer grants, and bounded "
+            "local REST/GraphQL APIs. Hardcoded external GitHub hosts are blocked by default."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m4.py",
         "target_milestone": "M4",
     },
     {

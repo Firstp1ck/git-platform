@@ -371,11 +371,20 @@ def _hash_local_action_trees(work, commit_oid, files, local_dependencies, diagno
                 {"dir": action_dir, "tree_oid": tree_oid, "entries": entries}
             ).encode("ascii")
         )
+        content_entries = []
+        for item in entries:
+            blob_bytes = work.run("cat-file", "blob", item["oid"])
+            content_entries.append({"path": item["path"], "sha256": sha256_bytes(blob_bytes)})
+        content_tree_sha256 = sha256_bytes(
+            canonical_json({"dir": action_dir.strip("/"), "entries": content_entries}).encode("ascii")
+        )
         dep["tree_oid"] = tree_oid
         dep["tree_sha256"] = tree_sha256
+        dep["content_tree_sha256"] = content_tree_sha256
         if action_file in file_by_path:
             file_by_path[action_file]["tree_oid"] = tree_oid
             file_by_path[action_file]["tree_sha256"] = tree_sha256
+            file_by_path[action_file]["content_tree_sha256"] = content_tree_sha256
 
     return invalidated
 
@@ -490,9 +499,43 @@ def validate_at_commit(work, ref, path):
         raise Unavailable("Actions validator returned unknown status")
 
     files = report.get("files") or []
-    pins = report.get("pins") or []
+    pins = list(report.get("pins") or [])
     diagnostics = list(report.get("diagnostics") or [])
     preview = report.get("preview") or {}
+
+    # Promote remote actions that have an approved immutable ActionBundle in the local registry.
+    if diagnostics:
+        from . import bundles as actions_bundles
+
+        remaining_diags = []
+        seen_pin_refs = {p.get("ref") for p in pins}
+        promoted_any = False
+        for diag in diagnostics:
+            reason = str(diag.get("reason") or "")
+            if (
+                diag.get("kind") == "unsupported"
+                and "has no reviewed pin" in reason
+            ):
+                uses_ref = reason.split(" has no reviewed pin", 1)[0].strip()
+                try:
+                    resolved = actions_bundles.resolve_remote_action(uses_ref)
+                except Problem:
+                    remaining_diags.append(diag)
+                else:
+                    promoted_any = True
+                    if uses_ref not in seen_pin_refs:
+                        pins.append({"ref": uses_ref, "commit": resolved["resolved_commit"]})
+                        seen_pin_refs.add(uses_ref)
+            else:
+                remaining_diags.append(diag)
+        if promoted_any:
+            diagnostics = remaining_diags
+            if any(d.get("kind") == "invalid" for d in diagnostics):
+                status = "invalid"
+            elif any(d.get("kind") == "unsupported" for d in diagnostics):
+                status = "unsupported"
+            else:
+                status = "valid"
     triggers = preview.get("triggers") or []
     runner_pools = preview.get("runner_pools") or []
     max_permissions = preview.get("max_permissions") or {"contents": "read"}
@@ -516,6 +559,8 @@ def validate_at_commit(work, ref, path):
         "executable": False,
         "engine_revision": manifest.ENGINE_REVISION,
         "path": workflow_path,
+        "workflow_name": preview.get("workflow_name") or workflow_path,
+        "workflow_permissions": preview.get("workflow_permissions"),
         "source_commit": commit_oid,
         "status": status,
         "root_bytes": root_bytes,

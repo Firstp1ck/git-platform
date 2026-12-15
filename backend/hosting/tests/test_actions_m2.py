@@ -288,14 +288,14 @@ class ActionsM2ControlPlaneTests(LandingCase):
             self.assertEqual(r_conflict.status_code, 409)
             self.assertEqual(r_conflict.json()["code"], "request_id_conflict")
 
-            # M4+ uses-action workflow and M2-unsupported job-level `if:` refused at dispatch
+            # Unreviewed remote uses-action bundle and unsupported job-level `if:` refused at dispatch
             c2 = self.commit_files(
                 {".github/workflows/uses.yml": M2_UNSUPPORTED_USES_WORKFLOW}, "add uses"
             )
             pol_uses = self.approve(".github/workflows/uses.yml", c2)
             r_uses = self.dispatch(pol_uses["id"], ref=c2, inputs={})
-            self.assertEqual(r_uses.status_code, 400)
-            self.assertEqual(r_uses.json()["code"], "actions_m2_unsupported")
+            self.assertEqual(r_uses.status_code, 409)
+            self.assertEqual(r_uses.json()["code"], "actions_bundle_unreviewed")
 
             c3 = self.commit_files(
                 {".github/workflows/job-if.yml": M2_JOB_IF_WORKFLOW}, "add job-if"

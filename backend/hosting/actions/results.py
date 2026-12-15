@@ -23,7 +23,7 @@ from ..models import (
     ActionStep,
     JobAttempt,
 )
-from . import admission, validator, workers
+from . import admission, grants, validator, workers
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -101,6 +101,7 @@ def _append_log_chunk(claim, *, phase, step_ordinal, text):
 
 def _enter_recovery(claim, reason, quarantine_reason):
     """Idempotently transition active claim/job/attempt to recovery_required and quarantine resource."""
+    grants.revoke_claim_grants(claim, reason)
     now = timezone.now()
     if claim.status not in ("recovery_required", "completed", "failed", "cancelled", "fenced"):
         claim.status = "recovery_required"
@@ -600,6 +601,7 @@ def record_observation(
                         else:
                             authority_ok = admission.revalidate_attempt(attempt, allow_active=True)
 
+                            observed_post = list(ActionStep.objects.filter(claim=claim, phase="post"))
                             if timed_out and job.reason != "cancel_requested":
                                 final_claim = "failed"
                                 final_job = "failed"
@@ -617,16 +619,25 @@ def record_observation(
                                 final_job = "failed"
                                 final_conclusion = "failure"
                                 final_reason = attempt.reason or "authority_revoked_during_run"
-                            elif any(s.conclusion == "failure" for s in observed_main.values()):
+                            elif any(
+                                s.conclusion == "failure" for s in observed_main.values()
+                            ) or any(s.conclusion == "failure" for s in observed_post):
                                 final_claim = "failed"
                                 final_job = "failed"
                                 final_conclusion = "failure"
-                                final_reason = "step_failed"
+                                final_reason = (
+                                    "post_step_failed"
+                                    if any(s.conclusion == "failure" for s in observed_post)
+                                    and not any(s.conclusion == "failure" for s in observed_main.values())
+                                    else "step_failed"
+                                )
                             else:
                                 final_claim = "completed"
                                 final_job = "succeeded"
                                 final_conclusion = "success"
                                 final_reason = "completed"
+
+                            grants.revoke_claim_grants(claim, final_reason)
 
                             claim.status = final_claim
                             claim.reason = final_reason

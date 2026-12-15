@@ -67,9 +67,16 @@ class PrivateOrigin:
             response = invalid().response()
         else:
             api_limit = UPLOAD_LIMIT if binary_post(request) else JSON_LIMIT
+            is_compat_json = request.path.startswith(
+                ("/_actions/api/", "/_actions/graphql", "/_actions/runtime/")
+            )
             if not valid_origin(request, origin):
                 response = csrf_failure(request)
-            elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > api_limit):
+            elif (
+                length > GIT_LIMIT
+                or (request.path.startswith("/api/") and length > api_limit)
+                or (is_compat_json and length > JSON_LIMIT)
+            ):
                 response = Limit().response()
             else:
                 response = self.get_response(request)
