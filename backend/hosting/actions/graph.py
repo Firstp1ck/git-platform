@@ -44,6 +44,11 @@ MAX_GATE_NEEDS_BYTES = 3 * 1024 * 1024
 # The workflow-level `concurrency:` spec rides in the graph contexts under this key; it is not an
 # expression context and never reaches the evaluator as one.
 WORKFLOW_CONCURRENCY_KEY = "_workflow_concurrency"
+# Reasons a run or job is cancelled for its group; cleanup and completion keep them instead of
+# the generic "cancelled", so the run reports why it stopped.
+CONCURRENCY_CANCEL_REASONS = frozenset(
+    ("concurrency_cancelled", "concurrency_replaced", "concurrency_queue_full", "concurrency_wait_timeout")
+)
 
 ACTIVE_ATTEMPT = ("waiting", "leased", "running", "cleaning", "cancelling")
 ACTIVE_JOB = ("leased", "running", "cleaning", "cancelling")
@@ -402,6 +407,11 @@ def _finish(job, status, conclusion, reason, now, *, cancel=False):
     job.save(update_fields=fields)
 
 
+def finish_waiting(job, status, conclusion, reason, now):
+    """End a waiting, never-claimed job with a terminal status (its logs publish empty)."""
+    _finish(job, status, conclusion, reason, now)
+
+
 def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
     """Insert job rows for evaluated templates. Returns the number of templates materialized."""
     attempt = graph.attempt
@@ -746,6 +756,9 @@ def cancel_job(job, now, reason):
         job.status = "cancelling"
         job.reason = reason
         fields += ["status", "reason"]
+    elif job.status == "cleaning" and reason in CONCURRENCY_CANCEL_REASONS:
+        job.reason = reason
+        fields.append("reason")
     job.save(update_fields=fields)
     claim = job.claims.filter(status__in=("leased", "running")).first()
     if claim is not None:

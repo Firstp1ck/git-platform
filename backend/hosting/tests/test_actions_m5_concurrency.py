@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from hosting.actions import concurrency
 from hosting.actions import workers as actions_workers
-from hosting.models import ActionConcurrency, ActionJob, ActionRun
+from hosting.models import ActionConcurrency, ActionJob, ActionRun, JobAttempt
 
 from . import test_actions_m5 as m5
 from .test_landing import LandingCase
@@ -61,7 +61,9 @@ DEADLOCK = workflow(
 )
 
 
-class ActionsM5ConcurrencyTests(m5.M5Helpers, LandingCase):
+class ConcurrencyHelpers(m5.M5Helpers):
+    """Pool, dispatch and slot helpers for the concurrency test classes (not a TestCase)."""
+
     def setUp(self):
         super().setUp()
         self.pool, self.token = self.enroll()
@@ -92,6 +94,8 @@ class ActionsM5ConcurrencyTests(m5.M5Helpers, LandingCase):
             self.drive(self.token, claimed, scope)
         return claimed
 
+
+class ActionsM5ConcurrencyTests(ConcurrencyHelpers, LandingCase):
     def test_single_queue_replaces_pending_case_insensitively_and_promotes(self):
         pol, commit = self.approved(SINGLE, "deploy.yml")
         upper, upper_commit = self.approved(SINGLE_UPPER, "deploy-upper.yml")
@@ -358,3 +362,97 @@ class ActionsM5ConcurrencyTests(m5.M5Helpers, LandingCase):
         migration = import_module("hosting.migrations.0024_actions_m5_concurrency")
         with self.assertRaises(IrreversibleError):
             migration.refuse_downgrade(apps, SimpleNamespace(connection=connection))
+
+
+class ActionsM5ConcurrencyReviewTests(ConcurrencyHelpers, LandingCase):
+    """Regressions for the M5b Sol round-1 review findings."""
+
+    def test_numeric_group_reserves_a_slot(self):
+        pol, commit = self.approved(workflow("Numeric", "concurrency: 123\n"), "numeric.yml")
+        first, second = self.run_once(pol, commit), self.run_once(pol, commit)
+        self.assertEqual(self.slot(first).status, "holding")
+        self.assertEqual(self.slot(second).status, "pending")
+        self.assertEqual(self.rows(second), [])
+
+    def test_pending_job_group_enforces_the_run_deadline(self):
+        long_pool = actions_workers.enroll_pool(
+            name="long-pool",
+            labels=["ubuntu-latest"],
+            eligible_repos=[self.repo_row.pk],
+            image_digest=self.pool.image_digest,
+            enabled=True,
+            job_timeout_seconds=21600,
+            run_timeout_seconds=21600,
+        )
+        _sup, long_token = actions_workers.enroll_supervisor(long_pool, "sup-long", machine_id="m-durable")
+        holder_text = workflow("Holder", "", job_concurrency="    concurrency: shared\n")
+        victim_text = workflow("Victim", "concurrency: victim\n", job_concurrency="    concurrency: shared\n")
+        pol1, commit1 = self.approved(holder_text, "holder.yml")
+        pol2, commit2 = self.approved(victim_text, "victim.yml")
+        # The holder runs in the long pool, the victim in the default two-hour pool.
+        self.pool.enabled = False
+        self.pool.save(update_fields=["enabled"])
+        holder = self.run_once(pol1, commit1)
+        self.pool.enabled = True
+        self.pool.save(update_fields=["enabled"])
+        victim = self.run_once(pol2, commit2)
+        self.assertEqual(self.slot(victim, self.rows(victim)[0]).status, "pending")
+        with override_settings(ACTIONS_ENABLED=True):
+            claimed = self.poll(long_token, "sc-holder")
+            self.assertEqual(ActionJob.objects.get(pk=claimed["job_pk"]).attempt_id, holder.pk)
+            self.observe(long_token, claimed, "sc-holder", [])
+        later = concurrency.run_started_at(victim) + timedelta(seconds=self.pool.run_timeout_seconds + 1)
+        # The holder's heartbeats keep its lease alive throughout.
+        JobAttempt.objects.filter(claim_id=claimed["claim_id"]).update(lease_expires_at=later + timedelta(seconds=30))
+        with override_settings(ACTIONS_ENABLED=True), mock.patch(
+            "django.utils.timezone.now", return_value=later
+        ), self.captureOnCommitCallbacks(execute=True):
+            summary = actions_workers.reconcile()
+        self.assertEqual(summary["timed_out_waiting"], 1)
+        job = self.rows(victim)[0]
+        self.assertEqual((job.status, job.reason), ("failed", "run_timeout"))
+        self.assertEqual(self.slot(victim, job).status, "cancelled")
+        self.assertEqual(self.state(victim)[0], "failed")
+        # Its workflow group is released once the run has finished.
+        self.assertEqual(self.slot(victim).status, "released")
+
+    def test_cancel_during_cleaning_keeps_the_group_reason(self):
+        pol, commit = self.approved(SINGLE.replace("${{ github.ref_name }}", ""), "original.yml")
+        now_pol, now_commit = self.approved(CANCELLING, "cancel.yml")
+        first = self.run_once(pol, commit)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            claimed = self.poll(self.token, "sc-clean")
+            self.observe(self.token, claimed, "sc-clean", [("cleanup_proof", CLEAN)])
+        self.assertEqual(self.rows(first)[0].status, "cleaning")
+        second = self.run_once(now_pol, now_commit)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            resp = self.sup_post(
+                self.token,
+                f"/api/v1/actions/supervisor/claims/{claimed['claim_id']}/observe",
+                {
+                    "sequence": 3,
+                    "message_id": "clean-complete",
+                    "kind": "complete",
+                    "job_digest": claimed["job_digest"],
+                    "machine_id": "m-durable",
+                    "scope_id": "sc-clean",
+                    "payload": {},
+                },
+            )
+            self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.state(first), ("cancelled", "concurrency_cancelled"))
+        self.assertEqual(self.slot(second).status, "holding")
+
+    def test_sweep_reaches_an_orphan_behind_live_holders(self):
+        pol, commit = self.approved(workflow("Distinct", "concurrency: group-${{ github.run_id }}\n"), "distinct.yml")
+        runs = [self.run_once(pol, commit) for _ in range(5)]
+        victim = runs[-1]
+        with mock.patch.object(concurrency, "release_finished"), transaction.atomic():
+            from hosting.actions import graph as actions_graph
+
+            actions_graph.cancel_job(self.rows(victim)[0], timezone.now(), "cancelled")
+            actions_graph.refresh_attempt(victim)
+        self.assertEqual(self.slot(victim).status, "holding")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(concurrency.sweep(limit=1), 1)
+        self.assertEqual(self.slot(victim).status, "released")

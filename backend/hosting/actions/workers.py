@@ -857,6 +857,48 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 summary["operations"] += 1
 
     if _has_budget():
+        # Jobs waiting for a job-level group are invisible to polls, so their run deadline is
+        # enforced here. A run's deadline never starts before it was created, which bounds the scan.
+        pool_ids = (
+            ActionJob.objects.filter(status="waiting", concurrency_slots__status="pending")
+            .values_list("pool_id", flat=True)
+            .distinct()
+        )
+        if repo is not None:
+            pool_ids = pool_ids.filter(repo=repo)
+        for pool in ActionPool.objects.filter(pk__in=list(pool_ids)).order_by("pk"):
+            if not _has_budget():
+                break
+            started_cutoff = now - timedelta(seconds=pool.run_timeout_seconds)
+            overdue = ActionJob.objects.filter(
+                status="waiting",
+                pool=pool,
+                concurrency_slots__status="pending",
+                attempt__created_at__lte=started_cutoff,
+            )
+            if repo is not None:
+                overdue = overdue.filter(repo=repo)
+            for job in overdue.order_by("attempt__created_at", "id")[: limit * 4]:
+                if not _has_budget():
+                    break
+                with transaction.atomic():
+                    fresh_job = (
+                        ActionJob.objects.select_related("attempt")
+                        .filter(pk=job.pk, status="waiting")
+                        .first()
+                    )
+                    if fresh_job is None or concurrency.run_started_at(fresh_job.attempt) > started_cutoff:
+                        continue
+                    for slot in fresh_job.concurrency_slots.filter(status="pending"):
+                        concurrency.cancel_slot(slot, "run_timeout", now)
+                    graph.finish_waiting(fresh_job, "failed", "failure", "run_timeout", now)
+                    graph.fail_fast(fresh_job, now)
+                    graph.refresh_attempt(fresh_job.attempt)
+                    advanced.append(fresh_job.attempt_id)
+                    summary["timed_out_waiting"] += 1
+                    summary["operations"] += 1
+
+    if _has_budget():
         chunk_qs = ActionLogChunk.objects.filter(
             purged=False, expires_at__isnull=False, expires_at__lte=now
         )

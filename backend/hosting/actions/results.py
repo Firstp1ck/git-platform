@@ -579,7 +579,7 @@ def record_observation(
                     if job.status in ("leased", "running", "cancelling"):
                         job.status = "cleaning"
                         # A group cancellation's reason must survive until completion reports it.
-                        if job.reason not in concurrency.CANCEL_REASONS:
+                        if job.reason not in graph.CONCURRENCY_CANCEL_REASONS:
                             job.reason = claim.reason
                         job.save(update_fields=["status", "reason"])
                     graph.refresh_attempt(attempt)
@@ -639,7 +639,7 @@ def record_observation(
                                 final_job = "cancelled"
                                 final_conclusion = "cancelled"
                                 final_reason = (
-                                    job.reason if job.reason in concurrency.CANCEL_REASONS else "cancelled"
+                                    job.reason if job.reason in graph.CONCURRENCY_CANCEL_REASONS else "cancelled"
                                 )
                             elif not authority_ok:
                                 final_claim = "failed"

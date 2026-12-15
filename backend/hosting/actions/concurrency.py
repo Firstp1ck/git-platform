@@ -22,6 +22,7 @@ import hashlib
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from ..models import ActionConcurrency
@@ -30,10 +31,6 @@ from . import graph
 MAX_PENDING_PER_GROUP = 100
 CONCURRENCY_MAX_WAIT_SECONDS = 6 * 3600
 QUEUES = ("single", "max")
-# Reasons a run or job is cancelled for its group; completion keeps them instead of "cancelled".
-CANCEL_REASONS = frozenset(
-    ("concurrency_cancelled", "concurrency_replaced", "concurrency_queue_full", "concurrency_wait_timeout")
-)
 
 
 def group_key(group):
@@ -223,11 +220,13 @@ def sweep(*, repo=None, limit=32, now=None):
             _cancel_owner(fresh, now, "concurrency_wait_timeout")
             done += 1
 
-    for slot in base.filter(status="holding").order_by("id")[: limit * 4]:
+    # Select finished owners in SQL so older live holders cannot crowd an orphan out of the scan.
+    orphans = base.filter(status="holding").filter(
+        Q(attempt__status__in=graph.TERMINAL_ATTEMPT) | Q(job__status__in=graph.TERMINAL_JOB)
+    )
+    for slot in orphans.order_by("id")[:limit]:
         if done >= limit:
             return done
-        if not _owner_terminal(slot):
-            continue
         with transaction.atomic():
             fresh = base.filter(pk=slot.pk, status="holding").first()
             if fresh is None or not _owner_terminal(fresh):

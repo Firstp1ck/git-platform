@@ -381,9 +381,17 @@ function nodeToJson(doc, node, budget = { nodes: STRATEGY_MAX_NODES }, depth = 0
  * when absent or malformed (the GitHub parser reports malformed values). `cancel-in-progress: true`
  * with `queue: max` is refused here because the two modes contradict each other.
  */
+function scalarGroup(value) {
+  // YAML may type a group as a number or boolean; upstream still uses it as a string.
+  if (typeof value === "string") return value || null;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return null;
+}
+
 function extractConcurrency(doc, val, path, file, lineCounter, diagnostics) {
-  if (isScalar(val) && typeof val.value === "string" && val.value) {
-    return { group: val.value, cancel_in_progress: false, queue: "single" };
+  if (isScalar(val)) {
+    const group = scalarGroup(val.value);
+    return group === null ? null : { group, cancel_in_progress: false, queue: "single" };
   }
   if (!isMap(val)) return null;
   const out = { group: null, cancel_in_progress: false, queue: "single" };
@@ -391,7 +399,7 @@ function extractConcurrency(doc, val, path, file, lineCounter, diagnostics) {
     const k = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
     const v = deref(doc, pair.value);
     if (!isScalar(v)) continue;
-    if (k === "group" && typeof v.value === "string" && v.value) out.group = v.value;
+    if (k === "group" && scalarGroup(v.value) !== null) out.group = scalarGroup(v.value);
     else if (k === "cancel-in-progress" && (typeof v.value === "boolean" || typeof v.value === "string")) {
       out.cancel_in_progress = v.value;
     } else if (k === "queue" && (v.value === "single" || v.value === "max")) out.queue = v.value;
