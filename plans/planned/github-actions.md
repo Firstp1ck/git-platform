@@ -1139,6 +1139,28 @@ Item 39 starts with promotion, which needs no external effect. Deployment record
 
 Verification: 21 deployment tests and an upgrade test for `0039`. 23 mutations were caught, one per fix rule and one per identity field, including the actor field that Sol had shown survived. M8a's migration, not yet committed, moves to `0040`.
 
+**Review (M7e), round 2.** Sol reviewed `da4291c`: APPROVED, 98/100, no new findings. It reran its round-1 probes, which now pass, and confirmed that all 13 identity-guard mutations are caught.
+
+### M8a design: required Actions jobs
+
+- **Storage:** `ActionRequirements` holds one protected rule's list as sorted `{"path", "job"}` objects, beside the native `WorkflowRequirements`. It shares the rule's `version`, so editing the list, the merge policy or the native requirements refuses an editor holding an older version. SQL guards give the list 1 to 16 distinct entries with exactly a path and a job ID, require a policy for each path and a protected rule. They keep a rule with requirements protected and on its repository and branch, and refuse a `REPLACE` that would swap it out. This mirrors the guards on native requirements.
+- **Selection:** a requirement names a workflow path and a stable job ID (`call/inner` for a called job). The evidence is the latest attempt of the newest `pull_request` run whose event names this pull request and its current generation, and whose source pin was built from exactly the current base and head. Every matrix cell of the job must have succeeded and published its result. The attempt must have been admitted under the path's current policy, so approving a new policy version makes earlier runs stale.
+- **Blocking:** no run, a pending or queued attempt, a job the attempt did not plan, a skipped, cancelled or failed cell (including one tolerated by `continue-on-error`), a result stored without authority (`published_at` empty), a disabled policy and a missing comparison all block. Execution being turned off leaves the attempt pending, so protection holds.
+- **One predicate:** `requirements.satisfied` feeds `review_rules.requirements`, which serves the review summary, `merges.accept` and the final check before publication. Manual reports and native workflows cannot satisfy it: it reads only Actions runs.
+- **API:** administrators read and replace the list at `.../actions/required_jobs` (one `path:job` per line). Members read per-job details at `.../pulls/{number}/required_jobs`, while the public summary shows only `checks_required`. Removing protection is refused while either kind of requirement exists.
+
+**Implementation (M8a).** [requirements.py](../../backend/hosting/actions/requirements.py) holds parsing, the write and the predicate. It repeats two constants from the Actions modules, because importing them would form a cycle through the merge code; a test checks they match. Migration `0040` adds the table and its guards; the round-1 fix for M7e took `0039`. [review_rules.py](../../backend/hosting/review_rules.py) adds the predicate to `checks_required` and to the protection check. [test_actions_m8_requirements.py](../../backend/hosting/tests/test_actions_m8_requirements.py) has 16 tests. They cover:
+
+- every matrix cell for the current pair, a new head and a moved base;
+- failures, skips and tolerated failures, and an unplanned job or an unpublished result;
+- a rerun superseding a failed attempt, and the newest run deciding;
+- another pull or generation, a changed or disabled policy, and execution turned off;
+- the final merge check, and manual reports with matching names;
+- the API: versions, older editors, protection removal, input errors and the unprotected-branch case, plus member-only details;
+- the copied constants and the SQL guards.
+
+The upgrade test checks that `0040` reverses only while the table is empty. 41 mutations were caught: each verdict branch, each run filter, the policy checks, parsing and the write, both `review_rules` hooks, and every SQL guard clause. Three checks that other checks made unreachable were removed instead: the run's source commit, the JSON array type and the path's JSON type.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
@@ -1209,7 +1231,7 @@ Verification: 21 deployment tests and an upgrade test for `0039`. 23 mutations w
 ### M8. Required checks
 
 41. [ ] Exercise the two-repository PR from H1 to H2, verified merge M, lost rerun reply, stale success, restored H1, changed base and reopen. Verify actual Git parents and trees. Test conflicts, failed plans, filtered or skipped jobs and every required matrix child.
-42. [ ] Use one latest-admission predicate through final SQL authorization. Verify public blockers and private details, native and manual separation, older editors, simultaneous edits and protection even when execution is disabled.
+42. [x] Use one latest-admission predicate through final SQL authorization. Verify public blockers and private details, native and manual separation, older editors, simultaneous edits and protection even when execution is disabled. *(M8a, [test_actions_m8_requirements.py](../../backend/hosting/tests/test_actions_m8_requirements.py). Simultaneous edits are serialized by the shared rule version and the SQLite write transaction; a stale editor is tested, but a multi-process race is not (see the item 30 row in Problems).)*
 43. [ ] Verify immediate merges and single-change queue candidates with `merge_group`, exact object publication, squash parents and Hybrid packs. Yield while waiting, preserve target order and test other targets, cancellation and interruptions around intent.
 44. [ ] Test checkout v7 and approved fork generations on isolated pools. Check hidden source denial, target workflow restrictions, upstream trust and separation from privileged writes, deployments and protected caches.
 

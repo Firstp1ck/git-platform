@@ -679,6 +679,13 @@ class WorkflowRequirements(models.Model):
     names = models.JSONField()
 
 
+class ActionRequirements(models.Model):
+    """Actions jobs a protected branch rule requires: a sorted list of `{"path", "job"}`."""
+
+    policy = models.OneToOneField(MergePolicy, primary_key=True, on_delete=models.PROTECT)
+    jobs = models.JSONField()
+
+
 class DispatchToken(models.Model):
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
     workflow = models.ForeignKey(Workflow, on_delete=models.PROTECT)

@@ -119,6 +119,7 @@ def expected_access(view, method, params):
                 "actions.views.run_artifacts",
                 "actions.views.deployments_list",
                 "actions.views.deployment_detail",
+                "actions.views.pull_required_jobs",
                 "api.repos",
                 "advice.policy",
                 "advice.entries",
@@ -142,6 +143,7 @@ def expected_access(view, method, params):
             "collaborate": {"advice.preview", "contributions.detail"},
             "push": {"projects.picker"},
             "owner": {
+                "actions.views.required_jobs",
                 "automation.requirements",
                 "mirrors.views.collection",
                 "integrations.extensions",
@@ -211,6 +213,7 @@ def expected_access(view, method, params):
                 "actions.views.environment_delete",
                 "actions.views.environment_variable",
                 "actions.views.environment_variable_delete",
+                "actions.views.required_jobs",
                 "community.settings",
                 "advice.policy",
                 "automation.definitions",

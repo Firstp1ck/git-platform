@@ -8,13 +8,15 @@ from django.views.decorators.csrf import csrf_exempt
 
 from .. import admission as native_admission
 from .. import automation
-from ..access import authorized
+from .. import review_rules, workflows
+from ..access import authorized, reauthorize
+from ..reviews import get_pull
 from ..api import endpoint, fields, json_object, newest
 from ..collaboration import cursor, make_submission, positive, record, replay, submission
-from ..errors import invalid, missing
+from ..errors import Problem, invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, deployments, environments, events, manifest, promotion, results, scheduler, validator, variables, workers
+from . import definitions, deployments, environments, events, manifest, promotion, requirements, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -315,6 +317,60 @@ def deployments_list(request, repo):
 def deployment_detail(request, repo, deployment_id):
     fields(request)
     return deployments.detail(repo, deployment_id)
+
+
+@endpoint("GET", "POST", admin=True)
+def required_jobs(request, repo):
+    """The Actions jobs a branch rule requires; administrators replace the list."""
+    if request.method == "GET":
+        branch = fields(request, "branch")["branch"]
+        with locked(repo) as work:
+            work.validate_branch(branch)
+            with transaction.atomic():
+                current = reauthorize(request.principal, repo, "can_administer")
+                native_admission.visibility(current, repo)
+                rule = review_rules.policy(current, branch)
+                return {"branch": branch, "version": rule.version, "jobs": requirements.required(rule)}
+
+    def prepare(work, data):
+        work.validate_branch(data["branch"])
+
+        def apply(current):
+            rule = review_rules.policy(current, data["branch"])
+            requirements.require(rule, request.user, data["jobs"], workflows.version(data["version"]))
+            return {"branch": rule.branch, "version": rule.version, "jobs": requirements.required(rule)}
+
+        return apply
+
+    return automation.write(request, repo, ("branch", "version", "jobs"), prepare, owner=True)
+
+
+@endpoint("GET", member=True)
+def pull_required_jobs(request, repo, number):
+    """Member-only detail behind the generic `checks_required` blocker."""
+    fields(request)
+    with locked(repo) as work:
+        with transaction.atomic():
+            snapshot = reauthorize(request.principal, repo, None)
+            automation.member(request, snapshot)
+            pull = get_pull(snapshot, number)
+        failure = None
+        try:
+            revision = work.comparison(pull)
+        except Problem as error:
+            failure = error
+        with transaction.atomic():
+            current = reauthorize(request.principal, repo, None)
+            automation.member(request, current)
+            native_admission.visibility(current, snapshot)
+            if failure:
+                raise failure
+            rule = review_rules.policy(current, pull.base)
+            return {
+                "generation": pull.lifecycle.generation,
+                "revision": revision,
+                "items": requirements.checks(rule, pull, revision),
+            }
 
 
 @endpoint("GET", member=True, atomic_read=True)

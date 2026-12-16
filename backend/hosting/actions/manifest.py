@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m7-4"
+MANIFEST_VERSION = "m8-1"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -221,9 +221,15 @@ CAPABILITIES = (
     {
         "id": "checks.required_and_forks",
         "area": "checks",
-        "status": "unsupported",
-        "conditions": "Required Actions checks, fork isolation, and merge_group start in M8.",
-        "evidence": None,
+        "status": "limited",
+        "conditions": (
+            "A protected branch rule can require up to 16 jobs by workflow path and job ID. Every "
+            "matrix cell must succeed in the latest attempt of the newest pull_request run for the "
+            "pull request's current generation, base and head, under the path's current policy; "
+            "anything else, including a tolerated failure, blocks with checks_required. Manual "
+            "reports never satisfy it. Fork pull requests and merge_group are not supported yet."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m8_requirements.py",
         "target_milestone": "M8",
     },
     {

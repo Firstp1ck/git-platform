@@ -1,0 +1,157 @@
+"""Actions jobs required by a protected branch rule, and the one predicate that decides them.
+
+Summaries, merge acceptance and the final check before publication all call `checks`, so they
+cannot disagree. A requirement names a workflow path and a stable job ID; every matrix cell of
+that job must have succeeded in the latest attempt of the newest pull_request run for the pull
+request's current generation and exact base and head, admitted under the path's current policy.
+Anything else blocks: no run, a run of another pair, a pending or failed planning record, a
+skipped, cancelled or failed cell (including a failure tolerated by `continue-on-error`), a
+result published without authority, or a policy that changed since the run.
+"""
+
+import re
+
+from ..errors import Problem, invalid
+from ..membership import log
+from ..models import ActionEvent, ActionPolicy, ActionRequirements, ActionRun, ActionSourcePin
+
+# The review rules import this module, and the Actions modules that hold these rules import the
+# merge code, so the values are repeated here; test_actions_m8_requirements checks they match.
+WORKFLOW_PATH = re.compile(r"\.github/workflows/[^/\\$@\0]+\.(?:yml|yaml)\Z")
+MAX_JOB_KEY = 128
+
+MAX_REQUIREMENTS = 16
+JOB_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:/[A-Za-z_][A-Za-z0-9_-]*)*")
+RUNNING = ("waiting", "leased", "running", "cleaning", "cancelling")
+
+
+def required(rule):
+    """The rule's required jobs as `{"path", "job"}` dicts, sorted; empty if unprotected."""
+    if not rule.pk or not rule.protected:
+        return []
+    return ActionRequirements.objects.filter(policy=rule).values_list("jobs", flat=True).first() or []
+
+
+def _latest_policy(repo, path):
+    return ActionPolicy.objects.filter(repo=repo, path=path).order_by("-version").first()
+
+
+def _usable(policy):
+    return policy is not None and policy.enabled and "pull_request" in (policy.triggers or [])
+
+
+def parse(raw):
+    """Parse newline-separated `path:job` lines into sorted requirement dicts."""
+    jobs = []
+    for line in raw.split("\n") if raw else []:
+        path, sep, job = line.rpartition(":")
+        if (
+            not sep
+            or not WORKFLOW_PATH.fullmatch(path)
+            or len(path) > 255
+            or len(job) > MAX_JOB_KEY
+            or not JOB_KEY.fullmatch(job)
+        ):
+            raise invalid("Each line must be a workflow path, a colon and a job ID.")
+        jobs.append({"path": path, "job": job})
+    keys = [(j["path"], j["job"]) for j in jobs]
+    if len(jobs) > MAX_REQUIREMENTS or len(set(keys)) != len(keys):
+        raise invalid(f"List at most {MAX_REQUIREMENTS} distinct jobs.")
+    return sorted(jobs, key=lambda j: (j["path"], j["job"]))
+
+
+def require(rule, user, data, version):
+    """Replace the rule's required jobs if `version` is current; advances the rule's version."""
+    if rule.version != version:
+        raise Problem(409, "policy_changed", "The branch rule changed. Refresh the rule.")
+    jobs = parse(data)
+    if jobs:
+        if not rule.protected:
+            raise invalid("Only a protected branch can require Actions jobs.")
+        for path in {j["path"] for j in jobs}:
+            if not _usable(_latest_policy(rule.repo, path)):
+                raise invalid(f"{path} has no enabled policy that runs on pull_request.")
+    if required(rule) == jobs:
+        return
+    if jobs:
+        ActionRequirements.objects.update_or_create(policy=rule, defaults={"jobs": jobs})
+    else:
+        ActionRequirements.objects.filter(policy=rule).delete()
+    rule.version += 1
+    rule.save(update_fields=["version"])
+    log(rule.repo, user, "Change required Actions jobs", f"Policy {rule.pk} (v{rule.version})")
+
+
+def _runs(repo, pull, revision):
+    """pull_request runs of this generation whose test merge was built from exactly `revision`."""
+    events = ActionEvent.objects.filter(
+        repo=repo,
+        event_name="pull_request",
+        pull_number=pull.number,
+        pull_generation=pull.lifecycle.generation,
+    ).values_list("pk", flat=True)
+    keys = ActionSourcePin.objects.filter(
+        repo=repo,
+        event_id__in=list(events),
+        base_oid=revision["base_oid"],
+        head_oid=revision["head_oid"],
+    ).values_list("event_id", flat=True)
+    return list(
+        ActionRun.objects.filter(
+            repo=repo, event_name="pull_request", event_key__in=[f"event:{pk}" for pk in keys]
+        ).order_by("-number")
+    )
+
+
+def _verdict(attempt, policy, job):
+    """(status, reason, cells) for one required job in the run's latest attempt."""
+    if attempt.policy_id != policy.pk:
+        return "stale", "policy_changed", []
+    cells = sorted(attempt.jobs.filter(job_id=job), key=lambda row: row.matrix_key)
+    summary = [
+        {"matrix_key": row.matrix_key, "status": row.status, "conclusion": row.conclusion} for row in cells
+    ]
+    if not cells:
+        if attempt.status in ("pending",) + RUNNING:
+            return "pending", attempt.reason or "queued", summary
+        return "missing", attempt.reason or "job_not_planned", summary
+    for row in cells:
+        if row.status in RUNNING:
+            return "pending", row.reason, summary
+    for row in cells:
+        if row.status == "succeeded" and row.published_at is None:
+            return "failure", "unverified", summary
+        if row.status != "succeeded":
+            return {"skipped": "skipped", "cancelled": "cancelled"}.get(row.status, "failure"), row.reason, summary
+    return "success", "", summary
+
+
+def checks(rule, pull, revision):
+    """One item per required job with its status; only `success` satisfies the requirement."""
+    jobs = required(rule)
+    if not jobs:
+        return []
+    runs = _runs(rule.repo, pull, revision) if revision else []
+    items = []
+    for req in jobs:
+        item = {**req, "status": "missing", "reason": "", "run_id": None, "attempt_number": None, "cells": []}
+        policy = _latest_policy(rule.repo, req["path"])
+        run = next((row for row in runs if row.path == req["path"]), None)
+        if not _usable(policy):
+            item.update(status="disabled", reason="workflow_disabled")
+        elif not revision:
+            item.update(reason="comparison_unavailable")
+        elif run is None:
+            item.update(reason="no_run_for_revision")
+        else:
+            attempt = run.attempts.order_by("-attempt_number").first()
+            status, reason, cells = _verdict(attempt, policy, req["job"])
+            item.update(
+                status=status, reason=reason, cells=cells, run_id=run.pk, attempt_number=attempt.attempt_number
+            )
+        items.append(item)
+    return items
+
+
+def satisfied(rule, pull, revision):
+    return all(item["status"] == "success" for item in checks(rule, pull, revision))

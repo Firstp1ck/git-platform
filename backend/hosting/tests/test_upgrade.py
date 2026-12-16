@@ -1241,3 +1241,45 @@ class UpgradeTests(unittest.TestCase):
             self.migrate("hosting", "0039")
             (sql,) = db.execute(trigger).fetchone()
             self.assertIn("pa.run_id=NEW.run_id", sql)
+
+    def test_actions_requirements_roundtrip_only_while_empty(self):
+        self.migrate("hosting", "0040")
+        names = (
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND "
+            "(tbl_name='hosting_actionrequirements' OR name LIKE 'actions_policy_%') ORDER BY name"
+        )
+        expected = [
+            "actions_policy_identity",
+            "actions_policy_replace",
+            "actions_requirements_insert",
+            "actions_requirements_update",
+        ]
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual([name for (name,) in db.execute(names)], expected)
+            # The insert guard needs a protected rule and an Actions policy; this checks only the
+            # downgrade, so it removes the guard to store one row.
+            db.executescript("""
+                DROP TRIGGER actions_requirements_insert;
+                INSERT INTO hosting_actionrequirements(policy_id, jobs)
+                  VALUES(1, '[{"path":".github/workflows/ci.yml","job":"test"}]');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0039", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0040_actions_m8_requirements", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.executescript("""
+                DELETE FROM hosting_actionrequirements;
+                CREATE TRIGGER actions_requirements_insert BEFORE INSERT ON hosting_actionrequirements
+                  BEGIN SELECT RAISE(ABORT,'actions_requirements_insert'); END;
+            """)
+            db.commit()
+            self.migrate("hosting", "0039")
+            self.assertEqual(list(db.execute(names)), [])
+            self.assertEqual(
+                list(db.execute("SELECT name FROM sqlite_master WHERE name='hosting_actionrequirements'")), []
+            )
+            self.migrate("hosting", "0040")
+            self.assertEqual([name for (name,) in db.execute(names)], expected)

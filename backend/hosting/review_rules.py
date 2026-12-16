@@ -5,6 +5,7 @@ import re
 from django.db.models import Max, Q
 
 from . import workflows
+from .actions import requirements as actions_requirements
 from .access import digest
 from .errors import Limit, Problem, invalid
 from .membership import log
@@ -30,11 +31,11 @@ def edit_policy(repo, user, data, exists):
     rule = policy(repo, data["branch"])
     if rule.version != data["version"]:
         raise Problem(409, "policy_changed", "The branch rule changed. Refresh the rule.")
-    if not data["protected"] and workflows.required(rule):
+    if not data["protected"] and (workflows.required(rule) or actions_requirements.required(rule)):
         raise Problem(
             409,
             "requirements_present",
-            "Remove required workflows before removing branch protection.",
+            "Remove required workflows and Actions jobs before removing branch protection.",
         )
     if not exists:
         raise Problem(404, "ref_not_found", "Branch not found.")
@@ -153,8 +154,10 @@ def requirements(rule, pull, revision, votes, checks):
         yield "changes_requested"
     if sum(v.decision == "approve" for v in votes) < rule.approvals:
         yield "approvals_missing"
-    if set(rule.checks) - {r.name for r in checks if r.status == "success"} or any(
-        row["status"] != "success" for row in workflows.checks(rule, pull, revision)
+    if (
+        set(rule.checks) - {r.name for r in checks if r.status == "success"}
+        or any(row["status"] != "success" for row in workflows.checks(rule, pull, revision))
+        or not actions_requirements.satisfied(rule, pull, revision)
     ):
         yield "checks_required"
 
