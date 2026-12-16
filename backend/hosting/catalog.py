@@ -383,6 +383,8 @@ def operations():
     yield post(ACTION_RUN + "/rerun", "push")
     yield get(ACTION_RUN + "/pending_deployments", "member")
     yield post(ACTION_RUN + "/pending_deployments", "collaborate", "environments", "gates", "state", "comment")
+    yield get(ACTION_RUN + "/artifacts", "member", response="items")
+    yield post(ACTION_RUN + "/artifacts/{artifact_id}/promote", "push", "release_id", "filename", "sha256", "visibility")
     yield get(ACTION_POLICY, "member")
     yield page(ACTION_POLICY + "/history", "member")
     yield post(ACTION_POLICY + "/disable", "owner")

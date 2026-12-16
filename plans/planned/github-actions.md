@@ -1099,6 +1099,19 @@ Environment variables complete the variable half of item 37 and bind to the M7b 
 
 **Review (M7c), round 1.** Sol reviewed `6cace6e`: BLOCKED, 96/100. P2, accepted: the snapshot insert guard checked the revision but not the contents, so a snapshot written directly could hold values the environment never had, and approved jobs would run with them. Migration `0037` now requires a snapshot to equal the environment's variable rows exactly (same count, every name present with the same text value). P3, accepted: the wiki capability table still listed environment variables as unavailable and had no protected-environments row; both now match the manifest.
 
+**Review (M7c), round 2.** Sol reviewed `a24769e`: APPROVED, 98/100, no new findings. Both round-1 findings are resolved: probes rejected 21 invalid snapshots (duplicate keys replacing a missing one, wrong, missing, extra, non-text and NULL values), accepted reordered valid JSON, and confirmed that the reverse SQL restores 0036's trigger. Historical snapshot rows are not revalidated, which is outside the insert fix.
+
+### M7d design: promoting Actions artifacts
+
+Item 39 starts with promotion, which needs no external effect. Deployment records and the receiver ledger follow as M7e and M7f.
+
+- **Rule:** an artifact is eligible exactly when another run could read it (M6d): the run's latest attempt succeeded, a succeeded job of that attempt produced it directly or through a rerun's reused job, it is the newest artifact of its name and it is live. Promotion adds that the producing attempt has the repository's current visibility and mode generations, because a release asset is visible to everyone who can read the repository. Artifacts of failed jobs stay diagnostics and are never promoted.
+- **Confirmation:** like native promotion, the writer sends `release_id`, `sha256` and `visibility`, plus `filename`, since an Actions artifact name is chosen by the workflow. The release must point at the run's source commit. Permissions, receipts and the duplicate-name rule are those of native promotion (`distribution.check_write` and `publish`), so a replayed `request_id` returns the first asset.
+- **Flow:** check everything in one transaction, read and hash the stored bytes outside it, then repeat every check in a second write transaction before storing the asset, the receipt and the audit entry together. A promotion is a local copy with no external effect, so it needs no intent record; a crash before the commit leaves nothing.
+- **API:** `GET .../actions/runs/{run_id}/artifacts` lists every Actions artifact of the run for members with its attempt, job, digest and `promotable`. `POST .../artifacts/{artifact_id}/promote` copies one. Downloads through the member API belong to item 49.
+
+**Implementation (M7d).** [promotion.py](../../backend/hosting/actions/promotion.py) holds the rule, the listing and the two-transaction copy; [test_actions_m7_promotion.py](../../backend/hosting/tests/test_actions_m7_promotion.py) covers promotion and replay, each confirmation, unpassed, expired and audience-changed runs, reused and shadowed names after reruns, bytes that no longer match their digest and a visibility change during the read. Mutation checks confirmed the tests fail without the reuse rule, name shadowing, expiry, the passing-attempt check, the source commit, the byte digest, the filename confirmation and the duplicate check, and without both generation filters. Each generation filter alone is masked by the other, because a visibility change also advances the mode generation.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.

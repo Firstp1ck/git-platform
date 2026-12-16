@@ -14,7 +14,7 @@ from ..collaboration import cursor, make_submission, record, replay, submission
 from ..errors import invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, environments, events, manifest, results, scheduler, validator, variables, workers
+from . import definitions, environments, events, manifest, promotion, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -302,6 +302,19 @@ def pending_deployments(request, repo, run_id):
         data["state"],
         data["comment"],
     )
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def run_artifacts(request, repo, run_id):
+    fields(request)
+    return promotion.listing(repo, run_id)
+
+
+@endpoint("POST", post="can_push")
+def run_artifact_promote(request, repo, run_id, artifact_id):
+    """Copy an eligible artifact into a release. Manages its own transactions, like native
+    promotion, so the bytes are read between two checked write transactions."""
+    return promotion.promote(request, repo, run_id, artifact_id)
 
 
 @endpoint("GET", member=True, atomic_read=True)
