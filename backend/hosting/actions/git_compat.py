@@ -40,6 +40,11 @@ def _record_git_failure(grant, method, path, code, detail):
         pass
 
 
+def _path_conflict(name, other):
+    """Whether two ref names cannot both exist as loose refs (equal, or one is the other's directory)."""
+    return name == other or name.startswith(other + "/") or other.startswith(name + "/")
+
+
 def _build_scoped_bare_view(repo, grant, view_dir):
     """Populate a lightweight bare Git ref view backed by `repo/objects` via alternates."""
     src_bare = repository_path(repo).resolve()
@@ -120,6 +125,11 @@ def _build_scoped_bare_view(repo, grant, view_dir):
         ):
             refs_map[event_ref] = source_commit
         refs_map[f"refs/actions/commit/{source_commit}"] = source_commit
+        if plan.get("event_name") == "merge_group" and event_ref.startswith("refs/heads/"):
+            # The queue's logical ref names the candidate even if a branch shares the name, and a
+            # branch that is a path prefix or extension of it cannot coexist with it in the view.
+            refs_map = {name: oid for name, oid in refs_map.items() if not _path_conflict(name, event_ref)}
+            refs_map[event_ref] = source_commit
 
     # Also check any ActionSourcePin explicitly bound to this run's event
     pin = (

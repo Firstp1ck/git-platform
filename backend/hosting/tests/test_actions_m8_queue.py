@@ -1,6 +1,8 @@
 """M8b: queued merges publish only a candidate whose merge_group runs passed the required jobs."""
 
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +10,7 @@ from django.db import IntegrityError, connection, transaction
 
 from hosting import merges
 from hosting.actions import events as actions_events
+from hosting.actions.git_compat import _build_scoped_bare_view
 from hosting.actions import requirements
 from hosting.models import (
     ActionEvent,
@@ -235,6 +238,15 @@ class QueueTests(QueueCase):
         self.assertIn("branch rule changed", self.attempt(pk).reason)
         self.assertEqual(self.candidate(pk).status, "invalidated")
 
+    def test_removing_the_required_jobs_ends_an_existing_candidate(self):
+        pk = self.enqueue()
+        self.operate(limit=1)
+        self.require_ok("", queue="false")
+        self.operate(limit=1)
+        self.assertEqual(self.attempt(pk).status, "blocked")
+        self.assertIn("branch rule changed", self.attempt(pk).reason)
+        self.assertEqual(self.candidate(pk).status, "invalidated")
+
     def test_the_final_check_sees_a_queue_rerun_after_verification(self):
         pk = self.enqueue()
         self.operate(limit=1)
@@ -431,6 +443,20 @@ class QueueOrderTests(QueueCase):
         self.assertEqual(self.attempt(first).status, "waiting")
         self.assertEqual(self.attempt(later).status, "waiting")
         self.assertFalse(MergeCandidate.objects.filter(attempt_id=later).exists())
+        self.assertEqual(self.attempt(other).status, "merged")
+
+    def test_turning_off_queue_checks_ends_the_candidate_and_other_targets_still_merge(self):
+        first = self.enqueue()
+        git(self.bare, "update-ref", "refs/heads/dev", self.main())
+        other = self.queue(self.pull_into("dev", "feat/dev", "dev"))
+        self.operate(limit=1)
+        self.assertTrue(MergeCandidate.objects.filter(attempt_id=first).exists())
+        # The same jobs stay required for pull requests; only the queue checks are turned off.
+        self.require_ok(f"{PATH}:test", queue="false")
+        self.operate(limit=5)
+        self.assertEqual(self.attempt(first).status, "blocked")
+        self.assertIn("branch rule changed", self.attempt(first).reason)
+        self.assertEqual(self.candidate(first).status, "invalidated")
         self.assertEqual(self.attempt(other).status, "merged")
 
 
@@ -652,6 +678,32 @@ class QueueSqlTests(QueueCase):
 
 
 class MergeGroupFilterTests(QueueCase):
+    def checkout_view(self, pk, branch):
+        """The scoped checkout view of the candidate's merge_group job while `branch` also exists."""
+        self.process()
+        job = self.queue_run(pk).attempts.get().jobs.first()
+        git(self.bare, "update-ref", branch, self.main())
+        with tempfile.TemporaryDirectory(prefix="queue-view-") as tmp:
+            _build_scoped_bare_view(self.repo_row, SimpleNamespace(job=job), Path(tmp))
+            refs = {
+                str(path.relative_to(tmp)): path.read_text().strip()
+                for path in Path(tmp, "refs").rglob("*")
+                if path.is_file()
+            }
+        return refs
+
+    def test_the_checkout_view_names_the_candidate_despite_branches_of_that_name(self):
+        pk = self.enqueue()
+        self.operate(limit=1)
+        candidate = self.candidate(pk)
+        for branch in ("refs/heads/gh-readonly-queue/main", candidate.logical_ref):
+            with self.subTest(branch=branch):
+                refs = self.checkout_view(pk, branch)
+                self.assertEqual(refs[candidate.logical_ref], candidate.candidate_oid)
+                self.assertNotIn("refs/heads/gh-readonly-queue/main", refs)
+                self.assertEqual(refs["refs/heads/main"], self.main())
+                git(self.bare, "update-ref", "-d", branch)
+
     def test_filters_match_the_base_branch_and_activity_type(self):
         logical = "refs/heads/gh-readonly-queue/main/pr-1-" + "a" * 40
         info = {"base_ref": "refs/heads/main"}

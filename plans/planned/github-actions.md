@@ -1205,6 +1205,13 @@ Its reverse runs only while no candidate, `merge_group` event or queue setting e
 
 An upgrade test checks that `0042` keeps the event triggers and reverses only while unused. 64 of 65 mutations were caught, across the hold conditions, each verdict branch, candidate building, the final check, target selection, event resolution and filters, the API and policy hooks, and every SQL guard clause. Six survived the first pass and were caught after tightening tests: a failure message shared with the final check, target order, the `merge_group` trigger check, and the queued, repository and logical-ref clauses of the insert guard. The remaining survivor was a status clause that the status CHECK constraint already enforces, so it was removed.
 
+**Review (M8b), round 1.** GPT-6.1 Sol at high effort reviewed `ae1ae44..7590f81` and returned BLOCKED with two findings, both accepted and fixed:
+
+1. *Turning off queue checks stranded the candidate.* After queue checks or all required jobs were removed, dispatch took the ordinary path, rebuilt the commit and hit the publication guard, which aborted the command and left the entry waiting with its candidate under test. An attempt that has a candidate now always takes the queue path, so the rule-version check blocks it and invalidates the candidate. Tests cover both removals and check that another target still merges.
+2. *Branch names could collide with the logical ref.* A branch `gh-readonly-queue/main` made the checkout view fail on a file and directory clash, and a branch with the exact logical name hid the candidate. For a `merge_group` job the view now always maps the logical ref to the candidate and leaves out branches whose names conflict with it.
+
+Three tests were added (27 in the file). Four mutations of the fixes were caught.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.

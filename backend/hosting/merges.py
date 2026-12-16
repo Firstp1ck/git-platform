@@ -365,7 +365,11 @@ def dispatch(work, attempt):
             if not authorize(work, attempt, revision):
                 return
         rule = policy(work.repo, attempt.pull.base)
-        queue = attempt.queued and actions_requirements.queue_required(rule)
+        # An existing candidate keeps the attempt on the queue path even after queue checks were
+        # turned off, so the rule-version check ends it instead of publishing an untested rebuild.
+        queue = attempt.queued and (
+            MergeCandidate.objects.filter(attempt=attempt).exists() or actions_requirements.queue_required(rule)
+        )
         body = None
         if queue:
             if not _queue_ready(work, attempt, revision, rule):
