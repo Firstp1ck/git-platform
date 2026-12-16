@@ -1168,3 +1168,61 @@ class UpgradeTests(unittest.TestCase):
             # 0037 only swaps a trigger, so it reverses and reapplies cleanly.
             self.migrate("hosting", "0036")
             self.migrate("hosting", "0037")
+
+    def test_actions_deployments_roundtrip_only_while_empty(self):
+        self.migrate("hosting", "0038")
+        names = (
+            "SELECT name FROM sqlite_master WHERE tbl_name='hosting_actiondeployment' AND type='trigger' "
+            "ORDER BY name"
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(
+                [name for (name,) in db.execute(names)],
+                ["action_deployment_insert", "action_deployment_keep", "action_deployment_update"],
+            )
+            # The guards need a waiting gated job; this checks only the downgrade, so it removes
+            # the insert guard to store one row.
+            db.executescript("""
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                DROP TRIGGER action_deployment_insert;
+                INSERT INTO hosting_actiondeployment(id,repo_id,job_id,gate_id,environment_pk,environment_name,
+                  environment_key,revision,digest,sha,ref,actor_id,url,created_at)
+                  VALUES(1,1,1,1,1,'Prod','prod',1,'',
+                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','refs/heads/main',1,'','2040-01-01 00:00:00');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0037", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0038_actions_m7_deployments", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.executescript("""
+                DROP TRIGGER action_deployment_keep;
+                DELETE FROM hosting_actiondeployment;
+                CREATE TRIGGER action_deployment_insert BEFORE INSERT ON hosting_actiondeployment
+                  BEGIN SELECT RAISE(ABORT,'action_deployment_insert'); END;
+                CREATE TRIGGER action_deployment_keep BEFORE DELETE ON hosting_actiondeployment
+                  BEGIN SELECT RAISE(ABORT,'action_deployment_keep'); END;
+            """)
+            db.commit()
+            self.migrate("hosting", "0037")
+            self.assertEqual(
+                list(
+                    db.execute(
+                        "SELECT name FROM sqlite_master WHERE tbl_name='hosting_actiondeployment' "
+                        "OR name LIKE 'action_deployment%'"
+                    )
+                ),
+                [],
+            )
+            self.migrate("hosting", "0038")
+            self.assertEqual(len(list(db.execute(names))), 3)
+            self.assertEqual(
+                len(list(db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'action_deployment_status%'"))),
+                3,
+            )

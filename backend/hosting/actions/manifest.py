@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m7-3"
+MANIFEST_VERSION = "m7-4"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -201,10 +201,13 @@ CAPABILITIES = (
             "and a change to the environment fails the jobs waiting on it. Environments must exist "
             "before a run names them. Environment variables (at most 100 and 256 KiB per environment) "
             "override repository variables in the job's env and steps; each variable write counts as "
-            "a change to the environment. url, deployment, environment expressions, environment "
-            "secrets and deployment records are not supported."
+            "a change to the environment. Each such job records a deployment with its commit, ref, "
+            "actor, reviewer and environment version, and a status history derived from the gate "
+            "and the job; `deployment: false` skips the record. `url` is evaluated after the steps "
+            "and kept if it is HTTPS (or loopback HTTP). Environment expressions and environment "
+            "secrets are not supported."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m7_environments.py",
+        "evidence": "backend/hosting/tests/test_actions_m7_environments.py, backend/hosting/tests/test_actions_m7_deployments.py",
         "target_milestone": "M7",
     },
     {

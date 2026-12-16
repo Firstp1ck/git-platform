@@ -21,12 +21,13 @@ from ..models import (
     ACTION_DEPLOYMENT_STATES,
     ActionBundle,
     ActionCompatFailure,
+    ActionDeployment,
     ActionDeploymentStatus,
     ActionRun,
     Pull,
     Repository,
 )
-from . import artifact_access, artifact_rpc, git_compat, grants, sources
+from . import artifact_access, artifact_rpc, deployments, git_compat, grants, sources
 
 MAX_PER_PAGE = 100
 DEFAULT_PER_PAGE = 30
@@ -427,6 +428,8 @@ def rest_deployment_statuses(request, owner, name, dep_id):
                 request, owner, name, required_scope="deployments", required_level="read"
             )
             page, per_page = _parse_pagination(request)
+            if not ActionDeployment.objects.filter(repo=repo, pk=dep_id).exists():
+                return _gh_error(404, "deployment_not_found", "Deployment not found.")
             rows = list(
                 ActionDeploymentStatus.objects.filter(repo=repo, deployment_id=dep_id).order_by("-id")
             )
@@ -452,6 +455,13 @@ def rest_deployment_statuses(request, owner, name, dep_id):
             grant, repo = _resolve_repo_for_grant(
                 request, owner, name, required_scope="deployments", required_level="write"
             )
+            # A job reports on deployments of its own run; GitHub allows any deployment of the
+            # repository, but other runs' deployments carry approvals this job never had.
+            deployment = ActionDeployment.objects.filter(
+                repo=repo, pk=dep_id, job__attempt__run_id=grant.job.attempt.run_id
+            ).first()
+            if deployment is None:
+                return _gh_error(404, "deployment_not_found", "Deployment not found.", grant=grant, request=request)
             data = _parse_json_body(request)
             state = data.get("state")
             if state not in ACTION_DEPLOYMENT_STATES:
@@ -462,10 +472,10 @@ def rest_deployment_statuses(request, owner, name, dep_id):
                     grant=grant,
                     request=request,
                 )
-            env_name = str(data.get("environment") or "default")[:128]
+            env_name = deployment.environment_name
             desc = str(data.get("description") or "")[:255]
-            target_url = str(data.get("target_url") or "")[:512]
-            if target_url and not (target_url.startswith("https://") or target_url.startswith("http://127.0.0.1")):
+            target_url = str(data.get("log_url") or data.get("target_url") or "")
+            if target_url and deployments.acceptable_url(target_url) is None:
                 return _gh_error(422, "invalid_target_url", "target_url must use https or loopback http.", grant=grant, request=request)
             with transaction.atomic():
                 row = ActionDeploymentStatus.objects.create(

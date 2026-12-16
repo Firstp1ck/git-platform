@@ -117,6 +117,8 @@ def expected_access(view, method, params):
                 "actions.views.run_detail",
                 "actions.views.run_logs",
                 "actions.views.run_artifacts",
+                "actions.views.deployments_list",
+                "actions.views.deployment_detail",
                 "api.repos",
                 "advice.policy",
                 "advice.entries",

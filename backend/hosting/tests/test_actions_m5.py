@@ -872,6 +872,18 @@ class ActionsM5ReviewFixTests(M5Helpers, LandingCase):
         )
         self.assertLess(len(body.encode("utf-8")), 1024 * 1024)
 
+    def test_executor_environment_url_is_dropped_when_unusable(self):
+        from workers.actions import executor
+
+        ctx = {"steps": {"publish": {"outputs": {"url": "https://prod.test/a", "token": "s3cret"}}}, "cancelled": False, "failed": False}
+        evaluate = executor.evaluate_environment_url
+        self.assertEqual(evaluate("${{ steps.publish.outputs.url }}", ctx, set()), "https://prod.test/a")
+        self.assertEqual(evaluate("https://x.test/${{ steps.publish.outputs.token }}", ctx, {"s3cret"}), None)
+        self.assertEqual(evaluate("${{ steps.missing.outputs.url }}", ctx, set()), None)
+        self.assertEqual(evaluate("${{ fromJSON('{') }}", ctx, set()), None)
+        self.assertEqual(evaluate("https://x.test/" + "a" * 600, ctx, set()), None)
+        self.assertEqual(evaluate(None, ctx, set()), None)
+
     def test_max_parallel_wait_is_not_a_capacity_wait(self):
         attempt, token = self.start(SERIAL_WORKFLOW)
         base = timezone.now()

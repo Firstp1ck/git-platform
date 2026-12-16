@@ -2255,6 +2255,33 @@ class ActionEnvironmentSnapshot(models.Model):
         ]
 
 
+ACTION_DEPLOYMENT_URL_CHARS = 512
+
+
+class ActionDeployment(models.Model):
+    """The deployment one gated job records, written with its gate unless the job sets
+    `deployment: false`. Every field but the URL is copied from the gate, job and run and never
+    changes; the URL the job reports is set once before the job finishes. The status history is
+    derived from the gate, the job and its claims, plus statuses the job posts itself."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="deployment")
+    gate = models.OneToOneField(ActionEnvironmentGate, on_delete=models.PROTECT, related_name="deployment")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_name = models.CharField(max_length=255)
+    environment_key = models.CharField(max_length=255)
+    revision = models.PositiveBigIntegerField()
+    digest = models.CharField(max_length=64)
+    sha = models.CharField(max_length=40)
+    ref = models.CharField(max_length=255)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    url = models.CharField(max_length=ACTION_DEPLOYMENT_URL_CHARS, default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["repo", "environment_key", "id"])]
+
+
 class ActionStep(models.Model):
     """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
 

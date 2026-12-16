@@ -271,9 +271,9 @@ function extractPermissions(doc, val, path, file, lineCounter, extraDiagnostics)
 const ENVIRONMENT_NAME = /^[A-Za-z0-9._-]{1,255}$/;
 
 /**
- * The literal environment name of a job, or null. Only `environment: name` and
- * `environment: {name: name}` run locally: expressions, `url` and `deployment` wait for
- * deployments, and a reusable workflow call cannot name an environment.
+ * A job's environment as `{name, url, deployment}`, or null. The name must be a literal. `url`
+ * is a string, literal or expression, that the supervisor evaluates after the steps; `deployment`
+ * is a literal boolean. A reusable workflow call cannot name an environment.
  */
 function extractEnvironment(doc, field, path, isCall, file, lineCounter, diagnostics) {
   const report = (node, at, kind, code, reason, capability) =>
@@ -284,15 +284,32 @@ function extractEnvironment(doc, field, path, isCall, file, lineCounter, diagnos
   }
   let value = deref(doc, field.value);
   let valueNode = field.value;
+  let url = null;
+  let deployment = true;
   if (isMap(value)) {
     let name = null;
     for (const item of value.items) {
       const key = isScalar(item.key) ? String(item.key.value ?? "") : "";
       if (key === "name") {
         name = item;
-      } else if (key === "url" || key === "deployment") {
-        report(item.key, `${path}.${key}`, "unsupported", "environment-option", `environment ${key} is not supported yet`, `environment.${key}`);
-        return null;
+      } else if (key === "url") {
+        const urlValue = deref(doc, item.value);
+        if (!isScalar(urlValue) || typeof urlValue.value !== "string") {
+          report(item.value ?? item.key, `${path}.url`, "invalid", "environment-url", "environment url must be a string", "job.environment");
+          return null;
+        }
+        url = urlValue.value;
+      } else if (key === "deployment") {
+        const flag = deref(doc, item.value);
+        if (isScalar(flag) && typeof flag.value === "string" && flag.value.includes("${{")) {
+          report(item.value, `${path}.deployment`, "unsupported", "environment-option", "environment deployment must be a literal true or false", "environment.deployment");
+          return null;
+        }
+        if (!isScalar(flag) || typeof flag.value !== "boolean") {
+          report(item.value ?? item.key, `${path}.deployment`, "invalid", "environment-deployment", "environment deployment must be true or false", "job.environment");
+          return null;
+        }
+        deployment = flag.value;
       } else {
         report(item.key, `${path}.${key}`, "invalid", "environment-key", "environment takes only name, url and deployment", "job.environment");
         return null;
@@ -320,7 +337,7 @@ function extractEnvironment(doc, field, path, isCall, file, lineCounter, diagnos
     );
     return null;
   }
-  return value.value;
+  return { name: value.value, url, deployment };
 }
 
 function isM3PromotedDiagnostic(diag) {
@@ -795,7 +812,9 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
             permissions: jobPermissions,
-            environment: jobEnvironment,
+            environment: jobEnvironment?.name ?? null,
+            environment_url: jobEnvironment?.url ?? null,
+            deployment: jobEnvironment?.deployment ?? true,
             with: callWith,
             env: jobEnv,
             steps,

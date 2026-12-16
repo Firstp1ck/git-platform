@@ -134,6 +134,24 @@ def evaluate_job_outputs(templates, ctx, masks):
     return outputs
 
 
+MAX_ENVIRONMENT_URL_CHARS = 512
+
+
+def evaluate_environment_url(template, ctx, masks):
+    """Evaluate `environment.url` after the steps, like job outputs. Returns None when there is
+    no template, it fails to evaluate, it would reveal a masked value, or it is too long; the
+    control plane checks the scheme and host again."""
+    if not isinstance(template, str):
+        return None
+    try:
+        value = interpolate_template(template, ctx)
+    except StepExpressionError:
+        return None
+    if not value or len(value) > MAX_ENVIRONMENT_URL_CHARS or any(mask and mask in value for mask in masks):
+        return None
+    return value
+
+
 def process_log_and_commands(raw_output, masks, *, processor=None):
     """Apply ::add-mask::, annotations, matchers, groups, and mask all recorded secrets in log text."""
     proc = processor or actions_runtime.WorkflowCommandProcessor(masks=masks)
@@ -789,6 +807,7 @@ def execute_claimed_job(
             if pec != 0 or psig is not None:
                 ctx["failed"] = True
         job_outputs = evaluate_job_outputs(plan.get("job_outputs"), ctx, masks)
+        environment_url = evaluate_environment_url(plan.get("environment_url"), ctx, masks)
     finally:
         if gateway is not None:
             gateway.stop()
@@ -802,8 +821,8 @@ def execute_claimed_job(
 
     if not watchdog_tripped.is_set():
         next_obs("cleanup_proof", proof)
-        return next_obs(
-            "complete",
-            {"observed_steps": len(plan.get("steps") or []), "job_outputs": job_outputs},
-        )
+        completion = {"observed_steps": len(plan.get("steps") or []), "job_outputs": job_outputs}
+        if environment_url is not None:
+            completion["environment_url"] = environment_url
+        return next_obs("complete", completion)
     return {"ok": False, "watchdog_tripped": True, "cleanup_proof": proof}

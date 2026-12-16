@@ -40,7 +40,7 @@ from ..models import (
     Repository,
     User,
 )
-from . import graph, validator
+from . import deployments, graph, validator
 from . import variables as repo_variables
 from .variables import next_revision
 
@@ -457,7 +457,7 @@ def open_gate(job, name, now):
     if not admits(env, job.repo, _ref(job)):
         return BRANCH_DENIED
     _snapshot(env, now)
-    ActionEnvironmentGate.objects.create(
+    gate = ActionEnvironmentGate.objects.create(
         job=job,
         repo_id=job.repo_id,
         environment_pk=env.pk,
@@ -470,6 +470,7 @@ def open_gate(job, name, now):
         status="pending" if env.reviewers else "approved",
         created_at=now,
     )
+    deployments.create(job, gate, now)
     if env.reviewers or env.wait_minutes:
         job.reason = PENDING
         job.save(update_fields=["reason"])

@@ -359,6 +359,11 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
     }
     if jp.get("environment"):
         plan["environment"] = jp["environment"]
+        # Both are part of the job digest, so an approval covers the URL template and whether
+        # the job records a deployment.
+        plan["deployment"] = jp.get("deployment") is not False
+        if isinstance(jp.get("environment_url"), str):
+            plan["environment_url"] = jp["environment_url"]
     return runner_label, plan
 
 

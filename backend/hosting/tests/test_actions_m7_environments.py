@@ -652,8 +652,23 @@ class EnvironmentSyntaxTests(m5.M5Helpers, LandingCase):
         )
         self.assertEqual(
             self.validate("    environment:\n      name: production\n      url: https://example.test\n"),
-            ("unsupported", [("environment-option", "environment.url")]),
+            ("valid", []),
         )
+        self.assertEqual(
+            self.validate("    environment:\n      name: production\n      url: ${{ vars.URL }}\n      deployment: false\n"),
+            ("valid", []),
+        )
+        # The schema check reports these too; only the environment diagnostic is asserted.
+        status, diagnostics = self.validate("    environment:\n      name: production\n      url: [a]\n")
+        self.assertEqual(status, "invalid")
+        self.assertIn(("environment-url", "job.environment"), diagnostics)
+        self.assertEqual(
+            self.validate("    environment:\n      name: production\n      deployment: ${{ inputs.d }}\n"),
+            ("unsupported", [("environment-option", "environment.deployment")]),
+        )
+        status, diagnostics = self.validate("    environment:\n      name: production\n      deployment: 'no'\n")
+        self.assertEqual(status, "invalid")
+        self.assertIn(("environment-deployment", "job.environment"), diagnostics)
         status, diagnostics = self.validate("    environment: has space\n")
         self.assertEqual((status, diagnostics), ("invalid", [("environment-name", "job.environment")]))
 

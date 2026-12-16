@@ -474,15 +474,15 @@ jobs:
         self.assertEqual(r_runs.status_code, 200)
         self.assertGreaterEqual(r_runs.json()["total_count"], 1)
 
-        # Deployment status write + read
+        # A status needs a deployment of the job's own run (test_actions_m7_deployments covers one).
         r_dep = self.client.post(
             f"/_actions/api/v3/repos/lab/{self.repo_row.name}/deployments/1/statuses",
             json.dumps({"state": "success", "environment": "staging", "description": "ok"}),
             content_type="application/json",
             **hdr,
         )
-        self.assertEqual(r_dep.status_code, 201, r_dep.content)
-        self.assertEqual(ActionDeploymentStatus.objects.filter(repo=self.repo_row, deployment_id=1).count(), 1)
+        self.assertEqual(r_dep.status_code, 404, r_dep.content)
+        self.assertEqual(ActionDeploymentStatus.objects.filter(repo=self.repo_row, deployment_id=1).count(), 0)
 
         # Cross-repo request refused with 403
         r_cross = self.client.get("/_actions/api/v3/repos/lab/other-repo", **hdr)

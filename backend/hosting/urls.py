@@ -173,6 +173,8 @@ urlpatterns = [
     re_path(ACTION_ENVIRONMENT_VARIABLE + r"/delete\Z", actions.environment_variable_delete),
     re_path(ACTION_RUN + r"/pending_deployments\Z", actions.pending_deployments),
     re_path(ACTION_RUN + r"/artifacts\Z", actions.run_artifacts),
+    re_path(ACTIONS + r"/deployments\Z", actions.deployments_list),
+    re_path(ACTIONS + rf"/deployments/(?P<deployment_id>{ID})\Z", actions.deployment_detail),
     re_path(ACTION_RUN + rf"/artifacts/(?P<artifact_id>{ID})/promote\Z", actions.run_artifact_promote),
     re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),
     re_path(ACTION_POLICY + r"/disable\Z", actions.disable),

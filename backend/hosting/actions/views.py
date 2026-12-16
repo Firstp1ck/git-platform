@@ -10,11 +10,11 @@ from .. import admission as native_admission
 from .. import automation
 from ..access import authorized
 from ..api import endpoint, fields, json_object, newest
-from ..collaboration import cursor, make_submission, record, replay, submission
+from ..collaboration import cursor, make_submission, positive, record, replay, submission
 from ..errors import invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, environments, events, manifest, promotion, results, scheduler, validator, variables, workers
+from . import definitions, deployments, environments, events, manifest, promotion, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -302,6 +302,19 @@ def pending_deployments(request, repo, run_id):
         data["state"],
         data["comment"],
     )
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def deployments_list(request, repo):
+    selected = fields(request, *(name for name in ("before", "environment") if name in request.GET))
+    before = positive(selected["before"]) if "before" in selected else None
+    return deployments.listing(repo, before, selected.get("environment"))
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def deployment_detail(request, repo, deployment_id):
+    fields(request)
+    return deployments.detail(repo, deployment_id)
 
 
 @endpoint("GET", member=True, atomic_read=True)
