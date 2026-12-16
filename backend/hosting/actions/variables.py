@@ -9,6 +9,7 @@ them; only administrators write. Each attempt snapshots the variables when its g
 
 import re
 
+from django.db.models import F
 from django.utils import timezone
 
 from ..errors import Problem, invalid, missing
@@ -17,6 +18,7 @@ from ..models import (
     ACTION_VARIABLE_NAME_LENGTH,
     ACTION_VARIABLE_VALUE_BYTES,
     ACTION_VARIABLES_PER_REPO,
+    ActionSettingsClock,
     ActionVariable,
 )
 
@@ -51,6 +53,15 @@ def _conflict():
     )
 
 
+def next_revision(repo):
+    """Take the repository's next Actions settings revision. Run inside the write transaction."""
+    clock, created = ActionSettingsClock.objects.get_or_create(repo=repo, defaults={"revision": 1})
+    if not created:
+        ActionSettingsClock.objects.filter(pk=clock.pk).update(revision=F("revision") + 1)
+        clock.refresh_from_db(fields=["revision"])
+    return clock.revision
+
+
 def serialize(row, *, value=False):
     data = {
         "name": row.name,
@@ -79,7 +90,8 @@ def detail(repo, name):
 def write(repo, user, name, value, version):
     """Create the variable (`version` "0") or replace the value of its current `version`.
 
-    Run inside the request's write transaction. Returns the name and the new version only, so the
+    Run inside the request's write transaction. The new version is the repository's next settings
+    revision, so versions rise but skip values. Returns the name and the new version only, so the
     stored receipt never holds the value.
     """
     name, expected = canonical_name(name), _version(version)
@@ -97,18 +109,25 @@ def write(repo, user, name, value, version):
                 f"A repository holds at most {ACTION_VARIABLES_PER_REPO} variables.",
             )
         row = ActionVariable.objects.create(
-            repo=repo, name=name, value=value, version=1, updated_by=user, created_at=now, updated_at=now
+            repo=repo,
+            name=name,
+            value=value,
+            version=next_revision(repo),
+            updated_by=user,
+            created_at=now,
+            updated_at=now,
         )
         log(repo, user, "Create Actions variable", name)
     else:
         if row is None or row.version != expected:
             raise _conflict()
+        revision = next_revision(repo)
         updated = ActionVariable.objects.filter(pk=row.pk, version=expected).update(
-            value=value, version=expected + 1, updated_by=user, updated_at=max(now, row.updated_at)
+            value=value, version=revision, updated_by=user, updated_at=max(now, row.updated_at)
         )
         if updated != 1:
             raise _conflict()
-        row.version = expected + 1
+        row.version = revision
         log(repo, user, "Update Actions variable", name)
     return {"name": name, "version": row.version}
 
@@ -127,7 +146,9 @@ def snapshot(repo):
     """The `vars` context of a new attempt: names to values, alphabetically, until the next
     variable would pass 256 KiB of names and values together."""
     out, used = {}, 0
-    for name, value in ActionVariable.objects.filter(repo=repo).order_by("name").values_list("name", "value"):
+    rows = ActionVariable.objects.filter(repo=repo).order_by("name").values_list("name", "value")
+    # Streamed, so variables past the cut-off are never all held in memory at once.
+    for name, value in rows.iterator(chunk_size=16):
         used += len(name.encode()) + len(value.encode())
         if used > RUN_BYTES:
             break

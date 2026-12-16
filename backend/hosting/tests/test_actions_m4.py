@@ -1028,6 +1028,8 @@ permissions:
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    env:
+      JOB_COLOR: ${{{{ vars.e2e_color }}}}-${{{{ github.event_name }}}}
     steps:
       - uses: actions/checkout@__CO4__
         with:
@@ -1044,6 +1046,7 @@ jobs:
           echo "GREET=${{{{ steps.greet.outputs.msg }}}}"
           echo "MULTI=${{{{ steps.life.outputs.multi }}}}"
           echo "VARS=${{{{ vars.e2e_color }}}}"
+          echo "ENVVARS=$JOB_COLOR"
       - run: |
           node <<'JS'
           // Mirrors the results clients: absolute /twirp/ path against ACTIONS_RESULTS_URL, and
@@ -1317,6 +1320,7 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             combined_logs = ver["combined"]
             self.assertIn("GREET=hello-actions-m4", combined_logs)
             self.assertIn("VARS=teal", combined_logs)
+            self.assertIn("ENVVARS=teal-workflow_dispatch", combined_logs)
             # A proxy-unaware client in the confined step uploads and downloads through the gateway.
             self.assertIn(
                 "ARTIFACT_E2E put=201 listed=1 upload_origin=true head=200:22 same=true", combined_logs

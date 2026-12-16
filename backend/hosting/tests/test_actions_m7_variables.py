@@ -6,12 +6,20 @@ import json
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
 from hosting.actions import variables
-from hosting.models import ActionAttempt, ActionJob, ActionVariable, Audit, Receipt, Repository
+from hosting.models import (
+    ActionAttempt,
+    ActionJob,
+    ActionSettingsClock,
+    ActionVariable,
+    Audit,
+    Receipt,
+    Repository,
+)
 
 from . import test_actions_m5 as m5
 from . import test_actions_m5_reruns as reruns
@@ -46,6 +54,10 @@ class VariableApiTests(LandingCase):
     def setUp(self):
         super().setUp()
         self.vars_url = self.url + "/actions/variables"
+
+    def clock(self, revision):
+        """Set the settings clock, as writes outside the application must."""
+        ActionSettingsClock.objects.update_or_create(repo=self.repo_row, defaults={"revision": revision})
 
     def put(self, name, value, version, client=None, request_id=None):
         return (client or self.owner).post(
@@ -98,6 +110,20 @@ class VariableApiTests(LandingCase):
         for receipt in Receipt.objects.filter(endpoint__startswith=self.vars_url):
             self.assertNotIn("example.test", json.dumps(receipt.response))
 
+    def test_a_deleted_name_never_returns_an_old_version(self):
+        # Administrator A reads version 1; B deletes the variable and creates it again.
+        self.assertEqual(self.put("DEPLOY_HOST", "a", 0).json()["version"], 1)
+        self.assertEqual(self.remove("DEPLOY_HOST", 1).status_code, 200)
+        self.assertEqual(self.put("DEPLOY_HOST", "b", 0).json()["version"], 2)
+        # A's version belongs to the deleted variable, so it neither replaces nor deletes B's.
+        self.error(self.put("DEPLOY_HOST", "stale", 1), 409, "actions_variable_conflict")
+        self.error(self.remove("DEPLOY_HOST", 1), 409, "actions_variable_conflict")
+        detail = self.member.get(f"{self.vars_url}/DEPLOY_HOST").json()
+        self.assertEqual((detail["value"], detail["version"]), ("b", 2))
+        # Versions come from one repository-wide clock, so another name's write moves it too.
+        self.assertEqual(self.put("OTHER", "x", 0).json()["version"], 3)
+        self.assertEqual(self.put("DEPLOY_HOST", "c", 2).json()["version"], 4)
+
     def test_a_repeated_request_replays_its_receipt(self):
         request_id = key()
         first = self.put("TOKENLESS", "one", 0, request_id=request_id)
@@ -144,6 +170,7 @@ class VariableApiTests(LandingCase):
     def test_a_repository_holds_at_most_500_variables(self):
         now = timezone.now()
         user = self.repo_row.owner
+        self.clock(1)
         ActionVariable.objects.bulk_create(
             ActionVariable(
                 repo=self.repo_row, name=f"V{n}", value="x", version=1, updated_by=user, created_at=now, updated_at=now
@@ -162,18 +189,29 @@ class VariableApiTests(LandingCase):
             with transaction.atomic():
                 return ActionVariable.objects.create(**{**row, **fields})
 
+        # Without a clock no version is current, so nothing may be written.
+        with self.assertRaises(IntegrityError):
+            insert()
+        self.clock(1)
         for bad in (
             {"name": "lower"},
             {"name": "1ST"},
             {"name": "GITHUB_X"},
             {"name": "HAS-DASH"},
             {"name": ""},
+            {"name": "VALID\u0000lower-hyphen"},
             {"value": ""},
             {"value": "€" * 16384 + "x"},
             {"version": 2},
         ):
             with self.subTest(bad=bad), self.assertRaises(IntegrityError):
                 insert(**bad)
+        with self.assertRaises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hosting_actionvariable (repo_id, name, value, version, updated_by_id, created_at, updated_at)"
+                " VALUES (%s, CAST('VALID' AS BLOB), 'v', 1, %s, %s, %s)",
+                [self.repo_row.pk, user.pk, now, now],
+            )
         row = insert()
         with self.assertRaises(IntegrityError):
             insert()
@@ -182,6 +220,10 @@ class VariableApiTests(LandingCase):
             with transaction.atomic():
                 ActionVariable.objects.filter(pk=row.pk).update(**fields)
 
+        # The version must be the clock's revision, which has not moved yet.
+        with self.assertRaises(IntegrityError):
+            update(version=2, value="w")
+        self.clock(2)
         for bad in (
             {"version": 1, "value": "w"},
             {"version": 3, "value": "w"},
@@ -194,15 +236,27 @@ class VariableApiTests(LandingCase):
         update(version=2, value="w")
         self.assertEqual(ActionVariable.objects.get(pk=row.pk).value, "w")
 
+        # The clock only rises and is never removed, so an old version cannot become current again.
+        clock = ActionSettingsClock.objects.get(repo=self.repo_row)
+        for bad in ({"revision": 2}, {"revision": 1}):
+            with self.subTest(bad=bad), self.assertRaises(IntegrityError), transaction.atomic():
+                ActionSettingsClock.objects.filter(pk=clock.pk).update(**bad)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionSettingsClock.objects.filter(pk=clock.pk).delete()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionSettingsClock.objects.create(repo=self.repo_row, revision=9)
+
     def test_a_run_sees_variables_alphabetically_up_to_256_kib(self):
         now = timezone.now()
         user = self.repo_row.owner
         big = "x" * (48 * 1024)
         names = ["A1", "B2", "C3", "D4", "E5", "F6"]
+        self.clock(1)
         ActionVariable.objects.bulk_create(
             ActionVariable(repo=self.repo_row, name=n, value=big, version=1, updated_by=user, created_at=now, updated_at=now)
             for n in [*names, "G7"]
         )
+        self.clock(2)
         ActionVariable.objects.filter(name="G7").update(value="small", version=2)
         snapshot = variables.snapshot(self.repo_row)
         # Five 48 KiB values fit in 256 KiB; the sixth passes the limit, and everything after it

@@ -297,6 +297,20 @@ def execute_claimed_job(
             "failed": False,
             "cancelled": False,
         }
+        # Workflow and job `env` values may use the job-level contexts; GitHub offers no `env`,
+        # `steps` or `runner` context there. An expression error fails every step that runs, the
+        # nearest local equivalent of GitHub failing the job during setup.
+        env_contexts = {name: ctx[name] for name in ("github", "inputs", "matrix", "needs", "strategy", "vars")}
+        job_env_error = None
+        for k, v in list(job_env.items()):
+            if "${{" not in v:
+                continue
+            try:
+                job_env[k] = expressions.interpolate(v, env_contexts)
+            except expressions.ExpressionError as exc:
+                del job_env[k]
+                job_env_error = job_env_error or StepExpressionError(f"env.{k}: {exc}")
+        ctx["env"] = dict(job_env)
 
         def _base_action_env(step_env_extra):
             env_map = dict(ctx["env"])
@@ -640,6 +654,8 @@ def execute_claimed_job(
             try:
                 if expr_error is not None:
                     raise expr_error
+                if job_env_error is not None:
+                    raise job_env_error
                 step_env = _base_action_env(step.get("env") or {})
                 step_limit = float(step.get("timeout_seconds") or effective_job_timeout)
                 remaining_for_step = max(0.1, job_deadline - time.monotonic())

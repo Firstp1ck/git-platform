@@ -1023,3 +1023,53 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"Cannot reverse 0031_actions_m7_variables", result.stderr)
             self.assertEqual(list(db.iterdump()), before_refusal)
+
+    def test_actions_settings_clock_starts_above_every_issued_version(self):
+        self.migrate("hosting", "0031")
+        with closing(sqlite3.connect(self.database)) as db:
+            # Repository 1 keeps one variable at version 2 after five audited writes, three of
+            # them to a variable deleted since; repository 2 only ever had a deleted variable.
+            writes = ",".join(
+                f"({repo},NULL,'{action}','X','2040-01-01 00:00:00')"
+                for repo, action in [
+                    *[(1, "Create Actions variable"), (1, "Update Actions variable")] * 2,
+                    (1, "Update Actions variable"),
+                    (2, "Create Actions variable"),
+                    (2, "Delete Actions variable"),
+                ]
+            )
+            db.executescript(f"""
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1),(2,1,'two',1,'private',1);
+                INSERT INTO hosting_audit(repo_id,actor_id,action,subject,created_at) VALUES {writes};
+                INSERT INTO hosting_actionvariable(repo_id,updated_by_id,name,value,version,created_at,updated_at)
+                VALUES(1,1,'KEPT','v',1,'2040-01-01 00:00:00','2040-01-01 00:00:00');
+                UPDATE hosting_actionvariable SET version=2, value='w';
+            """)
+            db.commit()
+            self.migrate("hosting", "0032")
+            self.assertEqual(
+                sorted(db.execute("SELECT repo_id, revision FROM hosting_actionsettingsclock")), [(1, 5), (2, 1)]
+            )
+            # The old version rule (+1) no longer holds; the clock's next revision does.
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE hosting_actionvariable SET version=3, value='x'")
+            db.execute("UPDATE hosting_actionsettingsclock SET revision=6 WHERE repo_id=1")
+            db.execute("UPDATE hosting_actionvariable SET version=6, value='x'")
+            db.commit()
+
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0031", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0032_actions_settings_clock", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DELETE FROM hosting_actionvariable")
+            db.commit()
+            self.migrate("hosting", "0031")
+            self.assertEqual(
+                list(db.execute("SELECT name FROM sqlite_master WHERE tbl_name='hosting_actionsettingsclock'")), []
+            )

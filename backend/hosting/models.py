@@ -877,11 +877,26 @@ ACTION_VARIABLE_NAME_LENGTH = 128
 ACTION_VARIABLES_PER_REPO = 500
 
 
+class ActionSettingsClock(models.Model):
+    """Repository-wide revision of Actions settings. Each settings write takes the next revision
+    as the written row's version, so a version never repeats for a name: a client holding the
+    version of a deleted row cannot change a later row that reuses its name."""
+
+    repo = models.OneToOneField(Repository, on_delete=models.PROTECT, related_name="+")
+    revision = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(revision__gte=1), name="action_settings_clock_revision"),
+        ]
+
+
 class ActionVariable(models.Model):
     """One repository variable for the Actions `vars` context. Names are stored upper-cased
     because GitHub compares them case-insensitively. Values are configuration, not secrets: they
-    reach logs unmasked. Each write raises the version, which clients send back to replace or
-    delete, so two administrators cannot overwrite each other unseen."""
+    reach logs unmasked. Each write sets the version to the repository's next settings revision;
+    clients send it back to replace or delete, so two administrators cannot overwrite each other
+    unseen."""
 
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
     name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
