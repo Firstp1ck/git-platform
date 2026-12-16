@@ -58,6 +58,30 @@ NEW_TRANSITION = (
 )
 
 
+# Under 0028 a name was unique per job, so two jobs of one attempt may hold the same name. An open
+# upload among them could finalize after the upgrade and break the attempt-wide rule, so the
+# upgrade waits for those uploads to finish or expire. Finished duplicates stay; listings show the
+# newest of them.
+OPEN_DUPLICATE = """SELECT r.id FROM hosting_artifactreservation r
+    JOIN hosting_actionjob j ON j.id=r.job_id
+    JOIN hosting_artifactreservation o ON o.name=r.name AND o.id!=r.id
+    JOIN hosting_actionjob oj ON oj.id=o.job_id AND oj.attempt_id=j.attempt_id
+    WHERE r.state='open' AND (o.state='open' OR (o.state='finalized' AND EXISTS(
+        SELECT 1 FROM hosting_runartifact a WHERE a.reservation_id=o.id AND NOT a.purged)))
+    LIMIT 1"""
+
+
+def refuse_open_duplicates(apps, schema_editor):
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute(OPEN_DUPLICATE)
+        if cursor.fetchone() is not None:
+            raise RuntimeError(
+                "Cannot apply 0029_actions_m6_artifact_rpc while an open artifact upload shares its name "
+                "with another upload or artifact of the same run attempt; drain the Actions workers and "
+                "run reconcile_actions, then migrate again."
+            )
+
+
 def refuse_downgrade(apps, schema_editor):
     alias = schema_editor.connection.alias
     if apps.get_model("hosting", "ArtifactReservation").objects.using(alias).exists():
@@ -74,6 +98,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(refuse_open_duplicates, migrations.RunPython.noop),
         migrations.RemoveConstraint(model_name="artifactreservation", name="reservation_name"),
         # A rebuild of hosting_artifactreservation would fail on artifact_binding, which names it.
         migrations.SeparateDatabaseAndState(

@@ -343,11 +343,13 @@ instead. Migration 0028 adds a trigger check that stops an
 of unowned files records its position in `sweep-cursor` files under
 `artifacts/`, so each pass continues where the previous one stopped.
 Migration 0029 adds the block list that signed uploads record and
-makes artifact names unique per run attempt. The artifact service and
-signed transfers are served under `/_actions/runtime/twirp/` and
-`/_actions/runtime/blob/`; blob bodies may reach the 8 MiB file limit
-instead of the 1 MiB request limit. Reversing 0029 is refused while
-any artifact reservation exists.
+makes artifact names unique per run attempt. It refuses to apply while
+an open upload shares its name with another upload or artifact of the
+same attempt; drain the Actions workers and run `reconcile_actions`
+first. The artifact service is served at `/twirp/` and signed transfers
+under `/_actions/runtime/blob/`; blob bodies may reach the 8 MiB file
+limit instead of the 1 MiB request limit. Reversing 0029 is refused
+while any artifact reservation exists.
 
 ### Recover interrupted jobs
 

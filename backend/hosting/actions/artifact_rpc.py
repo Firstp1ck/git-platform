@@ -1,13 +1,14 @@
 """Artifact v4 service for Actions jobs: Twirp JSON RPCs and signed blob transfers.
 
-upload-artifact v4 and download-artifact v5 call `ArtifactService` under `ACTIONS_RESULTS_URL`
-with the job's runtime token, then move bytes through the signed URLs those calls return, using
+upload-artifact v4 and download-artifact v5 call `ArtifactService` at `/twirp/` on the origin
+of `ACTIONS_RESULTS_URL` (the client resolves an absolute path, dropping any prefix) with the
+job's runtime token, then move bytes through the signed URLs those calls return, using
 the Azure block blob subset that `@azure/storage-blob` sends. Every RPC authenticates the runtime
 grant and must name that grant's own run and job IDs; only `GetSignedArtifactURL` names a
 producer, which must be one the caller may read.
 
-Reading rule: a job reads finished artifacts of its own attempt from itself and from the jobs it
-needs, directly, transitively or through an enclosing reusable-workflow call, including rows a
+Reading rule: a job reads finished artifacts of its own attempt from itself (its own row, not
+its matrix siblings) and from every row of the jobs it needs, directly, transitively or through an enclosing reusable-workflow call, including rows a
 rerun reused from an earlier attempt. A later attempt's artifact shadows an earlier one of the
 same name. Cross-run access stays closed until checklist item 34.
 
@@ -37,7 +38,7 @@ DOWNLOAD_TTL = timedelta(minutes=10)
 _SIGNING_SALT = "hosting.actions.artifact_rpc.blob"
 _HASH = re.compile("sha256:([0-9a-f]{64})")
 _BLOCK_ENTRY = re.compile(r"<(Latest|Uncommitted|Committed)>([^<]{1,128})</\1>")
-_RANGE = re.compile(r"bytes=([0-9]{1,10})-([0-9]{0,10})")
+_RANGE = re.compile(r"bytes=(?:([0-9]{1,10})-([0-9]{0,10})|-([0-9]{1,10}))")
 
 # Twirp error codes and their HTTP statuses (twirp spec v7).
 _TWIRP_STATUS = {
@@ -139,7 +140,8 @@ def _signed_url(request, token, direction, expires_at):
 def readable_jobs(job):
     """Primary keys of the jobs whose artifacts `job` may read (see the module docstring)."""
     graph = ActionAttemptGraph.objects.filter(attempt_id=job.attempt_id).first()
-    keys = {job.job_id}
+    # Self-access names this row only: matrix cells share `job_id` but not their artifacts.
+    keys, needed = {job.job_id}, set()
     if graph is not None:
         templates, calls = graph.templates, graph_calls(graph)
         pending = [job.job_id]
@@ -154,9 +156,10 @@ def readable_jobs(job):
                     for member in members:
                         if member not in keys:
                             keys.add(member)
+                            needed.add(member)
                             pending.append(member)
-    rows = ActionJob.objects.filter(attempt_id=job.attempt_id, job_id__in=keys).values_list("pk", "reused_from_id")
-    return {pk for row in rows for pk in row if pk is not None}
+    rows = ActionJob.objects.filter(attempt_id=job.attempt_id, job_id__in=needed).values_list("pk", "reused_from_id")
+    return {job.pk} | {pk for row in rows for pk in row if pk is not None}
 
 
 def _readable(job):
@@ -337,8 +340,14 @@ def _download(request, reservation):
         match = _RANGE.fullmatch(requested.strip())
         if match is None:
             raise invalid("Request one byte range.")
-        start = int(match.group(1))
-        end = min(int(match.group(2)) + 1, len(data)) if match.group(2) else len(data)
+        if match.group(3) is not None:
+            # A suffix range names the last N bytes, all of them when N exceeds the size.
+            start, end = max(len(data) - int(match.group(3)), 0), len(data)
+            if int(match.group(3)) == 0:
+                start = len(data)
+        else:
+            start = int(match.group(1))
+            end = min(int(match.group(2)) + 1, len(data)) if match.group(2) else len(data)
         if start >= len(data) or end <= start:
             response = _blob_error(416, "InvalidRange", "The range is not satisfiable.")
             response["Content-Range"] = f"bytes */{len(data)}"

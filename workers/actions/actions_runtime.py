@@ -27,6 +27,10 @@ MAX_COMPOSITE_DEPTH = 8
 BLOCKED_EXTERNAL_HOSTS = frozenset(
     {"github.com", "api.github.com", "raw.githubusercontent.com", "uploads.github.com", "objects.githubusercontent.com"}
 )
+# Paths the gateway forwards to the control plane. The results clients resolve `/twirp/...`
+# against ACTIONS_RESULTS_URL as an absolute path, so it cannot live under `/_actions/`.
+FORWARDED_PREFIXES = ("/_actions/", "/twirp/")
+SIGNED_URL_FIELDS = ("signed_upload_url", "signed_url", "signed_download_url")
 WORKFLOW_CMD_RE = re.compile(r"^\s*::([^:]+)::(.*)$")
 # Workflow-supplied problem-matcher regexes run in a separate, killable process so a pathological
 # pattern cannot stall the supervisor.
@@ -585,7 +589,8 @@ def load_action_metadata(action_dir):
 
 
 class JobEgressGateway:
-    """Loopback HTTP proxy allowing ONLY the control plane's `/_actions/*` origin and blocking GitHub/external hosts."""
+    """Loopback HTTP proxy allowing ONLY the control plane's `/_actions/*` and `/twirp/*` paths and blocking
+    GitHub/external hosts."""
 
     def __init__(self, control_plane_url):
         self.control_plane_url = control_plane_url.rstrip("/")
@@ -596,6 +601,29 @@ class JobEgressGateway:
         self._unix_server = None
         self._unix_thread = None
         self.blocked_requests = []
+
+    def local_blob_urls(self, body, own_origin):
+        """Point the signed blob URLs in a Twirp JSON response at this gateway.
+
+        The control plane signs URLs on the origin it was reached at, which is its own. A confined
+        step can reach only the gateway, and a client that ignores HTTP_PROXY would otherwise
+        connect to the control plane directly. The path and signature stay unchanged.
+        """
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return body
+        if not isinstance(payload, dict):
+            return body
+        changed = False
+        for field in SIGNED_URL_FIELDS:
+            value = payload.get(field)
+            parsed = urlparse(value) if isinstance(value, str) else None
+            # Only the control plane's own blob route is rewritten, whatever host spelling it used.
+            if parsed and parsed.scheme in ("http", "https") and parsed.path.startswith("/_actions/runtime/blob/"):
+                payload[field] = own_origin + parsed.path + (f"?{parsed.query}" if parsed.query else "")
+                changed = True
+        return json.dumps(payload).encode("utf-8") if changed else body
 
     def start(self, unix_socket_path=None):
         """Listen on host loopback and, when given, on `unix_socket_path` for confined steps.
@@ -629,10 +657,10 @@ class JobEgressGateway:
                         self.end_headers()
                         self.wfile.write(body)
                         return
-                    if not u.path.startswith("/_actions/"):
+                    if not u.path.startswith(FORWARDED_PREFIXES):
                         gateway.blocked_requests.append((self.command, target))
                         body = json.dumps(
-                            {"code": "actions_egress_blocked", "message": "Only /_actions/* paths are permitted."}
+                            {"code": "actions_egress_blocked", "message": "Only /_actions/* and /twirp/* paths are permitted."}
                         ).encode("utf-8")
                         self.send_response(403)
                         self.send_header("Content-Type", "application/json")
@@ -647,10 +675,10 @@ class JobEgressGateway:
                         else target
                     )
                 else:
-                    if not target.startswith("/_actions/"):
+                    if not target.startswith(FORWARDED_PREFIXES):
                         gateway.blocked_requests.append((self.command, target))
                         body = json.dumps(
-                            {"code": "actions_egress_blocked", "message": "Only /_actions/* paths are permitted."}
+                            {"code": "actions_egress_blocked", "message": "Only /_actions/* and /twirp/* paths are permitted."}
                         ).encode("utf-8")
                         self.send_response(403)
                         self.send_header("Content-Type", "application/json")
@@ -660,6 +688,7 @@ class JobEgressGateway:
                         return
                     forward_url = gateway.control_plane_url + target
 
+                own_origin = "http://" + getattr(gateway, "listen_netloc", "")
                 length = int(self.headers.get("Content-Length") or 0)
                 req_body = self.rfile.read(length) if length > 0 else None
                 fwd_headers = {}
@@ -672,6 +701,8 @@ class JobEgressGateway:
                 try:
                     with opener.open(req, timeout=30) as resp:
                         data = resp.read()
+                        if urlparse(forward_url).path.startswith("/twirp/"):
+                            data = gateway.local_blob_urls(data, own_origin)
                         self.send_response(resp.status)
                         for k, v in resp.getheaders():
                             if k.lower() in (
@@ -679,9 +710,12 @@ class JobEgressGateway:
                                 "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
                             ):
                                 self.send_header(k, v)
-                        self.send_header("Content-Length", str(len(data)))
+                        # A HEAD response describes the body a GET would return.
+                        length = resp.headers.get("Content-Length") if self.command == "HEAD" else None
+                        self.send_header("Content-Length", length or str(len(data)))
                         self.end_headers()
-                        self.wfile.write(data)
+                        if self.command != "HEAD":
+                            self.wfile.write(data)
                 except HTTPError as err:
                     data = err.read()
                     self.send_response(err.code)
@@ -698,6 +732,7 @@ class JobEgressGateway:
                     self.wfile.write(body)
 
             do_GET = _handle
+            do_HEAD = _handle
             do_POST = _handle
             do_PUT = _handle
             do_DELETE = _handle

@@ -71,7 +71,7 @@ class PrivateOrigin:
             # Signed artifact transfers carry up to one artifact file; other runtime calls are JSON.
             is_blob = request.path.startswith("/_actions/runtime/blob/")
             is_compat_json = not is_blob and request.path.startswith(
-                ("/_actions/api/", "/_actions/graphql", "/_actions/runtime/")
+                ("/_actions/api/", "/_actions/graphql", "/_actions/runtime/", "/twirp/")
             )
             if not valid_origin(request, origin):
                 response = csrf_failure(request)

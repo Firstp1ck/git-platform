@@ -905,13 +905,33 @@ jobs:
           echo "MULTI=${{{{ steps.life.outputs.multi }}}}"
       - run: |
           node <<'JS'
+          // Mirrors the results clients: absolute /twirp/ path against ACTIONS_RESULTS_URL, and
+          // fetch, which ignores HTTP_PROXY, so the signed URLs must point at the gateway.
+          const crypto = require("crypto");
           const token = process.env.ACTIONS_RUNTIME_TOKEN;
           const [, run, job] = JSON.parse(Buffer.from(token.split(".")[1], "base64url")).scp.split(":");
-          const url = process.env.ACTIONS_RESULTS_URL + "twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts";
-          fetch(url, {{method: "POST", headers: {{"Content-Type": "application/json", Authorization: "Bearer " + token}},
-            body: JSON.stringify({{workflow_run_backend_id: run, workflow_job_run_backend_id: job}})}})
-            .then(async (r) => console.log("ARTIFACT_LIST=" + r.status + " " + (await r.json()).artifacts.length))
-            .catch((e) => {{ console.log("ARTIFACT_LIST_ERROR=" + e.message); process.exit(1); }});
+          const ids = {{workflow_run_backend_id: run, workflow_job_run_backend_id: job}};
+          const rpc = async (method, body) => {{
+            const url = new URL("/twirp/github.actions.results.api.v1.ArtifactService/" + method, process.env.ACTIONS_RESULTS_URL);
+            const r = await fetch(url, {{method: "POST", headers: {{"Content-Type": "application/json", Authorization: "Bearer " + token}}, body: JSON.stringify(body)}});
+            if (!r.ok) throw new Error(method + " " + r.status + " " + (await r.text()));
+            return r.json();
+          }};
+          (async () => {{
+            const zip = Buffer.concat([Buffer.from("PK\x05\x06"), Buffer.alloc(18)]);
+            const created = await rpc("CreateArtifact", {{...ids, name: "e2e", version: 4}});
+            const origin = new URL(process.env.ACTIONS_RESULTS_URL).origin;
+            const put = await fetch(created.signed_upload_url, {{method: "PUT", headers: {{"x-ms-blob-type": "BlockBlob"}}, body: zip}});
+            const hash = "sha256:" + crypto.createHash("sha256").update(zip).digest("hex");
+            await rpc("FinalizeArtifact", {{...ids, name: "e2e", size: String(zip.length), hash}});
+            const listed = await rpc("ListArtifacts", {{...ids, name_filter: {{value: "e2e"}}}});
+            const signed = await rpc("GetSignedArtifactURL", {{...ids, name: "e2e"}});
+            const head = await fetch(signed.signed_url, {{method: "HEAD"}});
+            const got = Buffer.from(await (await fetch(signed.signed_url)).arrayBuffer());
+            console.log("ARTIFACT_E2E put=" + put.status + " listed=" + listed.artifacts.length +
+              " upload_origin=" + (new URL(created.signed_upload_url).origin === origin) +
+              " head=" + head.status + ":" + head.headers.get("content-length") + " same=" + got.equals(zip));
+          }})().catch((e) => {{ console.log("ARTIFACT_E2E_ERROR=" + e.message); process.exit(1); }});
           JS
 '''.replace("__CO4__", co4_commit).replace("__LIFE__", life_commit)
 wf_fp = '''name: M4 Fail Post
@@ -1146,8 +1166,10 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             )
             combined_logs = ver["combined"]
             self.assertIn("GREET=hello-actions-m4", combined_logs)
-            # The job's runtime token reaches the artifact service through the job gateway.
-            self.assertIn("ARTIFACT_LIST=200 0", combined_logs)
+            # A proxy-unaware client in the confined step uploads and downloads through the gateway.
+            self.assertIn(
+                "ARTIFACT_E2E put=201 listed=1 upload_origin=true head=200:22 same=true", combined_logs
+            )
             self.assertIn("PHASE=pre", combined_logs)
             self.assertIn("PHASE=main state=ready_42", combined_logs)
             self.assertIn("PHASE=post state=done_99 stdout_state=via_stdout", combined_logs)

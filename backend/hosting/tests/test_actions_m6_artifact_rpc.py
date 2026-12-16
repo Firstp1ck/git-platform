@@ -4,11 +4,17 @@ import base64
 import hashlib
 import itertools
 import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
 from datetime import timedelta
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 
@@ -45,7 +51,8 @@ jobs:
       - run: echo other
 """
 
-SERVICE = "/_actions/runtime/twirp/github.actions.results.api.v1.ArtifactService/"
+# The results clients resolve this absolute path against ACTIONS_RESULTS_URL.
+SERVICE = "/twirp/github.actions.results.api.v1.ArtifactService/"
 ZIP = archive(("color.txt", b"green\n"), ("dist/app.js", b"x" * 300))
 
 
@@ -220,6 +227,14 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         tail = self.blob("get", signed, HTTP_RANGE=f"bytes={len(ZIP) - 3}-")
         self.assertEqual((tail.status_code, tail.content), (206, ZIP[-3:]))
         self.assertEqual(self.blob("get", signed, HTTP_RANGE=f"bytes={len(ZIP)}-").status_code, 416)
+        suffix = self.blob("get", signed, HTTP_RANGE="bytes=-3")
+        self.assertEqual(
+            (suffix.status_code, suffix.content, suffix["Content-Range"]),
+            (206, ZIP[-3:], f"bytes {len(ZIP) - 3}-{len(ZIP) - 1}/{len(ZIP)}"),
+        )
+        whole = self.blob("get", signed, HTTP_RANGE=f"bytes=-{len(ZIP) + 10}")
+        self.assertEqual((whole.status_code, whole.content), (206, ZIP))
+        self.assertEqual(self.blob("get", signed, HTTP_RANGE="bytes=-0").status_code, 416)
         head = self.blob("head", signed)
         self.assertEqual((head.status_code, head["Content-Length"]), (200, str(len(ZIP))))
 
@@ -378,8 +393,16 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
             self.twirp_error(self.rpc(token, "CreateArtifact", {**self.producer.ids, "name": "a/b", "version": 4})),
             (400, "invalid_argument"),
         )
+        # The service lives at the absolute path only; the prefixed spelling is an unsupported runtime path.
+        prefixed = self.client.post(
+            "/_actions/runtime" + SERVICE + "ListArtifacts",
+            data=json.dumps(self.producer.ids),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(prefixed.status_code, 501)
         unsupported = self.client.post(
-            "/_actions/runtime/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
+            "/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
             data="{}",
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {token}",
@@ -391,6 +414,97 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         # A stopped job's token no longer works.
         self.producer.finish()
         self.assertEqual(self.twirp_error(self.rpc(token, "ListArtifacts", self.producer.ids)), (401, "unauthenticated"))
+
+
+class ArtifactUpgradeTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(ACTIONS_ENABLED=True))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.attempt, self.token = self.start(WORKFLOW)
+        first, second = Running(self, "m6-up-1"), Running(self, "m6-up-2")
+        self.jobs = [first.job, second.job]
+
+    def test_0029_waits_for_open_uploads_that_share_a_name_in_one_attempt(self):
+        """Two jobs of one attempt could each hold a name under 0028; 0029 makes names attempt-wide."""
+        data = self.enterContext(tempfile.TemporaryDirectory())
+        database = os.path.join(data, "platform.sqlite3")
+        with sqlite3.connect(database) as db:
+            db.executescript("\n".join(connection.connection.iterdump()))
+        os.chmod(database, 0o600)
+
+        def migrate(target):
+            return subprocess.run(
+                [sys.executable, "-B", "manage.py", "migrate", "hosting", target, "--noinput", "--verbosity=0"],
+                env={**os.environ, "GIT_PLATFORM_DATA": data},
+                capture_output=True,
+                timeout=60,
+            )
+
+        self.assertEqual(migrate("0028").returncode, 0)
+        now = timezone.now()
+        with sqlite3.connect(database) as db:
+            for n, job in enumerate(self.jobs, start=1):
+                db.execute(
+                    "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
+                    " VALUES(?,?,'same',?,1,'open',?,?)",
+                    (job.repo_id, job.pk, str(n) * 32, now.isoformat(), (now + timedelta(hours=1)).isoformat()),
+                )
+        with sqlite3.connect(database) as db:
+            before = list(db.iterdump())
+        refused = migrate("0029")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(b"Cannot apply 0029_actions_m6_artifact_rpc while an open artifact upload", refused.stderr)
+        with sqlite3.connect(database) as db:
+            self.assertEqual(list(db.iterdump()), before)
+            # Once one of them closes, the upgrade proceeds.
+            db.execute("UPDATE hosting_artifactreservation SET state='abandoned', closed_at=? WHERE token=?", (now.isoformat(), "1" * 32))
+        self.assertEqual(migrate("0029").returncode, 0)
+
+
+MATRIX = """name: Matrix artifacts
+on:
+  workflow_dispatch:
+jobs:
+  cells:
+    strategy:
+      matrix:
+        n: [1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo cell
+  gather:
+    needs: cells
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo gather
+"""
+
+
+class ArtifactMatrixTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(ACTIONS_ENABLED=True))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.attempt, self.token = self.start(MATRIX)
+
+    def test_a_matrix_cell_reads_its_own_artifacts_not_its_siblings(self):
+        first, second = Running(self, "m6-matrix-1"), Running(self, "m6-matrix-2")
+        self.assertEqual((first.job.job_id, second.job.job_id), ("cells", "cells"))
+        self.assertNotEqual(first.job.pk, second.job.pk)
+        _url, finalized = self.upload(first, "cell-one")
+        self.assertEqual([a["name"] for a in self.ok(first.runtime_token, "ListArtifacts", first.ids)["artifacts"]], ["cell-one"])
+        # The sibling shares the logical job ID but neither lists nor signs the other cell's artifact.
+        self.assertEqual(self.ok(second.runtime_token, "ListArtifacts", second.ids)["artifacts"], [])
+        refused = self.rpc(second.runtime_token, "GetSignedArtifactURL", {**first.ids, "name": "cell-one"})
+        self.assertEqual(self.twirp_error(refused), (404, "not_found"))
+        # A job that needs the matrix reads every cell.
+        first.finish()
+        second.finish()
+        gather = Running(self, "m6-matrix-3")
+        self.assertEqual(gather.job.job_id, "gather")
+        listed = self.ok(gather.runtime_token, "ListArtifacts", gather.ids)["artifacts"]
+        self.assertEqual([a["database_id"] for a in listed], [finalized["artifact_id"]])
 
 
 class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
