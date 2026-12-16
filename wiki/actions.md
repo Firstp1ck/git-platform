@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-2`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `graph.concurrency` | `limited` | Workflow- and job-level `concurrency` groups per repository, compared case-insensitively, with `cancel-in-progress` and `queue: single` or `queue: max`. Limits: 400 characters per group, 100 pending entries per `max` queue, 6 hours pending. Groups on reusable workflow call jobs are not yet supported. | M5 |
 | `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. Remote reusable workflows, `secrets:`, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
-| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The production artifact store accepts Actions uploads internally; the upload and download protocols and the cache service are not connected yet. | M6 |
+| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 service and signed transfers and passes protocol tests; the original actions have not yet run against it in a guest, and the cache service is not connected. | M6 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |
 | `checks.required_and_forks` | `unsupported` | Required Actions checks, fork isolation, and merge queue support start in M8. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
@@ -94,9 +94,11 @@ A workflow-level `concurrency` group is evaluated once, before any job of the ru
 
 ### Artifact storage
 
-Actions artifacts use the same private store as [native workflow artifacts](runs.md#private-workflow-artifacts). `upload-artifact` and `download-artifact` cannot reach it yet; until they can, the store layer works as follows.
+Actions artifacts use the same private store as [native workflow artifacts](runs.md#private-workflow-artifacts). The server implements the artifact v4 service that `upload-artifact` v4 and `download-artifact` v5 call. Protocol tests replay their recorded requests; the original actions have not yet run against it in a guest.
 
-- A running job reserves space for one named upload before sending bytes. The reservation counts its declared size and one file against the repository quota, together with stored native and Actions artifacts. A file may hold at most 8 MiB, and one run attempt at most 16 MiB.
-- Bytes are appended in order to a private staging file named by a server-generated token. Finalizing checks the length and SHA-256 digest against the staged bytes. For an archive, it also reads the zip directory without unpacking and refuses unsafe names, links, overlapping entries, more than 4,096 entries or more than 256 MiB of declared content. The verified file becomes read-only before its row is committed.
-- An artifact name is unique among a job's open and finished uploads. A refused archive keeps the upload open so it can be abandoned.
+- Each job receives `ACTIONS_RUNTIME_TOKEN`, valid while the job holds its claim. The actions read the run and job IDs from it, and every request must name the job's own IDs.
+- Creating an artifact reserves 8 MiB, the per-file limit, because the request does not state a size. The reservation and one file count against the repository quota, together with stored native and Actions artifacts. One run attempt may hold at most 16 MiB, so at most two uploads can be open at once.
+- Bytes go to a signed upload URL as one blob or as blocks. A block list must name the received blocks in order. Finalizing checks the length and SHA-256 digest against the staged bytes. For an archive, it also reads the zip directory without unpacking and refuses unsafe names, links, overlapping entries, more than 4,096 entries or more than 256 MiB of declared content. The verified file becomes read-only before its row is committed.
+- An artifact name is unique among a run attempt's open uploads and stored artifacts. `overwrite: true` deletes the job's own artifact first; a job cannot delete another job's artifact. A refused archive keeps the upload open so it can be abandoned.
+- A job can list and download artifacts from itself and from the jobs it needs, directly or through other needed jobs, including jobs a rerun reused. A newer attempt's artifact hides an older one with the same name. Download URLs expire after 10 minutes and accept one byte range. Access across runs is not available yet.
 - The reconciler closes uploads that expired (after six hours) or whose job stopped running, and deletes files that no upload or artifact owns. Actions artifacts expire with native ones.

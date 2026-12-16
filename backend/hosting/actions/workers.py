@@ -642,6 +642,8 @@ def _permit_grants(claim):
         "github_token_expires_at": issued["api_grant"].expires_at.isoformat(),
         "transfer_token": issued["transfer_token"],
         "transfer_token_expires_at": issued["transfer_grant"].expires_at.isoformat(),
+        "runtime_token": issued["runtime_token"],
+        "runtime_token_expires_at": issued["runtime_grant"].expires_at.isoformat(),
         "scopes": issued["api_grant"].scopes,
     }
 

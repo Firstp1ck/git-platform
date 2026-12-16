@@ -4,7 +4,9 @@ Strictly separates job credentials (`api_git`, `transfer`, `oidc`, `runtime`) fr
 native user sessions, native personal/package/dispatch tokens, and supervisor tokens.
 """
 
+import base64
 import hmac
+import json
 import secrets
 from datetime import timedelta
 
@@ -221,6 +223,22 @@ def scope_allows(scopes, scope_name, required_level="read"):
     return have >= need
 
 
+def _runtime_token(claim, expires_at):
+    """A JWT-shaped runtime token. The artifact actions decode it without verification to read
+    their run and job IDs from `scp`; the server authenticates it only by digest, so the random
+    third segment carries the secret and the payload is never trusted."""
+
+    def segment(value):
+        raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    payload = {
+        "scp": f"Actions.Results:{claim.job.attempt.run_id}:{claim.job_id}",
+        "exp": int(expires_at.timestamp()),
+    }
+    return f"{segment({'alg': 'HS256', 'typ': 'JWT'})}.{segment(payload)}.{secrets.token_urlsafe(32)}"
+
+
 def _create_grant(claim, *, kind, scopes, ttl_seconds, audience="local-compat"):
     if kind not in ACTION_GRANT_KINDS:
         raise invalid(f"Unsupported grant kind {kind!r}.")
@@ -238,7 +256,7 @@ def _create_grant(claim, *, kind, scopes, ttl_seconds, audience="local-compat"):
     if claim.job_deadline_at is not None and expires_at > claim.job_deadline_at:
         expires_at = max(now + timedelta(seconds=1), claim.job_deadline_at)
 
-    raw_token = f"gpact_{kind}_{secrets.token_urlsafe(32)}"
+    raw_token = _runtime_token(claim, expires_at) if kind == "runtime" else f"gpact_{kind}_{secrets.token_urlsafe(32)}"
     grant = ActionGrant.objects.create(
         repo=claim.repo,
         job=claim.job,
@@ -255,7 +273,7 @@ def _create_grant(claim, *, kind, scopes, ttl_seconds, audience="local-compat"):
 
 
 def issue_claim_grants(claim, *, scopes=None, audience="local-compat"):
-    """Revoke prior-generation grants for this job and issue fresh distinct api_git and transfer grants."""
+    """Revoke prior-generation grants for this job and issue fresh distinct api_git, transfer and runtime grants."""
     now = timezone.now()
     effective_scopes = dict(scopes) if scopes is not None else dict(DEFAULT_JOB_PERMISSIONS)
     with transaction.atomic():
@@ -279,11 +297,21 @@ def issue_claim_grants(claim, *, scopes=None, audience="local-compat"):
             ttl_seconds=TRANSFER_GRANT_TTL_SECONDS,
             audience=f"{audience}:transfer",
         )
+        # Step code keeps ACTIONS_RUNTIME_TOKEN for the whole job, so it lives as long as the API grant.
+        runtime_grant, runtime_token = _create_grant(
+            claim,
+            kind="runtime",
+            scopes={"artifacts": "write", "cache": "write"},
+            ttl_seconds=api_ttl,
+            audience=f"{audience}:runtime",
+        )
     return {
         "api_grant": api_grant,
         "api_token": api_token,
         "transfer_grant": transfer_grant,
         "transfer_token": transfer_token,
+        "runtime_grant": runtime_grant,
+        "runtime_token": runtime_token,
     }
 
 
@@ -311,8 +339,6 @@ def _extract_token(request):
     if scheme_low in ("bearer", "token"):
         return value
     if scheme_low == "basic":
-        import base64
-
         try:
             decoded = base64.b64decode(value, validate=True).decode("utf-8")
         except (ValueError, UnicodeDecodeError):
@@ -321,6 +347,13 @@ def _extract_token(request):
             _user, _, pw = decoded.partition(":")
             return pw.strip()
     return ""
+
+
+def runtime_kind(request):
+    """`runtime` for a JWT-shaped bearer token, else `transfer`: runtime endpoints accept the job's
+    ACTIONS_RUNTIME_TOKEN, which older workers set to the transfer token."""
+    raw = _extract_token(request) or ""
+    return "runtime" if raw.startswith("eyJ") else "transfer"
 
 
 def authenticate_grant(
@@ -334,7 +367,7 @@ def authenticate_grant(
 ):
     """Authenticate an ActionGrant on compatibility routes with live claim, expiry, and authority checks."""
     raw = _extract_token(request)
-    if not raw or not raw.startswith("gpact_") or len(raw) < 32 or len(raw) > 256:
+    if not raw or not raw.startswith("eyJ" if kind == "runtime" else "gpact_") or not 32 <= len(raw) <= 512:
         raise auth_required()
     hashed = digest(raw)
     grant = (

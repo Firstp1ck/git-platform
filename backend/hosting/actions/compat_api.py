@@ -753,7 +753,7 @@ def runtime_bundle_download(request, digest_hex):
 @csrf_exempt
 def runtime_unsupported(request, rest=""):
     try:
-        grant = grants.authenticate_grant(request, kind="transfer")
+        grant = grants.authenticate_grant(request, kind=grants.runtime_kind(request))
     except Problem as err:
         return _gh_error(err.status, err.code, err.detail)
     return _gh_error(

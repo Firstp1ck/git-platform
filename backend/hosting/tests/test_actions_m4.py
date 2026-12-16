@@ -254,6 +254,7 @@ jobs:
                 issued = actions_grants.issue_claim_grants(claim, scopes=permissions)
                 permit["grants"]["github_token"] = issued["api_token"]
                 permit["grants"]["transfer_token"] = issued["transfer_token"]
+                permit["grants"]["runtime_token"] = issued["runtime_token"]
             if merge_ref:
                 # Attach synthetic merge ref via ActionSourcePin for the dispatched source_commit
                 actions_sources.pin_source_commit(
@@ -902,6 +903,16 @@ jobs:
           test -f base_only.txt
           echo "GREET=${{{{ steps.greet.outputs.msg }}}}"
           echo "MULTI=${{{{ steps.life.outputs.multi }}}}"
+      - run: |
+          node <<'JS'
+          const token = process.env.ACTIONS_RUNTIME_TOKEN;
+          const [, run, job] = JSON.parse(Buffer.from(token.split(".")[1], "base64url")).scp.split(":");
+          const url = process.env.ACTIONS_RESULTS_URL + "twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts";
+          fetch(url, {{method: "POST", headers: {{"Content-Type": "application/json", Authorization: "Bearer " + token}},
+            body: JSON.stringify({{workflow_run_backend_id: run, workflow_job_run_backend_id: job}})}})
+            .then(async (r) => console.log("ARTIFACT_LIST=" + r.status + " " + (await r.json()).artifacts.length))
+            .catch((e) => {{ console.log("ARTIFACT_LIST_ERROR=" + e.message); process.exit(1); }});
+          JS
 '''.replace("__CO4__", co4_commit).replace("__LIFE__", life_commit)
 wf_fp = '''name: M4 Fail Post
 on:
@@ -1135,6 +1146,8 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             )
             combined_logs = ver["combined"]
             self.assertIn("GREET=hello-actions-m4", combined_logs)
+            # The job's runtime token reaches the artifact service through the job gateway.
+            self.assertIn("ARTIFACT_LIST=200 0", combined_logs)
             self.assertIn("PHASE=pre", combined_logs)
             self.assertIn("PHASE=main state=ready_42", combined_logs)
             self.assertIn("PHASE=post state=done_99 stdout_state=via_stdout", combined_logs)

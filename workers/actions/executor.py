@@ -177,6 +177,8 @@ def execute_claimed_job(
     grant_info = permit.get("grants") or {}
     github_token = grant_info.get("github_token") or ""
     transfer_token = grant_info.get("transfer_token") or ""
+    # The runtime token lives as long as the job; older servers only issue the transfer token.
+    runtime_token = grant_info.get("runtime_token") or transfer_token
 
     seq = 0
 
@@ -263,8 +265,9 @@ def execute_claimed_job(
         masks = set()
         if github_token:
             masks.add(github_token)
-        if transfer_token:
-            masks.add(transfer_token)
+        for secret in (transfer_token, runtime_token):
+            if secret:
+                masks.add(secret)
 
         base_origin = (gateway_url or getattr(client, "base_url", "") or "").rstrip("/")
         repo_slug = plan.get("repository") or ""
@@ -312,8 +315,8 @@ def execute_claimed_job(
                 env_map["GITHUB_GRAPHQL_URL"] = github_ctx["graphql_url"]
                 env_map["ACTIONS_RUNTIME_URL"] = f"{base_origin}/_actions/runtime/"
                 env_map["ACTIONS_RESULTS_URL"] = f"{base_origin}/_actions/runtime/"
-                if transfer_token:
-                    env_map["ACTIONS_RUNTIME_TOKEN"] = transfer_token
+                if runtime_token:
+                    env_map["ACTIONS_RUNTIME_TOKEN"] = runtime_token
                 if gateway_url:
                     env_map["HTTP_PROXY"] = gateway_url
                     env_map["HTTPS_PROXY"] = gateway_url

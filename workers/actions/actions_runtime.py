@@ -663,7 +663,8 @@ class JobEgressGateway:
                 length = int(self.headers.get("Content-Length") or 0)
                 req_body = self.rfile.read(length) if length > 0 else None
                 fwd_headers = {}
-                for h in ("Authorization", "Content-Type", "Accept", "Git-Protocol", "Content-Encoding"):
+                # Range lets artifact downloads resume; signed blob URLs carry their own authority.
+                for h in ("Authorization", "Content-Type", "Accept", "Git-Protocol", "Content-Encoding", "Range"):
                     if h in self.headers:
                         fwd_headers[h] = self.headers[h]
                 opener = build_opener(ProxyHandler({}))
@@ -673,7 +674,10 @@ class JobEgressGateway:
                         data = resp.read()
                         self.send_response(resp.status)
                         for k, v in resp.getheaders():
-                            if k.lower() in ("content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256"):
+                            if k.lower() in (
+                                "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
+                                "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
+                            ):
                                 self.send_header(k, v)
                         self.send_header("Content-Length", str(len(data)))
                         self.end_headers()

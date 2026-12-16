@@ -485,7 +485,12 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
             "UPDATE hosting_artifactreservation SET state='finalized', closed_at=%s WHERE id=%s", (now, reservation.pk)
         )
         refused("UPDATE hosting_artifactreservation SET max_size=1 WHERE id=%s", (reservation.pk,))
-        refused("UPDATE hosting_artifactreservation SET state='open' WHERE id=%s", (reservation.pk,))
+        refused("UPDATE hosting_artifactreservation SET blocks='{}' WHERE id=%s", (reservation.pk,))  # not an array
+        refused(
+            "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at,blocks)"
+            " VALUES(%s,%s,'fresh',%s,8,'open',%s,%s,'[[\"a\",1]]')",
+            (self.repo_row.pk, self.job.pk, "d" * 32, now, now + timedelta(hours=1)),
+        )  # blocks before any upload
         refused("DELETE FROM hosting_artifactreservation WHERE id=%s", (reservation.pk,))
         refused(
             "INSERT OR REPLACE INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
@@ -511,6 +516,12 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
         self.assertTrue(RunArtifact.objects.filter(pk=row.pk, reservation_id=row.reservation_id).exists())
         refused("UPDATE hosting_runartifact SET filename='renamed' WHERE id=%s", (row.pk,))
         refused("UPDATE hosting_artifactreservation SET state='abandoned', closed_at=%s WHERE id=%s", (now, row.reservation_id))
+        refused("UPDATE hosting_artifactreservation SET blocks='[]' WHERE id=%s", (row.reservation_id,))  # closed
+        refused(
+            "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
+            " VALUES(%s,%s,'kept',%s,8,'open',%s,%s)",
+            (self.repo_row.pk, self.job.pk, "e" * 32, now, now + timedelta(hours=1)),
+        )  # the name is live in this attempt
         self.stop_job()
         refused(
             "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"

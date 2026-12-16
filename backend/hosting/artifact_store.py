@@ -38,6 +38,9 @@ ARCHIVE_BYTES = 256 * 1024**2
 SWEEP_ENTRIES = 1024
 # Directory entries one sweep may read, so listing stays bounded however large a directory grows.
 SWEEP_SCAN = 16 * SWEEP_ENTRIES
+# Blocks one upload may stage; upload-artifact sends one 8 MiB block per buffer.
+MAX_BLOCKS = 64
+_BLOCK_ID = re.compile("[A-Za-z0-9+/=_-]{1,128}")
 _TOKEN = re.compile("[0-9a-f]{32}")
 _FORBIDDEN_NAME = re.compile(r'["*/:<>?\\|\x00-\x1f\x7f]')
 
@@ -209,16 +212,25 @@ def _row_path(row):
     return path(row.run, row.step) if row.run_id is not None else installed_path(row.reservation)
 
 
-def read(row):
+def content(row):
+    """The stored bytes of `row`, checked against its recorded size. Raises 503 when the file is
+    missing, replaced or a different length."""
     try:
         fd = os.open(_row_path(row), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size != row.size or info.st_nlink != 1:
                 raise OSError
-            return files.attachment(row, stream.read(row.size + 1))
+            data = stream.read(row.size + 1)
     except OSError:
         raise Unavailable("Artifact storage") from None
+    if len(data) != row.size:
+        raise Unavailable("Artifact storage")
+    return data
+
+
+def read(row):
+    return files.attachment(row, content(row))
 
 
 # Actions uploads.
@@ -243,7 +255,8 @@ def _check_size(value, low=1):
 def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
     """Hold `max_size` bytes and one file of the repository quota for an upload by a running job.
 
-    Raises 400 for an invalid name or size, 409 `artifact_job_not_running`, `artifact_name_taken`
+    A name is unique among the attempt's open uploads and live artifacts, across its jobs; a
+    deleted or purged artifact frees its name. Raises 400 for an invalid name or size, 409 `artifact_job_not_running`, `artifact_name_taken`
     or `artifact_quota`. Creates no file: the first append does, after this row has committed.
     """
     _check_name(name)
@@ -253,13 +266,14 @@ def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
         job = ActionJob.objects.select_related("attempt").filter(pk=job.pk).first()
         if job is None or job.status != "running":
             raise _conflict("artifact_job_not_running", "Artifacts can only be uploaded while the job runs.")
-        if ArtifactReservation.objects.filter(job=job, name=name, state__in=("open", "finalized")).exists():
-            raise _conflict("artifact_name_taken", "This job already uploads an artifact with this name.")
+        live = Q(state="open") | Q(state="finalized", artifact__purged=False)
+        if ArtifactReservation.objects.filter(live, job__attempt_id=job.attempt_id, name=name).exists():
+            raise _conflict("artifact_name_taken", "This run attempt already has an artifact with this name.")
         count, total = _usage(job.repo_id)
         attempt = ArtifactReservation.objects.filter(job__attempt_id=job.attempt_id)
         attempt_bytes = (
             attempt.filter(state="open").aggregate(total=Sum("max_size", default=0))["total"]
-            + RunArtifact.objects.filter(reservation__job__attempt_id=job.attempt_id).aggregate(
+            + RunArtifact.objects.filter(reservation__job__attempt_id=job.attempt_id, purged=False).aggregate(
                 total=Sum("size", default=0)
             )["total"]
         )
@@ -318,6 +332,39 @@ def _open_private(target, flags):
         raise
 
 
+def _write(reservation, offset, data, *, truncate=False):
+    """Write `data` at `offset` of the staging file inside the caller's write transaction.
+
+    Only offset 0 creates the file. Without `truncate` the staged size must equal `offset`; with
+    it, bytes past `offset` are discarded first (a retried block). Returns the new size.
+    """
+    try:
+        target = staged_path(reservation, create=offset == 0)
+        fd, info = _open_private(target, os.O_WRONLY | (os.O_CREAT if offset == 0 else 0))
+    except FileNotFoundError:
+        raise _conflict("artifact_offset", "The upload has 0 bytes.") from None
+    except OSError:
+        raise Unavailable("Artifact storage") from None
+    try:
+        if info.st_mode & 0o777 != 0o600:
+            raise Unavailable("Artifact storage")
+        if info.st_size < offset or (info.st_size != offset and not truncate):
+            raise _conflict("artifact_offset", f"The upload has {info.st_size} bytes.")
+        if info.st_size > offset:
+            os.ftruncate(fd, offset)
+        view = memoryview(data)
+        while view:
+            written = os.pwrite(fd, view, offset)
+            offset += written
+            view = view[written:]
+        os.fsync(fd)
+        return offset
+    except OSError:
+        raise Unavailable("Artifact storage") from None
+    finally:
+        os.close(fd)
+
+
 def append(reservation, offset, data):
     """Write `data` at `offset`, which must equal the bytes staged so far. Returns the new size.
 
@@ -333,29 +380,75 @@ def append(reservation, offset, data):
         fresh = _live(reservation)
         if offset + len(data) > fresh.max_size:
             raise invalid("The upload exceeds its reserved size.")
-        try:
-            target = staged_path(fresh, create=offset == 0)
-            fd, info = _open_private(target, os.O_WRONLY | (os.O_CREAT if offset == 0 else 0))
-        except FileNotFoundError:
-            raise _conflict("artifact_offset", "The upload has 0 bytes.") from None
-        except OSError:
-            raise Unavailable("Artifact storage") from None
-        try:
-            if info.st_mode & 0o777 != 0o600:
-                raise Unavailable("Artifact storage")
-            if info.st_size != offset:
-                raise _conflict("artifact_offset", f"The upload has {info.st_size} bytes.")
-            view = memoryview(data)
-            while view:
-                written = os.pwrite(fd, view, offset)
-                offset += written
-                view = view[written:]
-            os.fsync(fd)
-            return offset
-        except OSError:
-            raise Unavailable("Artifact storage") from None
-        finally:
-            os.close(fd)
+        return _write(fresh, offset, data)
+
+
+def stage_block(reservation, block_id, data):
+    """Stage one block of an upload (Azure Put Block), or the whole body when `block_id` is None
+    (Put Blob). Returns the staged size.
+
+    Blocks are appended in arrival order and recorded as `[block_id, size]`. Repeating the last
+    block ID replaces that block, so a retried request is harmless; repeating an earlier one is
+    refused. Put Blob replaces the body and is refused once blocks are staged. Raises 400 for a
+    bad ID, an empty body, too many blocks or a body past `max_size`, 409 `artifact_upload_closed`
+    or `artifact_blocks`.
+    """
+    if block_id is not None and (not isinstance(block_id, str) or not _BLOCK_ID.fullmatch(block_id)):
+        raise invalid("Give a base64 block ID of at most 128 characters.")
+    if not isinstance(data, bytes) or not data:
+        raise invalid("Send at least one byte.")
+    with transaction.atomic():
+        fresh = _live(reservation)
+        blocks = [list(block) for block in fresh.blocks]
+        if block_id is None:
+            if blocks:
+                raise _conflict("artifact_blocks", "Blocks are already staged for this upload.")
+        elif blocks and blocks[-1][0] == block_id:
+            blocks.pop()
+        elif any(staged == block_id for staged, _size in blocks):
+            raise _conflict("artifact_blocks", "Only the last block may be sent again.")
+        if len(blocks) >= MAX_BLOCKS:
+            raise invalid(f"An upload may have at most {MAX_BLOCKS} blocks.")
+        offset = sum(size for _id, size in blocks)
+        if offset + len(data) > fresh.max_size:
+            raise invalid("The upload exceeds its reserved size.")
+        size = _write(fresh, offset, data, truncate=True)
+        if block_id is not None:
+            blocks.append([block_id, len(data)])
+            ArtifactReservation.objects.filter(pk=fresh.pk).update(blocks=blocks)
+        return size
+
+
+def commit_blocks(reservation, block_ids):
+    """Accept an Azure Put Block List that names exactly the staged blocks in order. Returns the
+    staged size. Raises 400 when the list differs, 409 `artifact_upload_closed`."""
+    with transaction.atomic():
+        fresh = _live(reservation)
+        if not fresh.blocks or [block_id for block_id, _size in fresh.blocks] != block_ids:
+            raise invalid("The block list must name the staged blocks in the order they were sent.")
+        return sum(size for _id, size in fresh.blocks)
+
+
+def delete(job, name):
+    """Delete the job's own live artifact `name`, freeing the name. Returns the purged row.
+
+    Raises 404 `artifact_not_found`. The file is removed after the row commits; a failed unlink
+    leaves an unowned file for the sweep.
+    """
+    with transaction.atomic():
+        row = (
+            RunArtifact.objects.select_related("reservation")
+            .filter(reservation__job_id=job.pk, reservation__name=name, purged=False)
+            .first()
+        )
+        if row is None or not RunArtifact.objects.filter(pk=row.pk, purged=False).update(purged=True):
+            raise Problem(404, "artifact_not_found", "This job has no artifact with this name.")
+    try:
+        _unlink(installed_path(row.reservation))
+    except OSError:
+        pass
+    row.purged = True
+    return row
 
 
 def inspect_archive(stream, size):

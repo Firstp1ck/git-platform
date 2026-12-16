@@ -27,6 +27,7 @@ from . import (
     transport,
 )
 from .access import SLUG
+from .actions import artifact_rpc
 from .actions import compat_api as actions_compat
 from .actions import git_compat as actions_git
 from .actions import views as actions
@@ -296,6 +297,11 @@ urlpatterns = [
         r"^_actions/runtime/bundles/(?P<digest_hex>[0-9a-f]{64})\Z",
         actions_compat.runtime_bundle_download,
     ),
+    re_path(
+        r"^_actions/runtime/twirp/(?P<service>[A-Za-z0-9_.]{1,128})/(?P<method>[A-Za-z0-9_]{1,64})\Z",
+        artifact_rpc.twirp,
+    ),
+    re_path(r"^_actions/runtime/blob/(?P<token>[0-9a-f]{32})\Z", artifact_rpc.blob),
     re_path(r"^_actions/runtime/(?P<rest>.*)\Z", actions_compat.runtime_unsupported),
     path("assets/<path:asset>", http.web),
     re_path(r"^(?!(?:api|assets|git|_actions)(?:/|$)).*\Z", http.web),

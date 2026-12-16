@@ -933,3 +933,46 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"Cannot reverse 0027_actions_m6_artifact_store", result.stderr)
             self.assertEqual(list(db.iterdump()), before_refusal)
+
+    def test_actions_m6_artifact_rpc_roundtrip_and_downgrade_guard(self):
+        self.migrate("hosting", "0028")
+        with closing(sqlite3.connect(self.database)) as db:
+
+            def schema():
+                return set(db.execute(
+                    "SELECT type,name,sql FROM sqlite_master WHERE tbl_name='hosting_artifactreservation'"
+                ))
+
+            def columns():
+                return [row[1] for row in db.execute("PRAGMA table_info(hosting_artifactreservation)")]
+
+            at_0028 = schema()
+            self.assertIn("reservation_name", {name for _type, name, _sql in at_0028})
+
+            # 0029 adds the block list, drops the per-job unique index for the attempt-wide name
+            # trigger, and reverses to 0028's table, index and triggers.
+            self.migrate("hosting", "0029")
+            self.assertIn("blocks", columns())
+            after = {name: sql for _type, name, sql in schema()}
+            self.assertNotIn("reservation_name", after)
+            self.assertIn("vj.attempt_id=nj.attempt_id", after["reservation_insert"])
+            self.assertIn("NEW.blocks", after["reservation_transition"])
+            self.migrate("hosting", "0028")
+            self.assertNotIn("blocks", columns())
+            self.assertEqual(schema(), at_0028)
+            self.migrate("hosting", "0029")
+
+            # A reservation blocks the downgrade without changing anything. The row bypasses its
+            # guards and job reference, since only its presence matters here.
+            db.executescript(f"""
+                PRAGMA foreign_keys=OFF;
+                DROP TRIGGER reservation_insert;
+                INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)
+                VALUES(1,999,'dist','{"f" * 32}',10,'open','2040-01-01 00:00:00','2040-01-02 00:00:00');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0028", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0029_actions_m6_artifact_rpc", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)

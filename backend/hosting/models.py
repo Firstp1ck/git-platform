@@ -799,14 +799,13 @@ class ArtifactReservation(models.Model):
     created_at = models.DateTimeField()
     expires_at = models.DateTimeField()
     closed_at = models.DateTimeField(null=True)
+    # Staged blocks in upload order as [block_id, size] pairs; Put Block List must name them all.
+    blocks = models.JSONField(default=list)
 
     class Meta:
+        # A name is unique among an attempt's open uploads and live artifacts. That spans jobs,
+        # so the store checks it in its write transaction and reservation_insert enforces it.
         constraints = [
-            models.UniqueConstraint(
-                fields=["job", "name"],
-                condition=Q(state__in=("open", "finalized")),
-                name="reservation_name",
-            ),
             models.CheckConstraint(
                 condition=Q(max_size__gte=1, max_size__lte=8 * 1024**2), name="reservation_size"
             ),
