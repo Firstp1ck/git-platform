@@ -418,8 +418,17 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         )["signed_url"]
         download = self.blob("get", signed)
         self.assertEqual((download.status_code, download.content, download["Content-Type"]), (200, body, "text/plain"))
+        # Review round 1 (Sol, at 1d1a026): v8 names a raw file from the disposition, and a
+        # browser opening the signed URL must get a sandboxed download, not a page.
+        self.assertEqual(
+            (download["Content-Disposition"], download["Content-Security-Policy"], download["X-Content-Type-Options"]),
+            ("attachment; filename=\"report.txt\"; filename*=UTF-8''report.txt", "sandbox; default-src 'none'", "nosniff"),
+        )
         zipped = self.ok(consumer.runtime_token, "GetSignedArtifactURL", {**self.producer.ids, "name": "zipped"})
-        self.assertEqual(self.blob("head", zipped["signed_url"])["Content-Type"], "application/zip")
+        head = self.blob("head", zipped["signed_url"])
+        self.assertEqual((head["Content-Type"], head["Content-Disposition"]), (
+            "application/zip", "attachment; filename=\"zipped.zip\"; filename*=UTF-8''zipped.zip"
+        ))
 
     def upload_v7(self, running, name, extra):
         created = self.ok(running.runtime_token, "CreateArtifact", {**running.ids, "name": name, "version": 7, **extra})
@@ -428,6 +437,41 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
             running.runtime_token,
             "FinalizeArtifact",
             {**running.ids, "name": name, "size": str(len(ZIP)), "hash": f"sha256:{hashlib.sha256(ZIP).hexdigest()}"},
+        )
+
+    def test_zip_aliases_are_verified_as_archives(self):
+        """Review round 1 (Sol, at 1d1a026): the downloader extracts these types too."""
+        body = b"not a zip"
+        for alias in ("application/x-zip-compressed", "Application/Zip-Compressed"):
+            with self.subTest(alias=alias):
+                name = alias.split("/")[1].lower()
+                create = {**self.producer.ids, "name": name, "version": 7, "mime_type": alias}
+                url = self.ok(self.producer.runtime_token, "CreateArtifact", create)["signed_upload_url"]
+                reservation = artifact_rpc.ArtifactReservation.objects.get(job=self.producer.job, name=name)
+                self.assertEqual(reservation.content_type, "application/zip")
+                self.assertEqual(self.blob("put", url, body).status_code, 201)
+                resp = self.rpc(
+                    self.producer.runtime_token,
+                    "FinalizeArtifact",
+                    {**self.producer.ids, "name": name, "size": str(len(body)), "hash": f"sha256:{hashlib.sha256(body).hexdigest()}"},
+                )
+                self.assertEqual(self.twirp_error(resp), (400, "invalid_argument"))
+                # A refused upload still holds the per-file limit of the run's quota.
+                artifact_store.abandon(reservation)
+        # A row that kept an alias, as a direct write could leave it, is still checked as an archive.
+        kept = artifact_store.reserve(self.producer.job, "kept", 64, content_type="application/x-zip-compressed")
+        artifact_store.append(kept, 0, body)
+        resp = self.rpc(
+            self.producer.runtime_token,
+            "FinalizeArtifact",
+            {**self.producer.ids, "name": "kept", "size": str(len(body)), "hash": f"sha256:{hashlib.sha256(body).hexdigest()}"},
+        )
+        self.assertEqual(self.twirp_error(resp), (400, "invalid_argument"))
+
+    def test_download_names_are_encoded(self):
+        self.assertEqual(
+            artifact_rpc.attachment('résumé; "1".txt'),
+            "attachment; filename=\"r_sum__ _1_.txt\"; filename*=UTF-8''r%C3%A9sum%C3%A9%3B%20%221%22.txt",
         )
 
     def test_create_refuses_versions_and_media_types_it_cannot_serve(self):

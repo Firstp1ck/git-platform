@@ -33,6 +33,9 @@ FORWARDED_PREFIXES = ("/_actions/", "/twirp/")
 RELAYED_HEADERS = frozenset((
     "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
     "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
+    # download-artifact v8 names raw files from the disposition; the other two keep a job's
+    # bytes a download if a browser opens the URL.
+    "content-disposition", "content-security-policy", "x-content-type-options",
 ))
 TRANSFER_PREFIXES = ("/_actions/runtime/blob/", "/_actions/runtime/cache/")
 SIGNED_URL_FIELDS = ("signed_upload_url", "signed_url", "signed_download_url")

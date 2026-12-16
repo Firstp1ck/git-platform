@@ -43,6 +43,8 @@ MAX_BLOCKS = 64
 _BLOCK_ID = re.compile("[A-Za-z0-9+/=_-]{1,128}")
 _TOKEN = re.compile("[0-9a-f]{32}")
 ZIP_TYPE = "application/zip"
+# download-artifact v8 (@actions/artifact 6.3.1) extracts every one of these as a zip archive.
+ZIP_TYPES = frozenset((ZIP_TYPE, "application/x-zip-compressed", "application/zip-compressed"))
 # RFC 6838 type and subtype names, lower-cased, with no parameters.
 _CONTENT_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,62}/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}")
 _FORBIDDEN_NAME = re.compile(r'["*/:<>?\\|\x00-\x1f\x7f]')

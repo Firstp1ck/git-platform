@@ -803,6 +803,44 @@ class EgressGatewayHeadTests(_GatewayClient, SimpleTestCase):
         self.assertGreater(int(headers["content-length"]), 0)
 
 
+class GatewayDownloadHeaderTests(_GatewayClient, SimpleTestCase):
+    """Review round 1 (Sol, at 1d1a026): the gateway dropped the headers that name a raw
+    artifact file and keep a signed download from rendering in a browser."""
+
+    HEADERS = {
+        "content-disposition": "attachment; filename=\"r.txt\"; filename*=UTF-8''r.txt",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "x-content-type-options": "nosniff",
+    }
+
+    def test_download_headers_reach_the_job(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        headers = self.HEADERS
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        self.addCleanup(upstream.server_close)
+        self.addCleanup(upstream.shutdown)
+        host, port = upstream.server_address
+        status, received, body = self._raw(self._gateway(f"http://{host}:{port}"), "GET", "/_actions/runtime/blob/t")
+        self.assertEqual((status, body), (200, b"ok"))
+        self.assertEqual({k: received.get(k) for k in headers}, headers)
+
+
 class GatewayRedirectTests(_GatewayClient, SimpleTestCase):
     """A redirect to a signed transfer URL reaches the client, naming the gateway; others are followed."""
 

@@ -21,6 +21,7 @@ and a URL cannot be moved to another grant. Each transfer repeats the grant's li
 
 import re
 from datetime import timedelta
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 from django.http import HttpResponse
@@ -147,6 +148,8 @@ def create_artifact(request, grant, body):
         raise invalid("Give mime_type as a string.")
     else:
         content_type = content_type.lower()
+    if content_type in artifact_store.ZIP_TYPES:
+        content_type = artifact_store.ZIP_TYPE
     if version == 4 and content_type != artifact_store.ZIP_TYPE:
         raise invalid("Artifact version 4 uploads zip archives only.")
     # The request carries no size, so the upload holds the whole per-file limit until it finishes.
@@ -168,7 +171,8 @@ def finalize_artifact(request, grant, body):
     reservation = ArtifactReservation.objects.filter(job_id=grant.job_id, name=name, state="open").first()
     if reservation is None:
         raise Problem(404, "artifact_not_found", "This job has no open upload with this name.")
-    archive = reservation.content_type == artifact_store.ZIP_TYPE
+    # Every type the downloader extracts is verified as an archive, whatever wrote the row.
+    archive = reservation.content_type in artifact_store.ZIP_TYPES
     row = artifact_store.finalize(reservation, size=size, sha256=match.group(1), archive=archive)
     return {"ok": True, "artifact_id": str(row.pk)}
 
@@ -322,7 +326,9 @@ def _download(request, reservation, grant_id):
     if span is None:
         return unsatisfiable(len(data))
     response = HttpResponse(data[span[0] : span[1]] if request.method == "GET" else b"")
-    return describe(response, span, len(data), row.reservation.content_type, row.sha256)
+    content_type = row.reservation.content_type
+    filename = row.filename + ".zip" if content_type in artifact_store.ZIP_TYPES else row.filename
+    return describe(response, span, len(data), content_type, row.sha256, filename=filename)
 
 
 def byte_range(request, size):
@@ -351,11 +357,25 @@ def unsatisfiable(size):
     return response
 
 
-def describe(response, span, size, content_type, sha256):
-    """Set the status and blob headers of a download of `span` (from `byte_range`) of `size` bytes."""
+def attachment(filename):
+    """A Content-Disposition naming `filename`. download-artifact v8 saves a raw artifact under
+    the `filename*` name; the plain `filename` is an ASCII stand-in for other clients."""
+    fallback = "".join(c if " " <= c <= "~" and c not in "\"';%\\" else "_" for c in filename)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
+def describe(response, span, size, content_type, sha256, *, filename=None):
+    """Set the status and blob headers of a download of `span` (from `byte_range`) of `size` bytes.
+
+    A signed URL is on the platform origin and the job chose the bytes and the media type, so a
+    browser that opens one gets a sandboxed download, never a page.
+    """
     start, end, ranged = span
     response.status_code = 206 if ranged else 200
     response["Content-Type"] = content_type
+    response["Content-Disposition"] = attachment(filename) if filename else "attachment"
+    response["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    response["X-Content-Type-Options"] = "nosniff"
     response["Content-Length"] = str(end - start)
     response["Accept-Ranges"] = "bytes"
     response["ETag"] = f'"{sha256}"'
