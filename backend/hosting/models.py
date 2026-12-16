@@ -859,6 +859,12 @@ class CacheEntry(models.Model):
                 | Q(state__in=("abandoned", "evicted"), closed_at__isnull=False),
                 name="cache_entry_closed",
             ),
+            # A finalized entry, and an entry evicted from it, keep the metadata finalization sealed.
+            models.CheckConstraint(
+                condition=Q(state__in=("open", "abandoned"))
+                | Q(size__isnull=False, finalized_at__isnull=False, used_at__isnull=False),
+                name="cache_entry_sealed",
+            ),
         ]
         indexes = [
             models.Index(fields=["repo", "scope", "version", "state"]),

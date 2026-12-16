@@ -114,6 +114,18 @@ class Migration(migrations.Migration):
                         ),
                         name="cache_entry_closed",
                     ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            ("state__in", ("open", "abandoned")),
+                            models.Q(
+                                ("finalized_at__isnull", False),
+                                ("size__isnull", False),
+                                ("used_at__isnull", False),
+                            ),
+                            _connector="OR",
+                        ),
+                        name="cache_entry_sealed",
+                    ),
                 ],
             },
         ),
@@ -132,7 +144,8 @@ class Migration(migrations.Migration):
             """,
         ),
         # Open entries finalize while their job runs, or close. A finalized entry changes only its
-        # last use until it is evicted. Closed entries are terminal.
+        # last use, never to NULL (a NULL comparison would not raise), until it is evicted. Closed
+        # entries are terminal.
         guard(
             "cache_entry_transition",
             "UPDATE ON hosting_cacheentry",
@@ -145,7 +158,7 @@ class Migration(migrations.Migration):
             ))
             OR (OLD.state='finalized' AND (
                 {changed("size sha256 finalized_at")}
-                OR NOT ((NEW.state='finalized' AND NEW.used_at >= OLD.used_at)
+                OR NOT ((NEW.state='finalized' AND NEW.used_at IS NOT NULL AND NEW.used_at >= OLD.used_at)
                     OR (NEW.state='evicted' AND NEW.used_at IS OLD.used_at))
             ))
             """,

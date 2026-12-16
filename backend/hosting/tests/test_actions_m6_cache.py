@@ -416,6 +416,30 @@ class CacheStoreTests(CacheCase):
         self.assertTrue((cache_store._private_dir() / "sweep-cursor").exists())
         self.assertEqual(cache_store.reconcile(limit=64), 0)
 
+    def test_an_idle_eviction_spares_an_entry_a_lookup_just_renewed(self):
+        entry = self.put("k")
+        boundary = entry.used_at + cache_store.IDLE
+        real_evict = cache_store.evict
+
+        def renewed_first(target, **options):
+            # A lookup that read the clock just before the idle boundary renews the entry after
+            # the reconciler selected it and before the eviction runs.
+            found = cache_store.lookup(
+                entry.repo_id, [entry.scope], "k", [], VERSION, now=boundary - timedelta(seconds=1)
+            )
+            self.assertEqual(found.pk, entry.pk)
+            return real_evict(target, **options)
+
+        later = boundary + timedelta(seconds=1)
+        with (
+            patch.object(cache_store.timezone, "now", return_value=later),
+            patch.object(cache_store, "evict", side_effect=renewed_first),
+        ):
+            cache_store.reconcile(limit=64)
+        entry.refresh_from_db()
+        self.assertEqual(entry.state, "finalized")
+        self.assertTrue(cache_store._entry_path(entry).exists())
+
     def test_the_reconciler_runs_the_cache_pass(self):
         stale = cache_store.create(self.b.job, self.default_ref, "stale", VERSION)
         self.b.finish()
@@ -436,6 +460,8 @@ class CacheStoreTests(CacheCase):
         refused(state="open")
         refused(state="abandoned", closed_at=timezone.now())
         refused(used_at=entry.used_at - timedelta(seconds=1))
+        # A NULL last use would match neither lookups, idle expiry nor eviction yet keep its budget.
+        refused(used_at=None)
         with self.assertRaises(IntegrityError), transaction.atomic():
             CacheEntry.objects.filter(pk=entry.pk).delete()
         self.assertTrue(cache_store.evict(entry))

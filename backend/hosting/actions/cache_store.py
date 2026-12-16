@@ -353,17 +353,22 @@ def _remove_files(entry):
         pass
 
 
-def _close(entry, from_state, to_state, now):
+def _close(entry, from_state, to_state, now, **still):
     with transaction.atomic():
-        closed = CacheEntry.objects.filter(pk=entry.pk, state=from_state).update(state=to_state, closed_at=now)
+        closed = (
+            CacheEntry.objects.filter(pk=entry.pk, state=from_state, **still).update(state=to_state, closed_at=now)
+        )
     if closed:
         _remove_files(entry)
     return bool(closed)
 
 
-def evict(entry, *, now=None):
-    """Close a finalized entry and delete its archive. Returns False if it was not finalized."""
-    return _close(entry, "finalized", "evicted", now or timezone.now())
+def evict(entry, *, now=None, idle_before=None):
+    """Close a finalized entry and delete its archive. Returns False if it was not finalized, or,
+    given `idle_before`, if it was used after that time: a lookup may renew an entry between the
+    caller's selection and this update, and its lease must survive."""
+    still = {} if idle_before is None else {"used_at__lte": idle_before}
+    return _close(entry, "finalized", "evicted", now or timezone.now(), **still)
 
 
 def abandon(entry, *, now=None):
@@ -385,7 +390,11 @@ def reconcile(*, repo=None, limit=PURGE_BATCH, deadline=None):
     entries = CacheEntry.objects.all() if repo is None else CacheEntry.objects.filter(repo=repo)
     stale = entries.filter(state="open").filter(Q(expires_at__lte=now) | ~Q(job__status="running"))
     idle = entries.filter(state="finalized", used_at__lte=now - IDLE)
-    for queryset, close in ((stale.order_by("expires_at"), abandon), (idle.order_by("used_at"), evict)):
+
+    def evict_idle(entry, *, now):
+        return evict(entry, now=now, idle_before=now - IDLE)
+
+    for queryset, close in ((stale.order_by("expires_at"), abandon), (idle.order_by("used_at"), evict_idle)):
         for entry in queryset[:limit]:
             if not budget():
                 return done
