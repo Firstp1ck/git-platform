@@ -27,7 +27,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, cache_store, concurrency, graph, grants, validator
+from . import admission, cache_store, concurrency, environments, graph, grants, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -373,6 +373,7 @@ def poll_and_claim(
             pool=pool,
             runner_label__in=(pool.labels or []),
         ).exclude(concurrency_slots__status="pending")
+        qs = environments.held(qs, now)
         if "*" not in eligible_repos:
             repo_ids = [int(r) for r in eligible_repos if str(r).isdigit()]
             if not repo_ids:
@@ -438,6 +439,11 @@ def poll_and_claim(
                 )
                 graph.fail_fast(job, now)
                 graph.refresh_attempt(job.attempt)
+                finished.append(job.attempt_id)
+                continue
+            refused = environments.recheck(job, now)
+            if refused is not None:
+                environments.fail(job, refused, now)
                 finished.append(job.attempt_id)
                 continue
             # Sibling jobs may already have moved the attempt past waiting.
@@ -587,6 +593,18 @@ def issue_permit(supervisor, claim_id, *, message_id):
             deferred_error = Problem(
                 409, "actions_authority_revoked", f"Authority revoked before launch ({reason})."
             )
+        elif (refused := environments.recheck(claim.job, now)) is not None:
+            # The approval no longer matches: nothing launched, so the job fails before any
+            # credential is issued.
+            grants.revoke_claim_grants(claim, refused)
+            claim.status = "cancelled"
+            claim.reason = refused
+            claim.finished_at = now
+            claim.save(update_fields=["status", "reason", "finished_at"])
+            environments.fail(claim.job, refused, now)
+            attempt_id = claim.job.attempt_id
+            transaction.on_commit(lambda: graph.advance_quietly(attempt_id))
+            deferred_error = Problem(409, "actions_permit_denied", f"Launch permit denied ({refused}).")
         elif claim.permit_id is not None:
             # All current authority/pool/policy checks passed; safe to replay unconsumed permit.
             # Only token digests are stored, so a replay rotates to fresh grants (revoking the
@@ -729,6 +747,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         "cache_entries": 0,
         "advanced_graphs": 0,
         "concurrency_slots": 0,
+        "environment_gates": 0,
         "operations": 0,
     }
     advanced = []
@@ -810,6 +829,12 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             summary["operations"] += 1
 
     if _has_budget():
+        expired = environments.expire(repo=repo, limit=limit - summary["operations"], now=now)
+        summary["environment_gates"] += len(expired)
+        summary["operations"] += len(expired)
+        advanced.extend(expired)
+
+    if _has_budget():
         changed = concurrency.sweep(repo=repo, limit=limit - summary["operations"], now=now)
         summary["concurrency_slots"] += changed
         summary["operations"] += changed
@@ -821,6 +846,8 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             .filter(status="waiting", created_at__lte=wait_cutoff)
             .exclude(concurrency_slots__status="pending")
         )
+        # A job still held by its environment is not waiting for capacity.
+        waiting_qs = environments.held(waiting_qs, now)
         if repo is not None:
             waiting_qs = waiting_qs.filter(repo=repo)
         # Jobs held back by max-parallel are skipped without an operation, so scan past them.

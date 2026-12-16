@@ -22,10 +22,10 @@ import hashlib
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Max, Q
 from django.utils import timezone
 
-from ..models import ActionConcurrency
+from ..models import ActionConcurrency, ActionEnvironmentGate
 from . import graph
 
 MAX_PENDING_PER_GROUP = 100
@@ -188,17 +188,29 @@ def acquired_at(job):
 
 
 def run_started_at(attempt):
-    """Start of the run's overall deadline: when it acquired its workflow group, else creation.
+    """Start of the run's overall deadline: the latest of its creation, when it acquired its
+    workflow group, and when an environment gate in it last released a job it held.
 
     Waiting for a workflow-level group does not use up `run_timeout_seconds`; waiting for a
-    job-level group does, as the run is already executing.
+    job-level group does, as the run is already executing. An approval may take days, so each
+    release gives the run a fresh deadline; the 30-day approval expiry bounds every wait.
     """
-    started = (
+    started = attempt.created_at
+    acquired = (
         ActionConcurrency.objects.filter(attempt=attempt, job__isnull=True, acquired_at__isnull=False)
         .values_list("acquired_at", flat=True)
         .first()
     )
-    return started if started is not None and started > attempt.created_at else attempt.created_at
+    # Only gates that held their job count: one with no reviewers and no timer released at once.
+    released = (
+        ActionEnvironmentGate.objects.filter(job__attempt=attempt, status="approved")
+        .filter(Q(needs_review=True) | Q(release_at__gt=F("created_at")))
+        .aggregate(timer=Max("release_at"), decision=Max("decided_at"))
+    )
+    for moment in (acquired, released["timer"], released["decision"]):
+        if moment is not None and moment > started:
+            started = moment
+    return started
 
 
 def sweep(*, repo=None, limit=32, now=None):

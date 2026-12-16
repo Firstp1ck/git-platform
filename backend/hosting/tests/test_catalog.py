@@ -10,6 +10,7 @@ from django.urls import resolve
 
 from hosting import accounts, urls
 from hosting.access import SLUG
+from hosting.actions.environments import ROUTE_NAME as ENVIRONMENT_NAME
 from hosting.actions.variables import ROUTE_NAME
 from hosting.collaboration import ID
 
@@ -24,7 +25,7 @@ def expand(pattern):
         yield pattern.replace("<str:token_id>", "{token_id}").replace("<str:claim_id>", "{claim_id}")
         return
     slash, key, choices, optional = match.groups()
-    if choices in (ID, SLUG, ROUTE_NAME):
+    if choices in (ID, SLUG, ROUTE_NAME, ENVIRONMENT_NAME):
         variants = ["{id}" if key == "pk" else "{" + key + "}"]
     else:
         variants = [("/" if slash else "") + choice for choice in choices.split("|")]
@@ -107,6 +108,9 @@ def expected_access(view, method, params):
                 "actions.views.repo_events",
                 "actions.views.variables_list",
                 "actions.views.variable",
+                "actions.views.environments_list",
+                "actions.views.environment",
+                "actions.views.pending_deployments",
                 "actions.views.runs",
                 "actions.views.run_detail",
                 "actions.views.run_logs",
@@ -197,6 +201,8 @@ def expected_access(view, method, params):
                 "actions.views.disable",
                 "actions.views.variable",
                 "actions.views.variable_delete",
+                "actions.views.environment",
+                "actions.views.environment_delete",
                 "community.settings",
                 "advice.policy",
                 "automation.definitions",

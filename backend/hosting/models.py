@@ -2148,6 +2148,72 @@ class ActionConcurrency(models.Model):
         indexes = [models.Index(fields=["repo", "group_key", "status", "id"])]
 
 
+ACTION_ENVIRONMENT_BRANCH_POLICIES = ("all", "protected", "selected")
+ACTION_ENVIRONMENT_GATE_STATUSES = ("pending", "approved", "rejected", "expired", "invalidated")
+
+
+class ActionEnvironment(models.Model):
+    """Protection rules jobs naming this environment must pass before a runner takes them.
+
+    `key` is the lower-cased name, since GitHub compares environment names case-insensitively.
+    `reviewers` holds user IDs, any one of whom may approve; an empty list needs no approval.
+    `patterns` holds `branch:<pattern>` and `tag:<pattern>` lines for the selected branch policy.
+    The version comes from the repository's settings clock, like a variable's."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=255)
+    key = models.CharField(max_length=255)
+    version = models.PositiveBigIntegerField()
+    reviewers = models.JSONField()
+    wait_minutes = models.PositiveIntegerField()
+    branch_policy = models.CharField(max_length=16)
+    patterns = models.JSONField()
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "key"], name="action_environment_key"),
+            models.CheckConstraint(
+                condition=Q(version__gte=1)
+                & Q(wait_minutes__lte=43200)
+                & Q(branch_policy__in=ACTION_ENVIRONMENT_BRANCH_POLICIES),
+                name="valid_action_environment",
+            ),
+        ]
+
+
+class ActionEnvironmentGate(models.Model):
+    """One job's wait for its environment, bound to the environment revision it was admitted
+    under. `environment_pk` is not a foreign key: deleting the environment must leave the gate,
+    which then no longer matches any row and fails its job. A decision is recorded on the gate,
+    since one approval or rejection settles it."""
+
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="environment_gate")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_name = models.CharField(max_length=255)
+    revision = models.PositiveBigIntegerField()
+    needs_review = models.BooleanField()
+    release_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    digest = models.CharField(max_length=64)
+    status = models.CharField(max_length=16)
+    decided_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    decided_at = models.DateTimeField(null=True)
+    comment = models.TextField(default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=ACTION_ENVIRONMENT_GATE_STATUSES), name="valid_action_environment_gate"
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "expires_at"])]
+
+
 class ActionStep(models.Model):
     """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
 

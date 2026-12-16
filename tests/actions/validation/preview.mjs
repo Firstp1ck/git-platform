@@ -268,10 +268,72 @@ function extractPermissions(doc, val, path, file, lineCounter, extraDiagnostics)
   return out;
 }
 
+const ENVIRONMENT_NAME = /^[A-Za-z0-9._-]{1,255}$/;
+
+/**
+ * The literal environment name of a job, or null. Only `environment: name` and
+ * `environment: {name: name}` run locally: expressions, `url` and `deployment` wait for
+ * deployments, and a reusable workflow call cannot name an environment.
+ */
+function extractEnvironment(doc, field, path, isCall, file, lineCounter, diagnostics) {
+  const report = (node, at, kind, code, reason, capability) =>
+    diagnostics.push({ file, ...nodeLocation(lineCounter, node), path: at, key: at.split(".").pop(), kind, code, reason, capability });
+  if (isCall) {
+    report(field.key, path, "unsupported", "environment-call", "a reusable workflow call cannot name an environment", "job.environment");
+    return null;
+  }
+  let value = deref(doc, field.value);
+  let valueNode = field.value;
+  if (isMap(value)) {
+    let name = null;
+    for (const item of value.items) {
+      const key = isScalar(item.key) ? String(item.key.value ?? "") : "";
+      if (key === "name") {
+        name = item;
+      } else if (key === "url" || key === "deployment") {
+        report(item.key, `${path}.${key}`, "unsupported", "environment-option", `environment ${key} is not supported yet`, `environment.${key}`);
+        return null;
+      } else {
+        report(item.key, `${path}.${key}`, "invalid", "environment-key", "environment takes only name, url and deployment", "job.environment");
+        return null;
+      }
+    }
+    if (name === null) {
+      report(field.key, path, "invalid", "environment-name", "environment needs a name", "job.environment");
+      return null;
+    }
+    value = deref(doc, name.value);
+    valueNode = name.value;
+  }
+  if (!isScalar(value) || typeof value.value !== "string") {
+    report(valueNode ?? field.key, path, "invalid", "environment-name", "environment name must be a string", "job.environment");
+    return null;
+  }
+  if (value.value.includes("${{")) {
+    report(valueNode, path, "unsupported", "environment-expression", "environment name must be a literal", "environment.expression");
+    return null;
+  }
+  if (!ENVIRONMENT_NAME.test(value.value) || /^\.+$/.test(value.value)) {
+    report(
+      valueNode, path, "invalid", "environment-name",
+      "environment names hold 1 to 255 letters, digits, '.', '_' or '-', and are not only dots", "job.environment",
+    );
+    return null;
+  }
+  return value.value;
+}
+
 function isM3PromotedDiagnostic(diag) {
   if (!diag || diag.kind !== "unsupported") return false;
   const cap = String(diag.capability || "");
-  if (cap === "workflow.permissions" || cap === "job.permissions" || cap === "workflow.defaults" || cap === "job.defaults") {
+  // job.environment is checked again by buildPreview, which reports what stays unsupported.
+  if (
+    cap === "workflow.permissions" ||
+    cap === "job.permissions" ||
+    cap === "workflow.defaults" ||
+    cap === "job.defaults" ||
+    cap === "job.environment"
+  ) {
     return true;
   }
   if (diag.code === "event" && cap.startsWith("event.")) {
@@ -569,6 +631,8 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobOutputs = {};
         let jobContinueOnError = null;
         let jobConcurrency = null;
+        let jobEnvironment = null;
+        let environmentField = null;
         let callWith = {};
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
@@ -635,6 +699,8 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             jobConcurrency = extractConcurrency(
               doc, fv, `jobs.${jobId}.concurrency`, file, guard.lineCounter, extraDiagnostics,
             );
+          } else if (fk === "environment") {
+            environmentField = field;
           } else if (fk === "needs") {
             jobNeeds = extractNeeds(doc, fv);
           } else if (fk === "with" && isMap(fv)) {
@@ -708,6 +774,11 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             }
           }
         }
+        if (environmentField) {
+          jobEnvironment = extractEnvironment(
+            doc, environmentField, `jobs.${jobId}.environment`, Boolean(uses), file, guard.lineCounter, extraDiagnostics,
+          );
+        }
         jobs.push({ file, id: jobId, runs_on: runsOn, uses });
         {
           meta.jobPlans.push({
@@ -724,6 +795,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
             permissions: jobPermissions,
+            environment: jobEnvironment,
             with: callWith,
             env: jobEnv,
             steps,

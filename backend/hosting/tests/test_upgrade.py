@@ -1073,3 +1073,43 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(
                 list(db.execute("SELECT name FROM sqlite_master WHERE tbl_name='hosting_actionsettingsclock'")), []
             )
+
+    def test_actions_environments_roundtrip_only_while_empty(self):
+        self.migrate("hosting", "0033")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                INSERT INTO hosting_actionsettingsclock(repo_id,revision) VALUES(1,4);
+            """)
+            db.commit()
+            self.migrate("hosting", "0034")
+            row = (
+                "INSERT INTO hosting_actionenvironment(repo_id,name,key,version,reviewers,wait_minutes,"
+                "branch_policy,patterns,updated_by_id,created_at,updated_at)"
+                " VALUES(1,'Prod','prod',{},'[1]',5,'all','[]',1,'2040-01-01 00:00:00','2040-01-01 00:00:00')"
+            )
+            # The version must be the clock's current revision.
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(row.format(5))
+            db.execute(row.format(4))
+            db.commit()
+
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0033", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0034_actions_m7_environments", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DELETE FROM hosting_actionenvironment")
+            db.commit()
+            # The delete consumed a revision.
+            self.assertEqual(list(db.execute("SELECT revision FROM hosting_actionsettingsclock")), [(5,)])
+            self.migrate("hosting", "0033")
+            self.assertEqual(
+                list(db.execute("SELECT name FROM sqlite_master WHERE tbl_name LIKE 'hosting_actionenvironment%'")), []
+            )
+            self.migrate("hosting", "0034")

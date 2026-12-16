@@ -14,7 +14,7 @@ from ..collaboration import cursor, make_submission, record, replay, submission
 from ..errors import invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, events, manifest, results, scheduler, validator, variables, workers
+from . import definitions, environments, events, manifest, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -228,6 +228,53 @@ def variable(request, repo, name):
 def variable_delete(request, repo, name):
     attempt, data = submission(request, "version")
     return record(attempt, variables.delete, repo, request.user, name, data["version"])
+
+
+ENVIRONMENT_RULES = ("version", "reviewers", "wait_timer", "branch_policy", "patterns")
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def environments_list(request, repo):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    return environments.listing(repo)
+
+
+@endpoint("GET", "POST", post="can_administer", member=True, atomic_read=True, atomic_post=True)
+def environment(request, repo, name):
+    """Members read an environment's rules; administrators create or replace them by version."""
+    if request.method == "GET":
+        if request.META.get("QUERY_STRING"):
+            raise invalid()
+        return environments.detail(repo, name)
+    attempt, data = submission(request, *ENVIRONMENT_RULES)
+    return record(attempt, environments.write, repo, request.user, name, *(data[k] for k in ENVIRONMENT_RULES))
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def environment_delete(request, repo, name):
+    attempt, data = submission(request, "version")
+    return record(attempt, environments.delete, repo, request.user, name, data["version"])
+
+
+@endpoint("GET", "POST", member=True, atomic_read=True, atomic_post=True)
+def pending_deployments(request, repo, run_id):
+    """Members see the run's jobs waiting for review; a listed reviewer approves or rejects them."""
+    if request.method == "GET":
+        if request.META.get("QUERY_STRING"):
+            raise invalid()
+        return environments.pending(repo, request.user, run_id)
+    attempt, data = submission(request, "environments", "state", "comment")
+    return record(
+        attempt,
+        environments.decide,
+        repo,
+        request.user,
+        run_id,
+        data["environments"],
+        data["state"],
+        data["comment"],
+    )
 
 
 @endpoint("GET", member=True, atomic_read=True)

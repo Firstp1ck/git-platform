@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m7-1"
+MANIFEST_VERSION = "m7-2"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -189,10 +189,27 @@ CAPABILITIES = (
         "target_milestone": "M7",
     },
     {
+        "id": "deployments.protected_environments",
+        "area": "secrets_and_deployments",
+        "status": "limited",
+        "conditions": (
+            "A job naming a literal environment waits until the environment's rules admit it: up to "
+            "6 required reviewers (one approval suffices, and the person who started the run cannot "
+            "approve it), a wait timer of up to 43,200 minutes, and branch policies (all, protected "
+            "branches, or selected branch: and tag: patterns). Administrators manage environments "
+            "through the API; there is no administrator override. Approvals expire after 30 days, "
+            "and a change to the environment fails the jobs waiting on it. Environments must exist "
+            "before a run names them; url, deployment, environment expressions, environment secrets "
+            "and variables, and deployment records are not supported."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m7_environments.py",
+        "target_milestone": "M7",
+    },
+    {
         "id": "security.secrets_environments_oidc",
         "area": "secrets_and_deployments",
         "status": "unsupported",
-        "conditions": "Encrypted secrets, protected environments, and local OIDC start in M7.",
+        "conditions": "Encrypted secrets and local OIDC start in M7; protected environments are listed as deployments.protected_environments.",
         "evidence": None,
         "target_milestone": "M7",
     },

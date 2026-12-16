@@ -30,7 +30,7 @@ from django.utils import timezone
 
 from ..errors import Problem, Unavailable
 from ..models import ActionAttemptGraph, ActionCallInstance, ActionJob, ActionJobOutput, ActionPool, JobAttempt
-from . import concurrency, grants, validator
+from . import concurrency, environments, grants, validator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EVALUATOR_SCRIPT = REPO_ROOT / "tests" / "actions" / "validation" / "evaluate.mjs"
@@ -257,6 +257,7 @@ def _flatten(validated, builder, job_plans, *, prefix, parent, workflow_permissi
             "continue_on_error": jp.get("continue_on_error"),
             "outputs": dict(jp.get("outputs") or {}),
             "concurrency": jp.get("concurrency"),
+            "environment": jp.get("environment"),
             "pool_id": pool.pk,
             "pool_policy_revision": pool.policy_revision,
             "runner_label": runner_label,
@@ -852,6 +853,9 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job, instanc
                 row = _insert(attempt, tpl, job_id, matrix_key(index, matrix), plan, pool)
                 if stale_pool:
                     _finish(row, "cancelled", "cancelled", "pool_policy_changed", now)
+                elif refused := environments.open_gate(row, tpl.get("environment"), now):
+                    # Every cell names the same literal environment, so every cell fails alike.
+                    _finish(row, "failed", "failure", refused, now)
                 elif spec and concurrency.holds_group(attempt, spec):
                     # The job would wait forever for a group its own run holds.
                     _finish(row, "cancelled", "cancelled", "concurrency_deadlock", now)
@@ -1186,15 +1190,18 @@ def active_siblings(job):
 def capacity_wait_started_at(job):
     """When a waiting job started waiting for pool capacity.
 
-    Time spent behind `max-parallel` or a concurrency group is not a capacity wait: the clock
-    restarts when the job acquired its group, and when the latest matrix sibling finished if
-    `max-parallel` was saturated at that moment, since only then did that sibling hold the slot
-    this job waits on.
+    Time spent behind `max-parallel`, a concurrency group or an environment gate is not a capacity
+    wait: the clock restarts when the job acquired its group or its gate released it, and when
+    the latest matrix sibling finished if `max-parallel` was saturated at that moment, since only
+    then did that sibling hold the slot this job waits on.
     """
     started = job.created_at
     acquired = concurrency.acquired_at(job)
     if acquired is not None and acquired > started:
         started = acquired
+    released = environments.released_at(job)
+    if released is not None and released > started:
+        started = released
     max_parallel = (job.plan or {}).get("max_parallel")
     if not isinstance(max_parallel, int):
         return started

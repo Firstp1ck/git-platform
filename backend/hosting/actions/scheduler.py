@@ -357,6 +357,8 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
             "egress_policy": pool.egress_policy,
         },
     }
+    if jp.get("environment"):
+        plan["environment"] = jp["environment"]
     return runner_label, plan
 
 

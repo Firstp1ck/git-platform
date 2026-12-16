@@ -1,0 +1,516 @@
+"""Protected environments for Actions jobs.
+
+A job that names an environment waits, without a runner, until the environment's rules pass: its
+deployment branch policy admits the run's ref, its wait timer has run out, and, when reviewers are
+listed, one of them approved. GitHub's rules apply with stricter local defaults: an unknown
+environment fails the job instead of being created, nobody approves a run they started, there is
+no administrator bypass, and a pending approval expires after 30 days.
+
+Each wait is an `ActionEnvironmentGate` bound by digest to the job row, the attempt and the
+environment's revision. The claim and the launch permit recompute the binding and recheck the
+approving reviewer, so a change to the environment, its reviewers or the job between approval and
+launch fails the job instead of running it under rules nobody approved.
+"""
+
+import re
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from ..access import forbidden, member_condition
+from ..errors import Problem, invalid, missing
+from ..membership import log
+from ..models import (
+    ActionAttempt,
+    ActionEnvironment,
+    ActionEnvironmentGate,
+    ActionJob,
+    ActionRun,
+    MergePolicy,
+    Repository,
+    User,
+)
+from . import graph, validator
+from .variables import next_revision
+
+ENVIRONMENTS_PER_REPO = 100
+NAME_LENGTH = 255
+MAX_REVIEWERS = 6
+MAX_WAIT_MINUTES = 43200
+MAX_PATTERNS = 50
+PATTERN_LENGTH = 255
+COMMENT_LENGTH = 1000
+APPROVAL_DAYS = 30
+BRANCH_POLICIES = ("all", "protected", "selected")
+# Names must fit one URL segment; GitHub compares them case-insensitively.
+ROUTE_NAME = rf"[A-Za-z0-9._-]{{1,{NAME_LENGTH}}}"
+_NAME = re.compile(rf"{ROUTE_NAME}\Z")
+_VERSION = re.compile(r"(0|[1-9][0-9]{0,18})\Z")
+_WAIT = re.compile(r"(0|[1-9][0-9]{0,4})\Z")
+_PATTERN = re.compile(r"(branch|tag):(.+)\Z")
+
+UNKNOWN = "environment_unknown"
+BRANCH_DENIED = "environment_branch_denied"
+REJECTED = "environment_rejected"
+EXPIRED = "environment_approval_expired"
+INVALIDATED = "environment_approval_invalidated"
+PENDING = "environment_pending"
+
+
+def canonical_name(name):
+    if not _NAME.match(name) or not name.strip("."):
+        raise invalid(
+            f"Environment names hold 1 to {NAME_LENGTH} letters, digits, '.', '_' or '-', "
+            "and are not only dots."
+        )
+    return name
+
+
+def _version(text):
+    if not _VERSION.match(text):
+        raise invalid("Expected the environment's current version, or 0 to create it.")
+    return int(text)
+
+
+def _conflict():
+    return Problem(
+        409,
+        "actions_environment_conflict",
+        "The environment changed since that version; reload it and retry.",
+    )
+
+
+def _glob(pattern):
+    """GitHub matches deployment patterns with File.fnmatch: `*` and `?` stay within one path
+    segment and `**` crosses segments. Character classes are refused rather than half-supported."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def _patterns(text, policy):
+    lines = [line for line in text.split("\n") if line]
+    if policy != "selected":
+        if lines:
+            raise invalid("Patterns apply only to the selected branch policy.")
+        return []
+    if not 1 <= len(lines) <= MAX_PATTERNS:
+        raise invalid(f"The selected branch policy needs 1 to {MAX_PATTERNS} patterns, one per line.")
+    for line in lines:
+        match = _PATTERN.match(line)
+        if (
+            match is None
+            or len(match.group(2)) > PATTERN_LENGTH
+            or any(c in match.group(2) for c in "[\\")
+            or any(ord(c) < 32 or ord(c) == 127 for c in line)
+        ):
+            raise invalid(
+                f"Each pattern is 'branch:<pattern>' or 'tag:<pattern>' with at most {PATTERN_LENGTH} "
+                "characters; '*', '**' and '?' are wildcards and '[' or '\\' are refused."
+            )
+    return sorted(set(lines))
+
+
+def _members(repo):
+    return Repository.objects.filter(pk=repo.pk)
+
+
+def is_member(repo, user_id):
+    """True when the user is the owner, holds a grant or belongs to a team of the repository."""
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    return user is not None and _members(repo).filter(member_condition(user)).exists()
+
+
+def _reviewers(repo, text):
+    names = [n for n in text.split(",") if n]
+    if len(names) > MAX_REVIEWERS or len(set(names)) != len(names):
+        raise invalid(f"List at most {MAX_REVIEWERS} distinct reviewers, separated by commas.")
+    users = {u.username: u for u in User.objects.filter(username__in=names, is_active=True)}
+    ids = []
+    for name in names:
+        user = users.get(name)
+        if user is None or not is_member(repo, user.pk):
+            raise invalid(f"Reviewer {name[:64]!r} is not a member of this repository.")
+        ids.append(user.pk)
+    return sorted(ids)
+
+
+def serialize(row):
+    usernames = dict(User.objects.filter(pk__in=row.reviewers).values_list("pk", "username"))
+    return {
+        "name": row.name,
+        "version": row.version,
+        "reviewers": sorted(usernames.get(pk, "") for pk in row.reviewers),
+        "wait_timer": row.wait_minutes,
+        "branch_policy": row.branch_policy,
+        "patterns": list(row.patterns),
+        "updated_at": row.updated_at,
+        "updated_by": row.updated_by.username,
+    }
+
+
+def listing(repo):
+    rows = ActionEnvironment.objects.filter(repo=repo).select_related("updated_by").order_by("key")
+    return {"items": [serialize(row) for row in rows]}
+
+
+def _find(repo, name):
+    return ActionEnvironment.objects.filter(repo=repo, key=canonical_name(name).lower()).first()
+
+
+def detail(repo, name):
+    row = _find(repo, name)
+    if row is None:
+        raise missing()
+    return serialize(row)
+
+
+def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patterns):
+    """Create the environment (`version` "0") or replace the rules of its current `version`.
+
+    Run inside the request's write transaction. A change fails every job still waiting on the
+    environment, since the rules it was admitted or approved under no longer hold.
+    """
+    name, expected = canonical_name(name), _version(version)
+    if branch_policy not in BRANCH_POLICIES:
+        raise invalid("branch_policy is all, protected or selected.")
+    if not _WAIT.match(wait_timer) or int(wait_timer) > MAX_WAIT_MINUTES:
+        raise invalid(f"wait_timer is 0 to {MAX_WAIT_MINUTES} minutes.")
+    rules = {
+        "reviewers": _reviewers(repo, reviewers),
+        "wait_minutes": int(wait_timer),
+        "branch_policy": branch_policy,
+        "patterns": _patterns(patterns, branch_policy),
+    }
+    now = timezone.now()
+    row = ActionEnvironment.objects.filter(repo=repo, key=name.lower()).first()
+    if expected == 0:
+        if row is not None:
+            raise _conflict()
+        if ActionEnvironment.objects.filter(repo=repo).count() >= ENVIRONMENTS_PER_REPO:
+            raise Problem(
+                409,
+                "actions_environment_limit",
+                f"A repository holds at most {ENVIRONMENTS_PER_REPO} environments.",
+            )
+        row = ActionEnvironment.objects.create(
+            repo=repo,
+            name=name,
+            key=name.lower(),
+            version=next_revision(repo),
+            updated_by=user,
+            created_at=now,
+            updated_at=now,
+            **rules,
+        )
+        log(repo, user, "Create Actions environment", row.name)
+    else:
+        if row is None or row.version != expected:
+            raise _conflict()
+        revision = next_revision(repo)
+        updated = ActionEnvironment.objects.filter(pk=row.pk, version=expected).update(
+            version=revision, updated_by=user, updated_at=max(now, row.updated_at), **rules
+        )
+        if updated != 1:
+            raise _conflict()
+        _end_waiting(row.pk, now)
+        row.version = revision
+        log(repo, user, "Update Actions environment", row.name)
+    return {"name": row.name, "version": row.version}
+
+
+def delete(repo, user, name, version):
+    """Delete the environment at its current `version`; jobs waiting on it fail."""
+    expected = _version(version)
+    row = _find(repo, name)
+    if row is None or row.version != expected:
+        raise _conflict()
+    ActionEnvironment.objects.filter(pk=row.pk).delete()
+    _end_waiting(row.pk, timezone.now())
+    log(repo, user, "Delete Actions environment", row.name)
+    return {"name": row.name, "deleted": True}
+
+
+# --------------------------------------------------------------------------- gates
+
+
+def admits(env, repo, ref):
+    """Whether the environment's deployment branch policy admits `ref` (`GITHUB_REF`).
+
+    A dispatched run has no ref yet, so only an environment without branch restrictions admits it.
+    Unlike GitHub, the protected policy admits nothing when no branch is protected.
+    """
+    if env.branch_policy == "all":
+        return True
+    if ref.startswith("refs/heads/"):
+        kind, short = "branch", ref[len("refs/heads/"):]
+    elif ref.startswith("refs/tags/"):
+        kind, short = "tag", ref[len("refs/tags/"):]
+    else:
+        return False
+    if env.branch_policy == "protected":
+        return kind == "branch" and MergePolicy.objects.filter(repo=repo, branch=short, protected=True).exists()
+    for line in env.patterns:
+        pattern_kind, _, pattern = line.partition(":")
+        if pattern_kind == kind and _glob(pattern).match(short):
+            return True
+    return False
+
+
+def binding(job, env):
+    """Digest of everything an approval covers: the job row, its attempt and run, and the
+    environment revision. The job digest already covers the plan, its `needs` values, inputs,
+    requested permissions and `github` context."""
+    attempt = job.attempt
+    run = attempt.run
+    facts = {
+        "repo": job.repo_id,
+        "environment": env.pk,
+        "revision": env.version,
+        "run": run.pk,
+        "source_commit": run.source_commit,
+        "attempt": attempt.pk,
+        "actor": attempt.actor_id,
+        "event_actor": attempt.event_actor_id,
+        "policy": attempt.policy_id,
+        "policy_version": attempt.policy_version,
+        "graph_digest": attempt.graph_digest,
+        "inputs": attempt.inputs,
+        "visibility_version": attempt.visibility_version,
+        "mode_version": attempt.mode_version,
+        "job": job.pk,
+        "call_path": job.call_path,
+        "job_id": job.job_id,
+        "matrix_key": job.matrix_key,
+        "job_digest": job.job_digest,
+    }
+    return validator.sha256_bytes(validator.canonical_json(facts).encode("utf-8"))
+
+
+def _ref(job):
+    return str(((job.plan or {}).get("github") or {}).get("ref") or "")
+
+
+def open_gate(job, name, now):
+    """Hold a new waiting job behind environment `name`. Returns a failure reason or None."""
+    if not name:
+        return None
+    env = ActionEnvironment.objects.filter(repo_id=job.repo_id, key=name.lower()).first()
+    if env is None:
+        return UNKNOWN
+    if not admits(env, job.repo, _ref(job)):
+        return BRANCH_DENIED
+    ActionEnvironmentGate.objects.create(
+        job=job,
+        repo_id=job.repo_id,
+        environment_pk=env.pk,
+        environment_name=env.name,
+        revision=env.version,
+        needs_review=bool(env.reviewers),
+        release_at=now + timedelta(minutes=env.wait_minutes),
+        expires_at=now + timedelta(days=APPROVAL_DAYS),
+        digest=binding(job, env),
+        status="pending" if env.reviewers else "approved",
+        created_at=now,
+    )
+    if env.reviewers or env.wait_minutes:
+        job.reason = PENDING
+        job.save(update_fields=["reason"])
+    return None
+
+
+def held(queryset, now):
+    """Exclude jobs whose environment gate has not released them yet."""
+    return queryset.exclude(environment_gate__status="pending").exclude(environment_gate__release_at__gt=now)
+
+
+def released_at(job):
+    """When the job's gate released it, or None without a gate. The capacity wait starts here."""
+    gate = ActionEnvironmentGate.objects.filter(job=job).first()
+    if gate is None:
+        return None
+    return max(gate.release_at, gate.decided_at) if gate.decided_at else gate.release_at
+
+
+def recheck(job, now):
+    """Reason the job may no longer launch under its gate, or None (also without a gate)."""
+    gate = ActionEnvironmentGate.objects.filter(job=job).first()
+    if gate is None:
+        return None
+    if gate.status != "approved" or gate.release_at > now:
+        return INVALIDATED
+    env = ActionEnvironment.objects.filter(pk=gate.environment_pk, repo_id=job.repo_id).first()
+    if env is None or env.version != gate.revision or binding(job, env) != gate.digest:
+        return INVALIDATED
+    if not admits(env, job.repo, _ref(job)):
+        return BRANCH_DENIED
+    if gate.decided_by_id is not None and (
+        gate.decided_by_id not in env.reviewers or not is_member(job.repo, gate.decided_by_id)
+    ):
+        return INVALIDATED
+    return None
+
+
+def fail(job, reason, now, *, status="invalidated"):
+    """End a waiting or leased-but-unlaunched job as failed by its environment. An undecided or
+    approved gate ends with `status`; a rejected one keeps its decision."""
+    ActionEnvironmentGate.objects.filter(job=job, status__in=("pending", "approved")).update(status=status)
+    graph.finish_waiting(job, "failed", "failure", reason, now)
+    graph.fail_fast(job, now)
+    graph.refresh_attempt(job.attempt)
+
+
+def _end_waiting(environment_pk, now):
+    """Fail every job still waiting on an environment whose rules changed or that was deleted."""
+    attempts = []
+    gates = ActionEnvironmentGate.objects.select_related("job", "job__attempt").filter(
+        environment_pk=environment_pk, job__status="waiting", status__in=("pending", "approved")
+    )
+    for gate in gates.order_by("pk"):
+        job = ActionJob.objects.select_related("attempt").get(pk=gate.job_id)
+        if job.status != "waiting":
+            continue
+        fail(job, INVALIDATED, now)
+        attempts.append(job.attempt_id)
+    _advance_after_commit(attempts)
+
+
+def _advance_after_commit(attempt_ids):
+    for attempt_id in dict.fromkeys(attempt_ids):
+        transaction.on_commit(lambda a=attempt_id: graph.advance_quietly(a))
+
+
+def expire(*, repo=None, limit=32, now=None):
+    """Reconciler pass: fail jobs whose approval stayed pending past its expiry. Returns the
+    attempt IDs to advance."""
+    now = now or timezone.now()
+    due = ActionEnvironmentGate.objects.filter(status="pending", expires_at__lte=now, job__status="waiting")
+    if repo is not None:
+        due = due.filter(repo=repo)
+    attempts = []
+    for gate_pk in list(due.order_by("expires_at", "pk").values_list("pk", flat=True)[:limit]):
+        with transaction.atomic():
+            gate = ActionEnvironmentGate.objects.filter(pk=gate_pk, status="pending").first()
+            if gate is None:
+                continue
+            job = ActionJob.objects.select_related("attempt").get(pk=gate.job_id)
+            if job.status != "waiting":
+                continue
+            fail(job, EXPIRED, now, status="expired")
+            attempts.append(job.attempt_id)
+    return attempts
+
+
+# --------------------------------------------------------------------------- reviews
+
+
+def _latest_attempt(repo, run_id):
+    run = ActionRun.objects.filter(repo=repo, pk=run_id).first()
+    if run is None:
+        raise missing()
+    return ActionAttempt.objects.filter(run=run).order_by("-attempt_number").select_related("run").first()
+
+
+def _pending(attempt):
+    return (
+        ActionEnvironmentGate.objects.select_related("job", "decided_by")
+        .filter(job__attempt=attempt, job__status="waiting", status="pending")
+        .order_by("environment_name", "job_id")
+    )
+
+
+def pending(repo, user, run_id):
+    """The run's latest-attempt jobs waiting for review, and whether `user` may decide each."""
+    attempt = _latest_attempt(repo, run_id)
+    envs = {e.pk: e for e in ActionEnvironment.objects.filter(repo=repo)}
+    starters = {attempt.actor_id, attempt.event_actor_id}
+    items = []
+    for gate in _pending(attempt):
+        env = envs.get(gate.environment_pk)
+        items.append(
+            {
+                "environment": gate.environment_name,
+                "job_id": gate.job.job_id,
+                "job_name": (gate.job.plan or {}).get("job_name") or gate.job.job_id,
+                "matrix_key": gate.job.matrix_key,
+                "wait_timer_ends_at": gate.release_at,
+                "expires_at": gate.expires_at,
+                "current_user_can_approve": bool(
+                    env is not None
+                    and env.version == gate.revision
+                    and user.pk in env.reviewers
+                    and user.pk not in starters
+                ),
+            }
+        )
+    return {"run_id": attempt.run_id, "attempt": attempt.attempt_number, "items": items}
+
+
+def decide(repo, user, run_id, environments, state, comment):
+    """Approve or reject every pending job of the run's latest attempt in `environments`.
+
+    Run inside the request's write transaction. The caller must be a listed reviewer of each
+    environment and must not have started the run. A job whose binding changed since its gate
+    opened fails as invalidated instead of taking the decision.
+    """
+    if state not in ("approved", "rejected"):
+        raise invalid("state is approved or rejected.")
+    if len(comment) > COMMENT_LENGTH or "\x00" in comment:
+        raise invalid(f"A comment holds at most {COMMENT_LENGTH} characters.")
+    names = [n for n in environments.split(",") if n]
+    if not 1 <= len(names) <= MAX_PATTERNS:
+        raise invalid("Name the environments to decide, separated by commas.")
+    keys = {canonical_name(n).lower() for n in names}
+    attempt = _latest_attempt(repo, run_id)
+    if user.pk in (attempt.actor_id, attempt.event_actor_id):
+        raise Problem(403, "actions_self_review", "Reviewers cannot decide a run they started.")
+    envs = {e.key: e for e in ActionEnvironment.objects.filter(repo=repo, key__in=keys)}
+    for key in sorted(keys):
+        env = envs.get(key)
+        if env is None:
+            raise missing()
+        if user.pk not in env.reviewers:
+            raise forbidden()
+    gates = [g for g in _pending(attempt) if g.environment_name.lower() in keys]
+    if {g.environment_name.lower() for g in gates} != keys:
+        raise Problem(
+            409,
+            "actions_environment_not_pending",
+            "No job of the run's latest attempt waits for review in one of those environments.",
+        )
+    now = timezone.now()
+    decided, attempts = [], []
+    for gate in gates:
+        env = envs[gate.environment_name.lower()]
+        job = ActionJob.objects.select_related("attempt", "attempt__run").get(pk=gate.job_id)
+        if env.pk != gate.environment_pk or env.version != gate.revision or binding(job, env) != gate.digest:
+            fail(job, INVALIDATED, now)
+            outcome = "invalidated"
+        else:
+            ActionEnvironmentGate.objects.filter(pk=gate.pk, status="pending").update(
+                status=state, decided_by=user, decided_at=now, comment=comment
+            )
+            if state == "rejected":
+                fail(job, REJECTED, now)
+            elif gate.release_at <= now:
+                job.reason = "queued"
+                job.save(update_fields=["reason"])
+            outcome = state
+        attempts.append(job.attempt_id)
+        decided.append({"environment": gate.environment_name, "job_id": job.job_id, "matrix_key": job.matrix_key, "status": outcome})
+        log(repo, user, f"{'Approve' if state == 'approved' else 'Reject'} Actions deployment", f"{gate.environment_name} run {attempt.run_id}"[:200])
+    _advance_after_commit(attempts)
+    return {"run_id": attempt.run_id, "attempt": attempt.attempt_number, "items": decided}
