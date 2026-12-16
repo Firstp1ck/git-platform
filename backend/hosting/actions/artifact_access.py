@@ -4,15 +4,29 @@ download-artifact with `run-id` and `github-token` lists a run's artifacts and d
 ID through the local REST API with the job's API grant. A run's artifacts leave its own job graph
 only once its latest attempt has succeeded, and only to jobs whose attempt has the same repository
 visibility and mode generations as the producing attempt, so bytes made for a narrower audience
-never reach a job that may publish more widely. Within such a run, only artifacts of jobs that
-succeeded are readable: artifacts of failed or cancelled jobs are diagnostics for their own run.
-Each name resolves to its newest attempt's artifact, as in the runtime service.
+never reach a job that may publish more widely. The same rule holds for each artifact's own
+producing attempt, because a partial rerun reuses jobs, and their artifacts, from attempts made
+before the audience changed. Within such a run, only artifacts of jobs that succeeded are readable:
+artifacts of failed or cancelled jobs are diagnostics for their own run. Each name resolves to its
+newest attempt's artifact, as in the runtime service.
 """
 
 from django.utils import timezone
 
 from ..errors import Problem
 from ..models import ActionJob, RunArtifact
+
+
+def same_audience(reader):
+    """Filter arguments limiting RunArtifact rows to producers of `reader`'s audience generations.
+
+    `reader` is the reading job's attempt. Generations only grow, so equality excludes bytes made
+    before a visibility or mode change as well as any made after the reader was admitted.
+    """
+    return {
+        "reservation__job__attempt__visibility_version": reader.visibility_version,
+        "reservation__job__attempt__mode_version": reader.mode_version,
+    }
 
 
 def passed_attempt(grant, run):
@@ -52,6 +66,7 @@ def run_artifacts(grant, run):
             reservation__job__status="succeeded",
             purged=False,
             expires_at__gt=timezone.now(),
+            **same_audience(grant.job.attempt),
         )
         .order_by("-reservation__job__attempt__attempt_number", "-pk")
     )

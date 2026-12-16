@@ -58,6 +58,21 @@ jobs:
 LOG = archive(("log.txt", b"probe failed\n"))
 
 
+def make_public(case):
+    resp = case.owner.post(
+        f"/api/v1/repos/{case.repo_row.pk}/visibility",
+        json.dumps(
+            {
+                "visibility": "public",
+                "confirm": f"{case.repo_row.owner.username}/{case.repo_row.name}",
+                "request_id": key(),
+            }
+        ),
+        content_type="application/json",
+    )
+    case.assertEqual(resp.status_code, 200, resp.content)
+
+
 class ArtifactAccessTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
     def setUp(self):
         super().setUp()
@@ -172,22 +187,37 @@ class ArtifactAccessTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
 
     def test_artifacts_made_before_a_visibility_change_are_not_readable(self):
         run, _jobs, dist_id, _log_id = self.produce()
-        resp = self.owner.post(
-            f"/api/v1/repos/{self.repo_row.pk}/visibility",
-            json.dumps(
-                {
-                    "visibility": "public",
-                    "confirm": f"{self.repo_row.owner.username}/{self.repo_row.name}",
-                    "request_id": key(),
-                }
-            ),
-            content_type="application/json",
-        )
-        self.assertEqual(resp.status_code, 200, resp.content)
+        make_public(self)
         fetch = self.read()["fetch"]
         for path in (f"/actions/runs/{run.pk}/artifacts", f"/actions/artifacts/{dist_id}/zip"):
             refused = self.rest(fetch, path)
             self.assertEqual((refused.status_code, refused.json()["code"]), (403, "artifact_audience_changed"))
+
+    def test_a_rerun_after_a_visibility_change_does_not_carry_older_artifacts(self):
+        run, jobs, dist_id, _log_id = self.produce()
+        make_public(self)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.owner.post(
+                f"{self.actions_url}/runs/{run.pk}/rerun",
+                json.dumps({"request_id": key(), "jobs": ["probe"]}),
+                content_type="application/json",
+            )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        second = run.attempts.order_by("-attempt_number").first()
+        self.assertEqual(second.jobs.get(job_id="build").reused_from_id, jobs["build"].job.pk)
+        probe = Running(self, next(self.scopes))
+        self.assertEqual((probe.job.job_id, probe.job.attempt_id), ("probe", second.pk))
+        _, fresh = self.upload(probe, "log", LOG)
+        probe.finish()
+        self.assertEqual(run.attempts.get(pk=second.pk).status, "succeeded")
+
+        # The run passed under the reader's audience, but `dist` was made while the repository
+        # was private: only the artifact made after the change is readable.
+        fetch = self.read()["fetch"]
+        listed = self.rest(fetch, f"/actions/runs/{run.pk}/artifacts").json()
+        self.assertEqual([a["id"] for a in listed["artifacts"]], [int(fresh["artifact_id"])])
+        self.assertEqual(self.rest(fetch, f"/actions/artifacts/{dist_id}/zip").status_code, 404)
+        self.assertEqual(self.blob("get", self.zip_url(fetch, int(fresh["artifact_id"]))).content, LOG)
 
     def test_a_cross_run_transfer_rechecks_the_reading_job(self):
         _run, _jobs, dist_id, _log_id = self.produce()

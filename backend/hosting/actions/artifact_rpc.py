@@ -9,7 +9,8 @@ producer, which must be one the caller may read.
 
 Reading rule: a job reads finished artifacts of its own attempt from itself (its own row, not
 its matrix siblings) and from every row of the jobs it needs, directly, transitively or through an enclosing reusable-workflow call, including rows a
-rerun reused from an earlier attempt. A later attempt's artifact shadows an earlier one of the
+rerun reused from an earlier attempt with the same visibility and mode generations; bytes made
+before an audience change stay with the audience they were made for. A later attempt's artifact shadows an earlier one of the
 same name. Other runs' artifacts are read through the REST API (see `artifact_access`).
 
 Blob URLs carry `sp` (direction), `se` (expiry), `rg` (the grant that obtained the URL) and an
@@ -102,7 +103,12 @@ def _readable(job):
     """Live artifacts `job` may read, one per name, the latest attempt first."""
     rows = (
         RunArtifact.objects.select_related("reservation__job__attempt")
-        .filter(reservation__job_id__in=readable_jobs(job), purged=False, expires_at__gt=timezone.now())
+        .filter(
+            reservation__job_id__in=readable_jobs(job),
+            purged=False,
+            expires_at__gt=timezone.now(),
+            **artifact_access.same_audience(job.attempt),
+        )
         .order_by("-reservation__job__attempt__attempt_number", "-pk")
     )
     seen, out = set(), []

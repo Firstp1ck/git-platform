@@ -26,6 +26,7 @@ from . import test_actions_m5 as m5
 from . import test_actions_m5_reruns as reruns
 from .test_actions_m6_artifacts import archive
 from .test_landing import LandingCase
+from .test_reviews import key
 
 WORKFLOW = """name: Artifacts
 on:
@@ -552,3 +553,35 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
             names = self.ok(consumer.runtime_token, "ListArtifacts", consumer.ids)["artifacts"]
             self.assertEqual([a["database_id"] for a in names], [newer["artifact_id"]])
         self.assertTrue(JobAttempt.objects.filter(job=consumer.job).exists())
+
+    def test_a_rerun_after_a_visibility_change_cannot_read_reused_artifacts(self):
+        first = self.started({".github/workflows/art.yml": WORKFLOW}, "art.yml")
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            producer = Running(self, next(self.scopes))
+            if producer.job.job_id != "produce":
+                producer.finish()
+                producer = Running(self, next(self.scopes))
+            self.assertEqual(producer.job.job_id, "produce")
+            self.upload(producer)
+            producer.finish()
+        self.drain()
+        resp = self.owner.post(
+            f"/api/v1/repos/{self.repo_row.pk}/visibility",
+            json.dumps(
+                {
+                    "visibility": "public",
+                    "confirm": f"{self.repo_row.owner.username}/{self.repo_row.name}",
+                    "request_id": key(),
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.rerun(first, jobs=["consume"]).status_code, 200)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            consumer = Running(self, next(self.scopes))
+            self.assertEqual(consumer.job.job_id, "consume")
+            # `produce` ran while the repository was private; its bytes stay with that audience.
+            self.assertEqual(self.ok(consumer.runtime_token, "ListArtifacts", consumer.ids)["artifacts"], [])
+            refused = self.rpc(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
+            self.assertEqual(refused.status_code, 404)
