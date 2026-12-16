@@ -94,14 +94,18 @@ def load_keys():
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except OSError:
         raise _key_file_problem("The secret key file cannot be opened.") from None
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
+    try:
+        # Checked on the descriptor before fdopen, which raises IsADirectoryError for a directory.
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise _key_file_problem(
                 "The secret key file must be a regular file owned by the service account, without "
                 "group or other permissions."
             )
-        raw = handle.read(KEY_FILE_BYTES + 1)
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(KEY_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
     if len(raw) > KEY_FILE_BYTES:
         raise _key_file_problem("The secret key file is too large.")
     try:

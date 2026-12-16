@@ -227,7 +227,16 @@ class SecretApiTests(SecretCase):
         inside = self.root / "keys.json"
         inside.write_bytes(self.key_file.read_bytes())
         inside.chmod(0o600)
-        for label, path in (("symlink", link), ("inside data", inside), ("relative", Path("keys.json")), ("absent", self.key_dir / "none")):
+        # Review round 2 (Sol, at 82b628a): a directory raised IsADirectoryError, not the 503.
+        directory = self.key_dir / "dir.json"
+        directory.mkdir(0o700)
+        for label, path in (
+            ("symlink", link),
+            ("inside data", inside),
+            ("relative", Path("keys.json")),
+            ("absent", self.key_dir / "none"),
+            ("directory", directory),
+        ):
             with self.subTest(label), override_settings(ACTIONS_SECRET_KEYS=str(path)):
                 self.error(self.put("TOKEN", PLAIN, 0), 503, "actions_secrets_key_file")
         # A FIFO without a writer must be refused at once, not block the write transaction.
