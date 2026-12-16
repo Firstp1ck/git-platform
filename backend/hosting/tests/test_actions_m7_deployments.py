@@ -51,6 +51,7 @@ class DeploymentTests(EnvironmentRunCase):
         # The default repository ceiling stops at deployments: read; the compatibility tests need
         # a job whose approval reached write.
         self.enterContext(patch.dict(grants.DEFAULT_REPO_POLICY_CEILING, {"deployments": "write"}))
+        self.enterContext(patch.dict(grants.APPROVABLE_CEILING, {"deployments": "write"}))
         super().setUp()
 
     def claim(self, job_id="deploy"):

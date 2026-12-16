@@ -670,7 +670,7 @@ def _permit_grants(claim, secret_values):
         scopes=(claim.job.plan or {}).get("permissions") or grants.DEFAULT_JOB_PERMISSIONS,
         audience="local-compat",
     )
-    return {
+    payload = {
         "github_token": issued["api_token"],
         "github_token_expires_at": issued["api_grant"].expires_at.isoformat(),
         "transfer_token": issued["transfer_token"],
@@ -680,6 +680,9 @@ def _permit_grants(claim, secret_values):
         "scopes": issued["api_grant"].scopes,
         "secrets": secret_values,
     }
+    if issued["oidc_token"] is not None:
+        payload["oidc_token"] = issued["oidc_token"]
+    return payload
 
 
 def heartbeat(supervisor, claim_id, *, message_id):

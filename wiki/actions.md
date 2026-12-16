@@ -20,7 +20,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API, and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
 | `contexts.repository_variables` | `limited` | Repository variables in the `vars` context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment variables override them in jobs that name the environment (see `deployments.protected_environments`). Owner-level variables are not available. | M7 |
 | `deployments.protected_environments` | `limited` | Jobs naming a literal environment wait for its rules: up to 6 reviewers (one approval, never from the person who started the run), a wait timer up to 43,200 minutes, and all, protected or selected branch policies. No administrator override; approvals expire after 30 days, and a change to the environment fails waiting jobs. Environments must exist first. Environment variables (100 and 256 KiB per environment) override repository variables in the job's `env` and steps. Environment secrets override repository secrets. Deployment records and `url` are described under [Environments](#environments). Environment expressions are not supported. | M7 |
-| `security.secrets_environments_oidc` | `limited` | Administrators store and rotate encrypted repository and environment secrets, and jobs read the ones they name through the `secrets` context (see [Secrets](#secrets)), including through reusable workflow calls. The OIDC issuer publishes discovery and signing keys (see [Job identity tokens](#job-identity-tokens)); jobs cannot request tokens yet. Protected environments are listed as `deployments.protected_environments`. | M7 |
+| `security.secrets_environments_oidc` | `limited` | Administrators store and rotate encrypted repository and environment secrets, and jobs read the ones they name through the `secrets` context (see [Secrets](#secrets)), including through reusable workflow calls. A job granted `id-token: write` requests short-lived signed identity tokens from the installation's OIDC issuer (see [Job identity tokens](#job-identity-tokens)); runs from forks cannot. Protected environments are listed as `deployments.protected_environments`. | M7 |
 | `checks.required_and_forks` | `limited` | Protected branch rules can require Actions jobs (see Required Actions jobs), and queue-only rules can require them to pass on the exact merge commit through `merge_group` (see Queue checks). A member can approve a fork pull request's revision to run once as an untrusted run on isolated pools (see Fork pull requests). Queue checks for fork pull requests, Hybrid repositories and multi-pull-request batches are not supported yet. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
 
@@ -172,11 +172,21 @@ To rotate keys:
 
 ### Job identity tokens
 
-The installation is an OpenID Connect issuer, so a cloud provider or a deployment receiver can trust a job by its signed identity instead of a stored secret. Jobs cannot request tokens yet; this section covers the issuer and its keys.
+The installation is an OpenID Connect issuer, so a cloud provider or a deployment receiver can trust a job by its signed identity instead of a stored secret.
 
 - The issuer is `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc`. Without an HTTPS origin, the issuer routes answer `503 actions_oidc_unconfigured`. The issuer never claims to be GitHub, so a verifier must be configured to trust this installation explicitly.
 - `GET /_actions/oidc/.well-known/openid-configuration` returns the discovery document and `GET /_actions/oidc/jwks` the public signing keys. Both are public, and both answer `503 actions_oidc_key_file` while the key file is missing or unusable, so discovery never names an issuer whose keys cannot be fetched.
 - Tokens are RS256 JWTs signed with 3072- or 4096-bit RSA keys.
+
+#### Requesting a token
+
+A job can request tokens when its effective permissions include `id-token: write`. Approving a workflow grants that scope only when the workflow asks for it, and it is the one write scope an approval can grant: it lets the job prove who it is, but writes nothing to the repository. The scope is part of the approval fingerprint, so adding it to a workflow needs a new approval. Runs from forks never receive it.
+
+- The runner sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` for such a job, so `core.getIDToken()` from `@actions/core` works unchanged. The request token is masked in logs. It ends with the job and can mint at most 100 tokens.
+- `GET {ACTIONS_ID_TOKEN_REQUEST_URL}&audience=AUD` with the request token as a bearer returns `{"value": TOKEN}`. The default audience is `{GIT_PLATFORM_HTTPS_ORIGIN}/{owner}`. Any other audience must be listed in `GIT_PLATFORM_ACTIONS_OIDC_AUDIENCES`, a comma-separated list such as `sts.amazonaws.com,https://deploy.example`; others are refused with `403 actions_oidc_audience`.
+- Each token is valid for 5 minutes. It carries `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, `exp`, and GitHub's claim names: `repository`, `repository_id`, `repository_owner`, `repository_owner_id`, `ref`, `ref_type`, `sha`, `workflow`, `workflow_ref`, `job_workflow_ref` (the called workflow's file for a job in a reusable workflow), `run_id`, `run_number`, `run_attempt`, `actor`, `actor_id`, `event_name`, `environment` when the job has one, and `runner_environment: self-hosted`.
+- `sub` follows GitHub's format: `repo:OWNER/REPO:environment:NAME` for a job with an environment, `repo:OWNER/REPO:pull_request` for a pull request event, otherwise `repo:OWNER/REPO:ref:REF`. Names can change, so verifiers should also pin `repository_id` and `repository_owner_id`.
+- Finishing, cancelling or revoking the job stops new tokens at once. A token already issued stays valid until it expires. The audit log records each token by job, token ID and audience, never its value.
 
 #### OIDC key file
 

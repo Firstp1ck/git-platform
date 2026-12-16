@@ -287,6 +287,7 @@ def _flatten(validated, builder, job_plans, *, prefix, parent, workflow_permissi
                 "workflow_permissions": workflow_permissions,
                 "caller_ceiling": caller_ceiling,
                 "secret_scope": secret_scope,
+                "workflow_file": calls[parent]["uses"],
             }
             if parent is not None
             else None

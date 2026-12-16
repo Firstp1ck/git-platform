@@ -15,6 +15,7 @@ from hosting.actions import workers as actions_workers
 from hosting.models import (
     ActionEvent,
     ActionForkApproval,
+    ActionGrant,
     ActionJob,
     ActionRun,
     ProposalRevision,
@@ -37,6 +38,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  id-token: write
   pull-requests: write
 jobs:
   test:
@@ -217,6 +219,8 @@ class ForkApprovalTests(ForkCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.drive(self.isolated, claimed, scope)
         self.assertEqual(run.attempts.get().status, "succeeded")
+        # It asked for id-token: write too, so its job got no identity token grant.
+        self.assertFalse(ActionGrant.objects.filter(job__attempt__run=run, kind="oidc").exists())
 
         # A rerun keeps the run untrusted and on isolated pools.
         with self.captureOnCommitCallbacks(execute=True):

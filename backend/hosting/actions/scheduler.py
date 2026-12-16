@@ -367,6 +367,9 @@ def build_job_plan(
             "egress_policy": pool.egress_policy,
         },
     }
+    if call is not None and isinstance(call.get("workflow_file"), str):
+        # The called workflow's own file, for the `job_workflow_ref` identity claim.
+        plan["workflow_file"] = call["workflow_file"]
     names = _secret_names(jp, steps)
     if names:
         plan["secrets"] = names

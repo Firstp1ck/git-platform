@@ -76,6 +76,11 @@ DEFAULT_REPO_POLICY_CEILING = {
     "statuses": "read",
 }
 
+# What an owner's approval can grant: the default ceiling plus `id-token: write`. That scope writes
+# nothing to the repository; it lets the job mint identity tokens (item 40), and it is part of the
+# approval fingerprint, so the owner approves it explicitly.
+APPROVABLE_CEILING = {**DEFAULT_REPO_POLICY_CEILING, "id-token": "write"}
+
 # `event_trust` of runs from approved fork pull request revisions (set by the server, never by input).
 UNTRUSTED_FORK = "untrusted_fork"
 UNTRUSTED_FORK_CEILING = {s: ("read" if s == "contents" else "none") for s in SUPPORTED_SCOPES}
@@ -93,6 +98,8 @@ def untrusted_run(run):
 
 # Compatibility API and scoped Git requests one api_git grant (one claim) may make.
 API_RATE_LIMIT_PER_GRANT = 1000
+# Identity tokens one oidc grant (one claim) may mint.
+OIDC_TOKENS_PER_GRANT = 100
 
 TRANSFER_GRANT_TTL_SECONDS = 300  # 5 minutes per M4 spec
 MAX_API_GRANT_TTL_SECONDS = 7200
@@ -145,9 +152,9 @@ def approval_ceiling(workflow_spec, job_specs):
     """Return the sparse permission ceiling an owner approves for one workflow revision.
 
     Unions every job's requested map (job overrides workflow, otherwise the default) and caps it at
-    the default repository policy ceiling, so approving a workflow approves exactly the read scopes
-    it asks for and never a write scope. Only non-`none` scopes are kept, which leaves the
-    fingerprint of a workflow without permissions unchanged (`{"contents": "read"}`).
+    `APPROVABLE_CEILING`, so approving a workflow approves exactly the read scopes it asks for, and
+    `id-token: write` when asked, but never a scope that writes to the repository. Only non-`none`
+    scopes are kept, which leaves the fingerprint of a workflow without permissions unchanged (`{"contents": "read"}`).
     """
     requested = []
     for spec in job_specs or [None]:
@@ -155,7 +162,7 @@ def approval_ceiling(workflow_spec, job_specs):
     union = {
         s: RANK_LEVEL[max(LEVEL_RANK[m.get(s, "none")] for m in requested)] for s in SUPPORTED_SCOPES
     }
-    capped = intersect_permissions(union, DEFAULT_REPO_POLICY_CEILING)
+    capped = intersect_permissions(union, APPROVABLE_CEILING)
     return {s: level for s, level in sorted(capped.items()) if level != "none"}
 
 
@@ -318,6 +325,17 @@ def issue_claim_grants(claim, *, scopes=None, audience="local-compat"):
             ttl_seconds=api_ttl,
             audience=f"{audience}:runtime",
         )
+        # Only a job whose effective permissions grant id-token: write may request identity
+        # tokens; fork runs never do, because their ceiling is none.
+        oidc_grant, oidc_token = None, None
+        if effective_scopes.get("id-token") == "write":
+            oidc_grant, oidc_token = _create_grant(
+                claim,
+                kind="oidc",
+                scopes={"id-token": "write"},
+                ttl_seconds=api_ttl,
+                audience=f"{audience}:oidc",
+            )
     return {
         "api_grant": api_grant,
         "api_token": api_token,
@@ -325,6 +343,8 @@ def issue_claim_grants(claim, *, scopes=None, audience="local-compat"):
         "transfer_token": transfer_token,
         "runtime_grant": runtime_grant,
         "runtime_token": runtime_token,
+        "oidc_grant": oidc_grant,
+        "oidc_token": oidc_token,
     }
 
 

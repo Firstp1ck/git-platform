@@ -247,6 +247,8 @@ def execute_claimed_job(
     transfer_token = grant_info.get("transfer_token") or ""
     # The runtime token lives as long as the job; older servers only issue the transfer token.
     runtime_token = grant_info.get("runtime_token") or transfer_token
+    # Present only when the job's permissions grant id-token: write.
+    oidc_token = grant_info.get("oidc_token") or ""
 
     seq = 0
 
@@ -333,7 +335,7 @@ def execute_claimed_job(
         masks = set()
         if github_token:
             masks.add(github_token)
-        for secret in (transfer_token, runtime_token):
+        for secret in (transfer_token, runtime_token, oidc_token):
             if secret:
                 masks.add(secret)
         secret_ctx = delivered_secrets(grant_info, github_token)
@@ -406,6 +408,10 @@ def execute_claimed_job(
                 env_map["ACTIONS_CACHE_SERVICE_V2"] = "True"
                 if runtime_token:
                     env_map["ACTIONS_RUNTIME_TOKEN"] = runtime_token
+                if oidc_token:
+                    # `@actions/core` appends `&audience=...`, so the URL carries a query already.
+                    env_map["ACTIONS_ID_TOKEN_REQUEST_URL"] = f"{base_origin}/_actions/runtime/idtoken?api-version=2.0"
+                    env_map["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = oidc_token
                 if gateway_url:
                     env_map["HTTP_PROXY"] = gateway_url
                     env_map["HTTPS_PROXY"] = gateway_url

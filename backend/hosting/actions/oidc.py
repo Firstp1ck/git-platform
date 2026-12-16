@@ -10,6 +10,7 @@ activated, or kept after it is replaced, verifies tokens during a rotation.
 import base64
 import hashlib
 import json
+import uuid
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -18,14 +19,21 @@ from django.conf import settings
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
+from django.db.models import F
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+
 from ..errors import Problem
-from . import keyfile
+from ..membership import log
+from ..models import ActionGrant
+from . import grants, keyfile
 
 ISSUER_PATH = "/_actions/oidc"
 MAX_KEYS = 4
 KEY_SIZES = (3072, 4096)
 NEW_KEY_SIZE = 3072
 ALGORITHM = "RS256"
+TOKEN_SECONDS = 300
 CLAIMS_SUPPORTED = (
     "iss", "aud", "sub", "jti", "iat", "nbf", "exp",
     "repository", "repository_id", "repository_owner", "repository_owner_id",
@@ -169,3 +177,114 @@ def _public(build):
 
 discovery_view = _public(discovery)
 jwks_view = _public(published_keys)
+
+
+def default_audience(repo):
+    """GitHub's default audience names the repository owner; this names it on this installation."""
+    return f"{settings.HTTPS_ORIGIN}/{repo.owner.username}"
+
+
+def _audience(request, repo):
+    requested = request.GET.get("audience")
+    default = default_audience(repo)
+    if requested is None or requested == "" or requested == default:
+        return default
+    # The operator's allow-list is the only rule: any audience on it was chosen deliberately.
+    if requested not in settings.ACTIONS_OIDC_AUDIENCES:
+        raise Problem(
+            403,
+            "actions_oidc_audience",
+            "The audience is neither the default nor one the operator allows.",
+        )
+    return requested
+
+
+def _ref_type(ref):
+    if ref.startswith("refs/heads/"):
+        return "branch"
+    if ref.startswith("refs/tags/"):
+        return "tag"
+    return ""
+
+
+def subject(repository, event_name, ref, environment):
+    """GitHub's subject format: the environment when the job has one, else the event or ref."""
+    if environment:
+        return f"repo:{repository}:environment:{environment}"
+    if event_name in ("pull_request", "pull_request_target"):
+        return f"repo:{repository}:pull_request"
+    return f"repo:{repository}:ref:{ref}"
+
+
+def job_claims(job, audience, now):
+    """The identity claims of one job attempt; values come from stored rows, never the request."""
+    from .graph import github_context
+
+    attempt = job.attempt
+    run = attempt.run
+    repo = run.repo
+    plan = job.plan or {}
+    ctx = github_context(run=run, attempt=attempt, plan=plan, repo=repo)
+    repository = ctx["repository"]
+    ref = ctx["ref"]
+    environment = plan.get("environment") or ""
+    actor = attempt.event_actor or attempt.actor
+    claims = {
+        "iss": issuer(),
+        "aud": audience,
+        "sub": subject(repository, ctx["event_name"], ref, environment),
+        "jti": str(uuid.uuid4()),
+        "iat": int(now.timestamp()),
+        "nbf": int(now.timestamp()),
+        "exp": int(now.timestamp()) + TOKEN_SECONDS,
+        "repository": repository,
+        "repository_id": str(repo.pk),
+        "repository_owner": repo.owner.username,
+        "repository_owner_id": str(repo.owner_id),
+        "ref": ref,
+        "ref_type": _ref_type(ref),
+        "sha": ctx["sha"],
+        "workflow": ctx["workflow"],
+        "workflow_ref": f"{repository}/{run.path}@{ref}",
+        "job_workflow_ref": f"{repository}/{plan.get('workflow_file') or run.path}@{ref}",
+        "run_id": ctx["run_id"],
+        "run_number": ctx["run_number"],
+        "run_attempt": ctx["run_attempt"],
+        "actor": actor.username,
+        "actor_id": str(actor.pk),
+        "event_name": ctx["event_name"],
+        "runner_environment": "self-hosted",
+    }
+    if environment:
+        claims["environment"] = environment
+    return claims
+
+
+@csrf_exempt
+@require_GET
+def id_token_view(request):
+    """Mint one identity token for the job holding the bearer's oidc grant.
+
+    `@actions/core` sends `GET ACTIONS_ID_TOKEN_REQUEST_URL&audience=...` with the grant as a
+    bearer token and reads `value`. A grant mints at most `grants.OIDC_TOKENS_PER_GRANT` tokens.
+    """
+    try:
+        grant = grants.authenticate_grant(request, kind="oidc", required_scope="id-token", required_level="write")
+        job = grant.job
+        if grants.untrusted_run(job.attempt.run):
+            raise Problem(403, "actions_oidc_fork", "Runs from forks cannot request identity tokens.")
+        # Configuration first, so a refusal for it does not spend the job's allowance.
+        issuer()
+        keys = load_keys()
+        audience = _audience(request, grant.repo)
+        counted = ActionGrant.objects.filter(
+            pk=grant.pk, revoked_at__isnull=True, request_count__lt=grants.OIDC_TOKENS_PER_GRANT
+        ).update(request_count=F("request_count") + 1)
+        if not counted:
+            raise Problem(403, "actions_oidc_limit", "This job has requested its maximum of identity tokens.")
+        claims = job_claims(job, audience, timezone.now())
+        token = sign(keys, claims)
+        log(grant.repo, None, "actions.oidc_token", f"{job.pk}:{claims['jti']}:{audience}"[:200])
+    except Problem as problem:
+        return problem.response()
+    return JsonResponse({"value": token})

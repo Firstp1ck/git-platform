@@ -336,6 +336,7 @@ urlpatterns = [
         r"^_actions/runtime/bundles/(?P<digest_hex>[0-9a-f]{64})\Z",
         actions_compat.runtime_bundle_download,
     ),
+    path("_actions/runtime/idtoken", oidc.id_token_view),
     re_path(r"^_actions/runtime/blob/(?P<token>[0-9a-f]{32})\Z", artifact_rpc.blob),
     re_path(r"^_actions/runtime/cache/(?P<token>[0-9a-f]{32})\Z", cache_rpc.archive),
     re_path(r"^_actions/runtime/(?P<rest>.*)\Z", actions_compat.runtime_unsupported),
