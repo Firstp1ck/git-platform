@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-3"
+MANIFEST_VERSION = "m8-4"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -230,8 +230,8 @@ CAPABILITIES = (
             "reports never satisfy it. A queue-only rule can also require the jobs to pass in a "
             "merge_group run on the exact candidate commit the queue then publishes. A member can "
             "approve a fork pull request's revision to run once as an untrusted run on isolated "
-            "pools, with a contents: read token, no variables, environments or promotion, and "
-            "artifacts no other run reads. Queue checks for fork pull requests, Hybrid "
+            "pools, with a contents: read token, no variables, environments or promotion, caches "
+            "limited to its merge ref, and artifacts no other run reads. Queue checks for fork pull requests, Hybrid "
             "repositories and multi-pull-request batches are not supported yet."
         ),
         "evidence": (

@@ -8,7 +8,8 @@ retry (a taken key, a full budget, a job that may not write) answers `{ok: false
 Scopes: an entry belongs to the run's branch or tag, or to `refs/pull/<n>/merge` for a pull
 request. A job reads its own scope, then the pull request's base branch, then the default branch.
 It writes only its own scope, and only for events that do not act on untrusted input; a run with
-no branch or tag reads the default branch and writes nothing.
+no branch or tag reads the default branch and writes nothing. A run of an approved fork revision
+reads and writes only its pull request's merge ref, which no trusted run uses.
 """
 
 import os
@@ -20,7 +21,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from ..errors import Problem, invalid
 from ..models import CacheEntry
-from . import artifact_rpc, cache_store, sources
+from . import artifact_rpc, cache_store, grants, sources
 from . import twirp as rpc
 
 SERVICE = "github.actions.results.api.v1.CacheService"
@@ -48,6 +49,12 @@ def scopes(job):
         base = event_ref if event_ref.startswith("refs/heads/") else None
     elif _BRANCH_OR_TAG.fullmatch(event_ref):
         own = event_ref
+    if plan.get("event_trust") == grants.UNTRUSTED_FORK:
+        # Trusted branch caches can hold data a fork's code must not see. A fork pull request's
+        # merge ref only ever holds its own approved runs' entries: branch pull requests and other
+        # events never use it.
+        reads = [own] if own and len(own) <= SCOPE_LIMIT else []
+        return reads, (own if reads and event in WRITE_EVENTS else None)
     default_ref, _ = sources.default_branch_info(job.repo)
     reads = [scope for scope in dict.fromkeys((own, base, default_ref)) if scope and len(scope) <= SCOPE_LIMIT]
     write = own if own in reads and event in WRITE_EVENTS else None

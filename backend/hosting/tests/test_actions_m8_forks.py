@@ -1,14 +1,16 @@
 """M8c: a fork pull request runs Actions only after a member approves its revision, as an untrusted run."""
 
+import io
 import itertools
 import json
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 
+from hosting.actions import cache_rpc, grants, promotion
 from hosting.actions import events as actions_events
-from hosting.actions import grants
 from hosting.actions import workers as actions_workers
 from hosting.models import (
     ActionEvent,
@@ -21,9 +23,10 @@ from hosting.models import (
 )
 
 from . import test_actions_m5 as m5
-from .base import git
+from .base import client_for, git
 from .test_actions_m6_access import READER, READER_PATH
 from .test_actions_m6_artifact_rpc import ArtifactRpcHelpers, Running
+from .test_actions_m6_cache import ARCHIVE, CacheHelpers
 from .test_community import CommunityCase
 from .test_reviews import key
 
@@ -191,6 +194,10 @@ class ForkApprovalTests(ForkCase):
             {k: approval[k] for k in ("generation", "head_oid", "approver")},
             {"generation": 1, "head_oid": head, "approver": "lab"},
         )
+        self.assertEqual(
+            [(i["generation"], i["ref"]) for i in self.owner.get(self.approvals).json()["items"]],
+            [(1, "refs/git-platform/proposals/1/1")],
+        )
         self.assertEqual([item["id"] for item in self.owner.get(self.approvals).json()["items"]], [approval["id"]])
         # Approvals are a member view; the contributor sees the run, not who approved it.
         self.assertIn(self.member.get(self.approvals).status_code, (403, 404))
@@ -299,7 +306,10 @@ class ForkApprovalTests(ForkCase):
         self.done(self.owner, self.detail + "/state", generation="1", state="closed")
         self.done(self.owner, self.detail + "/state", generation="1", state="open")
         self.assertEqual(Pull.objects.get(number=1).lifecycle.generation, 2)
-        resp = self.approve_revision(1, head)
+        # The approver names the generation the pull request shows, not the revision's.
+        self.assertEqual(self.owner.get(self.detail).json()["fork"]["generation"], 2)
+        self.error(self.approve_revision(1, head), 409, "revision_changed")
+        resp = self.approve_revision(2, head)
         self.assertEqual(resp.status_code, 200, resp.content)
         # The base moves after the fork published the revision: the run tests the approved head
         # merged into the current base.
@@ -360,6 +370,32 @@ class ForkApprovalTests(ForkCase):
         self.run_all(self.isolated)
         items = self.owner.get(self.detail + "/required_jobs").json()["items"]
         self.assertEqual([(i["job"], i["status"]) for i in items], [("test", "success")])
+
+
+    def test_a_writer_approval_acts_as_that_writer_and_reruns_need_their_access(self):
+        with patch("sys.stdin", io.StringIO("local-test\n")):
+            call_command("create_user", "sam", "--password-stdin")
+        call_command("grant", "lab/relay", "sam", "writer")
+        head = self.open_fork_pull()
+        resp = self.approve_revision(1, head, client=client_for("sam"))
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.process()
+        attempt = ActionRun.objects.get().attempts.get()
+        self.assertEqual((attempt.actor.username, attempt.event_actor.username), ("lab", "sam"))
+        claimed = self.claim(self.isolated, scope := next(self.scopes))
+        self.assertEqual(claimed["plan"]["github"]["actor"], "sam")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.drive(self.isolated, claimed, scope)
+
+        call_command("revoke", "lab/relay", "sam")
+        rerun = self.post(self.owner, f"{self.actions_url}/runs/{attempt.run_id}/rerun", request_id=key())
+        self.assertEqual((rerun.status_code, rerun.json()["code"]), (409, "actions_rerun_actor_unauthorized"))
+        call_command("grant", "lab/relay", "sam", "writer")
+        with self.captureOnCommitCallbacks(execute=True):
+            rerun = self.post(self.owner, f"{self.actions_url}/runs/{attempt.run_id}/rerun", request_id=key())
+        self.assertEqual(rerun.status_code, 200, rerun.content)
+        again = ActionRun.objects.get().attempts.order_by("-attempt_number").first()
+        self.assertEqual((again.attempt_number, again.actor.username, again.event_actor.username), (2, "lab", "sam"))
 
 
 class NoIsolatedPoolTests(ForkCase):
@@ -466,6 +502,29 @@ class ForkGuardTests(ForkCase):
         ActionEvent.objects.create(**{**fields, "origin_op": "m8c:other"})
 
 
+    def test_an_existing_event_cannot_be_replaced(self):
+        head = self.open_fork_pull()
+        approved = self.approve_ok(1, head)
+        run = ActionRun.objects.get()
+        event = ActionEvent.objects.get(origin_op=f"fork_approval:{approved['id']}")
+        fields = ActionEvent._meta.concrete_fields
+        sql = "INSERT OR REPLACE INTO hosting_actionevent ({}) VALUES ({})".format(
+            ",".join(f.column for f in fields), ",".join(["%s"] * len(fields))
+        )
+        # Same id with an ordinary origin, then a new id with the same occurrence key.
+        for changes in ({"origin_op": "push:replaced"}, {"id": event.pk + 100, "action": "edited"}):
+            row = ActionEvent.objects.get(pk=event.pk)
+            for name, value in changes.items():
+                setattr(row, name, value)
+            values = [f.get_db_prep_save(getattr(row, f.attname), connection) for f in fields]
+            with self.subTest(changes=changes), self.assertRaisesMessage(IntegrityError, "action_event_insert"):
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(sql, values)
+        self.assertEqual(ActionEvent.objects.get(pk=event.pk).origin_op, event.origin_op)
+        self.assertTrue(grants.untrusted_run(run))
+        self.assertEqual(promotion._eligible_ids(run, self.repo_row), set())
+
+
 class ForkEnvironmentTests(ForkCase):
     workflow = DEPLOY
 
@@ -509,3 +568,32 @@ class ForkArtifactTests(ForkCase):
         for path in (f"/actions/runs/{fork_run.pk}/artifacts", f"/actions/artifacts/{made['artifact_id']}/zip"):
             refused = self.client.get(api + path, HTTP_AUTHORIZATION=f"Bearer {readers['fetch'].github_token}")
             self.assertEqual((refused.status_code, refused.json()["code"]), (403, "artifact_untrusted_producer"))
+
+
+class ForkCacheTests(CacheHelpers, ForkCase):
+    workflow = WORKFLOW.replace("  workflow_dispatch:", "  push:\n  workflow_dispatch:")
+
+    def test_fork_runs_use_only_their_own_merge_ref_cache(self):
+        with transaction.atomic():
+            actions_events.capture_sql_event(
+                self.repo_row, "push", "updated", "m8c:trusted-push", actor=self.repo_row.owner,
+                ref="refs/heads/main", before_oid=self.commit, after_oid=self.commit,
+                peeled_commit=self.commit, payload={"origin": "pull_merge"}, force_capture=True,
+            )
+        self.process()
+        self.token = self.standard
+        trusted = Running(self, next(self.scopes))
+        self.assertEqual(self.save(trusted, "deps").scope, "refs/heads/main")
+        trusted.finish()
+
+        head = self.open_fork_pull()
+        self.approve_ok(1, head)
+        self.token = self.isolated
+        fork = Running(self, next(self.scopes))
+        merge = "refs/pull/1/merge"
+        self.assertEqual(cache_rpc.scopes(fork.job), ([merge], merge))
+        self.assertEqual(self.restore(fork, "deps"), {"ok": False, "signed_download_url": "", "matched_key": ""})
+        self.assertEqual(self.save(fork, "deps", body=ARCHIVE[::-1]).scope, merge)
+        hit = self.restore(fork, "deps")
+        self.assertTrue(hit["ok"], hit)
+        self.assertEqual(self.content(self.transfer("get", hit["signed_download_url"])), ARCHIVE[::-1])

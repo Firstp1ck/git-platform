@@ -21,29 +21,38 @@ def _pull(repo, number):
     return pull
 
 
-def _serialize(row):
+def _serialize(row, generation):
     return {
         "id": row.pk,
-        "generation": row.revision.generation,
+        "generation": generation,
         "head_oid": row.revision.head_oid,
+        "ref": row.revision.ref,
         "approver": row.approver.username,
         "created_at": row.created_at,
     }
 
 
 def listing(repo, number):
-    """Approvals of the pull request's revisions, newest first."""
+    """Approvals of the pull request's revisions, newest first, each with the pull request
+    generation it was approved at (its event's, which SQL fixes at approval)."""
     pull = _pull(repo, number)
-    rows = ActionForkApproval.objects.filter(pull=pull).select_related("revision", "approver").order_by("-pk")
-    return {"items": [_serialize(row) for row in rows]}
+    rows = list(ActionForkApproval.objects.filter(pull=pull).select_related("revision", "approver").order_by("-pk"))
+    generations = dict(
+        ActionEvent.objects.filter(repo=repo, origin_op__in=[f"fork_approval:{row.pk}" for row in rows]).values_list(
+            "origin_op", "pull_generation"
+        )
+    )
+    return {"items": [_serialize(row, generations.get(f"fork_approval:{row.pk}")) for row in rows]}
 
 
 def approve(repo, user, number, generation, head_oid):
     """Approve the pull request's current fork revision and capture the event that runs it.
 
-    Raises 404 for an unknown pull request, 403 for its author, 409 `not_a_fork` for a branch
-    pull request, `pull_closed`, or `revision_changed` when `generation` and `head_oid` are not the
-    current revision, and 503 while that revision is still being published.
+    `generation` is the pull request's current generation and `head_oid` its current fork head,
+    as the pull request's `fork` object shows them. Raises 404 for an unknown pull request, 403
+    for its author, 409 `not_a_fork` for a branch pull request, `pull_closed`, or
+    `revision_changed` when either no longer matches, and 503 while the revision is still being
+    published.
     """
     pull = _pull(repo, number)
     if not pull.external:
@@ -53,7 +62,7 @@ def approve(repo, user, number, generation, head_oid):
     if pull.author_id == user.pk:
         raise forbidden()
     revision = proposal_store.current(pull)
-    if (revision.generation, revision.head_oid) != (generation, head_oid):
+    if (pull.lifecycle.generation, revision.head_oid) != (generation, head_oid):
         raise Problem(409, "revision_changed", "The fork published another revision. Review it before approving.")
     row = ActionForkApproval.objects.create(repo=repo, pull=pull, revision=revision, approver=user)
     action = (
@@ -82,5 +91,5 @@ def approve(repo, user, number, generation, head_oid):
         },
         force_capture=True,
     )
-    log(repo, user, "Approve fork revision for Actions", f"Pull {pull.number} generation {revision.generation}")
-    return _serialize(row)
+    log(repo, user, "Approve fork revision for Actions", f"Pull {pull.number} generation {pull.lifecycle.generation}")
+    return _serialize(row, pull.lifecycle.generation)

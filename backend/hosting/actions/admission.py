@@ -57,6 +57,7 @@ def admit(
     inputs=None,
     initial_status="pending",
     initial_reason=None,
+    event_actor=None,
 ):
     """Record an ActionRun (or append a rerun ActionAttempt) inside an IMMEDIATE transaction.
 
@@ -64,6 +65,9 @@ def admit(
     dependency fingerprint, unapproved trigger) with exact status and diagnostics
     so required work blocks from the first evaluation. Approved valid admissions
     persist with `status="pending"` and `reason="execution_disabled_m1"`.
+
+    `event_actor` is the user an automatic run acts for (`github.actor`) when that is not the
+    owner; reruns then need that user to keep push access.
     """
     from . import definitions
 
@@ -132,6 +136,7 @@ def admit(
         attempt_number=_next_attempt_number(run),
         admission_id=_next_admission_id(repo),
         actor=actor_user,
+        event_actor=event_actor,
         original_owner=owner,
         trigger_kind=trigger_kind,
         policy=active_policy,

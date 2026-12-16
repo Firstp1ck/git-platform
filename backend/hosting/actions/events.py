@@ -1196,7 +1196,7 @@ def _resolve_event_source(work, ev):
 
 def _process_one_event(ev):
     """Evaluate one pending ActionEvent against enabled policies and persist diagnostics / admissions."""
-    from . import admission, definitions, graph, scheduler, validator
+    from . import admission, definitions, graph, grants, scheduler, validator
 
     if not ActionEvent.objects.filter(pk=ev.pk, status="pending").exists():
         return "already_processed"
@@ -1344,6 +1344,8 @@ def _process_one_event(ev):
                 inputs={"event_id": ev.pk, "action": ev.action, "ref": filter_ref},
                 initial_status="waiting" if planned is not None else "pending",
                 initial_reason="queued_from_event" if planned is not None else None,
+                # An approved fork run acts for the member who approved it, not the owner.
+                event_actor=ev.actor if src.get("trust") == grants.UNTRUSTED_FORK else None,
             )
             queued_job = False
             if attempt.status == "waiting" and planned is not None:
