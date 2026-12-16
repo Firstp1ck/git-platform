@@ -367,6 +367,15 @@ def build_job_plan(
         },
     }
     names = _secret_names(jp, steps)
+    if names and call is not None:
+        # On GitHub a called workflow reads only the secrets its caller passes. Until `secrets:
+        # inherit` and mappings are supported (M7h3), such a read is refused rather than served
+        # from the caller's repository.
+        raise Problem(
+            400,
+            "actions_secrets_call",
+            f"Job {jp['id']!r} in a called workflow reads secrets; passing secrets to reusable workflows is not supported yet.",
+        )
     if names:
         plan["secrets"] = names
     if jp.get("environment"):
@@ -392,7 +401,7 @@ def _secret_names(jp, steps):
     texts = [*(jp.get("env") or {}).values(), *(jp.get("outputs") or {}).values()]
     conditions = [jp.get("if_expr")]
     for step in steps:
-        texts += [step.get("run"), step.get("name"), step.get("working_directory")]
+        texts += [step.get("run"), step.get("name"), step.get("working_directory"), step.get("continue_on_error")]
         texts += [*(step.get("env") or {}).values(), *(step.get("with_inputs") or {}).values()]
         conditions.append(step.get("if_expr"))
     names = set()

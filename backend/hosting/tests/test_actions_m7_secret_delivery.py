@@ -185,6 +185,36 @@ class SecretReferenceTests(SecretDeliveryCase):
                 resp = self.dispatch_workflow(text)
                 self.assertEqual(resp.status_code, 400, resp.content)
                 self.assertIn(code, json.dumps(resp.json()))
+        # Review round 1 (Sol, at 71dc74e): continue-on-error is a template field too.
+        text = WORKFLOW.replace("      - run: echo build", "      - run: echo build\n        continue-on-error: ${{ toJSON(secrets) != '' }}")
+        resp = self.dispatch_workflow(text)
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn("actions_secrets_dynamic", json.dumps(resp.json()))
+        self.assertFalse(ActionAttempt.objects.exists())
+
+    def test_a_secret_read_only_by_continue_on_error_is_delivered(self):
+        self.stored()
+        self.environment()
+        text = WORKFLOW.replace("      - run: echo build", "      - run: exit 1\n        continue-on-error: ${{ secrets.Token != '' }}")
+        resp = self.dispatch_workflow(text)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        claimed, scope, permit = self.claim("build")
+        self.assertEqual(permit.status_code, 200, permit.content)
+        self.assertEqual(claimed["plan"]["secrets"], ["TOKEN"])
+        self.assertEqual(permit.json()["grants"]["secrets"], {"TOKEN": REPO_TOKEN})
+
+    def test_a_called_workflow_cannot_read_secrets_yet(self):
+        caller = "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/reusable.yml\n"
+        called = (
+            "name: Reusable\non:\n  workflow_call:\njobs:\n  inner:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo \"${{ secrets.TOKEN }}\"\n"
+        )
+        commit = self.commit_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
+        self.policy = self.approve(WORKFLOW_PATH, commit, version=self.policy["version"])
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.dispatch(self.policy["id"], ref=commit)
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn("actions_secrets_call", json.dumps(resp.json()))
         self.assertFalse(ActionAttempt.objects.exists())
 
     def test_secrets_in_a_condition_are_refused(self):
