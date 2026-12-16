@@ -4,8 +4,10 @@ import base64
 import json
 import os
 import tempfile
+import threading
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -14,7 +16,8 @@ from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
 
-from hosting.actions import oidc
+from hosting.actions import keyfile, oidc, secret_store
+from hosting.errors import Problem
 
 ORIGIN = "https://git.example"
 HOST = "git.example"
@@ -60,6 +63,7 @@ class OidcKeyTests(SimpleTestCase):
         return resp.json()
 
     def test_discovery_names_this_installation_only(self):
+        self.command("add", "k1")
         resp = self.get("/_actions/oidc/.well-known/openid-configuration")
         self.assertEqual(resp.status_code, 200, resp.content)
         doc = resp.json()
@@ -76,11 +80,21 @@ class OidcKeyTests(SimpleTestCase):
                 resp = self.client.get(path)
                 self.assertEqual(resp.status_code, 503, path)
                 self.assertEqual(resp.json()["code"], "actions_oidc_unconfigured")
-        resp = self.get("/_actions/oidc/jwks")
-        self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_key_file"))
+        # Review round 1 (Sol, at 340f6fc): discovery is served only when JWKS is, so it never
+        # names an issuer whose keys cannot be fetched.
+        paths = ("/_actions/oidc/.well-known/openid-configuration", "/_actions/oidc/jwks")
+        for path in paths:
+            resp = self.get(path)
+            self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_key_file"), path)
         with override_settings(ACTIONS_OIDC_KEYS=""):
-            resp = self.get("/_actions/oidc/jwks")
-            self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_unconfigured"))
+            for path in paths:
+                resp = self.get(path)
+                self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_unconfigured"), path)
+        self.key_file.write_text("{not json")
+        self.key_file.chmod(0o600)
+        for path in paths:
+            resp = self.get(path)
+            self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_key_file"), path)
 
     def test_rotation_publishes_a_key_before_it_signs_and_after_it_stops(self):
         self.assertEqual(self.command("add", "k1"), {"added": "k1", "active": "k1"})
@@ -118,7 +132,8 @@ class OidcKeyTests(SimpleTestCase):
         with self.assertRaises(StopIteration):
             verify(old_token, remaining)
         self.assertEqual(self.key_file.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(sorted(p.name for p in self.key_dir.iterdir()), ["oidc-keys.json"])
+        # No temporary file is left behind; the lock file stays for the next command.
+        self.assertEqual(sorted(p.name for p in self.key_dir.iterdir()), [".oidc-keys.json.lock", "oidc-keys.json"])
 
     def test_a_tampered_token_fails_verification(self):
         self.command("add", "k1")
@@ -173,3 +188,83 @@ class OidcKeyTests(SimpleTestCase):
         with override_settings(ACTIONS_OIDC_KEYS=str(link)):
             resp = self.get("/_actions/oidc/jwks")
             self.assertEqual((resp.status_code, resp.json()["code"]), (503, "actions_oidc_key_file"))
+
+    def test_concurrent_commands_apply_one_after_another(self):
+        """Review round 1 (Sol, at 340f6fc): a command that read the file before another one wrote
+        it must not write its stale copy back. `add k3` pauses after its read, under the lock."""
+        self.command("add", "k1")
+        self.command("add", "k2")
+        reading, release = threading.Event(), threading.Event()
+        real_new_key = oidc.new_key_pem
+        results, errors = {}, []
+
+        def slow_new_key():
+            reading.set()
+            if not release.wait(10):
+                raise AssertionError("never released")
+            return real_new_key()
+
+        def run(name, *args):
+            try:
+                results[name] = self.command(*args)
+            except BaseException as error:  # reported on the main thread
+                errors.append(error)
+
+        with mock.patch.object(oidc, "new_key_pem", slow_new_key):
+            adder = threading.Thread(target=run, args=("add", "add", "k3"))
+            adder.start()
+            self.assertTrue(reading.wait(10))
+            activator = threading.Thread(target=run, args=("activate", "activate", "k2"))
+            activator.start()
+            activator.join(0.5)
+            self.assertTrue(activator.is_alive(), "activate did not wait for the lock")
+            release.set()
+            adder.join(10)
+            activator.join(10)
+        self.assertFalse(adder.is_alive() or activator.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results, {"add": {"added": "k3", "active": "k1"}, "activate": {"activate": "k2", "active": "k2"}})
+        keys = oidc.load_keys()
+        self.assertEqual((keys.active, sorted(keys.keys)), ("k2", ["k1", "k2", "k3"]))
+
+    def test_a_held_lock_times_out_and_changes_nothing(self):
+        self.command("add", "k1")
+        before = self.key_file.read_bytes()
+        with keyfile.locked(self.key_file), mock.patch.object(keyfile, "LOCK_SECONDS", 0.2):
+            with self.assertRaisesMessage(CommandError, "held the key file lock"):
+                self.command("add", "k2")
+        self.assertEqual(self.key_file.read_bytes(), before)
+
+    def test_write_failures_name_no_path(self):
+        """Review round 1 (Sol, at 340f6fc): writer errors become path-free command errors that say
+        whether the new file may already be in place."""
+        missing = self.key_dir / "missing-parent-dir" / "keys.json"
+        with override_settings(ACTIONS_OIDC_KEYS=str(missing)):
+            with self.assertRaises(CommandError) as raised:
+                self.command("add", "k1")
+        self.assertNotIn(str(self.key_dir), str(raised.exception))
+        self.assertNotIn("missing-parent-dir", str(raised.exception))
+
+        self.command("add", "k1")
+        with mock.patch.object(keyfile.tempfile, "mkstemp", side_effect=OSError(f"denied {self.key_file}")):
+            with self.assertRaisesMessage(CommandError, "The key file is unchanged.") as raised:
+                self.command("add", "k2")
+        self.assertNotIn(str(self.key_dir), str(raised.exception))
+        with mock.patch.object(keyfile, "_sync_directory", side_effect=OSError(f"io {self.key_dir}")):
+            with self.assertRaisesMessage(CommandError, "run status before retrying") as raised:
+                self.command("add", "k2")
+        self.assertNotIn(str(self.key_dir), str(raised.exception))
+        self.assertEqual(sorted(oidc.load_keys().keys), ["k1", "k2"])
+        self.assertFalse([p for p in self.key_dir.iterdir() if p.name.startswith(".oidc-keys.json.") and p.suffix != ".lock"])
+
+    def test_each_reader_names_its_own_value_form(self):
+        """Review round 1 (Sol, at 340f6fc): the shared reader keeps the secret store's message."""
+        bad = self.key_dir / "bad.json"
+        bad.write_text(json.dumps({"active": "k", "keys": {"k": 1}}))
+        bad.chmod(0o600)
+        with override_settings(ACTIONS_SECRET_KEYS=str(bad)), self.assertRaises(Problem) as raised:
+            secret_store.load_keys()
+        self.assertEqual(raised.exception.detail, "Key IDs hold 1 to 32 of a-z, 0-9 and -; keys are base64 strings.")
+        with override_settings(ACTIONS_OIDC_KEYS=str(bad)), self.assertRaises(Problem) as raised:
+            oidc.load_keys()
+        self.assertEqual(raised.exception.detail, "Key IDs hold 1 to 32 of a-z, 0-9 and -; keys are PEM strings.")

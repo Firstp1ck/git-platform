@@ -5,6 +5,7 @@ generates a 3072-bit RSA key; it becomes active only when it is the first key, s
 fetch it from JWKS before it signs anything. `activate KID` makes a published key sign new
 tokens. `remove KID` drops a key that no longer signs, which invalidates its tokens once
 verifiers refresh JWKS; wait until its last token has expired (5 minutes) before removing it.
+Changes hold a lock file beside the key file, so concurrent commands apply one after another.
 """
 
 import json
@@ -41,10 +42,30 @@ class Command(BaseCommand):
             path = keyfile.checked_path(settings.ACTIONS_OIDC_KEYS, "OIDC key file", oidc.key_file_problem)
         except Problem as problem:
             raise CommandError(problem.detail) from None
+        try:
+            with keyfile.locked(path):
+                result = self._change(path, action, kid)
+        except TimeoutError:
+            raise CommandError(
+                f"Another actions_oidc command held the key file lock for {keyfile.LOCK_SECONDS:g} "
+                "seconds; try again once it has finished."
+            ) from None
+        except keyfile.WriteError as error:
+            hint = (
+                "The new file may already be in place; run status before retrying."
+                if error.visible
+                else "The key file is unchanged."
+            )
+            raise CommandError(f"Could not {error.operation} for the key file. {hint}") from None
+        except OSError:
+            raise CommandError("Could not open the key file's lock beside it; check its directory.") from None
+        self.stdout.write(json.dumps(result))
+
+    def _change(self, path, action, kid):
+        """One read-modify-write under the lock, so concurrent commands cannot undo each other."""
         if action == "add" and not path.exists() and not path.is_symlink():
             keyfile.write(path, kid, {kid: oidc.new_key_pem()})
-            self.stdout.write(json.dumps({"added": kid, "active": kid}))
-            return
+            return {"added": kid, "active": kid}
         active, entries = self._entries()
         if action == "add":
             if kid in entries:
@@ -61,7 +82,7 @@ class Command(BaseCommand):
         else:
             del entries[kid]
         keyfile.write(path, active, entries)
-        self.stdout.write(json.dumps({action if action != "add" else "added": kid, "active": active}))
+        return {action if action != "add" else "added": kid, "active": active}
 
     def _load(self):
         try:

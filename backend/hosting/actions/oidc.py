@@ -75,7 +75,9 @@ def load_keys():
             "actions_oidc_unconfigured",
             "Job identity tokens need a key file; the operator sets GIT_PLATFORM_ACTIONS_OIDC_KEYS.",
         )
-    active, entries = keyfile.read(configured, "OIDC key file", key_file_problem, max_keys=MAX_KEYS)
+    active, entries = keyfile.read(
+        configured, "OIDC key file", key_file_problem, max_keys=MAX_KEYS, value_form="PEM strings"
+    )
     keys = {}
     for kid, pem in entries.items():
         try:
@@ -119,7 +121,9 @@ def jwks(keys):
 
 
 def discovery():
+    """The discovery document, served only while JWKS can be: issuer and usable keys."""
     iss = issuer()
+    load_keys()
     return {
         "issuer": iss,
         "jwks_uri": f"{iss}/jwks",

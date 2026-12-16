@@ -175,7 +175,7 @@ To rotate keys:
 The installation is an OpenID Connect issuer, so a cloud provider or a deployment receiver can trust a job by its signed identity instead of a stored secret. Jobs cannot request tokens yet; this section covers the issuer and its keys.
 
 - The issuer is `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc`. Without an HTTPS origin, the issuer routes answer `503 actions_oidc_unconfigured`. The issuer never claims to be GitHub, so a verifier must be configured to trust this installation explicitly.
-- `GET /_actions/oidc/.well-known/openid-configuration` returns the discovery document and `GET /_actions/oidc/jwks` the public signing keys. Both are public.
+- `GET /_actions/oidc/.well-known/openid-configuration` returns the discovery document and `GET /_actions/oidc/jwks` the public signing keys. Both are public, and both answer `503 actions_oidc_key_file` while the key file is missing or unusable, so discovery never names an issuer whose keys cannot be fetched.
 - Tokens are RS256 JWTs signed with 3072- or 4096-bit RSA keys.
 
 #### OIDC key file
@@ -188,6 +188,8 @@ The operator sets `GIT_PLATFORM_ACTIONS_OIDC_KEYS` to the absolute path of a JSO
 - `activate KID` makes a key sign new tokens.
 - `remove KID` drops a key that is not active.
 - `status` prints the key IDs, the active key and each key's RFC 7638 thumbprint.
+
+Changes take a lock on `.NAME.lock` beside the key file, so commands run at the same time apply one after another; a command that waits more than 30 seconds gives up without changing anything. A failed write names the step that failed but not the path. If it failed after the new file was already in place, the message says so: run `status` before retrying.
 
 To rotate keys, `add` a new key, wait until verifiers have refreshed their copy of the JWKS, `activate` it, then `remove` the old key once the last token it signed has expired. Removing a key invalidates its tokens as soon as verifiers refresh the JWKS.
 

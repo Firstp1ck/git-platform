@@ -74,7 +74,9 @@ def load_keys():
             "actions_secrets_unconfigured",
             "Actions secrets need a key file; the operator sets GIT_PLATFORM_ACTIONS_SECRET_KEYS.",
         )
-    active, entries = keyfile.read(configured, "secret key file", _key_file_problem, max_keys=MAX_KEYS)
+    active, entries = keyfile.read(
+        configured, "secret key file", _key_file_problem, max_keys=MAX_KEYS, value_form="base64 strings"
+    )
     keys = {}
     for key_id, encoded in entries.items():
         try:
