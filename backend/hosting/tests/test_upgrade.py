@@ -1226,3 +1226,18 @@ class UpgradeTests(unittest.TestCase):
                 len(list(db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'action_deployment_status%'"))),
                 3,
             )
+
+    def test_actions_deployment_status_trigger_binds_the_posting_job_and_reverses(self):
+        trigger = "SELECT sql FROM sqlite_master WHERE name='action_deployment_status_insert'"
+        self.migrate("hosting", "0039")
+        with closing(sqlite3.connect(self.database)) as db:
+            (sql,) = db.execute(trigger).fetchone()
+            self.assertIn("pj.id=NEW.job_id", sql)
+            # 0039 only swaps a trigger, so it reverses to 0038's and reapplies cleanly.
+            self.migrate("hosting", "0038")
+            (sql,) = db.execute(trigger).fetchone()
+            self.assertNotIn("NEW.job_id", sql)
+            self.assertIn("a.run_id=NEW.run_id", sql)
+            self.migrate("hosting", "0039")
+            (sql,) = db.execute(trigger).fetchone()
+            self.assertIn("pa.run_id=NEW.run_id", sql)

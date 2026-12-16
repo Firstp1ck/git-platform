@@ -4,7 +4,7 @@ import json
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from hosting.actions import deployments, grants
@@ -14,6 +14,7 @@ from hosting.models import (
     ActionDeploymentStatus,
     ActionEnvironmentGate,
     ActionJob,
+    Repository,
 )
 
 from .test_actions_m6_artifact_rpc import Running
@@ -150,6 +151,128 @@ class DeploymentTests(EnvironmentRunCase):
         with patch.object(timezone, "now", return_value=later):
             self.assertEqual(self.states(row.pk), ["waiting", "queued"])
 
+    def test_a_cancelled_timer_stays_ended_after_the_timer(self):
+        self.environment(wait_timer="5")
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        resp = self.owner.post(
+            f"{self.actions_url}/runs/{attempt.run_id}/cancel",
+            json.dumps({"request_id": key()}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.states(row.pk), ["waiting", "error"])
+        with patch.object(timezone, "now", return_value=row.gate.release_at + timedelta(seconds=1)):
+            self.assertEqual(self.states(row.pk), ["waiting", "error"])
+            self.assertEqual(self.deployments()[0]["state"], "error")
+
+    def test_invalidation_keeps_the_release_that_happened(self):
+        version = self.environment(reviewers="lab")
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        self.assertEqual(self.decide(attempt, self.owner).status_code, 200)
+        self.assertEqual(self.states(row.pk), ["waiting", "queued"])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.environment(version, reviewers="lab", wait_timer="1")
+        self.assertEqual(ActionEnvironmentGate.objects.get(pk=row.gate_id).status, "invalidated")
+        self.assertEqual(self.states(row.pk), ["waiting", "queued", "failure"])
+
+    def test_an_undecided_review_never_released(self):
+        version = self.environment(reviewers="lab")
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.environment(version, reviewers="lab", wait_timer="1")
+        self.assertEqual(ActionEnvironmentGate.objects.get(pk=row.gate_id).status, "invalidated")
+        self.assertEqual(self.states(row.pk), ["waiting", "failure"])
+
+    def test_an_invalidated_timer_never_released(self):
+        version = self.environment(wait_timer="5")
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.environment(version, wait_timer="6")
+        with patch.object(timezone, "now", return_value=row.gate.release_at + timedelta(seconds=1)):
+            self.assertEqual(self.states(row.pk), ["waiting", "failure"])
+
+    def test_overlapping_deployments_are_replaced_in_completion_order(self):
+        self.environment()
+        earliest = self.start()
+        self.finish_deploy()
+        self.run_job("after")
+        first = self.start()
+        slow = self.claim()
+        second = self.start()
+        self.finish_deploy()
+        with self.captureOnCommitCallbacks(execute=True):
+            slow.finish(completion={"environment_url": "https://slow.example.test"})
+        a = ActionDeployment.objects.get(job=self.job(first))
+        b = ActionDeployment.objects.get(job=self.job(second))
+        # B was created after A but finished first, so B replaced the earliest deployment.
+        replaced = self.deployment(ActionDeployment.objects.get(job=self.job(earliest)).pk)["statuses"][-1]
+        self.assertEqual((replaced["state"], replaced["description"]), ("inactive", f"Replaced by deployment {b.pk}."))
+        # A finished after B, so A replaced B; A's own success is not undone by B.
+        self.assertEqual(self.states(a.pk), ["queued", "in_progress", "success"])
+        self.assertEqual(self.states(b.pk), ["queued", "in_progress", "success", "inactive"])
+        self.assertIn(f"deployment {a.pk}", self.deployment(b.pk)["statuses"][-1]["description"])
+        self.run_job("after")
+        self.run_job("after")
+        third = self.start()
+        self.finish_deploy()
+        c = ActionDeployment.objects.get(job=self.job(third))
+        detail = self.deployment(a.pk)
+        self.assertEqual([s["state"] for s in detail["statuses"]], ["queued", "in_progress", "success", "inactive"])
+        self.assertIn(f"deployment {c.pk}", detail["statuses"][-1]["description"])
+        self.assertEqual(self.states(b.pk)[-1], "inactive")
+        self.assertEqual(self.states(c.pk)[-1], "success")
+
+    def test_a_mixed_case_scheme_is_dropped_and_the_job_still_finishes(self):
+        self.environment()
+        attempt = self.start()
+        self.finish_deploy("HTTPS://prod.example.test/app")
+        deploy = self.job(attempt)
+        row = ActionDeployment.objects.get(job=deploy)
+        self.assertEqual((deploy.status, row.url, self.states(row.pk)[-1]), ("succeeded", "", "success"))
+
+    def test_every_acceptable_url_is_one_the_database_stores(self):
+        candidates = (
+            "https://prod.example.test/a?b=c",
+            "HTTPS://prod.example.test/",
+            "Https://prod.example.test/",
+            "https://PROD.example.test/",
+            "http://localhost",
+            "http://localhost:3000/x",
+            "http://localhost/x",
+            "http://localhost?x=1",
+            "http://localhost#top",
+            "http://LOCALHOST/",
+            "HTTP://localhost/",
+            "http://127.0.0.1",
+            "http://127.0.0.1?x",
+            "http://127.0.0.1:8080/",
+            "http://localhost.example.test/",
+            "http://localhost@example.test/",
+        )
+        self.environment()
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        for url in candidates:
+            with self.subTest(url=url), transaction.atomic():
+                accepted = deployments.acceptable_url(url) is not None
+                try:
+                    with transaction.atomic():
+                        stored = ActionDeployment.objects.filter(pk=row.pk).update(url=url) == 1
+                except IntegrityError:
+                    stored = False
+                if accepted:
+                    self.assertTrue(stored)
+                transaction.set_rollback(True)
+        self.assertEqual(
+            [url for url in candidates if deployments.acceptable_url(url)],
+            ["https://prod.example.test/a?b=c", "https://PROD.example.test/", "http://localhost",
+             "http://localhost:3000/x", "http://localhost/x", "http://127.0.0.1", "http://127.0.0.1:8080/"],
+        )
+
     def test_only_safe_urls_are_kept(self):
         for url in ("http://example.test/", "javascript:alert(1)", "https://a b.test/", "https://", "ftp://x.test", "x" * 600):
             with self.subTest(url=url):
@@ -207,24 +330,118 @@ class DeploymentTests(EnvironmentRunCase):
         fields = {f.attname: getattr(row, f.attname) for f in ActionDeployment._meta.concrete_fields if f.attname != "id"}
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionDeployment.objects.create(**{**fields, "job_id": self.job(attempt, "build").pk})
-        for change in ({"digest": "0" * 64}, {"environment_name": "other"}, {"created_at": row.created_at + timedelta(seconds=1)}, {"url": "http://example.test"}):
-            with self.subTest(update=change), self.assertRaises(IntegrityError), transaction.atomic():
-                ActionDeployment.objects.filter(pk=row.pk).update(**change)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionDeployment.objects.filter(pk=row.pk).update(url="http://example.test")
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionDeployment.objects.filter(pk=row.pk).delete()
         ActionDeployment.objects.filter(pk=row.pk).update(url="https://first.test")
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionDeployment.objects.filter(pk=row.pk).update(url="https://second.test")
 
-        status = {"repo": self.repo_row, "deployment_id": row.pk, "run_id": attempt.run_id, "environment": "production", "state": "success"}
+        job = self.job(attempt)
+        status = {
+            "repo": self.repo_row,
+            "deployment_id": row.pk,
+            "run_id": attempt.run_id,
+            "job": job,
+            "environment": "production",
+            "state": "success",
+        }
         made = ActionDeploymentStatus.objects.create(**status)
-        for change in ({"deployment_id": row.pk + 99}, {"environment": "staging"}, {"run_id": attempt.run_id + 99}):
+        for change in (
+            {"deployment_id": row.pk + 99},
+            {"environment": "staging"},
+            {"run_id": attempt.run_id + 99},
+            {"job": None},
+        ):
             with self.subTest(status=change), self.assertRaises(IntegrityError), transaction.atomic():
                 ActionDeploymentStatus.objects.create(**{**status, **change})
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionDeploymentStatus.objects.filter(pk=made.pk).update(state="failure")
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionDeploymentStatus.objects.filter(pk=made.pk).delete()
+
+    def test_sql_refuses_identity_changes_even_with_a_valid_first_url(self):
+        # Reviews keep every deploy job waiting, so three attempts can start side by side.
+        self.environment(reviewers="lab")
+        attempt = self.start()
+        other_attempt = self.start()
+        waiting = self.start()
+        row = ActionDeployment.objects.get(job=self.job(other_attempt))
+        other = ActionDeployment.objects.get(job=self.job(attempt))
+        repo = Repository.objects.create(owner=self.repo_row.owner, name="elsewhere")
+        url = "https://first.test"
+        # Each change rides along with an otherwise allowed first URL on a still waiting job, and
+        # the error must name the update guard, which runs before unique and foreign-key checks.
+        # Foreign keys point at real rows; the replacement job is still waiting too.
+        for change in (
+            {"id": row.pk + 1000},
+            {"repo_id": repo.pk},
+            {"job_id": self.job(waiting).pk},
+            {"gate_id": other.gate_id},
+            {"environment_pk": row.environment_pk + 1},
+            {"environment_name": "Production"},
+            {"environment_key": "other"},
+            {"revision": row.revision + 1},
+            {"digest": "0" * 64},
+            {"sha": "1" * 40},
+            {"ref": "refs/heads/other"},
+            {"actor_id": self.repo_row.owner_id},
+            {"created_at": row.created_at + timedelta(seconds=1)},
+        ):
+            with (
+                self.subTest(update=change),
+                self.assertRaisesMessage(IntegrityError, "action_deployment_update"),
+                transaction.atomic(),
+            ):
+                ActionDeployment.objects.filter(pk=row.pk).update(url=url, **change)
+        self.assertEqual(self.job(waiting).status, "waiting")
+        self.assertNotEqual(row.actor_id, self.repo_row.owner_id)
+        self.assertEqual(ActionDeployment.objects.filter(pk=row.pk).update(url=url), 1)
+
+    def test_sql_binds_a_status_to_its_posting_job(self):
+        self.environment()
+        first = self.start()
+        self.finish_deploy()
+        self.run_job("after")
+        second = self.start()
+        row = ActionDeployment.objects.get(job=self.job(first))
+        status = {
+            "repo": self.repo_row,
+            "deployment_id": row.pk,
+            "run": first.run,
+            "environment": row.environment_name,
+            "state": "success",
+        }
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionDeploymentStatus.objects.create(**status, job=self.job(second))
+        ActionDeploymentStatus.objects.create(**status, job=self.job(first, "after"))
+
+    def test_history_ignores_statuses_of_other_runs(self):
+        self.environment()
+        earlier = self.start()
+        self.finish_deploy()
+        self.run_job("after")
+        attempt = self.start()
+        row = ActionDeployment.objects.get(job=self.job(attempt))
+        # Before 0038 the compatibility API stored statuses for any deployment ID; such a row can
+        # name a deployment created later by another run. The trigger refuses it today, so it is
+        # dropped for this transaction only.
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("DROP TRIGGER action_deployment_status_insert")
+            ActionDeploymentStatus.objects.create(
+                repo=self.repo_row, deployment_id=row.pk, run=earlier.run, job=self.job(earlier),
+                environment="production", state="failure",
+            )
+            self.assertEqual(self.states(row.pk), ["queued"])
+            transaction.set_rollback(True)
+        self.assertEqual(ActionDeploymentStatus.objects.count(), 0)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionDeploymentStatus.objects.create(
+                repo=self.repo_row, deployment_id=row.pk, run=earlier.run, job=self.job(earlier),
+                environment="production", state="failure",
+            )
 
     def test_the_url_closes_when_the_job_finishes(self):
         self.environment()

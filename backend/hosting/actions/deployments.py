@@ -11,6 +11,7 @@ reconciler, decisions, invalidation) produces the right end state without its ow
 import re
 from urllib.parse import urlsplit
 
+from django.db.models import Q
 from django.utils import timezone
 
 from ..api import newest
@@ -50,17 +51,24 @@ def create(job, gate, now):
 
 def acceptable_url(raw):
     """`raw` if it is a URL the deployment may show, else None: at most 512 characters of HTTPS,
-    or HTTP on a loopback host, with no whitespace or control characters."""
+    or HTTP on a loopback host, with no whitespace or control characters.
+
+    Every URL accepted here must also pass the SQL check in migration 0038, which compares the
+    scheme and loopback host case-sensitively and allows only `:` or `/` after a loopback host;
+    a URL the database refuses would otherwise fail the job's completion instead of being dropped.
+    """
     if not isinstance(raw, str) or not raw or len(raw) > ACTION_DEPLOYMENT_URL_CHARS or _UNSAFE.search(raw):
         return None
     try:
         parts = urlsplit(raw)
     except ValueError:
         return None
-    if parts.scheme == "https" and parts.hostname:
+    if raw.startswith("https://") and parts.hostname:
         return raw
-    if parts.scheme == "http" and parts.hostname in _LOOPBACK and raw.startswith(f"http://{parts.hostname}"):
-        return raw
+    if parts.scheme == "http" and parts.hostname in _LOOPBACK:
+        prefix = f"http://{parts.hostname}"
+        if raw == prefix or (raw.startswith(prefix) and raw[len(prefix)] in ":/"):
+            return raw
     return None
 
 
@@ -82,18 +90,35 @@ def _started_at(deployment):
 
 
 def _successor(deployment):
-    """The first later deployment to the same environment name that succeeded, or None."""
+    """The deployment to the same environment name whose success came next after this one's,
+    or None. Completion order decides, not creation order: of two overlapping deployments the
+    one that finished last is the one serving the environment."""
+    finished = deployment.job.finished_at
     return (
         ActionDeployment.objects.filter(
+            Q(job__finished_at__gt=finished) | Q(job__finished_at=finished, pk__gt=deployment.pk),
             repo_id=deployment.repo_id,
             environment_key=deployment.environment_key,
-            pk__gt=deployment.pk,
             job__status="succeeded",
         )
         .select_related("job")
-        .order_by("pk")
+        .order_by("job__finished_at", "pk")
         .first()
     )
+
+
+def _released_at(gate, job):
+    """When the gate let the job go, or None if it never did before the job ended.
+
+    The evidence survives invalidation, which changes only the gate's status: a gate that needed
+    no review was approved when it opened, and a reviewed one carries its decision. A rejected,
+    expired or still pending gate released nothing, and a release due after the job ended (a timer
+    outlived by a cancellation) never happened.
+    """
+    if gate.status not in ("approved", "invalidated") or (gate.needs_review and gate.decided_at is None):
+        return None
+    released = max(gate.release_at, gate.decided_at) if gate.decided_at else gate.release_at
+    return released if released <= (job.finished_at or timezone.now()) else None
 
 
 def history(deployment):
@@ -115,12 +140,14 @@ def history(deployment):
 
     waits = gate.needs_review or gate.release_at > gate.created_at
     add("waiting" if waits else "queued", gate.created_at)
-    released = max(gate.release_at, gate.decided_at) if gate.decided_at else gate.release_at
-    if waits and gate.status == "approved" and released <= timezone.now():
+    if waits and (released := _released_at(gate, job)):
         add("queued", released)
     if started := _started_at(deployment):
         add("in_progress", started)
-    for row in ActionDeploymentStatus.objects.filter(repo_id=deployment.repo_id, deployment_id=deployment.pk):
+    posted = ActionDeploymentStatus.objects.filter(
+        repo_id=deployment.repo_id, deployment_id=deployment.pk, run_id=job.attempt.run_id
+    )
+    for row in posted.order_by("pk"):
         add(row.state, row.created_at, row.description, environment_url="", log_url=row.target_url, source="job")
     if job.status in END_STATES and job.finished_at is not None:
         add(END_STATES[job.status], job.finished_at, job.reason, environment_url=deployment.url)
