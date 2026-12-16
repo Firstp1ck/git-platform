@@ -864,3 +864,84 @@ def evaluate_condition(if_expr, contexts, functions):
             return False
     result = _eval(tree, contexts, functions)
     return truthy(list(result) if isinstance(result, _Filtered) else result)
+
+
+# --------------------------------------------------------------------------- secret references
+
+class SecretAccessError(ExpressionError):
+    """`secrets` is used other than as `secrets.NAME` or `secrets['NAME']`."""
+
+
+class _AnyName:
+    """Accepts every context and host function name, so a scan needs no context values."""
+
+    def __contains__(self, name):
+        return True
+
+
+def _collect_secrets(node, names):
+    kind = node[0]
+    if kind == "context":
+        if node[1].lower() == "secrets":
+            raise SecretAccessError("the secrets context can only be read as secrets.NAME")
+    elif kind == "index":
+        target, idx = node[1], node[2]
+        if target[0] == "context" and target[1].lower() == "secrets":
+            if idx[0] != "literal" or not isinstance(idx[1], str):
+                raise SecretAccessError("the secrets context can only be read as secrets.NAME")
+            names.add(idx[1].upper())
+            return
+        _collect_secrets(target, names)
+        if idx[0] != "star":
+            _collect_secrets(idx, names)
+    elif kind in ("group", "not"):
+        _collect_secrets(node[1], names)
+    elif kind in ("logical", "call"):
+        for arg in node[2]:
+            _collect_secrets(arg, names)
+    elif kind == "binary":
+        _collect_secrets(node[2], names)
+        _collect_secrets(node[3], names)
+
+
+def _expression_secrets(body, names):
+    try:
+        parser = _Parser(_lex(body), (), _AnyName())
+        parser.contexts = _AnyName()
+        tree = parser.parse()
+    except SecretAccessError:
+        raise
+    except ExpressionError:
+        # The step fails on this span when it evaluates it, so it can read no secret.
+        return
+    _collect_secrets(tree, names)
+
+
+def secret_names(text):
+    """Upper-cased secret names that the `${{ }}` spans of a template read.
+
+    The job receives only the secrets named here, so any other use of `secrets` (the whole
+    object, a computed index, `*`) raises SecretAccessError instead of evaluating to less than
+    the author meant.
+    """
+    names = set()
+    if not isinstance(text, str) or "${{" not in text:
+        return names
+    try:
+        spans = list(_template_spans(text))
+    except ExpressionError:
+        return names
+    for _start, _end, body in spans:
+        _expression_secrets(body, names)
+    return names
+
+
+def condition_secret_names(if_expr):
+    """Secret names an `if:` reads; the caller refuses any, since GitHub does not allow them."""
+    names = set()
+    try:
+        body = condition_body(if_expr)
+    except ExpressionError:
+        return names
+    _expression_secrets(body, names)
+    return names

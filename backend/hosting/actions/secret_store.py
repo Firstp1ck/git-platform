@@ -36,11 +36,12 @@ from ..models import (
     ACTION_SECRET_NONCE_BYTES,
     ACTION_SECRETS_PER_SCOPE,
     ACTION_VARIABLE_VALUE_BYTES,
+    ActionEnvironmentGate,
     ActionEnvironmentSecret,
     ActionSecret,
     ActionSettingsClock,
 )
-from . import environments
+from . import environments, grants
 from . import variables as repo_variables
 from .variables import next_revision
 
@@ -153,6 +154,52 @@ def decrypt(keys, row):
     InvalidTag when the row's ciphertext does not belong to its identity and version."""
     key = keys.keys[row.key_id]
     return AESGCM(key).decrypt(bytes(row.nonce), bytes(row.ciphertext), _row_aad(row)).decode()
+
+
+UNAVAILABLE = "secrets_unavailable"
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """The secrets a job's permit carries, or why the job may not launch (`refused`)."""
+
+    values: dict
+    refused: str | None = None
+
+
+def deliver(job):
+    """Decrypt the secrets a job's plan names, for its launch permit.
+
+    The caller has rechecked the job's authority and environment gate in the same transaction,
+    so the gate's environment is at its approved revision. An environment secret overrides a
+    repository secret of the same name; a name with neither is left out and reads as empty. A
+    fork run gets none. A key file problem or a secret that no longer decrypts refuses the
+    launch instead of handing the job an empty value.
+    """
+    names = list((job.plan or {}).get("secrets") or [])
+    if not names or (job.plan or {}).get("event_trust") == grants.UNTRUSTED_FORK:
+        return Delivery({})
+    if grants.untrusted_run(job.attempt.run):
+        return Delivery({})
+    try:
+        keys = load_keys()
+    except Problem:
+        return Delivery({}, UNAVAILABLE)
+    rows = {}
+    rows.update((r.name, r) for r in ActionSecret.objects.filter(repo_id=job.repo_id, name__in=names))
+    environment_pk = ActionEnvironmentGate.objects.filter(job_id=job.pk).values_list("environment_pk", flat=True).first()
+    if environment_pk is not None:
+        environment_rows = ActionEnvironmentSecret.objects.filter(
+            environment_id=environment_pk, repo_id=job.repo_id, name__in=names
+        )
+        rows.update((r.name, r) for r in environment_rows)
+    values = {}
+    for name, row in sorted(rows.items()):
+        try:
+            values[name] = decrypt(keys, row)
+        except (KeyError, InvalidTag, UnicodeDecodeError):
+            return Delivery({}, UNAVAILABLE)
+    return Delivery(values)
 
 
 def submission_digest_value(keys, data):

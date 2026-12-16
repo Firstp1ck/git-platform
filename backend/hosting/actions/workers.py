@@ -27,7 +27,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, cache_store, concurrency, environments, graph, grants, validator
+from . import admission, cache_store, concurrency, environments, graph, grants, secret_store, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -605,6 +605,20 @@ def issue_permit(supervisor, claim_id, *, message_id):
             attempt_id = claim.job.attempt_id
             transaction.on_commit(lambda: graph.advance_quietly(attempt_id))
             deferred_error = Problem(409, "actions_permit_denied", f"Launch permit denied ({refused}).")
+        elif (delivery := secret_store.deliver(claim.job)).refused is not None:
+            # Same ending as a refused recheck: the job fails before any credential is issued.
+            grants.revoke_claim_grants(claim, delivery.refused)
+            claim.status = "cancelled"
+            claim.reason = delivery.refused
+            claim.finished_at = now
+            claim.save(update_fields=["status", "reason", "finished_at"])
+            # The approval itself still holds, so an approved gate stays approved.
+            environments.fail(claim.job, delivery.refused, now, status="approved")
+            attempt_id = claim.job.attempt_id
+            transaction.on_commit(lambda: graph.advance_quietly(attempt_id))
+            deferred_error = Problem(
+                409, "actions_permit_denied", f"Launch permit denied ({delivery.refused})."
+            )
         elif claim.permit_id is not None:
             # All current authority/pool/policy checks passed; safe to replay unconsumed permit.
             # Only token digests are stored, so a replay rotates to fresh grants (revoking the
@@ -616,7 +630,7 @@ def issue_permit(supervisor, claim_id, *, message_id):
                 "job_digest": claim.job_digest,
                 "lease_expires_at": claim.lease_expires_at,
                 "replayed": True,
-                "grants": _permit_grants(claim),
+                "grants": _permit_grants(claim, delivery.values),
             }
         else:
             permit_id = secrets.token_hex(16)
@@ -641,7 +655,7 @@ def issue_permit(supervisor, claim_id, *, message_id):
                 "job_digest": claim.job_digest,
                 "lease_expires_at": claim.lease_expires_at,
                 "replayed": False,
-                "grants": _permit_grants(claim),
+                "grants": _permit_grants(claim, delivery.values),
             }
 
     if deferred_error is not None:
@@ -649,7 +663,8 @@ def issue_permit(supervisor, claim_id, *, message_id):
     return response_payload
 
 
-def _permit_grants(claim):
+def _permit_grants(claim, secret_values):
+    """The permit's credentials. Secret values travel only here, never in the plan or claim."""
     issued = grants.issue_claim_grants(
         claim,
         scopes=(claim.job.plan or {}).get("permissions") or grants.DEFAULT_JOB_PERMISSIONS,
@@ -663,6 +678,7 @@ def _permit_grants(claim):
         "runtime_token": issued["runtime_token"],
         "runtime_token_expires_at": issued["runtime_grant"].expires_at.isoformat(),
         "scopes": issued["api_grant"].scopes,
+        "secrets": secret_values,
     }
 
 

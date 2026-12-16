@@ -36,6 +36,7 @@ from ..models import (
     ActionEnvironmentVariable,
     ActionJob,
     ActionRun,
+    ActionSecret,
     MergePolicy,
     Repository,
     User,
@@ -416,8 +417,9 @@ def admits(env, repo, ref):
 
 def binding(job, env):
     """Digest of everything an approval covers: the job row, its attempt and run, and the
-    environment revision. The job digest already covers the plan, its `needs` values, inputs,
-    requested permissions and `github` context."""
+    environment revision, plus the versions of the repository secrets the job reads. The job
+    digest already covers the plan, its `needs` values, inputs, requested permissions, `github`
+    context and secret names."""
     attempt = job.attempt
     run = attempt.run
     facts = {
@@ -441,6 +443,13 @@ def binding(job, env):
         "matrix_key": job.matrix_key,
         "job_digest": job.job_digest,
     }
+    names = (job.plan or {}).get("secrets")
+    if names:
+        # Environment secrets advance the revision above; repository secrets have their own
+        # versions, so rotating one after approval invalidates it too. Only jobs that read
+        # secrets carry the field, which keeps the digests of other gates unchanged.
+        versions = dict(ActionSecret.objects.filter(repo_id=job.repo_id, name__in=names).values_list("name", "version"))
+        facts["secrets"] = {name: versions.get(name) for name in names}
     return validator.sha256_bytes(validator.canonical_json(facts).encode("utf-8"))
 
 

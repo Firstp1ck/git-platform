@@ -18,6 +18,7 @@ from ..errors import Problem, invalid, missing
 from ..membership import log
 from ..models import ActionAttemptGraph as graph_model
 from ..models import (
+    ACTION_SECRETS_PER_SCOPE,
     ActionAttempt,
     ActionCallInstance,
     ActionJob,
@@ -27,7 +28,7 @@ from ..models import (
     ActionRun,
     Repository,
 )
-from . import admission, bundles, definitions, grants, graph, manifest, variables
+from . import admission, bundles, definitions, expressions, grants, graph, manifest, variables
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
 SUPPORTED_M2_SHELLS = ("sh", "bash")
@@ -365,6 +366,9 @@ def build_job_plan(
             "egress_policy": pool.egress_policy,
         },
     }
+    names = _secret_names(jp, steps)
+    if names:
+        plan["secrets"] = names
     if jp.get("environment"):
         plan["environment"] = jp["environment"]
         # Both are part of the job digest, so an approval covers the URL template and whether
@@ -373,6 +377,41 @@ def build_job_plan(
         if isinstance(jp.get("environment_url"), str):
             plan["environment_url"] = jp["environment_url"]
     return runner_label, plan
+
+
+# An environment and the repository each hold at most 100 secrets.
+MAX_JOB_SECRETS = 2 * ACTION_SECRETS_PER_SCOPE
+
+
+def _secret_names(jp, steps):
+    """Sorted secret names the job's templates read; `GITHUB_TOKEN` is the job token, not stored.
+
+    Only template fields are scanned, never event data, which can hold `${{` text of its own.
+    """
+    port = expressions.module()
+    texts = [*(jp.get("env") or {}).values(), *(jp.get("outputs") or {}).values()]
+    conditions = [jp.get("if_expr")]
+    for step in steps:
+        texts += [step.get("run"), step.get("name"), step.get("working_directory")]
+        texts += [*(step.get("env") or {}).values(), *(step.get("with_inputs") or {}).values()]
+        conditions.append(step.get("if_expr"))
+    names = set()
+    try:
+        for text in texts:
+            names |= port.secret_names(text)
+        read_in_condition = any(port.condition_secret_names(c) for c in conditions if c is not None)
+    except port.SecretAccessError:
+        raise Problem(
+            400,
+            "actions_secrets_dynamic",
+            f"Job {jp['id']!r} reads the secrets context other than as secrets.NAME.",
+        ) from None
+    if read_in_condition:
+        raise Problem(400, "actions_secrets_condition", f"Job {jp['id']!r} reads secrets in an if: condition.")
+    names.discard("GITHUB_TOKEN")
+    if len(names) > MAX_JOB_SECRETS:
+        raise Problem(400, "actions_secrets_too_many", f"Job {jp['id']!r} reads more than {MAX_JOB_SECRETS} secrets.")
+    return sorted(names)
 
 
 class _TemplateBuilder:
