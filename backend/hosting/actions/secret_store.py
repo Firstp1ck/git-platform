@@ -20,9 +20,7 @@ import hmac
 import json
 import os
 import re
-import stat
 from dataclasses import dataclass
-from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -41,14 +39,12 @@ from ..models import (
     ActionSecret,
     ActionSettingsClock,
 )
-from . import environments, grants
+from . import environments, grants, keyfile
 from . import variables as repo_variables
 from .variables import next_revision
 
-KEY_FILE_BYTES = 64 * 1024
 MAX_KEYS = 16
 REWRAP_BATCH = 100
-_KEY_ID = re.compile(r"[a-z0-9-]{1,32}\Z")
 _VERSION = re.compile(r"(0|[1-9][0-9]{0,18})\Z")
 _AAD_LABEL = "git-platform/actions-secret/v1"
 _RECEIPT_LABEL = b"git-platform/actions-secret-receipt/v1\0"
@@ -69,14 +65,6 @@ def _key_file_problem(detail):
     return Problem(503, "actions_secrets_key_file", detail)
 
 
-def _unique_members(pairs):
-    """A JSON object, refusing duplicate names so no reader can pick a different key."""
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ValueError("duplicate member name")
-    return data
-
-
 def load_keys():
     """Read and check the operator's key file; 503 when absent, unsafe or malformed."""
     configured = settings.ACTIONS_SECRET_KEYS
@@ -86,42 +74,9 @@ def load_keys():
             "actions_secrets_unconfigured",
             "Actions secrets need a key file; the operator sets GIT_PLATFORM_ACTIONS_SECRET_KEYS.",
         )
-    path = Path(configured)
-    if not path.is_absolute() or path.resolve().is_relative_to(settings.DATA):
-        raise _key_file_problem("The secret key file must be an absolute path outside the data directory.")
-    try:
-        # Non-blocking, so a FIFO or device at the path fails the regular-file check below
-        # instead of holding the request's write transaction open.
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-    except OSError:
-        raise _key_file_problem("The secret key file cannot be opened.") from None
-    try:
-        # Checked on the descriptor before fdopen, which raises IsADirectoryError for a directory.
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise _key_file_problem(
-                "The secret key file must be a regular file owned by the service account, without "
-                "group or other permissions."
-            )
-        with os.fdopen(fd, "rb", closefd=False) as handle:
-            raw = handle.read(KEY_FILE_BYTES + 1)
-    finally:
-        os.close(fd)
-    if len(raw) > KEY_FILE_BYTES:
-        raise _key_file_problem("The secret key file is too large.")
-    try:
-        data = json.loads(raw, object_pairs_hook=_unique_members)
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise _key_file_problem("The secret key file is not JSON with unique member names.") from None
-    if not isinstance(data, dict) or set(data) != {"active", "keys"}:
-        raise _key_file_problem('The secret key file holds exactly "active" and "keys".')
-    active, entries = data["active"], data["keys"]
-    if not isinstance(entries, dict) or not 1 <= len(entries) <= MAX_KEYS:
-        raise _key_file_problem(f'"keys" maps 1 to {MAX_KEYS} key IDs to keys.')
+    active, entries = keyfile.read(configured, "secret key file", _key_file_problem, max_keys=MAX_KEYS)
     keys = {}
     for key_id, encoded in entries.items():
-        if not _KEY_ID.match(key_id) or not isinstance(encoded, str):
-            raise _key_file_problem("Key IDs hold 1 to 32 of a-z, 0-9 and -; keys are base64 strings.")
         try:
             key = base64.b64decode(encoded, validate=True)
         except (binascii.Error, ValueError):
@@ -129,8 +84,6 @@ def load_keys():
         if len(key) != 32:
             raise _key_file_problem("Each key holds 32 bytes.")
         keys[key_id] = key
-    if not isinstance(active, str) or active not in keys:
-        raise _key_file_problem('"active" names one of the keys.')
     return Keys(active, keys)
 
 

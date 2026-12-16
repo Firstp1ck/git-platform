@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-8"
+MANIFEST_VERSION = "m8-9"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -226,12 +226,13 @@ CAPABILITIES = (
             "environment values override repository values, and runs from forks receive none. Values are "
             "masked in logs, and an output that contains one is dropped. Reading the whole secrets object "
             "or a computed name is refused at dispatch. A called workflow reads only the secrets its "
-            "caller passes. OIDC is not supported yet. Protected environments "
+            "caller passes. The OIDC issuer serves discovery and RS256 signing keys from an operator key "
+            "file; jobs cannot request identity tokens yet. Protected environments "
             "are listed as deployments.protected_environments."
         ),
         "evidence": (
             "backend/hosting/tests/test_actions_m7_secrets.py, backend/hosting/tests/test_actions_m7_secret_delivery.py, "
-            "backend/hosting/tests/test_actions_m7_secret_executor.py"
+            "backend/hosting/tests/test_actions_m7_secret_executor.py, backend/hosting/tests/test_actions_m7_oidc.py"
         ),
         "target_milestone": "M7",
     },

@@ -1,0 +1,80 @@
+"""Report on and rotate the signing keys of Actions job identity tokens.
+
+`status` lists key IDs, the active key and RFC 7638 thumbprints, never key material. `add KID`
+generates a 3072-bit RSA key; it becomes active only when it is the first key, so verifiers can
+fetch it from JWKS before it signs anything. `activate KID` makes a published key sign new
+tokens. `remove KID` drops a key that no longer signs, which invalidates its tokens once
+verifiers refresh JWKS; wait until its last token has expired (5 minutes) before removing it.
+"""
+
+import json
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from hosting.actions import keyfile, oidc
+from hosting.errors import Problem
+
+
+class Command(BaseCommand):
+    help = "Report (status) or rotate (add, activate, remove) Actions OIDC signing keys."
+
+    def add_arguments(self, parser):
+        parser.add_argument("action", choices=("status", "add", "activate", "remove"))
+        parser.add_argument("kid", nargs="?", help="Key ID: 1 to 32 of a-z, 0-9 and -.")
+
+    def handle(self, *args, **options):
+        action, kid = options["action"], options["kid"]
+        if action == "status":
+            keys = self._load()
+            summary = {
+                "active": keys.active,
+                "keys": [{"kid": k, "thumbprint": oidc.thumbprint(keys.keys[k])} for k in sorted(keys.keys)],
+            }
+            self.stdout.write(json.dumps(summary))
+            return
+        if not kid or not keyfile.KEY_ID.match(kid):
+            raise CommandError("Give a key ID of 1 to 32 of a-z, 0-9 and -.")
+        if not settings.ACTIONS_OIDC_KEYS:
+            raise CommandError("Set GIT_PLATFORM_ACTIONS_OIDC_KEYS to the key file path first.")
+        try:
+            path = keyfile.checked_path(settings.ACTIONS_OIDC_KEYS, "OIDC key file", oidc.key_file_problem)
+        except Problem as problem:
+            raise CommandError(problem.detail) from None
+        if action == "add" and not path.exists() and not path.is_symlink():
+            keyfile.write(path, kid, {kid: oidc.new_key_pem()})
+            self.stdout.write(json.dumps({"added": kid, "active": kid}))
+            return
+        active, entries = self._entries()
+        if action == "add":
+            if kid in entries:
+                raise CommandError(f"Key {kid} already exists.")
+            if len(entries) >= oidc.MAX_KEYS:
+                raise CommandError(f"The key file holds at most {oidc.MAX_KEYS} keys; remove one first.")
+            entries[kid] = oidc.new_key_pem()
+        elif kid not in entries:
+            raise CommandError(f"Key {kid} is not in the key file.")
+        elif action == "activate":
+            active = kid
+        elif kid == active:
+            raise CommandError("The active key cannot be removed; activate another key first.")
+        else:
+            del entries[kid]
+        keyfile.write(path, active, entries)
+        self.stdout.write(json.dumps({action if action != "add" else "added": kid, "active": active}))
+
+    def _load(self):
+        try:
+            return oidc.load_keys()
+        except Problem as problem:
+            raise CommandError(problem.detail) from None
+
+    def _entries(self):
+        """The current file's PEM entries, after the same checks the server applies."""
+        self._load()
+        try:
+            return keyfile.read(
+                settings.ACTIONS_OIDC_KEYS, "OIDC key file", oidc.key_file_problem, max_keys=oidc.MAX_KEYS
+            )
+        except Problem as problem:
+            raise CommandError(problem.detail) from None

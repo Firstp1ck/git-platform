@@ -15,12 +15,12 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `actions.js_and_composite_runtime` | `limited` | Reviewed local and mirrored JS (`node20`/`node24`) and composite actions (`pre`/`main`/`post`), post-checkout local tree digest verification, scoped smart-HTTP Git (`/_actions/git/`), short-lived `GITHUB_TOKEN`/transfer grants, and bounded local REST (`/_actions/api/v3/`) & GraphQL (`/_actions/graphql`). Hardcoded GitHub endpoints are blocked by default. | M4 |
 | `graph.jobs_and_matrix` | `limited` | Multi-job graphs with `needs`, job-level `if`, job `outputs`, `continue-on-error`, and static or dynamic (`fromJSON`) matrices with `include`/`exclude`, `fail-fast`, and `max-parallel`. Limits: 256 jobs per workflow, 256 cells per matrix (checked before expansion), 512 jobs per run attempt, 960 KiB of JSON-encoded outputs per job, 1 MiB of `needs` context per job. Reruns of the whole graph, selected jobs or failed jobs, with the other finished jobs reused. | M5 |
 | `graph.concurrency` | `limited` | Workflow- and job-level `concurrency` groups per repository, compared case-insensitively, with `cancel-in-progress` and `queue: single` or `queue: max`. Limits: 400 characters per group, 100 pending entries per `max` queue, 6 hours pending. Groups on reusable workflow call jobs are not yet supported. | M5 |
-| `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. Remote reusable workflows, `secrets:`, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
+| `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. A call passes secrets with `secrets: inherit` or a mapping of exact `secrets.NAME` values (see [Reusable workflows](#reusable-workflows)). Remote reusable workflows, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API, and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
 | `contexts.repository_variables` | `limited` | Repository variables in the `vars` context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment variables override them in jobs that name the environment (see `deployments.protected_environments`). Owner-level variables are not available. | M7 |
 | `deployments.protected_environments` | `limited` | Jobs naming a literal environment wait for its rules: up to 6 reviewers (one approval, never from the person who started the run), a wait timer up to 43,200 minutes, and all, protected or selected branch policies. No administrator override; approvals expire after 30 days, and a change to the environment fails waiting jobs. Environments must exist first. Environment variables (100 and 256 KiB per environment) override repository variables in the job's `env` and steps. Environment secrets override repository secrets. Deployment records and `url` are described under [Environments](#environments). Environment expressions are not supported. | M7 |
-| `security.secrets_environments_oidc` | `limited` | Administrators store and rotate encrypted repository and environment secrets, and jobs read the ones they name through the `secrets` context (see [Secrets](#secrets)). Passing secrets to reusable workflows and OIDC are not supported yet. Protected environments are listed as `deployments.protected_environments`. | M7 |
+| `security.secrets_environments_oidc` | `limited` | Administrators store and rotate encrypted repository and environment secrets, and jobs read the ones they name through the `secrets` context (see [Secrets](#secrets)), including through reusable workflow calls. The OIDC issuer publishes discovery and signing keys (see [Job identity tokens](#job-identity-tokens)); jobs cannot request tokens yet. Protected environments are listed as `deployments.protected_environments`. | M7 |
 | `checks.required_and_forks` | `limited` | Protected branch rules can require Actions jobs (see Required Actions jobs), and queue-only rules can require them to pass on the exact merge commit through `merge_group` (see Queue checks). A member can approve a fork pull request's revision to run once as an untrusted run on isolated pools (see Fork pull requests). Queue checks for fork pull requests, Hybrid repositories and multi-pull-request batches are not supported yet. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
 
@@ -169,6 +169,27 @@ To rotate keys:
 3. Run `manage.py actions_secrets status`. When it shows no secret under the old key, remove that key from the file.
 
 `status` also lists secrets whose key is no longer in the file. Those values are lost. An administrator writes each one again at its current version, which needs no decryption, or deletes it.
+
+### Job identity tokens
+
+The installation is an OpenID Connect issuer, so a cloud provider or a deployment receiver can trust a job by its signed identity instead of a stored secret. Jobs cannot request tokens yet; this section covers the issuer and its keys.
+
+- The issuer is `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc`. Without an HTTPS origin, the issuer routes answer `503 actions_oidc_unconfigured`. The issuer never claims to be GitHub, so a verifier must be configured to trust this installation explicitly.
+- `GET /_actions/oidc/.well-known/openid-configuration` returns the discovery document and `GET /_actions/oidc/jwks` the public signing keys. Both are public.
+- Tokens are RS256 JWTs signed with 3072- or 4096-bit RSA keys.
+
+#### OIDC key file
+
+The operator sets `GIT_PLATFORM_ACTIONS_OIDC_KEYS` to the absolute path of a JSON file outside `GIT_PLATFORM_DATA`, `{"active": KID, "keys": {KID: PEM}}`, where each value is an unencrypted PKCS#8 RSA private key. The file follows the rules of the secret key file: a regular file owned by the service account with no group or other permissions, read on each use, refused whole when malformed (`503 actions_oidc_key_file`), and holding at most 4 keys. Back it up separately from the data directory.
+
+`manage.py actions_oidc` manages the file without showing key material:
+
+- `add KID` generates a 3072-bit key. It becomes active only when it is the first key in the file.
+- `activate KID` makes a key sign new tokens.
+- `remove KID` drops a key that is not active.
+- `status` prints the key IDs, the active key and each key's RFC 7638 thumbprint.
+
+To rotate keys, `add` a new key, wait until verifiers have refreshed their copy of the JWKS, `activate` it, then `remove` the old key once the last token it signed has expired. Removing a key invalidates its tokens as soon as verifiers refresh the JWKS.
 
 ### Environments
 

@@ -29,7 +29,7 @@ from . import (
     transport,
 )
 from .access import SLUG
-from .actions import artifact_rpc, cache_rpc
+from .actions import artifact_rpc, cache_rpc, oidc
 from .actions import twirp as actions_twirp
 from .actions import environments as actions_environments
 from .actions import variables as actions_variables
@@ -329,6 +329,8 @@ urlpatterns = [
     ),
     re_path(r"^_actions/api/v3/(?P<rest>.*)\Z", actions_compat.rest_unsupported),
     path("_actions/graphql", actions_compat.graphql_endpoint),
+    path("_actions/oidc/.well-known/openid-configuration", oidc.discovery_view),
+    path("_actions/oidc/jwks", oidc.jwks_view),
     path("_actions/runtime/grants/renew", actions_compat.runtime_renew_transfer_grant),
     re_path(
         r"^_actions/runtime/bundles/(?P<digest_hex>[0-9a-f]{64})\Z",

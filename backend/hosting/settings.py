@@ -111,3 +111,6 @@ if not 1 <= ACTIONS_LOG_DAYS <= 365:
 # ciphertext. It is read on each use, never at startup: a missing or bad file disables secret
 # writes instead of the server.
 ACTIONS_SECRET_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_SECRET_KEYS", "")
+# The OIDC signing key file follows the same rules: outside DATA, read on each use, and a missing
+# or bad file disables job identity tokens instead of the server.
+ACTIONS_OIDC_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_OIDC_KEYS", "")
