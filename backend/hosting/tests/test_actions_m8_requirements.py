@@ -2,6 +2,7 @@
 
 import itertools
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connection, transaction
@@ -10,13 +11,16 @@ from django.test import override_settings
 from hosting.actions import events as actions_events
 from hosting.actions import graph, requirements, validator
 from hosting.models import (
+    ActionEvent,
     ActionJob,
     ActionRequirements,
     ActionRun,
+    MergeAttempt,
     MergePolicy,
     Pull,
     Repository,
 )
+from hosting.publication import Publication, locked
 
 from . import test_actions_m5 as m5
 from . import test_actions_m5_reruns as reruns
@@ -287,6 +291,103 @@ class RequiredJobsTests(RequiredJobsCase):
         resp = self.post(self.owner, self.detail + "/merge", method="merge", request_id=key(), generation="1", **self.revision())
         self.assertEqual(resp.status_code, 200, resp.content)
 
+    def test_a_pin_for_another_pair_does_not_relabel_a_run(self):
+        # Two processors can resolve one event around a head move: the loser leaves a pin for the
+        # new pair on the event whose run tested the old pair.
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        event = ActionEvent.objects.get(pk=int(run.event_key.removeprefix("event:")))
+        self.push_head()
+        with locked(Repository.objects.get(pk=self.repo_row.pk)) as work:
+            resolved = actions_events._resolve_event_source(work, event)
+        self.assertTrue(resolved["ok"])
+        self.assertNotEqual(resolved["source_commit"], run.source_commit)
+        self.assertEqual(self.items(), [("test", "missing", "no_run_for_revision")])
+        self.assertIn("checks_required", self.blockers())
+        self.error(
+            self.post(self.owner, self.detail + "/merge", method="merge", request_id=key(), generation="1", **self.revision()),
+            409,
+            "merge_blocked",
+        )
+
+    def test_a_partial_rerun_blocks_until_it_finishes(self):
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        self.assertEqual(self.blockers(), [])
+        self.assertEqual(self.rerun(run.attempts.get(), jobs=["lint"]).status_code, 200)
+        # The new attempt starts with copies of the successful test cells.
+        self.assertEqual(self.items(), [("test", "pending", "waiting_for_jobs")])
+        self.assertIn("checks_required", self.blockers())
+        self.run_jobs()
+        self.assertEqual(self.items(), [("test", "success", "")])
+        self.assertEqual(self.blockers(), [])
+
+    def test_a_cancelled_partial_rerun_blocks(self):
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        self.assertEqual(self.rerun(run.attempts.get(), jobs=["lint"]).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.post(self.owner, f"{self.actions_url}/runs/{run.pk}/cancel", request_id=key())
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(run.attempts.order_by("-attempt_number").first().status, "cancelled")
+        self.assertEqual(self.items(), [("test", "cancelled", "attempt_cancelled")])
+        self.assertIn("checks_required", self.blockers())
+
+    def test_an_attempt_left_for_recovery_blocks(self):
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        latest = run.attempts.get()
+        policy = requirements._latest_policy(self.repo_row, PATH)
+        self.assertEqual(requirements._verdict(latest, policy, "test")[:2], ("success", ""))
+        # Status guards keep a finished attempt from moving back, so the verdict is asked directly.
+        for status, verdict in (
+            ("recovery_required", "failure"),
+            ("invalidated", "failure"),
+            ("rejected", "failure"),
+            ("cancelled", "cancelled"),
+            ("cancelling", "pending"),
+            ("pending", "pending"),
+        ):
+            latest.status = status
+            with self.subTest(status=status):
+                self.assertEqual(requirements._verdict(latest, policy, "test")[0], verdict)
+
+    def test_copies_of_cells_from_an_older_policy_are_stale(self):
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        self.approve(PATH, self.commit, version=1)
+        self.assertEqual(self.items(), [("test", "stale", "policy_changed")])
+        self.assertEqual(self.rerun(run.attempts.get(), jobs=["lint"]).status_code, 200)
+        self.run_jobs()
+        latest = run.attempts.order_by("-attempt_number").first()
+        self.assertEqual(latest.status, "succeeded")
+        self.assertNotEqual(latest.policy_id, run.attempts.get(attempt_number=1).policy_id)
+        self.assertEqual(self.items(), [("test", "stale", "policy_changed")])
+        self.assertIn("checks_required", self.blockers())
+
+    def test_the_final_check_sees_evidence_change_after_preparation(self):
+        self.require_ok(f"{PATH}:test")
+        run = self.event()
+        self.run_jobs()
+        first = run.attempts.get()
+        prepare = Publication.prepare
+
+        def prepare_then_rerun(work, attempt, revision):
+            prepare(work, attempt, revision)
+            self.assertEqual(self.rerun(first).status_code, 200)
+
+        with patch.object(Publication, "prepare", prepare_then_rerun):
+            resp = self.post(
+                self.owner, self.detail + "/merge", method="merge", request_id=key(), generation="1", **self.revision()
+            )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(MergeAttempt.objects.get(pk=resp.json()["id"]).status, "blocked")
+
     def revision(self):
         revision = self.member.get(self.detail + "/required_jobs").json()["revision"]
         return {"base_oid": revision["base_oid"], "head_oid": revision["head_oid"]}
@@ -387,6 +488,7 @@ class RequiredJobsApiTests(RequiredJobsCase):
             [{"path": ".github/workflows/missing.yml", "job": "test"}],
             [{"path": PATH, "job": 123}],
             [{"path": PATH, "job": "j" * 129}],
+            *([{"path": PATH, "job": job}] for job in ("1bad", "-bad", "/test", "test/", "call//inner", "call/1x", "call/-x")),
             good + good,
             "test",
         ):

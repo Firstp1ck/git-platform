@@ -4,7 +4,8 @@ Summaries, merge acceptance and the final check before publication all call `che
 cannot disagree. A requirement names a workflow path and a stable job ID; every matrix cell of
 that job must have succeeded in the latest attempt of the newest pull_request run for the pull
 request's current generation and exact base and head, admitted under the path's current policy.
-Anything else blocks: no run, a run of another pair, a pending or failed planning record, a
+Anything else blocks: no run, a run of another pair, an unfinished, cancelled or unrecoverable
+attempt, a cell copied from a run under an older policy, a pending or failed planning record, a
 skipped, cancelled or failed cell (including a failure tolerated by `continue-on-error`), a
 result published without authority, or a policy that changed since the run.
 """
@@ -83,46 +84,58 @@ def require(rule, user, data, version):
 
 
 def _runs(repo, pull, revision):
-    """pull_request runs of this generation whose test merge was built from exactly `revision`."""
+    """pull_request runs of this generation that tested the merge built from exactly `revision`.
+
+    An event can hold more than one pin when two processors resolve it around a branch move; only
+    the pin whose commit the run actually tested speaks for that run.
+    """
     events = ActionEvent.objects.filter(
         repo=repo,
         event_name="pull_request",
         pull_number=pull.number,
         pull_generation=pull.lifecycle.generation,
     ).values_list("pk", flat=True)
-    keys = ActionSourcePin.objects.filter(
-        repo=repo,
-        event_id__in=list(events),
-        base_oid=revision["base_oid"],
-        head_oid=revision["head_oid"],
-    ).values_list("event_id", flat=True)
-    return list(
-        ActionRun.objects.filter(
-            repo=repo, event_name="pull_request", event_key__in=[f"event:{pk}" for pk in keys]
-        ).order_by("-number")
+    tested = set(
+        ActionSourcePin.objects.filter(
+            repo=repo,
+            event_id__in=list(events),
+            base_oid=revision["base_oid"],
+            head_oid=revision["head_oid"],
+        ).values_list("event_id", "commit_oid")
     )
+    runs = ActionRun.objects.filter(
+        repo=repo, event_name="pull_request", event_key__in=[f"event:{pk}" for pk, _ in tested]
+    ).order_by("-number")
+    return [run for run in runs if (int(run.event_key.removeprefix("event:")), run.source_commit) in tested]
 
 
 def _verdict(attempt, policy, job):
-    """(status, reason, cells) for one required job in the run's latest attempt."""
+    """(status, reason, cells) for one required job in the run's latest attempt.
+
+    The attempt itself must have finished and not been cancelled or left for recovery, because a
+    partial rerun starts with copies of the jobs it does not repeat. A copied cell counts only if
+    the job it was copied from ran under the current policy.
+    """
     if attempt.policy_id != policy.pk:
         return "stale", "policy_changed", []
-    cells = sorted(attempt.jobs.filter(job_id=job), key=lambda row: row.matrix_key)
+    rows = attempt.jobs.select_related("reused_from__attempt").filter(job_id=job)
+    cells = sorted(rows, key=lambda row: row.matrix_key)
     summary = [
         {"matrix_key": row.matrix_key, "status": row.status, "conclusion": row.conclusion} for row in cells
     ]
+    if attempt.status in ("pending",) + RUNNING:
+        return "pending", attempt.reason or "queued", summary
+    if attempt.status not in ("succeeded", "failed"):
+        return ("cancelled" if attempt.status == "cancelled" else "failure"), f"attempt_{attempt.status}", summary
     if not cells:
-        if attempt.status in ("pending",) + RUNNING:
-            return "pending", attempt.reason or "queued", summary
         return "missing", attempt.reason or "job_not_planned", summary
-    for row in cells:
-        if row.status in RUNNING:
-            return "pending", row.reason, summary
     for row in cells:
         if row.status == "succeeded" and row.published_at is None:
             return "failure", "unverified", summary
         if row.status != "succeeded":
             return {"skipped": "skipped", "cancelled": "cancelled"}.get(row.status, "failure"), row.reason, summary
+        if row.reused_from is not None and row.reused_from.attempt.policy_id != policy.pk:
+            return "stale", "policy_changed", summary
     return "success", "", summary
 
 

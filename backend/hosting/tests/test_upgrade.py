@@ -1283,3 +1283,20 @@ class UpgradeTests(unittest.TestCase):
             )
             self.migrate("hosting", "0040")
             self.assertEqual([name for (name,) in db.execute(names)], expected)
+
+    def test_actions_requirements_grammar_guard_applies_and_reverses(self):
+        self.migrate("hosting", "0040")
+        sql = (
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' "
+            "AND name LIKE 'actions_requirements_%' ORDER BY name"
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            before = list(db.execute(sql))
+            self.migrate("hosting", "0041")
+            after = list(db.execute(sql))
+            self.assertEqual([name for name, _ in after], [name for name, _ in before])
+            for (_, old), (_, new) in zip(before, after, strict=True):
+                self.assertNotIn("'//'", old)
+                self.assertIn("instr(json_extract(e.value, '$.job'), '//')", new)
+            self.migrate("hosting", "0040")
+            self.assertEqual(list(db.execute(sql)), before)

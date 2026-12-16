@@ -1161,6 +1161,15 @@ Verification: 21 deployment tests and an upgrade test for `0039`. 23 mutations w
 
 The upgrade test checks that `0040` reverses only while the table is empty. 41 mutations were caught: each verdict branch, each run filter, the policy checks, parsing and the write, both `review_rules` hooks, and every SQL guard clause. Three checks that other checks made unreachable were removed instead: the run's source commit, the JSON array type and the path's JSON type.
 
+**Review (M8a), round 1.** GPT-6.1 Sol at high effort reviewed `da4291c..6ac375b` and returned BLOCKED with four findings, all accepted and fixed:
+
+1. *A second source pin could vouch for an untested pair.* Two processors resolving one event around a head move can leave the loser's pin for the new pair on the event whose run tested the old pair. The run filter now pairs each event with the commit its pin holds and keeps a run only if it tested that commit; the check removed in M8a as unreachable was reachable through this state.
+2. *Copied cells satisfied the requirement.* A partial rerun starts with copies of the jobs it does not repeat, so a waiting or cancelled rerun passed. The verdict now requires the latest attempt to have finished as `succeeded` or `failed` (an unrelated failed job still leaves a required job's success intact); waiting, cancelled, recovery, invalidated and rejected attempts block. A copied cell counts only if the job it was copied from ran under the current policy, which settles the reviewer's open provenance question.
+3. *The SQL guard accepted job IDs the parser rejects* (`1bad`, `/test`, `test/`, `call//inner`). Migration `0041` replaces both requirement guards with the segment grammar; its reverse restores `0040`'s guards. Rows stored by direct writers before `0041` are not rewritten.
+4. *The final-check test passed with the final check removed.* A new test starts a rerun after the candidate is prepared and expects the merge attempt to be blocked.
+
+Seven tests were added (23 in the file) plus an upgrade test for `0041`. 14 further mutations were caught: the pin pairing, each attempt-state gate and label, the copied-cell policy, every grammar clause and the final authorization.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
