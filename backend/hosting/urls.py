@@ -290,6 +290,10 @@ urlpatterns = [
         {"artifacts": True},
     ),
     re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/artifacts/(?P<artifact_id>{ID})/zip\Z",
+        actions_compat.rest_artifact_zip,
+    ),
+    re_path(
         rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/deployments/(?P<dep_id>{ID})/statuses\Z",
         actions_compat.rest_deployment_statuses,
     ),

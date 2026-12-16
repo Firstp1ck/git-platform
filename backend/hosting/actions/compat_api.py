@@ -11,6 +11,7 @@ import re
 
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from ..access import named
@@ -25,7 +26,7 @@ from ..models import (
     Pull,
     Repository,
 )
-from . import git_compat, grants, sources
+from . import artifact_access, artifact_rpc, git_compat, grants, sources
 
 MAX_PER_PAGE = 100
 DEFAULT_PER_PAGE = 30
@@ -43,6 +44,7 @@ COMPAT_REST_ALLOWLIST = (
     ("GET", "/_actions/api/v3/repos/{owner}/{name}/actions/runs", "actions", "read"),
     ("GET", "/_actions/api/v3/repos/{owner}/{name}/actions/runs/{run_id}", "actions", "read"),
     ("GET", "/_actions/api/v3/repos/{owner}/{name}/actions/runs/{run_id}/artifacts", "actions", "read"),
+    ("GET", "/_actions/api/v3/repos/{owner}/{name}/actions/artifacts/{artifact_id}/zip", "actions", "read"),
     ("GET", "/_actions/api/v3/repos/{owner}/{name}/deployments/{dep_id}/statuses", "deployments", "read"),
     ("POST", "/_actions/api/v3/repos/{owner}/{name}/deployments/{dep_id}/statuses", "deployments", "write"),
 )
@@ -317,7 +319,7 @@ def rest_actions_runs(request, owner, name, run_id=None, artifacts=False):
         if request.method != "GET":
             grant = grants.authenticate_grant(request, kind="api_git")
             return _gh_error(405, "actions_compat_method_not_allowed", "Method not allowed.", grant=grant, request=request)
-        _grant, repo = _resolve_repo_for_grant(
+        grant, repo = _resolve_repo_for_grant(
             request, owner, name, required_scope="actions", required_level="read"
         )
         if run_id is not None:
@@ -325,8 +327,7 @@ def rest_actions_runs(request, owner, name, run_id=None, artifacts=False):
             if run is None:
                 return _gh_error(404, "run_not_found", "Workflow run not found.")
             if artifacts:
-                # Production Actions artifact transfer store lands in M6; return empty verified schema in M4.
-                return _gh_response({"total_count": 0, "artifacts": []})
+                return _run_artifacts(request, grant, owner, name, run)
             return _gh_response(_serialize_action_run(run))
         page, per_page = _parse_pagination(request)
         runs = list(ActionRun.objects.filter(repo=repo).order_by("-id"))
@@ -335,6 +336,84 @@ def rest_actions_runs(request, owner, name, run_id=None, artifacts=False):
             {"total_count": len(runs), "workflow_runs": [_serialize_action_run(r) for r in sliced]},
             headers=headers,
         )
+    except Problem as err:
+        return _gh_error(err.status, err.code, err.detail)
+
+
+def _iso(moment):
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _serialize_artifact(request, owner, name, row):
+    run = row.reservation.job.attempt.run
+    url = request.build_absolute_uri(f"/_actions/api/v3/repos/{owner}/{name}/actions/artifacts/{row.pk}")
+    return {
+        "id": row.pk,
+        "name": row.filename,
+        "size_in_bytes": row.size,
+        "url": url,
+        "archive_download_url": f"{url}/zip",
+        "expired": False,
+        "digest": f"sha256:{row.sha256}",
+        "created_at": _iso(row.reservation.closed_at),
+        "updated_at": _iso(row.reservation.closed_at),
+        "expires_at": _iso(row.expires_at),
+        "workflow_run": {
+            "id": run.pk,
+            "repository_id": run.repo_id,
+            "head_repository_id": run.repo_id,
+            "head_sha": run.source_commit,
+        },
+    }
+
+
+def _run_artifacts(request, grant, owner, name, run):
+    """List `run`'s artifacts readable by `grant` (see `artifact_access`), optionally one `name`.
+
+    A run whose artifacts are not readable at all fails the job instead of listing nothing, so
+    download-artifact cannot succeed without downloading.
+    """
+    page, per_page = _parse_pagination(request)
+    try:
+        rows = artifact_access.run_artifacts(grant, run)
+    except Problem as err:
+        return _gh_error(err.status, err.code, err.detail, grant=grant, request=request)
+    wanted = request.GET.get("name")
+    if wanted is not None:
+        rows = [row for row in rows if row.filename == wanted]
+    sliced, headers = _paginate_list(request, rows, page, per_page)
+    return _gh_response(
+        {"total_count": len(rows), "artifacts": [_serialize_artifact(request, owner, name, row) for row in sliced]},
+        headers=headers,
+    )
+
+
+@csrf_exempt
+@_rate_headers
+def rest_artifact_zip(request, owner, name, artifact_id):
+    """Redirect to a signed download URL for an artifact of another run, as GitHub's API does.
+
+    download-artifact disables redirects and requires the 302. The URL is bound to the API grant,
+    so each transfer rechecks the job and the cross-run rule.
+    """
+    try:
+        if request.method != "GET":
+            grant = grants.authenticate_grant(request, kind="api_git")
+            return _gh_error(405, "actions_compat_method_not_allowed", "Method not allowed.", grant=grant, request=request)
+        grant, repo = _resolve_repo_for_grant(request, owner, name, required_scope="actions", required_level="read")
+        row = artifact_access.find(repo, artifact_id)
+        if row is None:
+            return _gh_error(404, "artifact_not_found", "Artifact not found.")
+        try:
+            readable = artifact_access.run_artifacts(grant, row.reservation.job.attempt.run)
+        except Problem as err:
+            return _gh_error(err.status, err.code, err.detail, grant=grant, request=request)
+        if not any(candidate.pk == row.pk for candidate in readable):
+            return _gh_error(404, "artifact_not_found", "Artifact not found.")
+        expires_at = min(timezone.now() + artifact_rpc.DOWNLOAD_TTL, row.expires_at)
+        response = HttpResponse(status=302)
+        response["Location"] = artifact_rpc.signed_url(request, row.reservation.token, "r", expires_at, grant=grant)
+        return response
     except Problem as err:
         return _gh_error(err.status, err.code, err.detail)
 

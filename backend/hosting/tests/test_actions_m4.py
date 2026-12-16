@@ -731,7 +731,28 @@ jobs:
         self.assertEqual(swapped.json()["code"], "actions_approval_mismatch")
 
 
-class EgressGatewayHeadTests(SimpleTestCase):
+class _GatewayClient:
+    """Raw HTTP/1.1 requests to a started job gateway, so the exact status, headers and body are visible."""
+
+    def _raw(self, gw, method, path):
+        with socket.create_connection(("127.0.0.1", gw.port), timeout=5) as sock:
+            sock.sendall(f"{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\n\r\n".encode())
+            chunks = []
+            while chunk := sock.recv(65536):
+                chunks.append(chunk)
+        head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {k.lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+        return int(lines[0].split()[1]), headers, body
+
+    def _gateway(self, upstream_url):
+        gw = actions_runtime.JobEgressGateway(upstream_url)
+        gw.start()
+        self.addCleanup(gw.stop)
+        return gw
+
+
+class EgressGatewayHeadTests(_GatewayClient, SimpleTestCase):
     """HEAD replies describe the GET body without sending it, on every gateway branch."""
 
     MISSING = b'{"message":"not found"}'
@@ -760,23 +781,6 @@ class EgressGatewayHeadTests(SimpleTestCase):
         self.addCleanup(self.upstream.server_close)
         self.addCleanup(self.upstream.shutdown)
 
-    def _raw(self, gw, method, path):
-        with socket.create_connection(("127.0.0.1", gw.port), timeout=5) as sock:
-            sock.sendall(f"{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\n\r\n".encode())
-            chunks = []
-            while chunk := sock.recv(65536):
-                chunks.append(chunk)
-        head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
-        lines = head.decode("latin-1").split("\r\n")
-        headers = {k.lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
-        return int(lines[0].split()[1]), headers, body
-
-    def _gateway(self, upstream_url):
-        gw = actions_runtime.JobEgressGateway(upstream_url)
-        gw.start()
-        self.addCleanup(gw.stop)
-        return gw
-
     def test_head_error_replies_carry_length_and_no_body(self):
         host, port = self.upstream.server_address
         gw = self._gateway(f"http://{host}:{port}")
@@ -797,6 +801,56 @@ class EgressGatewayHeadTests(SimpleTestCase):
         self.assertEqual(status, 502)
         self.assertEqual(body, b"")
         self.assertGreater(int(headers["content-length"]), 0)
+
+
+class GatewayRedirectTests(_GatewayClient, SimpleTestCase):
+    """A redirect to a signed transfer URL reaches the client, naming the gateway; others are followed."""
+
+    SIGNED = "/_actions/runtime/blob/" + "b" * 32 + "?sp=r&se=1&rg=7&sig=" + "a" * 64
+
+    def setUp(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        signed, hits = self.SIGNED, []
+        self.hits = hits
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                origin = "http://%s:%d" % self.server.server_address
+                if self.path == "/_actions/api/v3/zip":
+                    self.send_response(302)
+                    self.send_header("Location", origin + signed)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif self.path == "/_actions/api/v3/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "/_actions/api/v3/target")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "8")
+                    self.end_headers()
+                    self.wfile.write(b"followed")
+
+        self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+
+    def test_transfer_redirects_are_relayed_and_others_followed(self):
+        host, port = self.upstream.server_address
+        gw = self._gateway(f"http://{host}:{port}")
+        status, headers, body = self._raw(gw, "GET", "/_actions/api/v3/zip")
+        self.assertEqual((status, headers["location"], body), (302, f"http://{gw.listen_netloc}{self.SIGNED}", b""))
+        self.assertEqual(self.hits, ["/_actions/api/v3/zip"])
+        status, headers, body = self._raw(gw, "GET", "/_actions/api/v3/moved")
+        self.assertEqual((status, body), (200, b"followed"))
+        self.assertNotIn("location", headers)
 
 
 class SignedUrlRewriteTests(SimpleTestCase):

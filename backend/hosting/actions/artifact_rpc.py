@@ -10,11 +10,12 @@ producer, which must be one the caller may read.
 Reading rule: a job reads finished artifacts of its own attempt from itself (its own row, not
 its matrix siblings) and from every row of the jobs it needs, directly, transitively or through an enclosing reusable-workflow call, including rows a
 rerun reused from an earlier attempt. A later attempt's artifact shadows an earlier one of the
-same name. Cross-run access stays closed until checklist item 34.
+same name. Other runs' artifacts are read through the REST API (see `artifact_access`).
 
-Blob URLs carry `sp` (direction), `se` (expiry) and an HMAC over both and the upload token, so
-a download URL cannot upload and an expired URL is refused. Each transfer rechecks the upload or
-artifact it names.
+Blob URLs carry `sp` (direction), `se` (expiry), `rg` (the grant that obtained the URL) and an
+HMAC over them and the upload token, so a download URL cannot upload, an expired URL is refused
+and a URL cannot be moved to another grant. Each transfer repeats the grant's live checks
+(cancellation, revocation, authority) and rechecks the upload or artifact against the read rule.
 """
 
 import re
@@ -29,6 +30,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .. import artifact_store
 from ..errors import JSON_LIMIT, Problem, invalid
 from ..models import ActionAttemptGraph, ActionJob, ArtifactReservation, RunArtifact
+from . import artifact_access, grants
 from . import twirp as rpc
 from .graph import graph_calls
 
@@ -56,15 +58,18 @@ def _name(body):
     return name
 
 
-def _signature(token, direction, expires, salt):
-    message = f"{token}:{direction}:{expires}"
+def _signature(token, direction, expires, salt, grant_id=None):
+    message = f"{token}:{direction}:{expires}" + ("" if grant_id is None else f":{grant_id}")
     return salted_hmac(salt, message, algorithm="sha256").hexdigest()
 
 
-def signed_url(request, token, direction, expires_at, *, route="blob", salt=_SIGNING_SALT):
-    """A transfer URL under `/_actions/runtime/<route>/` bound to `direction` and `expires_at`."""
+def signed_url(request, token, direction, expires_at, *, route="blob", salt=_SIGNING_SALT, grant=None):
+    """A transfer URL under `/_actions/runtime/<route>/` bound to `direction`, `expires_at` and,
+    when given, the `grant` whose live checks every transfer repeats."""
     expires = int(expires_at.timestamp())
-    query = f"sp={direction}&se={expires}&sig={_signature(token, direction, expires, salt)}"
+    grant_id = None if grant is None else grant.pk
+    bound = "" if grant_id is None else f"&rg={grant_id}"
+    query = f"sp={direction}&se={expires}{bound}&sig={_signature(token, direction, expires, salt, grant_id)}"
     return request.build_absolute_uri(f"/_actions/runtime/{route}/{token}?{query}")
 
 
@@ -129,7 +134,8 @@ def create_artifact(request, grant, body):
         raise invalid("Only zip artifacts are supported.")
     # The request carries no size, so the upload holds the whole per-file limit until it finishes.
     reservation = artifact_store.reserve(grant.job, _name(body), artifact_store.FILE_LIMIT)
-    return {"ok": True, "signed_upload_url": signed_url(request, reservation.token, "w", reservation.expires_at)}
+    url = signed_url(request, reservation.token, "w", reservation.expires_at, grant=grant)
+    return {"ok": True, "signed_upload_url": url}
 
 
 def finalize_artifact(request, grant, body):
@@ -168,7 +174,7 @@ def get_signed_artifact_url(request, grant, body):
         producer = row.reservation.job
         if row.filename == name and (str(producer.attempt.run_id), str(producer.pk)) == (run_id, job_id):
             expires_at = min(timezone.now() + DOWNLOAD_TTL, row.expires_at)
-            return {"signed_url": signed_url(request, row.reservation.token, "r", expires_at)}
+            return {"signed_url": signed_url(request, row.reservation.token, "r", expires_at, grant=grant)}
     raise Problem(404, "artifact_not_found", "No artifact with this name is readable by this job.")
 
 
@@ -205,19 +211,41 @@ def blob_error(status, code, message):
     return response
 
 
-def authorized(request, token, *, salt=_SIGNING_SALT):
-    """The direction a signed transfer URL grants; raises 403 for a bad or expired signature."""
+def authorized(request, token, *, salt=_SIGNING_SALT, bound=False):
+    """The direction a signed transfer URL grants, or (direction, grant ID) when `bound`; raises
+    403 for a bad or expired signature, or an unbound URL where a bound one is required."""
     direction, expires, signature = (request.GET.get(key, "") for key in ("sp", "se", "sig"))
+    grant_id = request.GET.get("rg")
     if (
         direction not in ("r", "w")
         or not re.fullmatch("[0-9]{1,12}", expires)
         or not re.fullmatch("[0-9a-f]{64}", signature)
-        or not constant_time_compare(signature, _signature(token, direction, int(expires), salt))
+        or (grant_id is not None and not re.fullmatch("[1-9][0-9]{0,18}", grant_id))
+        or (bound and grant_id is None)
+        or not constant_time_compare(signature, _signature(token, direction, int(expires), salt, grant_id))
     ):
         raise Problem(403, "AuthenticationFailed", "The signature is not valid for this blob.")
     if int(expires) <= timezone.now().timestamp():
         raise Problem(403, "AuthenticationFailed", "The signed URL has expired.")
-    return direction
+    return (direction, int(grant_id)) if bound else direction
+
+
+def _transfer_grant(grant_id):
+    """The live grant a bound URL names, or 403 in the blob error vocabulary."""
+    try:
+        return grants.live_grant(grant_id)
+    except Problem:
+        raise Problem(403, "AuthenticationFailed", "The job that obtained this URL is no longer authorized.") from None
+
+
+def _may_read(grant, row):
+    """Whether `grant` may still read artifact `row`: through the runtime service, the rule of
+    `readable_jobs`; through the REST API, the cross-run rule of `artifact_access`."""
+    if grant.kind == "runtime":
+        return any(candidate.pk == row.pk for candidate in _readable(grant.job))
+    if grant.kind == "api_git" and grants.scope_allows(grant.scopes, "actions", "read"):
+        return artifact_access.cross_run_readable(grant, row)
+    return False
 
 
 def _payload(request, limit):
@@ -229,7 +257,9 @@ def _payload(request, limit):
     return request.body
 
 
-def _upload(request, reservation):
+def _upload(request, reservation, grant):
+    if grant.kind != "runtime" or grant.job_id != reservation.job_id:
+        raise Problem(403, "AuthenticationFailed", "This URL was not issued to the uploading job.")
     if request.method != "PUT":
         raise Problem(405, "UnsupportedHttpVerb", "Upload URLs accept PUT only.")
     comp = request.GET.get("comp")
@@ -250,13 +280,24 @@ def _upload(request, reservation):
     return HttpResponse(status=201)
 
 
-def _download(request, reservation):
+def _download(request, reservation, grant_id):
     if request.method not in ("GET", "HEAD"):
         raise Problem(405, "UnsupportedHttpVerb", "Download URLs accept GET and HEAD only.")
-    row = RunArtifact.objects.filter(reservation=reservation, purged=False, expires_at__gt=timezone.now()).first()
-    if row is None:
-        raise Problem(404, "BlobNotFound", "The artifact no longer exists.")
-    data = artifact_store.content(row)
+
+    def current():
+        grant = _transfer_grant(grant_id)
+        row = (
+            RunArtifact.objects.select_related("reservation__job__attempt")
+            .filter(reservation=reservation, purged=False, expires_at__gt=timezone.now())
+            .first()
+        )
+        if row is None or not _may_read(grant, row):
+            raise Problem(404, "BlobNotFound", "The artifact no longer exists or is no longer readable.")
+        return row
+
+    data = artifact_store.content(current())
+    # Cancellation, revocation, deletion or expiry while the bytes were read refuses the transfer.
+    row = current()
     span = byte_range(request, len(data))
     if span is None:
         return unsatisfiable(len(data))
@@ -308,10 +349,12 @@ def describe(response, span, size, content_type, sha256):
 def blob(request, token):
     """Serve one signed blob transfer: uploads to an open upload, downloads of a live artifact."""
     try:
-        direction = authorized(request, token)
+        direction, grant_id = authorized(request, token, bound=True)
         reservation = ArtifactReservation.objects.filter(token=token).first()
         if reservation is None:
             raise Problem(404, "BlobNotFound", "No upload or artifact has this URL.")
-        return _upload(request, reservation) if direction == "w" else _download(request, reservation)
+        if direction == "w":
+            return _upload(request, reservation, _transfer_grant(grant_id))
+        return _download(request, reservation, grant_id)
     except Problem as err:
         return blob_error(err.status, err.code, err.detail)

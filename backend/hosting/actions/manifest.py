@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m6-3"
+MANIFEST_VERSION = "m6-4"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -176,7 +176,7 @@ CAPABILITIES = (
         "id": "transfers.artifacts_and_cache",
         "area": "artifacts_and_cache",
         "status": "unsupported",
-        "conditions": "Protocol v4/v5 artifacts and v2 cache verified against local double in M0; the server implements the artifact v4 and cache v2 services and their signed transfers with protocol tests, but the original actions have not run against them in a guest.",
+        "conditions": "Protocol v4/v5 artifacts and v2 cache verified against local double in M0; the server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API with protocol tests, but the original actions have not run against them in a guest.",
         "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
         "target_milestone": "M6",
     },

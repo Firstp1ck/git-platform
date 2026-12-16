@@ -78,6 +78,7 @@ class Running:
         permit = case.sup_post(case.token, f"/api/v1/actions/supervisor/claims/{cid}/permit", {"message_id": f"{cid}-p"})
         case.assertEqual(permit.status_code, 200, permit.content)
         self.runtime_token = permit.json()["grants"]["runtime_token"]
+        self.github_token = permit.json()["grants"]["github_token"]
         self.transfer_token = permit.json()["grants"]["transfer_token"]
         self.observe("launch_ack", {"permit_id": permit.json()["permit_id"]})
         self.job.refresh_from_db()
@@ -106,10 +107,10 @@ class Running:
             )
         self.case.assertEqual(resp.status_code, 200, resp.content)
 
-    def finish(self):
+    def finish(self, exit_code=0):
         for step in self.claimed["plan"]["steps"]:
             self.observe("step_start", {"ordinal": step["ordinal"], "phase": "main"})
-            self.observe("step_end", {"ordinal": step["ordinal"], "phase": "main", "exit_code": 0})
+            self.observe("step_end", {"ordinal": step["ordinal"], "phase": "main", "exit_code": exit_code})
         self.observe("cleanup_proof", {"workspace_removed": True, "scope_stopped": True, "residual_processes": 0})
         self.observe("complete", {})
 

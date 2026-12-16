@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_ARCHIVE_FILES = 4096
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -36,6 +36,16 @@ RELAYED_HEADERS = frozenset((
 ))
 TRANSFER_PREFIXES = ("/_actions/runtime/blob/", "/_actions/runtime/cache/")
 SIGNED_URL_FIELDS = ("signed_upload_url", "signed_url", "signed_download_url")
+
+
+class _RelayTransferRedirects(HTTPRedirectHandler):
+    """Follow ordinary redirects, but hand a redirect to a signed transfer URL to the client:
+    download-artifact disables redirects and fails unless it sees the 302 itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlparse(newurl).path.startswith(TRANSFER_PREFIXES):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 WORKFLOW_CMD_RE = re.compile(r"^\s*::([^:]+)::(.*)$")
 # Workflow-supplied problem-matcher regexes run in a separate, killable process so a pathological
 # pattern cannot stall the supervisor.
@@ -607,6 +617,14 @@ class JobEgressGateway:
         self._unix_thread = None
         self.blocked_requests = []
 
+    @staticmethod
+    def local_transfer_url(value, own_origin):
+        """`value` on `own_origin` if it names a control-plane transfer route, else None."""
+        parsed = urlparse(value) if isinstance(value, str) else None
+        if parsed and parsed.scheme in ("http", "https") and parsed.path.startswith(TRANSFER_PREFIXES):
+            return own_origin + parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        return None
+
     def local_blob_urls(self, body, own_origin):
         """Point the signed blob URLs in a Twirp JSON response at this gateway.
 
@@ -622,11 +640,10 @@ class JobEgressGateway:
             return body
         changed = False
         for field in SIGNED_URL_FIELDS:
-            value = payload.get(field)
-            parsed = urlparse(value) if isinstance(value, str) else None
             # Only the control plane's own transfer routes are rewritten, whatever host spelling it used.
-            if parsed and parsed.scheme in ("http", "https") and parsed.path.startswith(TRANSFER_PREFIXES):
-                payload[field] = own_origin + parsed.path + (f"?{parsed.query}" if parsed.query else "")
+            local = self.local_transfer_url(payload.get(field), own_origin)
+            if local is not None:
+                payload[field] = local
                 changed = True
         return json.dumps(payload).encode("utf-8") if changed else body
 
@@ -674,7 +691,7 @@ class JobEgressGateway:
                 for h in ("Authorization", "Content-Type", "Accept", "Git-Protocol", "Content-Encoding", "Range"):
                     if h in self.headers:
                         fwd_headers[h] = self.headers[h]
-                opener = build_opener(ProxyHandler({}))
+                opener = build_opener(ProxyHandler({}), _RelayTransferRedirects())
                 req = Request(forward_url, data=req_body, headers=fwd_headers, method=self.command)
                 try:
                     with opener.open(req, timeout=30) as resp:
@@ -691,9 +708,13 @@ class JobEgressGateway:
             def _reply(self, status, data, headers, upstream_length):
                 """Relay a response; for HEAD, keep the upstream Content-Length and send no body."""
                 self.send_response(status)
+                own_origin = "http://" + getattr(gateway, "listen_netloc", "")
                 for k, v in headers:
                     if k.lower() in RELAYED_HEADERS:
                         self.send_header(k, v)
+                    elif k.lower() == "location" and (local := gateway.local_transfer_url(v, own_origin)):
+                        # Only redirects to transfer routes reach here; they must name this gateway.
+                        self.send_header(k, local)
                 # A HEAD response describes the body a GET would return.
                 length = upstream_length if self.command == "HEAD" else None
                 self.send_header("Content-Length", length or str(len(data)))

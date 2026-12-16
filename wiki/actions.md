@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-3`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-4`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `graph.concurrency` | `limited` | Workflow- and job-level `concurrency` groups per repository, compared case-insensitively, with `cancel-in-progress` and `queue: single` or `queue: max`. Limits: 400 characters per group, 100 pending entries per `max` queue, 6 hours pending. Groups on reusable workflow call jobs are not yet supported. | M5 |
 | `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. Remote reusable workflows, `secrets:`, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
-| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services and their signed transfers and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
+| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API, and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |
 | `checks.required_and_forks` | `unsupported` | Required Actions checks, fork isolation, and merge queue support start in M8. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
@@ -100,7 +100,10 @@ Actions artifacts use the same private store as [native workflow artifacts](runs
 - Creating an artifact reserves 8 MiB, the per-file limit, because the request does not state a size. The reservation and one file count against the repository quota, together with stored native and Actions artifacts. One run attempt may hold at most 16 MiB, so at most two uploads can be open at once.
 - Bytes go to a signed upload URL as one blob or as blocks. A block list must name the received blocks in order. Finalizing checks the length and SHA-256 digest against the staged bytes. For an archive, it also reads the zip directory without unpacking and refuses unsafe names, links, overlapping entries, more than 4,096 entries or more than 256 MiB of declared content. The verified file becomes read-only before its row is committed.
 - An artifact name is unique among a run attempt's open uploads and stored artifacts. `overwrite: true` deletes the job's own artifact first; a job cannot delete another job's artifact. A refused archive keeps the upload open so it can be abandoned.
-- A job can list and download its own artifacts and those of the jobs it needs, directly or through other needed jobs, including jobs a rerun reused. Matrix cells of the same job do not read each other's artifacts. A newer attempt's artifact hides an older one with the same name. Download URLs expire after 10 minutes and accept one byte range. Access across runs is not available yet.
+- A job can list and download its own artifacts and those of the jobs it needs, directly or through other needed jobs, including jobs a rerun reused. Matrix cells of the same job do not read each other's artifacts. A newer attempt's artifact hides an older one with the same name. Download URLs expire after 10 minutes and accept one byte range.
+- `download-artifact` with `run-id` and `github-token` reads another run of the same repository through the REST API. The token needs `actions: read`. A run's artifacts become readable only after its latest attempt succeeded, and only to runs made under the same repository visibility and mode; otherwise the request fails the job with `artifact_run_not_passed` or `artifact_audience_changed`. Artifacts of jobs that failed, even under `continue-on-error`, stay readable inside their own run for diagnostics but are never listed for another run.
+- Every transfer URL is bound to the job credential that requested it. Each upload and download repeats that credential's checks, so cancelling the job, revoking its grants or a change of repository visibility, mode or policy stops transfers that are already signed. A download is checked again after the bytes are read.
+- Actions artifacts never appear in native artifact listings and cannot be promoted to a release, and they never carry a Hybrid space audience.
 - The reconciler closes uploads that expired (after six hours) or whose job stopped running, and deletes files that no upload or artifact owns. Actions artifacts expire with native ones.
 
 ### Dependency caches

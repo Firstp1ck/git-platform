@@ -356,6 +356,49 @@ def runtime_kind(request):
     return "runtime" if raw.startswith("eyJ") else "transfer"
 
 
+def _require_live(grant, *, allow_expired=False):
+    """Raise 401 unless `grant` is unrevoked, unexpired and its claim, job, pool and attempt are
+    still active and authorized; revokes the claim's grants when they are not."""
+    if grant.revoked_at is not None:
+        raise auth_required()
+    now = timezone.now()
+    if not allow_expired and grant.expires_at <= now:
+        raise auth_required()
+
+    claim = grant.claim
+    job = grant.job
+    if claim.status not in ("leased", "running", "cleaning") or job.cancel_requested:
+        revoke_claim_grants(claim, "claim_inactive_or_cancelled")
+        raise auth_required()
+    if claim.lease_expires_at <= now:
+        revoke_claim_grants(claim, "lease_expired")
+        raise auth_required()
+    if claim.job_deadline_at is not None and now >= claim.job_deadline_at:
+        revoke_claim_grants(claim, "job_deadline_expired")
+        raise auth_required()
+    if not claim.pool.enabled:
+        revoke_claim_grants(claim, "pool_disabled")
+        raise auth_required()
+    if not admission.revalidate_attempt(job.attempt, allow_active=True):
+        revoke_claim_grants(claim, job.attempt.reason or "authority_revoked")
+        raise auth_required()
+
+
+def live_grant(grant_id):
+    """The grant with primary key `grant_id`, freshly read, after the same live checks as an
+    authenticated request. For signed transfer URLs, which carry a grant ID instead of its token.
+    Raises 401 when the grant is missing or no longer live."""
+    grant = (
+        ActionGrant.objects.select_related("repo", "job", "job__attempt", "claim", "claim__pool")
+        .filter(pk=grant_id)
+        .first()
+    )
+    if grant is None:
+        raise auth_required()
+    _require_live(grant)
+    return grant
+
+
 def authenticate_grant(
     request,
     *,
@@ -379,30 +422,7 @@ def authenticate_grant(
         raise auth_required()
     if grant.kind != kind:
         raise forbidden()
-    if grant.revoked_at is not None:
-        raise auth_required()
-
-    now = timezone.now()
-    if not allow_expired_for_renewal and grant.expires_at <= now:
-        raise auth_required()
-
-    claim = grant.claim
-    job = grant.job
-    if claim.status not in ("leased", "running", "cleaning") or job.cancel_requested:
-        revoke_claim_grants(claim, "claim_inactive_or_cancelled")
-        raise auth_required()
-    if claim.lease_expires_at <= now:
-        revoke_claim_grants(claim, "lease_expired")
-        raise auth_required()
-    if claim.job_deadline_at is not None and now >= claim.job_deadline_at:
-        revoke_claim_grants(claim, "job_deadline_expired")
-        raise auth_required()
-    if not claim.pool.enabled:
-        revoke_claim_grants(claim, "pool_disabled")
-        raise auth_required()
-    if not admission.revalidate_attempt(job.attempt, allow_active=True):
-        revoke_claim_grants(claim, job.attempt.reason or "authority_revoked")
-        raise auth_required()
+    _require_live(grant, allow_expired=allow_expired_for_renewal)
 
     if repo is not None and grant.repo_id != repo.pk:
         raise Problem(
