@@ -19,6 +19,9 @@ from ..membership import log
 from ..models import ActionAttemptGraph as graph_model
 from ..models import (
     ActionAttempt,
+    ActionCallInstance,
+    ActionJob,
+    ActionJobOutput,
     ActionLogChunk,
     ActionPool,
     ActionRun,
@@ -583,8 +586,14 @@ def cancel_run(repo, actor, run_id):
     return serialize_run(run)
 
 
-def rerun(repo, actor, run_id):
-    """Append a fresh full rerun attempt with a brand-new job/workspace on a terminal ActionRun."""
+def rerun(repo, actor, run_id, *, jobs=None, failed=False):
+    """Append a rerun attempt on a terminal ActionRun: full, of selected `jobs`, or of `failed` ones.
+
+    A partial rerun runs the selection and everything that depends on it with fresh jobs and
+    workspaces; every other job's finished rows, outputs and call decisions are copied from the
+    previous attempt (`reused_from`). The run's original actor stays `github.actor` and must keep
+    push access, as must the writer asking for the rerun, whose credential the attempt binds.
+    """
     ensure_execution_enabled()
     authorized(actor, pk=repo.pk, capability="can_push")
     repo = Repository.objects.select_related("owner", "mode_record").get(pk=repo.pk)
@@ -642,6 +651,34 @@ def rerun(repo, actor, run_id):
             "Active policy no longer permits this run's trigger.",
         )
 
+    partial = jobs is not None or failed
+    kept_rows, kept_instances = [], []
+    if partial:
+        if prev_graph is None:
+            raise Problem(409, "actions_rerun_requires_full", "Only a full rerun is possible for this run.")
+        prev_instances = {c.call_path: c for c in prev_attempt.call_instances.all()}
+        rerun_keys = graph.rerun_selection(prev_graph, prev_jobs, prev_instances, jobs=jobs, failed=failed)
+        for job_id in templates:
+            if job_id in rerun_keys:
+                continue
+            rows = [r for r in prev_jobs if r.job_id == job_id]
+            if not rows or any(r.status not in graph.TERMINAL_JOB for r in rows):
+                raise Problem(
+                    409,
+                    "actions_rerun_requires_full",
+                    f"Job {job_id!r} did not finish in the previous attempt; rerun the whole run.",
+                )
+            kept_rows.extend(rows)
+        kept_instances = [c for path, c in prev_instances.items() if path not in rerun_keys]
+
+    event_actor = prev_attempt.event_actor or prev_attempt.actor
+    if event_actor.pk != actor.user.pk and not admission.event_actor_can_push(event_actor, repo):
+        raise Problem(
+            409,
+            "actions_rerun_actor_unauthorized",
+            "The run's original actor is inactive or no longer has push access.",
+        )
+
     for tpl in templates.values():
         pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
         if pool is None or not _pool_matches(pool, repo.pk, tpl["runner_label"]):
@@ -677,6 +714,7 @@ def rerun(repo, actor, run_id):
         attempt_number=prev_attempt.attempt_number + 1,
         admission_id=admission._next_admission_id(repo),
         actor=actor.user,
+        event_actor=event_actor,
         original_owner=repo.owner,
         trigger_kind="manual",
         policy=latest_policy,
@@ -699,6 +737,40 @@ def rerun(repo, actor, run_id):
         if prev_graph is not None
         else None,
     )
+    for row in kept_rows:
+        copy = ActionJob.objects.create(
+            attempt=attempt,
+            repo=repo,
+            pool_id=row.pool_id,
+            pool_policy_revision=row.pool_policy_revision,
+            call_path=row.call_path,
+            job_id=row.job_id,
+            matrix_key=row.matrix_key,
+            runner_label=row.runner_label,
+            job_digest=row.job_digest,
+            plan=row.plan,
+            status=row.status,
+            conclusion=row.conclusion,
+            reason=row.reason,
+            cancel_requested=row.cancel_requested,
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+            published_at=row.published_at,
+            log_expires_at=row.log_expires_at,
+            # Point at the row that ran, so steps and logs are one hop away after many reruns.
+            reused_from_id=row.reused_from_id or row.pk,
+        )
+        output = ActionJobOutput.objects.filter(job=row).first()
+        if output is not None:
+            ActionJobOutput.objects.create(job=copy, outputs=output.outputs, dropped=output.dropped)
+    for instance in kept_instances:
+        ActionCallInstance.objects.create(
+            attempt=attempt,
+            call_path=instance.call_path,
+            run=instance.run,
+            inputs=instance.inputs,
+            reason=instance.reason,
+        )
     log(
         repo,
         actor.user,
@@ -726,7 +798,7 @@ def serialize_step(step):
 
 
 def serialize_job(job):
-    latest_claim = job.claims.order_by("-generation").first()
+    latest_claim = (job.reused_from or job).claims.order_by("-generation").first()
     steps = (
         [serialize_step(s) for s in latest_claim.steps.order_by("phase", "ordinal")]
         if latest_claim is not None
@@ -740,6 +812,7 @@ def serialize_job(job):
         "job_id": job.job_id,
         "name": (job.plan or {}).get("job_name") or job.job_id,
         "matrix_key": job.matrix_key,
+        "reused_from": job.reused_from_id,
         "runner_label": job.runner_label,
         "job_digest": job.job_digest,
         "status": job.status,
@@ -764,7 +837,8 @@ def serialize_attempt(attempt):
         "id": attempt.pk,
         "attempt_number": attempt.attempt_number,
         "admission_id": attempt.admission_id,
-        "actor": attempt.actor.username,
+        "actor": (attempt.event_actor or attempt.actor).username,
+        "triggering_actor": attempt.actor.username,
         "trigger_kind": attempt.trigger_kind,
         "policy_id": attempt.policy_id,
         "policy_version": attempt.policy_version,
@@ -853,7 +927,8 @@ def read_run_logs(repo, run_id, *, attempt_number=None, job_pk=None):
     if job.log_expires_at is not None and now >= job.log_expires_at:
         raise Problem(410, "actions_logs_expired", "Retained logs for this job have expired.")
 
-    latest_claim = job.claims.order_by("-generation").first()
+    source = job.reused_from or job
+    latest_claim = source.claims.order_by("-generation").first()
     if latest_claim is None:
         return {
             "run_id": run.pk,
@@ -867,7 +942,7 @@ def read_run_logs(repo, run_id, *, attempt_number=None, job_pk=None):
 
     chunks = list(
         ActionLogChunk.objects.filter(
-            job=job, claim=latest_claim, published=True, purged=False
+            job=source, claim=latest_claim, published=True, purged=False
         ).order_by("seq")
     )
     return {

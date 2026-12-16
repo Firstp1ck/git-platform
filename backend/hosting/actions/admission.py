@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Max
 
 from .. import merges
-from ..access import authorized, forbidden
+from ..access import Principal, authorized, forbidden
 from ..errors import Problem, invalid
 from ..models import ActionAttempt, ActionPolicy, ActionRun, Repository
 from . import invalidation, manifest
@@ -21,6 +21,17 @@ invalidate_pending = invalidation.invalidate_pending
 def _next_run_number(repo):
     last = ActionRun.objects.filter(repo=repo).aggregate(n=Max("number"))["n"]
     return (last or 0) + 1
+
+
+def event_actor_can_push(user, repo):
+    """Whether `user`, the actor of a run's original event, is active and may still push to `repo`."""
+    if not user.is_active:
+        return False
+    try:
+        authorized(Principal(user), pk=repo.pk, capability="can_push")
+    except Problem:
+        return False
+    return True
 
 
 def _next_admission_id(repo):
@@ -217,5 +228,10 @@ def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False, allo
                 return _invalidate(
                     "grant_changed" if error.status == 403 else "credential_revoked"
                 )
+            # A rerun runs as the original event's actor (`github.actor`), so that user must
+            # still be able to push, not only the user who asked for the rerun.
+            if current.event_actor_id is not None and current.event_actor_id != current.actor_id:
+                if not event_actor_can_push(current.event_actor, repo):
+                    return _invalidate("grant_changed")
 
         return True

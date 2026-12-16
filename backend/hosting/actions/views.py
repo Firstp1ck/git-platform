@@ -152,17 +152,47 @@ def run_logs(request, repo, run_id):
     return scheduler.read_run_logs(repo, run_id, job_pk=job_pk)
 
 
-def _write_then_advance(request, operation, repo, run_id):
+def _write_then_advance(request, operation, repo, run_id, submitted=None, **options):
     # The endpoint's atomic_post would keep the transaction open across the evaluator, so the
     # write commits here first and the graph advances afterwards.
-    attempt, _data = submission(request)
+    attempt, _data = submitted or submission(request)
     with transaction.atomic():
         if request.principal.user is not None:
             request.principal.revalidate()
         # cancel_run and rerun authorize the repository again inside this transaction.
-        result = record(attempt, operation, repo, request.principal, run_id)
+        result = record(attempt, operation, repo, request.principal, run_id, **options)
     scheduler.advance_after_commit(result)
     return result
+
+
+def _rerun_body(request):
+    """Parse `{request_id}` plus at most one of `jobs` (graph keys) or `failed: true`."""
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    raw = json_object(request)
+    if "request_id" not in raw or not set(raw) <= {"request_id", "jobs", "failed"}:
+        raise invalid()
+    if "jobs" in raw and "failed" in raw:
+        raise invalid("Send either jobs or failed, not both.")
+    if not isinstance(raw["request_id"], str):
+        raise invalid()
+    options = {}
+    if "failed" in raw:
+        if raw["failed"] is not True:
+            raise invalid("failed must be true.")
+        options["failed"] = True
+    if "jobs" in raw:
+        jobs = raw["jobs"]
+        if (
+            not isinstance(jobs, list)
+            or not 1 <= len(jobs) <= 256
+            or len(set(map(repr, jobs))) != len(jobs)
+            or not all(isinstance(j, str) and 0 < len(j) <= 128 and "\0" not in j for j in jobs)
+            or any(re.search(r"[\ud800-\udfff]", j) for j in jobs)
+        ):
+            raise invalid("jobs must be 1 to 256 distinct job keys from the run detail.")
+        options["jobs"] = sorted(jobs)
+    return make_submission(request, dict(raw)), options
 
 
 @endpoint("POST", post="can_push")
@@ -172,7 +202,8 @@ def run_cancel(request, repo, run_id):
 
 @endpoint("POST", post="can_push")
 def run_rerun(request, repo, run_id):
-    return _write_then_advance(request, scheduler.rerun, repo, run_id)
+    submitted, options = _rerun_body(request)
+    return _write_then_advance(request, scheduler.rerun, repo, run_id, submitted, **options)
 
 
 @endpoint("GET", member=True, atomic_read=True)

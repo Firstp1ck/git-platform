@@ -133,7 +133,7 @@ def github_context(*, run, attempt, plan, repo):
         "run_id": str(run.pk),
         "run_number": str(run.number),
         "run_attempt": str(attempt.attempt_number),
-        "actor": attempt.actor.username,
+        "actor": (attempt.event_actor or attempt.actor).username,
         "triggering_actor": attempt.actor.username,
     }
 
@@ -1124,6 +1124,55 @@ def capacity_wait_started_at(job):
     finishing = siblings.filter(finished_at=latest, claims__isnull=False).distinct().count()
     running = siblings.filter(finished_at__isnull=True, claims__created_at__lt=latest).distinct().count()
     return latest if finishing + running >= max_parallel else started
+
+
+def rerun_selection(graph, rows, instances, *, jobs=None, failed=False):
+    """Graph keys a partial rerun runs again, given the previous attempt's graph and rows.
+
+    The selection is `jobs` (job or call keys) or, with `failed`, every job that failed or was
+    cancelled. It grows to every node that needs a rerun node, directly or through a call that
+    contains one; a selected call reruns everything inside it. A call that did not run in the
+    previous attempt is rerun whole when anything inside it is, since its jobs need its decision.
+    Raises Problem for unknown keys or when nothing failed.
+    """
+    calls = graph_calls(graph)
+    nodes = {**calls, **graph.templates}
+    grouped = _group(rows)
+    if failed:
+        selected = {
+            key for key in graph.templates if job_result(grouped.get(key, [])) in ("failure", "cancelled")
+        }
+        if not selected:
+            raise Problem(409, "actions_rerun_nothing_failed", "The previous attempt has no failed or cancelled jobs.")
+    else:
+        unknown = sorted(key for key in jobs if key not in nodes)
+        if unknown:
+            raise Problem(400, "actions_rerun_unknown_job", f"Run has no job {unknown[0][:128]!r}.")
+        selected = set(jobs)
+
+    rerun = set()
+
+    def add(key):
+        rerun.add(key)
+        if key in calls:
+            rerun.update(k for k in nodes if k.startswith(f"{key}/"))
+
+    def touched(key):
+        return key in rerun or (key in calls and any(k.startswith(f"{key}/") for k in rerun))
+
+    for key in selected:
+        add(key)
+    grew = True
+    while grew:
+        grew = False
+        for key, node in nodes.items():
+            if key in rerun:
+                continue
+            not_run = key in calls and not (key in instances and instances[key].run)
+            if any(touched(n) for n in node["needs"]) or (not_run and touched(key)):
+                add(key)
+                grew = True
+    return rerun
 
 
 def incomplete_attempt_ids(*, repo=None, limit=32):

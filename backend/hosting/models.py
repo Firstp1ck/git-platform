@@ -1688,6 +1688,9 @@ class ActionAttempt(models.Model):
     attempt_number = models.PositiveBigIntegerField()
     admission_id = models.PositiveBigIntegerField()
     actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="action_attempts")
+    # The actor of the run's first attempt, kept by reruns as `github.actor` while `actor` is the
+    # writer who asked for the rerun and whose credential the attempt binds. Null: same as actor.
+    event_actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
     original_owner = models.ForeignKey(
         User, on_delete=models.PROTECT, related_name="owned_action_attempts"
     )
@@ -1812,6 +1815,9 @@ class ActionJob(models.Model):
     call_path = models.CharField(max_length=255, default=".")
     job_id = models.CharField(max_length=128)
     matrix_key = models.CharField(max_length=128, default="")
+    # A partial rerun copies a kept job's finished row from the previous attempt; it is inserted
+    # terminal, never claimed, and its steps and logs stay on the row it was copied from.
+    reused_from = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
     runner_label = models.CharField(max_length=64)
     job_digest = models.CharField(max_length=64)
     plan = models.JSONField()

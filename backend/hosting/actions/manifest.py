@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m5-3"
+MANIFEST_VERSION = "m5-4"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -128,7 +128,8 @@ CAPABILITIES = (
             "At most 256 jobs per workflow, 256 cells per matrix, and 512 jobs per run attempt; "
             "job outputs are capped at 960 KiB JSON-encoded and dropped when they would reveal a "
             "masked value, and a job whose needs context exceeds 1 MiB fails. "
-            "Partial reruns are not yet supported."
+            "A rerun runs the whole graph, selected jobs, or the failed jobs, and their dependents; "
+            "other finished jobs are reused with their outputs."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5.py",
         "target_milestone": "M5",
