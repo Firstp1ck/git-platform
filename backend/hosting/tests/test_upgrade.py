@@ -994,3 +994,32 @@ class UpgradeTests(unittest.TestCase):
             self.migrate("hosting", "0029")
             self.assertEqual(schema(), set())
             self.migrate("hosting", "0030")
+
+    def test_actions_m7_variables_roundtrip(self):
+        self.migrate("hosting", "0030")
+        with closing(sqlite3.connect(self.database)) as db:
+
+            def schema():
+                return set(db.execute("SELECT type,name,sql FROM sqlite_master WHERE tbl_name='hosting_actionvariable'"))
+
+            self.assertEqual(schema(), set())
+            self.migrate("hosting", "0031")
+            names = {name for _type, name, _sql in schema()}
+            self.assertLessEqual({"action_variable_insert", "action_variable_update"}, names)
+            self.migrate("hosting", "0030")
+            self.assertEqual(schema(), set())
+            self.migrate("hosting", "0031")
+
+            # Variables are user configuration: their presence blocks the downgrade unchanged. The
+            # row satisfies the guards; only the user and repository references are skipped.
+            db.executescript("""
+                PRAGMA foreign_keys=OFF;
+                INSERT INTO hosting_actionvariable(repo_id,updated_by_id,name,value,version,created_at,updated_at)
+                VALUES(1,1,'DEPLOY_HOST','staging',1,'2040-01-01 00:00:00','2040-01-01 00:00:00');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0030", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0031_actions_m7_variables", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)

@@ -487,7 +487,7 @@ def poll_and_claim(
                     "lease_seconds": LEASE_SECONDS,
                     "heartbeat_seconds": HEARTBEAT_SECONDS,
                     "lease_expires_at": claim.lease_expires_at,
-                    "plan": job.plan,
+                    "plan": {**job.plan, "vars": graph.attempt_vars(job.attempt_id)},
                 }
             }
             break

@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m6-4"
+MANIFEST_VERSION = "m7-1"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -179,6 +179,14 @@ CAPABILITIES = (
         "conditions": "Protocol v4/v5 artifacts and v2 cache verified against local double in M0; the server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API with protocol tests, but the original actions have not run against them in a guest.",
         "evidence": "tests/actions/spike/evidence/worker_integration/trial3-rust-2026-12-14.md",
         "target_milestone": "M6",
+    },
+    {
+        "id": "contexts.repository_variables",
+        "area": "secrets_and_deployments",
+        "status": "limited",
+        "conditions": "Repository variables in the vars context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment and owner-level variables are not available.",
+        "evidence": None,
+        "target_milestone": "M7",
     },
     {
         "id": "security.secrets_environments_oidc",

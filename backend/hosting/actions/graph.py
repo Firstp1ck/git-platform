@@ -313,6 +313,13 @@ def graph_calls(graph):
     return (graph.contexts or {}).get(CALLS_KEY) or {}
 
 
+def attempt_vars(attempt_id):
+    """The `vars` snapshot an attempt's graph took when it started. Job rows do not copy it, so
+    the claim and server-side step conditions read it here."""
+    contexts = ActionAttemptGraph.objects.filter(attempt_id=attempt_id).values_list("contexts", flat=True).first()
+    return dict((contexts or {}).get("vars") or {})
+
+
 def _node(graph, key):
     return graph.templates[key] if key in graph.templates else graph_calls(graph)[key]
 

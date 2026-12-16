@@ -14,7 +14,7 @@ from ..collaboration import cursor, make_submission, record, replay, submission
 from ..errors import invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, events, manifest, results, scheduler, validator, workers
+from . import definitions, events, manifest, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -204,6 +204,30 @@ def run_cancel(request, repo, run_id):
 def run_rerun(request, repo, run_id):
     submitted, options = _rerun_body(request)
     return _write_then_advance(request, scheduler.rerun, repo, run_id, submitted, **options)
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def variables_list(request, repo):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    return variables.listing(repo)
+
+
+@endpoint("GET", "POST", post="can_administer", member=True, atomic_read=True, atomic_post=True)
+def variable(request, repo, name):
+    """Members read one variable's value; administrators create or replace it by version."""
+    if request.method == "GET":
+        if request.META.get("QUERY_STRING"):
+            raise invalid()
+        return variables.detail(repo, name)
+    attempt, data = submission(request, "value", "version")
+    return record(attempt, variables.write, repo, request.user, name, data["value"], data["version"])
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def variable_delete(request, repo, name):
+    attempt, data = submission(request, "version")
+    return record(attempt, variables.delete, repo, request.user, name, data["version"])
 
 
 @endpoint("GET", member=True, atomic_read=True)

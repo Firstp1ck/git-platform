@@ -31,6 +31,7 @@ from . import (
 from .access import SLUG
 from .actions import artifact_rpc, cache_rpc
 from .actions import twirp as actions_twirp
+from .actions import variables as actions_variables
 from .actions import compat_api as actions_compat
 from .actions import git_compat as actions_git
 from .actions import views as actions
@@ -65,6 +66,7 @@ RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 ACTIONS = REPO + "/actions"
 ACTION_POLICY = ACTIONS + rf"/(?P<policy_id>{ID})"
 ACTION_RUN = ACTIONS + rf"/runs/(?P<run_id>{ID})"
+ACTION_VARIABLE = ACTIONS + rf"/variables/(?P<name>{actions_variables.ROUTE_NAME})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
@@ -157,6 +159,9 @@ urlpatterns = [
     re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),
     re_path(ACTION_RUN + r"/cancel\Z", actions.run_cancel),
     re_path(ACTION_RUN + r"/rerun\Z", actions.run_rerun),
+    re_path(ACTIONS + r"/variables\Z", actions.variables_list),
+    re_path(ACTION_VARIABLE + r"\Z", actions.variable),
+    re_path(ACTION_VARIABLE + r"/delete\Z", actions.variable_delete),
     re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),
     re_path(ACTION_POLICY + r"/disable\Z", actions.disable),
     re_path(ACTION_POLICY + r"/dispatch\Z", actions.dispatch),

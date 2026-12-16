@@ -872,6 +872,32 @@ class CacheEntry(models.Model):
         ]
 
 
+ACTION_VARIABLE_VALUE_BYTES = 48 * 1024
+ACTION_VARIABLE_NAME_LENGTH = 128
+ACTION_VARIABLES_PER_REPO = 500
+
+
+class ActionVariable(models.Model):
+    """One repository variable for the Actions `vars` context. Names are stored upper-cased
+    because GitHub compares them case-insensitively. Values are configuration, not secrets: they
+    reach logs unmasked. Each write raises the version, which clients send back to replace or
+    delete, so two administrators cannot overwrite each other unseen."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    value = models.TextField()
+    version = models.PositiveIntegerField()
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name"], name="action_variable_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_variable_version"),
+        ]
+
+
 class DispatchReceipt(models.Model):
     token = models.ForeignKey(DispatchToken, on_delete=models.PROTECT)
     request_id = models.UUIDField()

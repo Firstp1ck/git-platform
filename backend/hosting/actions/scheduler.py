@@ -27,7 +27,7 @@ from ..models import (
     ActionRun,
     Repository,
 )
-from . import admission, bundles, definitions, grants, graph, manifest
+from . import admission, bundles, definitions, grants, graph, manifest, variables
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
 SUPPORTED_M2_SHELLS = ("sh", "bash")
@@ -436,7 +436,7 @@ def start_graph(attempt, templates, *, calls=None, workflow_concurrency=None):
     contexts = {
         "github": graph.github_context(run=run, attempt=attempt, plan=first_plan, repo=attempt.repo),
         "inputs": dict(attempt.inputs or {}) if run.event_name == "workflow_dispatch" else {},
-        "vars": {},
+        "vars": variables.snapshot(attempt.repo),
     }
     if workflow_concurrency:
         contexts[graph.WORKFLOW_CONCURRENCY_KEY] = workflow_concurrency

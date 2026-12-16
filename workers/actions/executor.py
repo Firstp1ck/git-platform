@@ -293,7 +293,7 @@ def execute_claimed_job(
             "matrix": dict(plan.get("matrix") or {}),
             "needs": dict(plan.get("needs") or {}),
             "strategy": dict(plan.get("strategy") or {}),
-            "vars": {},
+            "vars": dict(plan.get("vars") or {}),
             "failed": False,
             "cancelled": False,
         }

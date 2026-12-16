@@ -1043,6 +1043,7 @@ jobs:
           test -f base_only.txt
           echo "GREET=${{{{ steps.greet.outputs.msg }}}}"
           echo "MULTI=${{{{ steps.life.outputs.multi }}}}"
+          echo "VARS=${{{{ vars.e2e_color }}}}"
       - run: |
           node <<'JS'
           // Mirrors the results clients: absolute /twirp/ path against ACTIONS_RESULTS_URL, and
@@ -1120,6 +1121,10 @@ d0 = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/{{pol_m4h}}/dispatch", json.
 assert d0.status_code == 200, d0.content
 cl0 = workers.poll_and_claim(sup, machine_id="machine-m4-01", scope_id="scope-git-1", image_digest="a"*64, protocol_version=1, enforcement=enf)
 p0 = workers.issue_permit(sup, cl0["job"]["claim_id"], message_id="pm-git-1")
+
+# A repository variable reaches the executor through the claimed plan.
+v = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/variables/E2E_COLOR", json.dumps({{"request_id": str(uuid4()), "value": "teal", "version": "0"}}), content_type="application/json")
+assert v.status_code == 200, v.content
 
 # Dispatch E2E OK and Fail-Post workflows
 d_ok = c.post(f"/api/v1/repos/{{repo_row.pk}}/actions/{{pol_ok}}/dispatch", json.dumps({{"request_id": str(uuid4()), "ref": c_wf, "inputs": {{}}}}), content_type="application/json")
@@ -1311,6 +1316,7 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             )
             combined_logs = ver["combined"]
             self.assertIn("GREET=hello-actions-m4", combined_logs)
+            self.assertIn("VARS=teal", combined_logs)
             # A proxy-unaware client in the confined step uploads and downloads through the gateway.
             self.assertIn(
                 "ARTIFACT_E2E put=201 listed=1 upload_origin=true head=200:22 same=true", combined_logs

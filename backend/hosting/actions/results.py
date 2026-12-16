@@ -225,7 +225,7 @@ def _can_skip_step(job, spec, prior_steps, cancelled):
         "matrix": plan.get("matrix") or {},
         "needs": plan.get("needs") or {},
         "strategy": plan.get("strategy") or {},
-        "vars": {},
+        "vars": graph.attempt_vars(job.attempt_id),
         "steps": steps_ctx,
         "job": {"status": "cancelled" if cancelled else ("failure" if failed else "success")},
     }

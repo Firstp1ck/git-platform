@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-4`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m7-1`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -18,6 +18,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. Remote reusable workflows, `secrets:`, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API, and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
+| `contexts.repository_variables` | `limited` | Repository variables in the `vars` context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment and owner-level variables are not available. | M7 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |
 | `checks.required_and_forks` | `unsupported` | Required Actions checks, fork isolation, and merge queue support start in M8. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
@@ -117,3 +118,13 @@ Actions artifacts use the same private store as [native workflow artifacts](runs
 - A download checks the archive's SHA-256 digest before sending it. A damaged or missing archive is removed; the restore fails with a warning and the job continues without the cache. A download already in progress completes even if its entry is evicted.
 - Entries not restored for 7 days expire. The reconciler closes uploads whose job stopped or that are older than six hours, and deletes files that no entry owns.
 - A request to cache service v1 (`_apis/artifactcache`) is refused with `actions_cache_legacy_protocol` and fails the job.
+
+### Variables
+
+Repository variables fill the `vars` context wherever GitHub allows it, for example in job `if`, `runs-on`, `strategy`, `env`, step `with` and `run`, and reusable workflow inputs. Variables are configuration, not secrets: their values appear unmasked in logs, and members of the repository can read them.
+
+- Names use letters, digits and underscores, start with a letter or underscore, hold at most 128 characters and do not start with `GITHUB_`. Names are case-insensitive and are stored upper-cased, so `vars.deploy_host` and `vars.DEPLOY_HOST` read the same variable.
+- A value holds 1 byte to 48 KiB. A repository holds at most 500 variables.
+- Members list variables with `GET /api/v1/repos/{id}/actions/variables` and read one with `GET /api/v1/repos/{id}/actions/variables/{name}`. Administrators write with `POST /api/v1/repos/{id}/actions/variables/{name}` and `{"request_id", "value", "version"}`, where `version` is `"0"` to create the variable or its current version to replace it, and delete with `POST .../variables/{name}/delete` and `{"request_id", "version"}`. A stale version is refused with `actions_variable_conflict`, so a concurrent change is never overwritten. The audit log records each write by name only.
+- Each run attempt copies the variables when it starts, in alphabetical order, until names and values reach 256 KiB together. Later variables are left out, as on GitHub. A change takes effect for the next run. A rerun reads the current values for the jobs that run again, while reused jobs keep the values they ran with.
+- Environment variables arrive with environments. Owner-level variables are not available, because a workflow reads only its own repository's values.
