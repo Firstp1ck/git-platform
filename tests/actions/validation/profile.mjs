@@ -33,6 +33,9 @@ const CALL_SECRET = { allowed: set("description", "required"), known: set() };
 // A passed secret must name one caller secret, so the server can resolve it
 // without evaluating anything; GitHub accepts any expression here.
 const PASSED_SECRET = /^\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
+// The server stores passed names as secret names and bounds one call's mapping.
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_PASSED_SECRETS = 200;
 
 const EVENTS = set("push", "workflow_dispatch", "workflow_call");
 const RUNNER_LABELS = set("ubuntu-latest");
@@ -142,8 +145,18 @@ export function checkProfile(guard, kind, file) {
     if (!isMap(e.value)) return undefined;
     const passed = [];
     let known = true;
-    for (const secret of entries(e.value, e.path)) {
+    const all = entries(e.value, e.path);
+    if (all.length > MAX_PASSED_SECRETS) {
+      report(e.node, e.path, "unsupported", "call-secrets-limit", `a call passes at most ${MAX_PASSED_SECRETS} secrets in the local profile`, "call.secrets");
+      return undefined;
+    }
+    for (const secret of all) {
       if (secret.name.includes("${{")) known = false;
+      else if (!SECRET_NAME.test(secret.name)) {
+        report(secret.keyNode, secret.path, "unsupported", "call-secret-name", "a passed secret name holds letters, digits and underscores and does not start with a digit", "call.secrets");
+        known = false;
+        continue;
+      }
       const match = PASSED_SECRET.exec(str(secret.value) ?? "");
       if (!match) {
         report(secret.node, secret.path, "unsupported", "call-secret-value", "a passed secret must be exactly ${{ secrets.NAME }} in the local profile", "call.secrets");

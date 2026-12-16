@@ -300,6 +300,16 @@ test("call jobs pass secrets as inherit or as exact secrets.NAME mappings", asyn
     "unsupported:call-secret-token@12:jobs.call.secrets.f",
   ]);
   assert.equal(refused.references[0].secrets, undefined);
+  // Review round 1 (Sol, at 290b271): names and counts the server refuses are refused here too.
+  const names = await check(jobs("    secrets:\n      DEPLOY-KEY: ${{ secrets.TOKEN }}\n      9lives: ${{ secrets.TOKEN }}\n      ok_1: ${{ secrets.TOKEN }}\n"));
+  assert.deepEqual(brief(names), ["unsupported:call-secret-name@7:jobs.call.secrets.DEPLOY-KEY", "unsupported:call-secret-name@8:jobs.call.secrets.9lives"]);
+  const many = (n) => jobs(`    secrets:\n${Array.from({ length: n }, (_, i) => `      S${i}: \${{ secrets.TOKEN }}\n`).join("")}`);
+  const atLimit = await check(many(200));
+  assert.deepEqual(brief(atLimit), []);
+  assert.equal(atLimit.references[0].secrets.length, 200);
+  const overLimit = await check(many(201));
+  assert.deepEqual(brief(overLimit), ["unsupported:call-secrets-limit@7:jobs.call.secrets"]);
+  assert.equal(overLimit.references[0].secrets, undefined);
   assert.deepEqual(brief(await check(workflow("    secrets: inherit\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:unknown-key"]);
   const declared = await check("on:\n  workflow_call:\n    secrets:\n      A:\n        description: d\n        required: true\n      b:\n      c:\n        bogus: 1\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
   assert.deepEqual(declared.secrets, [{ name: "A", required: true }, { name: "b", required: false }, { name: "c", required: false }]);
