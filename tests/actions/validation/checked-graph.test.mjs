@@ -135,3 +135,31 @@ test("a callee without declared inputs refuses every supplied name; reasons carr
   assert.doesNotMatch(JSON.stringify(r), new RegExp(secret));
   assert.deepEqual(Object.keys(r), ["version", "status", "executable", "files", "pins", "diagnostics"]);
 });
+
+const SECRET_CALLEE = ".github/workflows/secrets.yml";
+const secretCallee = "on:\n  workflow_call:\n    secrets:\n      Deploy_Key:\n        required: true\n      optional:\n        required: false\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+const secretCall = (id, body) => `  ${id}:\n    uses: ./${SECRET_CALLEE}\n${body}`;
+
+test("passed secrets follow the callee's declarations; inherit is not checked", async () => {
+  const ok = await validate({
+    [ROOT]: caller(secretCall("a", "    secrets:\n      deploy_key: ${{ secrets.KEY }}\n") + secretCall("b", "    secrets: inherit\n")),
+    [SECRET_CALLEE]: secretCallee,
+  });
+  assert.deepEqual(brief(ok), []);
+  const bad = await validate({
+    [ROOT]: caller(secretCall("a", "    secrets:\n      optional: ${{ secrets.X }}\n      extra: ${{ secrets.X }}\n") + secretCall("b", "")),
+    [SECRET_CALLEE]: secretCallee,
+  });
+  assert.deepEqual(brief(bad), [
+    `invalid:secret_required@${ROOT}:4:jobs.a.uses`,
+    `invalid:secret_unknown@${ROOT}:7:jobs.a.secrets.extra`,
+    `invalid:secret_required@${ROOT}:9:jobs.b.uses`,
+  ]);
+  assert.deepEqual(bad.diagnostics.map((d) => d.capability), Array(3).fill("workflows.call-secrets"));
+  assert.match(bad.diagnostics[0].reason, /Deploy_Key/);
+  const undeclared = await validate({
+    [ROOT]: caller(secretCall("a", "    secrets:\n      any: ${{ secrets.X }}\n")),
+    [SECRET_CALLEE]: "on: workflow_call\njobs:\n  w:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+  });
+  assert.deepEqual(brief(undeclared), [`invalid:secret_unknown@${ROOT}:6:jobs.a.secrets.any`]);
+});

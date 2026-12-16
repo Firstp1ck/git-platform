@@ -175,8 +175,9 @@ def build_job_plan(
     """Build one job's immutable Linux plan (shell steps and pinned local/remote actions).
 
     Matrix values, `needs` and strategy are added per cell when the job graph materializes it.
-    `call` is set for a job inside a reusable workflow: {"workflow_permissions", "caller_ceiling"}
-    from its callee file and the calling job, so its permissions can only narrow.
+    `call` is set for a job inside a reusable workflow: {"workflow_permissions", "caller_ceiling",
+    "secret_scope"} from its callee file and the calling jobs, so its permissions can only narrow
+    and it reads only the secrets passed down to it.
     Returns (runner_label, plan).
     """
     if jp.get("uses"):
@@ -367,10 +368,10 @@ def build_job_plan(
         },
     }
     names = _secret_names(jp, steps)
-    if names and call is not None:
-        _refuse_called_secrets(jp)
     if names:
         plan["secrets"] = names
+        if call is not None:
+            plan["secret_sources"] = _called_secret_sources(names, call)
     if jp.get("environment"):
         plan["environment"] = jp["environment"]
         # Both are part of the job digest, so an approval covers the URL template and whether
@@ -385,15 +386,16 @@ def build_job_plan(
 MAX_JOB_SECRETS = 2 * ACTION_SECRETS_PER_SCOPE
 
 
-def _refuse_called_secrets(jp):
-    # On GitHub a called workflow reads only the secrets its caller passes. Until `secrets:
-    # inherit` and mappings are supported (M7h3), such a read is refused rather than served from
-    # the caller's repository. Delivery enforces the same rule for plans stored before this check.
-    raise Problem(
-        400,
-        "actions_secrets_call",
-        f"Job {jp['id']!r} in a called workflow reads secrets; passing secrets to reusable workflows is not supported yet.",
-    )
+def _called_secret_sources(names, call):
+    """{name: repository secret} for the names a called job reads that its callers passed.
+
+    On GitHub a called workflow reads only what its caller passes, so a name outside the scope
+    is delivered empty. `secret_scope` None means every caller up to the top level inherited.
+    """
+    scope = call.get("secret_scope", {})
+    if scope is None:
+        return {name: name for name in names}
+    return {name: scope[name] for name in names if name in scope}
 
 
 def _secret_names(jp, steps):

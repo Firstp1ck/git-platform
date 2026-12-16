@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-7"
+MANIFEST_VERSION = "m8-8"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -158,10 +158,15 @@ CAPABILITIES = (
             "caller's run as 'caller / job', counted against the 256-job limit together with the "
             "calls. A called job's token permissions are capped by the calling job's permissions "
             "instead of being refused when they ask for more. A call's evaluated outputs are capped "
-            "at 1 MiB. Remote reusable workflows, secrets:, matrices on call jobs and workflow-level "
-            "concurrency in a called workflow are not yet supported."
+            "at 1 MiB. A call passes secrets with secrets: inherit or a mapping of exact secrets.NAME "
+            "values, checked against the called workflow's declared secrets. Remote reusable "
+            "workflows, matrices on call jobs and workflow-level concurrency in a called workflow are "
+            "not yet supported."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m5_calls.py",
+        "evidence": (
+            "backend/hosting/tests/test_actions_m5_calls.py, backend/hosting/tests/test_actions_m7_secret_delivery.py, "
+            "tests/actions/validation/checked-graph.test.mjs"
+        ),
         "target_milestone": "M5",
     },
     {
@@ -220,8 +225,8 @@ CAPABILITIES = (
             "and in job env and outputs, not in if: conditions. A job receives only the names it reads, "
             "environment values override repository values, and runs from forks receive none. Values are "
             "masked in logs, and an output that contains one is dropped. Reading the whole secrets object "
-            "or a computed name, and reading secrets in a called workflow, are refused at dispatch. "
-            "Passing secrets to reusable workflows and OIDC are not supported yet. Protected environments "
+            "or a computed name is refused at dispatch. A called workflow reads only the secrets its "
+            "caller passes. OIDC is not supported yet. Protected environments "
             "are listed as deployments.protected_environments."
         ),
         "evidence": (

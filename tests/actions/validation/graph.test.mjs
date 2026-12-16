@@ -520,6 +520,10 @@ describe("document checker contract", () => {
     ["non-array inputs", async () => ({ ...ok, inputs: {} })],
     ["input without a boolean required", async () => ({ ...ok, inputs: [{ name: "a", required: "yes", type: "string" }] })],
     ["supplied inputs on an action reference", async (file) => ({ ...ok, references: [{ kind: "action", ref: "./x", file, path: "a", line: 1, column: 1, with: [] }] })],
+    ["non-array secrets", async () => ({ ...ok, secrets: {} })],
+    ["secret without a boolean required", async () => ({ ...ok, secrets: [{ name: "a", required: 1 }] })],
+    ["passed secrets on an action reference", async (file) => ({ ...ok, references: [{ kind: "action", ref: "./x", file, path: "a", line: 1, column: 1, secrets: [] }] })],
+    ["passed secret with an unusual source", async (file) => ({ ...ok, references: [{ kind: "workflow", ref: "./.github/workflows/x.yml", file, path: "a", line: 1, column: 1, secrets: [{ name: "a", path: "a.secrets.a", line: 1, column: 1, source: "x.y" }] }] })],
     ["supplied input with an unknown type", async (file) => ({ ...ok, references: [{ kind: "workflow", ref: "./.github/workflows/x.yml", file, path: "a", line: 1, column: 1, with: [{ name: "a", path: "a.with.a", line: 1, column: 1, type: "date" }] }] })],
   ];
   for (const [name, checkDocument] of broken) {

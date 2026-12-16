@@ -17,7 +17,7 @@ const JOB_KNOWN = set("permissions", "timeout-minutes", "environment", "services
   "continue-on-error", "defaults", "secrets", "snapshot");
 const JOB = { allowed: set("name", "runs-on", "needs", "outputs", "if", "strategy", "steps", "env", "continue-on-error", "concurrency"), known: JOB_KNOWN };
 const CALL_JOB_KNOWN = new Set([...JOB_KNOWN, "concurrency"]);
-const CALL_JOB = { allowed: set("name", "uses", "with", "needs", "if", "strategy"), known: CALL_JOB_KNOWN };
+const CALL_JOB = { allowed: set("name", "uses", "with", "secrets", "needs", "if", "strategy"), known: CALL_JOB_KNOWN };
 const STRATEGY = { allowed: set("matrix", "fail-fast", "max-parallel"), known: set() };
 const STEP = { allowed: set("id", "if", "name", "uses", "run", "working-directory", "shell", "with", "env", "continue-on-error", "timeout-minutes"), known: set() };
 const COMPOSITE_STEP = { allowed: set("id", "if", "name", "uses", "run", "shell", "working-directory", "with", "env", "continue-on-error"), known: set() };
@@ -29,6 +29,10 @@ const RUNS_COMPOSITE = { allowed: set("using", "steps"), known: set() };
 const DISPATCH_INPUT = { allowed: set("description", "required", "default", "type", "options"), known: set() };
 const CALL_INPUT = { allowed: set("description", "required", "default", "type"), known: set() };
 const CALL_OUTPUT = { allowed: set("description", "value"), known: set() };
+const CALL_SECRET = { allowed: set("description", "required"), known: set() };
+// A passed secret must name one caller secret, so the server can resolve it
+// without evaluating anything; GitHub accepts any expression here.
+const PASSED_SECRET = /^\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
 
 const EVENTS = set("push", "workflow_dispatch", "workflow_call");
 const RUNNER_LABELS = set("ubuntu-latest");
@@ -48,13 +52,17 @@ function literalType(node) {
 /**
  * Walk one guarded document.
  *
- * Returns { diagnostics, references, callable, inputs }. Diagnostics lack
+ * Returns { diagnostics, references, callable, inputs, secrets }. Diagnostics lack
  * the file field; each unsupported key carries `known` so the caller can
  * drop keys whose validity only the GitHub parser can decide. inputs lists
  * the on.workflow_call input declarations as { name, required, type }, and
  * each workflow reference carries `with`: the supplied input names with
  * their key location and literal value type, or undefined when an
- * expression key or non-mapping hides them.
+ * expression key or non-mapping hides them. secrets lists the
+ * on.workflow_call secret declarations as { name, required }, and each
+ * workflow reference carries `secrets`: "inherit", or the passed names with
+ * their key location and caller source, or undefined when they cannot be
+ * known statically.
  */
 export function checkProfile(guard, kind, file) {
   const { doc, lineCounter } = guard;
@@ -126,6 +134,27 @@ export function checkProfile(guard, kind, file) {
     }
     return supplied;
   };
+  // Passed secrets: "inherit", or each key with the caller secret it names.
+  // An absent key passes none, as on GitHub.
+  const callSecrets = (e) => {
+    if (!e) return [];
+    if (str(e.value) === "inherit") return "inherit";
+    if (!isMap(e.value)) return undefined;
+    const passed = [];
+    let known = true;
+    for (const secret of entries(e.value, e.path)) {
+      if (secret.name.includes("${{")) known = false;
+      const match = PASSED_SECRET.exec(str(secret.value) ?? "");
+      if (!match) {
+        report(secret.node, secret.path, "unsupported", "call-secret-value", "a passed secret must be exactly ${{ secrets.NAME }} in the local profile", "call.secrets");
+        known = false;
+      } else if (match[1].toUpperCase() === "GITHUB_TOKEN") {
+        report(secret.node, secret.path, "unsupported", "call-secret-token", "a called workflow reads the job token as github.token, not as a passed secret", "call.secrets");
+        known = false;
+      } else passed.push({ name: secret.name, path: secret.path, ...at(secret.keyNode), source: match[1] });
+    }
+    return known ? passed : undefined;
+  };
   const gateShell = (e) => {
     const shell = str(e.value);
     if (shell === undefined || !SHELLS.has(shell))
@@ -164,11 +193,18 @@ export function checkProfile(guard, kind, file) {
       else if (name === "workflow_call" && option.name === "inputs") gateInputs(option.value, option.path, CALL_INPUT, CALL_TYPES, inputs);
       else if (name === "workflow_call" && option.name === "outputs") {
         for (const out of entries(option.value, option.path)) gateKeys(out.value, out.path, CALL_OUTPUT, "output-key", "output");
+      } else if (name === "workflow_call" && option.name === "secrets") {
+        for (const secret of entries(option.value, option.path)) {
+          const keys = gateKeys(secret.value, secret.path, CALL_SECRET, "secret-key", "secret");
+          const required = keys.get("required");
+          secrets.push({ name: secret.name, required: isScalar(required?.value) && required.value.value === true });
+        }
       } else report(option.keyNode, option.path, "unsupported", "event-option", "event option is outside the local static profile", `event.${name}.${option.name}`);
     }
   };
   let callable = false;
   const inputs = [];
+  const secrets = [];
   const gateEvent = (name, node, path) => {
     if (name === "workflow_call") callable = true;
     if (!EVENTS.has(name)) report(node, path, "unsupported", "event", "event is outside the local static profile", `event.${name}`);
@@ -196,7 +232,10 @@ export function checkProfile(guard, kind, file) {
     const keys = gateKeys(job.value, job.path, isCall ? CALL_JOB : JOB, "job-key", "job");
     if (isCall) {
       const reference = literalUses(keys.get("uses"), "workflow");
-      if (reference) reference.with = callWith(keys.get("with"));
+      if (reference) {
+        reference.with = callWith(keys.get("with"));
+        reference.secrets = callSecrets(keys.get("secrets"));
+      }
     }
     const runsOn = keys.get("runs-on");
     if (runsOn) {
@@ -318,5 +357,5 @@ export function checkProfile(guard, kind, file) {
       }
     }
   }
-  return { diagnostics, references, callable, inputs };
+  return { diagnostics, references, callable, inputs, secrets };
 }

@@ -455,6 +455,25 @@ function extractWorkflowCall(doc, onVal) {
   return { inputs: extractDispatchInputs(doc, onVal, "workflow_call"), outputs };
 }
 
+const PASSED_SECRET = /^\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
+
+/**
+ * A call job's `secrets`: "inherit", or upper-cased callee names mapped to the caller secret
+ * each names. The profile refuses any other value, so entries it would refuse are left out.
+ */
+function extractCallSecrets(doc, val) {
+  if (isScalar(val) && val.value === "inherit") return "inherit";
+  const passed = {};
+  if (!isMap(val)) return passed;
+  for (const pair of val.items) {
+    const name = isScalar(pair.key) && typeof pair.key.value === "string" ? pair.key.value : "";
+    const v = deref(doc, pair.value);
+    const match = isScalar(v) && typeof v.value === "string" ? PASSED_SECRET.exec(v.value) : null;
+    if (name && match) passed[name.toUpperCase()] = match[1].toUpperCase();
+  }
+  return passed;
+}
+
 function extractEnvMap(doc, val) {
   const env = {};
   if (!isMap(val)) return env;
@@ -653,6 +672,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobEnvironment = null;
         let environmentField = null;
         let callWith = {};
+        let callSecrets = null;
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
         const steps = [];
@@ -739,6 +759,8 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
                 capability: "validation.limits",
               });
             }
+          } else if (fk === "secrets") {
+            callSecrets = extractCallSecrets(doc, fv);
           } else if (fk === "outputs") {
             jobOutputs = extractEnvMap(doc, fv);
           } else if (fk === "continue-on-error" && isScalar(fv)) {
@@ -818,6 +840,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             environment_url: jobEnvironment?.url ?? null,
             deployment: jobEnvironment?.deployment ?? true,
             with: callWith,
+            secrets: callSecrets,
             env: jobEnv,
             steps,
           });

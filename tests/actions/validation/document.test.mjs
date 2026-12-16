@@ -271,10 +271,39 @@ test("events accept scalar, list and mapping forms", async () => {
   assert.deepEqual(brief(await check(`on: [push, schedule]\n${body}`)), ["unsupported:event@1:on[1]"]);
   assert.deepEqual(brief(await check(`on: pull_request\n${body}`)), ["unsupported:event@1:on"]);
   const call = await check("on:\n  workflow_call:\n    inputs:\n      flag:\n        type: boolean\n        default: false\n    outputs:\n      o:\n        value: ${{ jobs.a.outputs.x }}\n    secrets:\n      token:\n        required: false\njobs:\n  a:\n    runs-on: ubuntu-latest\n    outputs:\n      x: ${{ steps.s.outputs.y }}\n    steps:\n      - id: s\n        run: echo ${{ inputs.flag }}\n");
-  assert.deepEqual(brief(call), ["unsupported:event-option@10:on.workflow_call.secrets"]);
+  assert.deepEqual(brief(call), []);
+  assert.deepEqual(call.secrets, [{ name: "token", required: false }]);
   assert.equal(call.callable, true);
   assert.equal((await check(`on: [workflow_call]\n${body}`)).callable, true);
   assert.equal((await check(`on: push\n${body}`)).callable, false);
+});
+
+test("call jobs pass secrets as inherit or as exact secrets.NAME mappings", async () => {
+  const jobs = (secrets) => `name: t\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n${secrets}`;
+  const inherit = await check(jobs("    secrets: inherit\n"));
+  assert.deepEqual(brief(inherit), []);
+  assert.equal(inherit.references[0].secrets, "inherit");
+  assert.deepEqual((await check(jobs(""))).references[0].secrets, []);
+  const mapped = await check(jobs("    secrets:\n      Target: ${{ secrets.source }}\n      tight: ${{secrets.B_2}}\n"));
+  assert.deepEqual(brief(mapped), []);
+  assert.deepEqual(mapped.references[0].secrets.map(({ name, source, line, column, path }) => [name, source, line, column, path]), [
+    ["Target", "source", 7, 7, "jobs.call.secrets.Target"],
+    ["tight", "B_2", 8, 7, "jobs.call.secrets.tight"],
+  ]);
+  const refused = await check(jobs("    secrets:\n      a: ${{ secrets['x'] }}\n      b: prefix-${{ secrets.x }}\n      c: ${{ secrets.x || secrets.y }}\n      d: ${{ vars.x }}\n      e: 3\n      f: ${{ secrets.github_token }}\n"));
+  assert.deepEqual(brief(refused), [
+    "unsupported:call-secret-value@7:jobs.call.secrets.a",
+    "unsupported:call-secret-value@8:jobs.call.secrets.b",
+    "unsupported:call-secret-value@9:jobs.call.secrets.c",
+    "unsupported:call-secret-value@10:jobs.call.secrets.d",
+    "unsupported:call-secret-value@11:jobs.call.secrets.e",
+    "unsupported:call-secret-token@12:jobs.call.secrets.f",
+  ]);
+  assert.equal(refused.references[0].secrets, undefined);
+  assert.deepEqual(brief(await check(workflow("    secrets: inherit\n    steps:\n      - run: echo\n"))).map((s) => s.split("@")[0]), ["invalid:unknown-key"]);
+  const declared = await check("on:\n  workflow_call:\n    secrets:\n      A:\n        description: d\n        required: true\n      b:\n      c:\n        bogus: 1\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
+  assert.deepEqual(declared.secrets, [{ name: "A", required: true }, { name: "b", required: false }, { name: "c", required: false }]);
+  assert.deepEqual(brief(declared).map((s) => s.split("@")[0]), ["invalid:unknown-key"]);
 });
 
 test("references cover jobs, steps and composite steps", async () => {

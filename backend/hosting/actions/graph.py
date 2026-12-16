@@ -164,11 +164,47 @@ def build_templates(validated, builder):
         parent=None,
         workflow_permissions=validated.get("workflow_permissions"),
         caller_ceiling=None,
+        secret_scope=None,
         templates=templates,
         calls=calls,
         depth=0,
     )
     return templates, calls
+
+
+# Mirrors the validator's profile: a passed secret names exactly one caller secret.
+_PASSED_SECRET = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_SECRET_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MAX_PASSED_SECRETS = 200
+
+
+def _call_secret_scope(passed, parent_scope, key):
+    """The secrets a called workflow may read, as {callee name: repository secret name}.
+
+    `parent_scope` is None at the top level, where every name is the repository secret of that
+    name. `inherit` keeps the caller's scope; a mapping renames caller secrets, and a name the
+    caller cannot read itself resolves to nothing; no `secrets:` passes none, as on GitHub.
+    The validated preview stores mappings as upper-cased {callee name: caller name}.
+    """
+    if passed == "inherit":
+        return parent_scope
+    if passed is None:
+        return {}
+    if not isinstance(passed, dict) or len(passed) > MAX_PASSED_SECRETS:
+        raise Problem(400, "actions_call_invalid", f"Job {key!r} passes secrets in an unsupported form.")
+    scope = {}
+    for name, source in passed.items():
+        if not (isinstance(name, str) and isinstance(source, str)
+                and _SECRET_NAME.fullmatch(name) and _SECRET_NAME.fullmatch(source)):
+            raise Problem(400, "actions_call_invalid", f"Job {key!r} passes secrets in an unsupported form.")
+        name, source = name.upper(), source.upper()
+        if source == "GITHUB_TOKEN":
+            raise Problem(400, "actions_call_invalid", f"Job {key!r} passes the job token as a secret.")
+        if parent_scope is None:
+            scope[name] = source
+        elif source in parent_scope:
+            scope[name] = parent_scope[source]
+    return scope
 
 
 def _call_target(uses):
@@ -182,7 +218,7 @@ def _call_target(uses):
 
 
 def _flatten(validated, builder, job_plans, *, prefix, parent, workflow_permissions, caller_ceiling,
-             templates, calls, depth):
+             secret_scope, templates, calls, depth):
     # Validation already refuses call cycles and nesting past ten levels; this bounds the recursion
     # even for a validated workflow from an older engine.
     if depth > MAX_CALL_DEPTH:
@@ -240,13 +276,18 @@ def _flatten(validated, builder, job_plans, *, prefix, parent, workflow_permissi
                 parent=key,
                 workflow_permissions=callee.get("permissions"),
                 caller_ceiling=ceiling,
+                secret_scope=_call_secret_scope(jp.get("secrets"), secret_scope, key),
                 templates=templates,
                 calls=calls,
                 depth=depth + 1,
             )
             continue
         call = (
-            {"workflow_permissions": workflow_permissions, "caller_ceiling": caller_ceiling}
+            {
+                "workflow_permissions": workflow_permissions,
+                "caller_ceiling": caller_ceiling,
+                "secret_scope": secret_scope,
+            }
             if parent is not None
             else None
         )

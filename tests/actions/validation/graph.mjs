@@ -32,6 +32,8 @@ const REFERENCE_KINDS = new Set(["workflow", "action"]);
 const SUPPLIED_TYPES = new Set(["string", "boolean", "number", "expression", "other"]);
 const INPUT_NAME = /^[A-Za-z0-9_-]{1,100}$/;
 const CALL_INPUTS = "workflows.call-inputs";
+const CALL_SECRETS = "workflows.call-secrets";
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Path and key for findings about a whole file that no reference points to,
 // which only happens for the root.
 const FILE_PATH = "$";
@@ -154,6 +156,7 @@ class Graph {
         this.add(ref, "invalid", "workflow_not_callable", `${file} does not declare on.workflow_call`, capability);
       } else if (ref.kind === "workflow") {
         this.checkInputs(ref, child, file);
+        this.checkSecrets(ref, child, file);
       }
       active.add(key);
       await this.visit(child, depth + 1, active);
@@ -185,6 +188,27 @@ class Graph {
       if (!input) this.add(at, "invalid", "input_unknown", `${file} does not declare input ${inputName(w.name)}`, CALL_INPUTS);
       else if ((input.type === "boolean" || input.type === "number") && w.type !== "expression" && w.type !== input.type)
         this.add(at, "invalid", "input_type", `input ${inputName(w.name)} of ${file} requires a ${input.type} value`, CALL_INPUTS);
+    }
+  }
+
+  /**
+   * Compare one call's passed secrets with the callee's declarations, as the
+   * pinned parser's convertWorkflowJobSecrets does: `inherit` is not checked,
+   * names match case-insensitively, a missing required secret is reported at
+   * the caller's uses and an undeclared one at its key.
+   * Skipped when either side lacks static secret details.
+   */
+  checkSecrets(ref, child, file) {
+    if (!Array.isArray(ref.secrets) || !Array.isArray(child.secrets)) return;
+    const declared = new Map(child.secrets.map((x) => [x.name.toLowerCase(), x]));
+    const passed = new Set(ref.secrets.map((x) => x.name.toLowerCase()));
+    for (const [lower, secret] of declared) {
+      if (secret.required && !passed.has(lower))
+        this.add(ref, "invalid", "secret_required", `${file} requires secret ${secretName(secret.name)}, which this call does not pass`, CALL_SECRETS);
+    }
+    for (const x of ref.secrets) {
+      if (!declared.has(x.name.toLowerCase()))
+        this.add({ file: ref.file, line: x.line, column: x.column, path: x.path }, "invalid", "secret_unknown", `${file} does not declare secret ${secretName(x.name)}`, CALL_SECRETS);
     }
   }
 
@@ -420,7 +444,7 @@ function checkResult(file, kind, result) {
     throw new ValidationSetupError("checker_contract", `the document checker returned ${what} for ${file}`);
   };
   if (!result || typeof result !== "object") fail("no result object");
-  const { diagnostics, references, callable, inputs } = result;
+  const { diagnostics, references, callable, inputs, secrets } = result;
   if (!Array.isArray(diagnostics) || !Array.isArray(references)) fail("non-array diagnostics or references");
   if (typeof callable !== "boolean") fail("a non-boolean callable");
   for (const d of diagnostics) {
@@ -452,6 +476,22 @@ function checkResult(file, kind, result) {
       if (!ok) fail("an invalid input declaration");
     }
   }
+  if (secrets !== undefined) {
+    if (!Array.isArray(secrets)) fail("non-array secrets");
+    for (const x of secrets) {
+      if (!x || typeof x.name !== "string" || x.name === "" || typeof x.required !== "boolean") fail("an invalid secret declaration");
+    }
+  }
+  for (const r of references) {
+    if (r.secrets === undefined || r.secrets === "inherit") continue;
+    if (r.kind !== "workflow" || !Array.isArray(r.secrets)) fail("invalid passed secrets");
+    for (const x of r.secrets) {
+      const ok = x && typeof x.name === "string" && x.name !== "" && typeof x.path === "string" && x.path !== ""
+        && Number.isInteger(x.line) && x.line >= 1 && Number.isInteger(x.column) && x.column >= 1
+        && typeof x.source === "string" && SECRET_NAME.test(x.source);
+      if (!ok) fail("an invalid passed secret");
+    }
+  }
   for (const r of references) {
     if (r.with === undefined) continue;
     if (r.kind !== "workflow" || !Array.isArray(r.with)) fail("invalid supplied inputs");
@@ -465,6 +505,8 @@ function checkResult(file, kind, result) {
     .map((r) => {
       const out = Object.fromEntries(REFERENCE_FIELDS.map((f) => [f, r[f]]));
       if (r.with !== undefined) out.with = r.with.map(({ name, path, line, column, type }) => ({ name, path, line, column, type }));
+      if (r.secrets === "inherit") out.secrets = "inherit";
+      else if (r.secrets !== undefined) out.secrets = r.secrets.map(({ name, path, line, column, source }) => ({ name, path, line, column, source }));
       return out;
     })
     .sort((a, b) => a.line - b.line || a.column - b.column || cmp(a.path, b.path));
@@ -473,11 +515,13 @@ function checkResult(file, kind, result) {
     references: ordered,
     callable: kind === "workflow" && callable,
     inputs: inputs?.map(({ name, required, type }) => ({ name, required, type })),
+    secrets: secrets?.map(({ name, required }) => ({ name, required })),
   };
 }
 
 const docKey = (kind, file) => `${kind}\0${file}`;
 const inputName = (name) => (INPUT_NAME.test(name) ? name : "with an unusual name");
+const secretName = (name) => (SECRET_NAME.test(name) && name.length <= 100 ? name : "with an unusual name");
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Last mapping key of a logical path: jobs.a.steps[0].uses -> uses. */

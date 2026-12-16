@@ -139,13 +139,14 @@ async function runParser(file, guard, kind) {
  * @param {string} file repository-relative path, used only for reporting
  * @param {Buffer|Uint8Array} bytes original document bytes
  * @param {"workflow"|"action"} kind document schema
- * @returns {Promise<{diagnostics: object[], references: object[], callable: boolean, inputs: object[]}>}
+ * @returns {Promise<{diagnostics: object[], references: object[], callable: boolean, inputs: object[], secrets: object[]}>}
  *   diagnostics are sorted and capped at MAX_DIAGNOSTICS; references list every
  *   literal `uses` (local or remote) without checking availability, and a
  *   workflow reference adds `with` ({name, path, line, column, type} per
  *   supplied input, or undefined when the names are not static); callable is
  *   true for a workflow with a workflow_call trigger; inputs lists its
- *   declared inputs as {name, required, type}.
+ *   declared inputs as {name, required, type} and secrets lists its declared
+ *   secrets as {name, required}.
  * @throws {TypeError} on arguments outside the contract
  */
 export async function checkDocument(file, bytes, kind) {
@@ -154,7 +155,7 @@ export async function checkDocument(file, bytes, kind) {
   if (kind !== "workflow" && kind !== "action") throw new TypeError("kind must be 'workflow' or 'action'");
 
   const guard = guardDocument(bytes);
-  let profile = { diagnostics: [], references: [], callable: false, inputs: [] };
+  let profile = { diagnostics: [], references: [], callable: false, inputs: [], secrets: [] };
   if (guard.safe) profile = checkProfile(guard, kind, file);
   const parserRuns = guard.safe && !guard.diagnostics.some((d) => d.kind === "invalid");
   const parserDiagnostics = parserRuns ? await runParser(file, guard, kind) : [];
@@ -182,7 +183,7 @@ export async function checkDocument(file, bytes, kind) {
     seen.add(id);
     return true;
   });
-  return { diagnostics: cap(merged, file), references: profile.references, callable: profile.callable, inputs: profile.inputs };
+  return { diagnostics: cap(merged, file), references: profile.references, callable: profile.callable, inputs: profile.inputs, secrets: profile.secrets };
 }
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

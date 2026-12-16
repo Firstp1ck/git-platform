@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from django.db import connection
 
-from hosting.actions import scheduler, secret_store
+from hosting.actions import graph, scheduler, secret_store
 from hosting.errors import Problem
 from hosting.models import ActionAttempt, ActionEnvironmentGate, JobAttempt
 
@@ -203,35 +203,115 @@ class SecretReferenceTests(SecretDeliveryCase):
         self.assertEqual(claimed["plan"]["secrets"], ["TOKEN"])
         self.assertEqual(permit.json()["grants"]["secrets"], {"TOKEN": REPO_TOKEN})
 
-    def test_a_called_workflow_cannot_read_secrets_yet(self):
-        caller = "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/reusable.yml\n"
-        called = (
-            "name: Reusable\non:\n  workflow_call:\njobs:\n  inner:\n    runs-on: ubuntu-latest\n"
-            "    steps:\n      - run: echo \"${{ secrets.TOKEN }}\"\n"
-        )
-        commit = self.commit_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
+    def claim_any(self):
+        """Poll one job of any id and ask for its permit; return (job id, claimed, scope, permit)."""
+        scope = next(self.scopes)
+        with self.captureOnCommitCallbacks(execute=True):
+            claimed = self.poll(self.token, scope)
+            self.assertIsNotNone(claimed, "no job was claimable")
+            cid = claimed["claim_id"]
+            permit = self.sup_post(
+                self.token, f"/api/v1/actions/supervisor/claims/{cid}/permit", {"message_id": f"{cid}-p"}
+            )
+        self.assertEqual(permit.status_code, 200, permit.content)
+        return claimed["plan"]["job_id"], claimed, scope, permit
+
+    def dispatch_files(self, files, message):
+        commit = self.commit_files(files, message)
         self.policy = self.approve(WORKFLOW_PATH, commit, version=self.policy["version"])
         with self.captureOnCommitCallbacks(execute=True):
             resp = self.dispatch(self.policy["id"], ref=commit)
-        self.assertEqual(resp.status_code, 400, resp.content)
-        self.assertIn("actions_secrets_call", json.dumps(resp.json()))
-        self.assertFalse(ActionAttempt.objects.exists())
+        self.assertEqual(resp.status_code, 200, resp.content)
 
-    def test_a_stored_called_job_plan_reads_no_repository_secret(self):
-        """Review round 2 (Sol, at 5a91335): reruns reuse stored plans, so delivery enforces the
-        call rule itself. The plan is stored as the parent commit stored it, by skipping the
-        dispatch-time refusal."""
+    def test_a_called_workflow_reads_only_the_secrets_its_caller_passes(self):
+        """M7h3: no `secrets:` passes none, `inherit` passes the caller's, a mapping renames."""
+        self.stored()
+        called = (
+            "name: Reusable\non:\n  workflow_call:\n    secrets:\n      token:\n        required: false\n"
+            "jobs:\n  inner:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo \"${{ secrets.TOKEN }}\" \"${{ secrets.UNREAD }}\"\n"
+        )
+        cases = (
+            ("", {}, {}),
+            ("    secrets: inherit\n", {"TOKEN": "TOKEN", "UNREAD": "UNREAD"}, {"TOKEN": REPO_TOKEN, "UNREAD": UNREAD}),
+            ("    secrets:\n      Token: ${{ secrets.shared }}\n", {"TOKEN": "SHARED"}, {"TOKEN": SHARED_REPO}),
+        )
+        for passed, sources, delivered in cases:
+            with self.subTest(passed=passed):
+                caller = (
+                    "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n"
+                    f"    uses: ./.github/workflows/reusable.yml\n{passed}"
+                )
+                self.dispatch_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
+                claimed, scope, permit = self.claim("inner")
+                self.assertEqual(permit.status_code, 200, permit.content)
+                self.assertEqual(claimed["plan"]["secrets"], ["TOKEN", "UNREAD"])
+                self.assertEqual(claimed["plan"]["secret_sources"], sources)
+                self.assertEqual(permit.json()["grants"]["secrets"], delivered)
+                self.finish(claimed, scope)
+
+    def test_nested_calls_resolve_secrets_through_each_caller(self):
+        self.stored()
+        caller = (
+            "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/mid.yml\n"
+            "    secrets:\n      MID_KEY: ${{ secrets.SHARED }}\n"
+        )
+        mid = (
+            "name: Mid\non:\n  workflow_call:\n    secrets:\n      mid_key:\n        required: true\njobs:\n"
+            "  mapped:\n    uses: ./.github/workflows/inner.yml\n"
+            "    secrets:\n      INNER: ${{ secrets.mid_key }}\n      LOST: ${{ secrets.TOKEN }}\n"
+            "  inherited:\n    uses: ./.github/workflows/inherit.yml\n    secrets: inherit\n"
+        )
+        inner = (
+            "name: Inner\non:\n  workflow_call:\n    secrets:\n      INNER:\n      LOST:\njobs:\n"
+            "  leaf:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ secrets.INNER }}${{ secrets.LOST }}\"\n"
+        )
+        inherit = (
+            "name: Inherit\non: workflow_call\njobs:\n"
+            "  heir:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ secrets.MID_KEY }}${{ secrets.TOKEN }}\"\n"
+        )
+        self.dispatch_files(
+            {
+                WORKFLOW_PATH: caller,
+                ".github/workflows/mid.yml": mid,
+                ".github/workflows/inner.yml": inner,
+                ".github/workflows/inherit.yml": inherit,
+            },
+            "nested",
+        )
+        expected = {
+            "leaf": ({"INNER": "SHARED"}, {"INNER": SHARED_REPO}),
+            "heir": ({"MID_KEY": "SHARED"}, {"MID_KEY": SHARED_REPO}),
+        }
+        seen = {}
+        for _ in expected:
+            job_id, claimed, scope, permit = self.claim_any()
+            seen[job_id] = (claimed["plan"]["secret_sources"], permit.json()["grants"]["secrets"])
+            self.finish(claimed, scope)
+        self.assertEqual(seen, expected)
+
+    def test_passed_secret_scopes_are_resolved_strictly(self):
+        scope = graph._call_secret_scope
+        self.assertIsNone(scope("inherit", None, "c"))
+        self.assertEqual(scope("inherit", {"A": "B"}, "c"), {"A": "B"})
+        self.assertEqual(scope(None, None, "c"), {})
+        self.assertEqual(scope({"x": "y"}, None, "c"), {"X": "Y"})
+        self.assertEqual(scope({"X": "A", "Z": "MISSING"}, {"A": "REPO_A"}, "c"), {"X": "REPO_A"})
+        for passed in ({"X": "GITHUB_TOKEN"}, {"X": "a.b"}, {"X": 3}, ["X"], "all", {f"N{i}": "A" for i in range(201)}):
+            with self.subTest(passed=passed), self.assertRaises(Problem) as refused:
+                scope(passed, None, "c")
+            self.assertEqual(refused.exception.code, "actions_call_invalid")
+
+    def test_a_called_job_given_no_secrets_reads_none_on_any_rerun(self):
+        """Review round 2 (Sol, at 5a91335): reruns reuse stored plans, so delivery reads the
+        stored sources and never falls back to the caller's repository."""
         self.stored()
         caller = "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/reusable.yml\n"
         called = (
             "name: Reusable\non:\n  workflow_call:\njobs:\n  inner:\n    runs-on: ubuntu-latest\n"
             "    steps:\n      - run: echo \"${{ secrets.TOKEN }}\"\n"
         )
-        commit = self.commit_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
-        self.policy = self.approve(WORKFLOW_PATH, commit, version=self.policy["version"])
-        with patch.object(scheduler, "_refuse_called_secrets"), self.captureOnCommitCallbacks(execute=True):
-            resp = self.dispatch(self.policy["id"], ref=commit)
-        self.assertEqual(resp.status_code, 200, resp.content)
+        self.dispatch_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
 
         def run_inner():
             claimed, scope, permit = self.claim("inner")
