@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { MAX_MATRIX_CELLS, expandMatrix, expr, gate } from "./evaluate.mjs";
+import { MAX_JOB_REPORT_BYTES, MAX_MATRIX_CELLS, expandMatrix, expr, gate } from "./evaluate.mjs";
 
 const script = fileURLToPath(new URL("./evaluate.mjs", import.meta.url));
 const ok = { result: "success", outputs: {} };
@@ -406,4 +406,33 @@ test("reported call outputs share one total bound", () => {
   assert.deepEqual(out.call_outputs_too_large, ["c4"]);
   assert.equal(out.jobs.after_c3.run, true);
   assert.equal(out.jobs.after_c4.error.code, "needs_outputs_too_large");
+});
+
+test("a job whose cells repeat a large needs value fails instead of overflowing the report", () => {
+  const blob = "x".repeat(900 * 1024);
+  const needs = { big: { result: "success", outputs: { blob } } };
+  const out = gate({
+    contexts: { github: {}, needs },
+    jobs: [
+      { id: "fan", needs: ["big"], strategy: { matrix: { n: [1, 2, 3, 4], blob: ["${{ needs.big.outputs.blob }}"] } } },
+      { id: "small", needs: ["big"] },
+    ],
+  });
+  assert.equal(out.jobs.fan.run, false);
+  assert.equal(out.jobs.fan.error.code, "graph_too_large");
+  assert.match(out.jobs.fan.error.reason, new RegExp(String(MAX_JOB_REPORT_BYTES)));
+  assert.equal(out.jobs.small.run, true);
+  assert.equal(out.deferred, undefined);
+});
+
+test("jobs that fit alone but not together are deferred to a later round", () => {
+  const blob = "x".repeat(900 * 1024);
+  const needs = { big: { result: "success", outputs: { blob } } };
+  const fan = (id) => ({ id, needs: ["big"], strategy: { matrix: { n: [1, 2], blob: ["${{ needs.big.outputs.blob }}"] } } });
+  const out = gate({ contexts: { github: {}, needs }, jobs: [fan("one"), fan("two"), { id: "small", needs: ["big"] }] });
+  assert.equal(out.jobs.one.cells.length, 2);
+  assert.deepEqual(Object.keys(out.jobs).sort(), ["one", "small"]);
+  assert.deepEqual(out.deferred, ["two"]);
+  const again = gate({ contexts: { github: {}, needs }, jobs: [fan("two")] });
+  assert.equal(again.jobs.two.cells.length, 2);
 });

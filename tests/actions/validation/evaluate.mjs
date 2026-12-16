@@ -19,7 +19,9 @@
 //     plan with them. A call whose outputs exceed MAX_CALL_OUTPUT_BYTES, or would take the
 //     reported outputs past MAX_REPORTED_CALL_OUTPUT_BYTES, is listed in
 //     `call_outputs_too_large` instead, and every job that needs it fails with
-//     `needs_outputs_too_large`.
+//     `needs_outputs_too_large`. A job whose own result encodes past MAX_JOB_REPORT_BYTES fails
+//     with `graph_too_large`; one that fits but would take the reported jobs past
+//     MAX_REPORTED_JOB_BYTES is listed in `deferred` for the caller to evaluate in a later round.
 //   { "mode": "expr", "cases": [{ "expr", "contexts", "status" }] }
 //     Evaluates single expressions; used to hold the supervisor's Python port to upstream.
 //
@@ -34,6 +36,12 @@ const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 // 8 MiB output limit. A nested call over the bound makes every call that reads it too large.
 export const MAX_CALL_OUTPUT_BYTES = 1024 * 1024;
 export const MAX_REPORTED_CALL_OUTPUT_BYTES = 4 * 1024 * 1024;
+// Matrix cells can repeat large needs values, so job results are bounded too: one job at most
+// 3 MiB, and the jobs of one report together at most 3 MiB, which with the call outputs keeps the
+// report under the caller's 8 MiB output limit. The first job always fits, so each round decides
+// at least one.
+export const MAX_JOB_REPORT_BYTES = 3 * 1024 * 1024;
+export const MAX_REPORTED_JOB_BYTES = 3 * 1024 * 1024;
 const STATUS = ["success", "failure", "cancelled", "always"];
 const JOB_IF_CONTEXTS = ["github", "needs", "vars", "inputs"];
 const STRATEGY_CONTEXTS = ["github", "needs", "vars", "inputs"];
@@ -456,27 +464,48 @@ export function gate(request) {
   }
   const limits = request.limits && typeof request.limits === "object" ? request.limits : {};
   const out = {};
+  const deferred = [];
+  let reportedJobBytes = 0;
+  const admit = (id, result) => {
+    let size = Buffer.byteLength(JSON.stringify(result), "utf8");
+    if (size > MAX_JOB_REPORT_BYTES) {
+      result = {
+        run: false,
+        cells: [],
+        error: { code: "graph_too_large", reason: `the evaluated job exceeds ${MAX_JOB_REPORT_BYTES} bytes` },
+      };
+      size = Buffer.byteLength(JSON.stringify(result), "utf8");
+    } else if (reportedJobBytes + size > MAX_REPORTED_JOB_BYTES) {
+      deferred.push(id);
+      return;
+    }
+    reportedJobBytes += size;
+    out[id] = result;
+  };
   for (const job of request.jobs ?? []) {
     const oversized = (job.needs ?? []).find((n) => tooLarge.has(n));
     if (oversized !== undefined) {
-      out[job.id] = {
+      admit(job.id, {
         run: false,
         cells: [],
         error: {
           code: "needs_outputs_too_large",
           reason: `the outputs of ${String(oversized).slice(0, 200)} exceed ${MAX_CALL_OUTPUT_BYTES} bytes`,
         },
-      };
+      });
       continue;
     }
+    let result;
     try {
-      out[job.id] = gateJob(job, request, contexts, limits);
+      result = gateJob(job, request, contexts, limits);
     } catch (err) {
       const code = err instanceof GateError ? err.code : "expression_error";
-      out[job.id] = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
+      result = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
     }
+    admit(job.id, result);
   }
   const report = { jobs: out, call_outputs: reportedOutputs };
+  if (deferred.length > 0) report.deferred = deferred;
   if (tooLarge.size > 0) report.call_outputs_too_large = [...tooLarge];
   if (request.workflow_concurrency) {
     try {

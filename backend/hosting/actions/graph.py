@@ -972,7 +972,10 @@ def advance(attempt_id):
                     "reason": "This job's strategy and contexts exceed the evaluator's input bound.",
                 },
             }
-        chosen = [j for j in ready if j in batch or j in oversized or j in too_large]
+        # The evaluator defers jobs whose results would overflow its report; they are evaluated
+        # again in the next round. It always decides at least the first job of a batch.
+        deferred = set(report.get("deferred") or ())
+        chosen = [j for j in ready if (j in batch and j not in deferred) or j in oversized or j in too_large]
 
         with transaction.atomic():
             graph, rows, instances = _load(attempt_id)

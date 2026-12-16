@@ -58,6 +58,7 @@ Each run attempt stores the workflow's job templates with their expressions unev
 - With `fail-fast` (the default), a failed cell cancels its unfinished siblings. `max-parallel` limits how many cells of one job hold a claim at the same time.
 - Job outputs that are undeclared, not strings, past the budget, or that contain a masked value are dropped. The supervisor keeps at most 960 KiB of outputs per job, measured as JSON-encoded, so the completion request fits the 1 MiB body limit. Matrix cell outputs merge in finish order, and an empty value never overwrites a set one.
 - A job whose `needs` context (the results and outputs of the jobs it needs) exceeds 1 MiB fails with `needs_outputs_too_large` instead of being evaluated.
+- A job whose evaluated strategy, with every cell's `matrix` and `strategy` values, encodes past 3 MiB fails with `graph_too_large`. This happens when many cells copy a large `needs` output. Jobs that fit on their own but not together in one evaluation wait for the next one.
 - A step's `continue-on-error` may be an expression; the supervisor evaluates it when the step fails and reports the verdict, which the control plane records.
 - The attempt finishes when every template has jobs and every job has finished. A cancelled run ends `cancelled`. Otherwise the attempt is `failed` when a job failed without `continue-on-error`, `cancelled` when a job was cancelled, and `succeeded` when neither happened. A `workflow_run` `completed` event is captured once, when the attempt finishes.
 
