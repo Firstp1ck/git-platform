@@ -160,6 +160,15 @@ class ActionsM5RerunTests(m5.M5Helpers, LandingCase):
         second.refresh_from_db()
         self.assertEqual(second.status, "succeeded")
 
+    def test_failed_rerun_includes_failures_tolerated_by_continue_on_error(self):
+        first = self.started({".github/workflows/tolerant.yml": m5.TOLERANT_WORKFLOW}, "tolerant.yml")
+        self.drain(fail={"probe"})
+        first.refresh_from_db()
+        self.assertEqual(self.rows(first, "probe")[0].status, "failed")
+        resp = self.rerun(first, failed=True)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.state(self.latest(first))["probe"], ("waiting", None))
+
     def test_rerun_of_a_job_inside_a_call_keeps_the_call_decision(self):
         main = caller(
             "  first:\n    uses: ./.github/workflows/simple.yml\n",

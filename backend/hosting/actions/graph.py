@@ -1166,8 +1166,8 @@ def capacity_wait_started_at(job):
 def rerun_selection(graph, rows, instances, *, jobs=None, failed=False):
     """Graph keys a partial rerun runs again, given the previous attempt's graph and rows.
 
-    The selection is `jobs` (job or call keys) or, with `failed`, every job that failed or was
-    cancelled. It grows to every node that needs a rerun node, directly or through a call that
+    The selection is `jobs` (job or call keys) or, with `failed`, every job with a failed or
+    cancelled row, including failures tolerated by `continue-on-error`. It grows to every node that needs a rerun node, directly or through a call that
     contains one; a selected call reruns everything inside it. A call that did not run in the
     previous attempt is rerun whole when anything inside it is, since its jobs need its decision.
     Raises Problem for unknown keys or when nothing failed.
@@ -1176,8 +1176,12 @@ def rerun_selection(graph, rows, instances, *, jobs=None, failed=False):
     nodes = {**calls, **graph.templates}
     grouped = _group(rows)
     if failed:
+        # Row status, not job_result: a failure tolerated by continue-on-error counts as success
+        # for dependents but is still a failed job to rerun.
         selected = {
-            key for key in graph.templates if job_result(grouped.get(key, [])) in ("failure", "cancelled")
+            key
+            for key in graph.templates
+            if any(row.status in ("failed", "cancelled") for row in grouped.get(key, []))
         }
         if not selected:
             raise Problem(409, "actions_rerun_nothing_failed", "The previous attempt has no failed or cancelled jobs.")
