@@ -10,6 +10,10 @@ Each wait is an `ActionEnvironmentGate` bound by digest to the job row, the atte
 environment's revision. The claim and the launch permit recompute the binding and recheck the
 approving reviewer, so a change to the environment, its reviewers or the job between approval and
 launch fails the job instead of running it under rules nobody approved.
+
+Environment variables join the `vars` context of jobs that name the environment, ahead of
+repository variables. Every variable write advances the environment's version, so an approval also
+covers the values; the job reads them from the snapshot of the revision its gate opened at.
 """
 
 import re
@@ -22,9 +26,14 @@ from ..access import forbidden, member_condition
 from ..errors import Problem, invalid, missing
 from ..membership import log
 from ..models import (
+    ACTION_ENVIRONMENT_VARIABLE_BYTES,
+    ACTION_ENVIRONMENT_VARIABLES,
+    ACTION_VARIABLE_VALUE_BYTES,
     ActionAttempt,
     ActionEnvironment,
     ActionEnvironmentGate,
+    ActionEnvironmentSnapshot,
+    ActionEnvironmentVariable,
     ActionJob,
     ActionRun,
     MergePolicy,
@@ -32,6 +41,7 @@ from ..models import (
     User,
 )
 from . import graph, validator
+from . import variables as repo_variables
 from .variables import next_revision
 
 ENVIRONMENTS_PER_REPO = 100
@@ -244,6 +254,139 @@ def delete(repo, user, name, version):
     return {"name": row.name, "deleted": True}
 
 
+
+# --------------------------------------------------------------------------- variables
+
+
+def _environment(repo, name, version):
+    """The environment at `version`, or the conflict an outdated client gets."""
+    expected = _version(version)
+    row = _find(repo, name)
+    if row is None:
+        raise missing()
+    if expected != row.version:
+        raise _conflict()
+    return row
+
+
+def variables_listing(repo, name):
+    env = _find(repo, name)
+    if env is None:
+        raise missing()
+    rows = ActionEnvironmentVariable.objects.filter(environment=env).select_related("updated_by").order_by("name")
+    return {"environment": env.name, "version": env.version, "items": [_variable(row) for row in rows]}
+
+
+def _variable(row, *, value=False):
+    data = {
+        "name": row.name,
+        "size": len(row.value.encode()),
+        "updated_at": row.updated_at,
+        "updated_by": row.updated_by.username,
+    }
+    if value:
+        data["value"] = row.value
+    return data
+
+
+def variable_detail(repo, name, variable):
+    env = _find(repo, name)
+    row = (
+        None
+        if env is None
+        else ActionEnvironmentVariable.objects.filter(environment=env, name=repo_variables.canonical_name(variable))
+        .select_related("updated_by")
+        .first()
+    )
+    if row is None:
+        raise missing()
+    return {"environment": env.name, "version": env.version, **_variable(row, value=True)}
+
+
+def variable_write(repo, user, name, variable, value, version):
+    """Create or replace an environment variable while the environment is at `version`.
+
+    Run inside the request's write transaction. The write advances the environment's version (in
+    SQL), so jobs waiting on it fail as invalidated, like after a rule change. Returns the names and
+    the environment's new version only, so the stored receipt never holds the value.
+    """
+    variable = repo_variables.canonical_name(variable)
+    if not value or len(value.encode()) > ACTION_VARIABLE_VALUE_BYTES:
+        raise invalid(f"Variable values hold 1 to {ACTION_VARIABLE_VALUE_BYTES} bytes.")
+    env = _environment(repo, name, version)
+    rows = ActionEnvironmentVariable.objects.filter(environment=env)
+    row = rows.filter(name=variable).first()
+    others = rows.exclude(pk=row.pk) if row else rows
+    if row is None and others.count() >= ACTION_ENVIRONMENT_VARIABLES:
+        raise Problem(
+            409,
+            "actions_variable_limit",
+            f"An environment holds at most {ACTION_ENVIRONMENT_VARIABLES} variables.",
+        )
+    used = sum(len(n.encode()) + len(v.encode()) for n, v in others.values_list("name", "value").iterator(chunk_size=16))
+    if used + len(variable.encode()) + len(value.encode()) > ACTION_ENVIRONMENT_VARIABLE_BYTES:
+        raise Problem(
+            409,
+            "actions_variable_limit",
+            f"An environment's variables hold at most {ACTION_ENVIRONMENT_VARIABLE_BYTES // 1024} KiB "
+            "of names and values together.",
+        )
+    now = timezone.now()
+    if row is None:
+        ActionEnvironmentVariable.objects.create(
+            environment=env, repo=repo, name=variable, value=value, updated_by=user, created_at=now, updated_at=now
+        )
+        action = "Create Actions environment variable"
+    else:
+        ActionEnvironmentVariable.objects.filter(pk=row.pk).update(
+            value=value, updated_by=user, updated_at=max(now, row.updated_at)
+        )
+        action = "Update Actions environment variable"
+    _end_waiting(env.pk, now)
+    env.refresh_from_db(fields=["version"])
+    log(repo, user, action, f"{env.name} {variable}"[:200])
+    return {"environment": env.name, "name": variable, "version": env.version}
+
+
+def variable_delete(repo, user, name, variable, version):
+    """Delete an environment variable while the environment is at `version`."""
+    variable = repo_variables.canonical_name(variable)
+    env = _environment(repo, name, version)
+    deleted, _ = ActionEnvironmentVariable.objects.filter(environment=env, name=variable).delete()
+    if deleted != 1:
+        raise missing()
+    _end_waiting(env.pk, timezone.now())
+    env.refresh_from_db(fields=["version"])
+    log(repo, user, "Delete Actions environment variable", f"{env.name} {variable}"[:200])
+    return {"environment": env.name, "name": variable, "version": env.version, "deleted": True}
+
+
+def _snapshot(env, now):
+    """Record the environment's variables at its current revision, once."""
+    if ActionEnvironmentSnapshot.objects.filter(environment_pk=env.pk, revision=env.version).exists():
+        return
+    values = dict(
+        ActionEnvironmentVariable.objects.filter(environment=env).order_by("name").values_list("name", "value")
+    )
+    ActionEnvironmentSnapshot.objects.create(
+        repo_id=env.repo_id, environment_pk=env.pk, revision=env.version, variables=values, created_at=now
+    )
+
+
+def job_vars(job):
+    """The `vars` context a job runs with: the attempt's repository snapshot, overridden by the
+    variables of the environment revision its gate opened at."""
+    values = graph.attempt_vars(job.attempt_id)
+    gate = ActionEnvironmentGate.objects.filter(job=job).values_list("environment_pk", "revision").first()
+    if gate is not None:
+        snap = (
+            ActionEnvironmentSnapshot.objects.filter(environment_pk=gate[0], revision=gate[1])
+            .values_list("variables", flat=True)
+            .first()
+        )
+        values.update(snap or {})
+    return values
+
 # --------------------------------------------------------------------------- gates
 
 
@@ -313,6 +456,7 @@ def open_gate(job, name, now):
         return UNKNOWN
     if not admits(env, job.repo, _ref(job)):
         return BRANCH_DENIED
+    _snapshot(env, now)
     ActionEnvironmentGate.objects.create(
         job=job,
         repo_id=job.repo_id,

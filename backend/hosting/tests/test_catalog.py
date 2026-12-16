@@ -40,7 +40,7 @@ def segment(value):
     if not match:
         return re.escape(value)
     name = match[1]
-    if name in ("user", "owner", "name"):
+    if name in ("user", "owner", "name", "variable"):
         return SLUG
     if name in ("id", "number") or name.endswith("_id"):
         return ID
@@ -110,6 +110,8 @@ def expected_access(view, method, params):
                 "actions.views.variable",
                 "actions.views.environments_list",
                 "actions.views.environment",
+                "actions.views.environment_variables",
+                "actions.views.environment_variable",
                 "actions.views.pending_deployments",
                 "actions.views.runs",
                 "actions.views.run_detail",
@@ -203,6 +205,8 @@ def expected_access(view, method, params):
                 "actions.views.variable_delete",
                 "actions.views.environment",
                 "actions.views.environment_delete",
+                "actions.views.environment_variable",
+                "actions.views.environment_variable_delete",
                 "community.settings",
                 "advice.policy",
                 "automation.definitions",

@@ -257,6 +257,32 @@ def environment_delete(request, repo, name):
     return record(attempt, environments.delete, repo, request.user, name, data["version"])
 
 
+@endpoint("GET", member=True, atomic_read=True)
+def environment_variables(request, repo, name):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    return environments.variables_listing(repo, name)
+
+
+@endpoint("GET", "POST", post="can_administer", member=True, atomic_read=True, atomic_post=True)
+def environment_variable(request, repo, name, variable):
+    """Members read one environment variable; administrators write it at the environment's version."""
+    if request.method == "GET":
+        if request.META.get("QUERY_STRING"):
+            raise invalid()
+        return environments.variable_detail(repo, name, variable)
+    attempt, data = submission(request, "value", "version")
+    return record(
+        attempt, environments.variable_write, repo, request.user, name, variable, data["value"], data["version"]
+    )
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def environment_variable_delete(request, repo, name, variable):
+    attempt, data = submission(request, "version")
+    return record(attempt, environments.variable_delete, repo, request.user, name, variable, data["version"])
+
+
 @endpoint("GET", "POST", member=True, atomic_read=True, atomic_post=True)
 def pending_deployments(request, repo, run_id):
     """Members see the run's jobs waiting for review; a listed reviewer approves or rejects them."""

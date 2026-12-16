@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m7-2"
+MANIFEST_VERSION = "m7-3"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -184,7 +184,7 @@ CAPABILITIES = (
         "id": "contexts.repository_variables",
         "area": "secrets_and_deployments",
         "status": "limited",
-        "conditions": "Repository variables in the vars context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment and owner-level variables are not available.",
+        "conditions": "Repository variables in the vars context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment variables override them in jobs that name the environment (see deployments.protected_environments). Owner-level variables are not available.",
         "evidence": None,
         "target_milestone": "M7",
     },
@@ -199,8 +199,10 @@ CAPABILITIES = (
             "branches, or selected branch: and tag: patterns). Administrators manage environments "
             "through the API; there is no administrator override. Approvals expire after 30 days, "
             "and a change to the environment fails the jobs waiting on it. Environments must exist "
-            "before a run names them; url, deployment, environment expressions, environment secrets "
-            "and variables, and deployment records are not supported."
+            "before a run names them. Environment variables (at most 100 and 256 KiB per environment) "
+            "override repository variables in the job's env and steps; each variable write counts as "
+            "a change to the environment. url, deployment, environment expressions, environment "
+            "secrets and deployment records are not supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m7_environments.py",
         "target_milestone": "M7",

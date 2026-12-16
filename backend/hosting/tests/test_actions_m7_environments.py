@@ -18,12 +18,15 @@ from hosting.models import (
     ActionAttempt,
     ActionEnvironment,
     ActionEnvironmentGate,
+    ActionEnvironmentSnapshot,
+    ActionEnvironmentVariable,
     ActionJob,
     ActionSettingsClock,
     Audit,
     Grant,
     MergePolicy,
     Receipt,
+    Repository,
 )
 
 from . import test_actions_m5 as m5
@@ -653,3 +656,243 @@ class EnvironmentSyntaxTests(m5.M5Helpers, LandingCase):
         )
         status, diagnostics = self.validate("    environment: has space\n")
         self.assertEqual((status, diagnostics), ("invalid", [("environment-name", "job.environment")]))
+
+
+class EnvironmentVariableTests(EnvironmentRunCase):
+    """Environment variables: their API, SQL rules, and the `vars` a job that names the
+    environment runs with."""
+
+    def vars_url(self, name="production"):
+        return f"{self.actions_url}/environments/{name}/variables"
+
+    def put_var(self, variable, value, version, client=None, name="production"):
+        return (client or self.owner).post(
+            f"{self.vars_url(name)}/{variable}",
+            json.dumps({"request_id": key(), "value": value, "version": str(version)}),
+            content_type="application/json",
+        )
+
+    def delete_var(self, variable, version, client=None):
+        return (client or self.owner).post(
+            f"{self.vars_url()}/{variable}/delete",
+            json.dumps({"request_id": key(), "version": str(version)}),
+            content_type="application/json",
+        )
+
+    def repo_var(self, name, value):
+        resp = self.owner.post(
+            f"{self.actions_url}/variables/{name}",
+            json.dumps({"request_id": key(), "value": value, "version": "0"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_each_write_advances_the_environment_version(self):
+        version = self.environment()
+        self.error(self.put_var("TARGET", "eu", version - 1), 409, "actions_environment_conflict")
+        self.error(self.put_var("TARGET", "eu", version, name="staging"), 404, "not_found")
+        created = self.put_var("target", "eu", version).json()
+        self.assertEqual((created["name"], created["environment"]), ("TARGET", "production"))
+        self.assertGreater(created["version"], version)
+        self.error(self.put_var("TARGET", "us", version), 409, "actions_environment_conflict")
+        replaced = self.put_var("TARGET", "us", created["version"]).json()
+        self.assertGreater(replaced["version"], created["version"])
+        self.assertEqual(self.member.get(f"{self.actions_url}/environments/production").json()["version"], replaced["version"])
+
+        listed = self.member.get(self.vars_url()).json()
+        self.assertEqual(listed["version"], replaced["version"])
+        self.assertEqual([(i["name"], i["size"]) for i in listed["items"]], [("TARGET", 2)])
+        self.assertNotIn("value", listed["items"][0])
+        self.assertEqual(self.member.get(f"{self.vars_url()}/target").json()["value"], "us")
+
+        self.error(self.put_var("TARGET", "x", replaced["version"], client=self.member), 403, "forbidden")
+        self.error(self.delete_var("TARGET", replaced["version"], client=self.member), 403, "forbidden")
+        self.assertEqual(add_user("sam").get(self.vars_url()).status_code, 404)
+        for bad in ("1X", "GITHUB_X", "has-dash"):
+            with self.subTest(name=bad):
+                self.assertIn(self.put_var(bad, "v", replaced["version"]).status_code, (400, 404))
+        self.error(self.put_var("OTHER", "", replaced["version"]), 400, "invalid_input")
+
+        removed = self.delete_var("TARGET", replaced["version"]).json()
+        self.assertTrue(removed["deleted"])
+        self.assertGreater(removed["version"], replaced["version"])
+        self.error(self.delete_var("TARGET", removed["version"]), 404, "not_found")
+
+        audit = list(
+            Audit.objects.filter(action__contains="environment variable").order_by("pk").values_list("action", "subject")
+        )
+        self.assertEqual(
+            audit,
+            [
+                ("Create Actions environment variable", "production TARGET"),
+                ("Update Actions environment variable", "production TARGET"),
+                ("Delete Actions environment variable", "production TARGET"),
+            ],
+        )
+
+    def test_an_environment_holds_100_variables_and_256_kib(self):
+        version = self.environment()
+        for n in range(100):
+            version = self.put_var(f"V{n}", "x", version).json()["version"]
+        self.error(self.put_var("ONE_MORE", "x", version), 409, "actions_variable_limit")
+        # Replacing an existing variable is still allowed at the count limit.
+        version = self.put_var("V0", "y", version).json()["version"]
+        big = "z" * (48 * 1024)
+        for n in range(5):
+            version = self.put_var(f"V{n}", big, version).json()["version"]
+        # Five 48 KiB values plus 95 small ones fit; a sixth crosses 256 KiB.
+        self.error(self.put_var("V5", big, version), 409, "actions_variable_limit")
+
+    def test_deleting_an_environment_deletes_its_variables(self):
+        version = self.environment()
+        version = self.put_var("TARGET", "eu", version).json()["version"]
+        resp = self.owner.post(
+            f"{self.actions_url}/environments/production/delete",
+            json.dumps({"request_id": key(), "version": str(version)}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertFalse(ActionEnvironmentVariable.objects.exists())
+
+    def test_sql_writes_advance_the_version_and_keep_the_limits(self):
+        self.environment()
+        env = ActionEnvironment.objects.get()
+        user = self.repo_row.owner
+        now = timezone.now()
+        row = dict(environment=env, repo=self.repo_row, name="A", value="v", updated_by=user, created_at=now, updated_at=now)
+
+        def insert(**fields):
+            with transaction.atomic():
+                return ActionEnvironmentVariable.objects.create(**{**row, **fields})
+
+        before = env.version
+        created = insert()
+        env.refresh_from_db()
+        self.assertEqual(env.version, ActionSettingsClock.objects.get().revision)
+        self.assertGreater(env.version, before)
+        for bad in ({"name": "a"}, {"name": "GITHUB_X"}, {"name": "1A"}, {"value": ""}, {"value": "x" * 49153}, {"name": "A"}):
+            with self.subTest(bad=bad), self.assertRaises(IntegrityError):
+                insert(**bad)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentVariable.objects.filter(pk=created.pk).update(name="B")
+        before = env.version
+        ActionEnvironmentVariable.objects.filter(pk=created.pk).update(value="w")
+        env.refresh_from_db()
+        self.assertGreater(env.version, before)
+        before = env.version
+        ActionEnvironmentVariable.objects.filter(pk=created.pk).delete()
+        env.refresh_from_db()
+        self.assertGreater(env.version, before)
+
+        big = "z" * (48 * 1024)
+        for n in range(5):
+            insert(name=f"B{n}", value=big)
+        with self.assertRaises(IntegrityError):
+            insert(name="B5", value=big)
+        with self.assertRaises(IntegrityError):
+            insert(name="OTHER", environment=env, repo=Repository.objects.create(owner=user, name="other"))
+
+    def test_snapshots_are_written_once_at_the_current_revision(self):
+        self.environment()
+        env = ActionEnvironment.objects.get()
+        now = timezone.now()
+        fields = dict(repo=self.repo_row, environment_pk=env.pk, variables={}, created_at=now)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSnapshot.objects.create(revision=env.version + 1, **fields)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSnapshot.objects.create(revision=env.version, **{**fields, "variables": []})
+        snap = ActionEnvironmentSnapshot.objects.create(revision=env.version, **fields)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSnapshot.objects.create(revision=env.version, **fields)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSnapshot.objects.filter(pk=snap.pk).update(variables={"A": "b"})
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSnapshot.objects.filter(pk=snap.pk).delete()
+
+    def test_a_job_naming_the_environment_reads_its_values_first(self):
+        self.repo_var("TARGET", "repo")
+        self.repo_var("COLOR", "teal")
+        version = self.environment()
+        version = self.put_var("TARGET", "production", version).json()["version"]
+        version = self.put_var("REGION", "eu", version).json()["version"]
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.dispatch(self.policy["id"], ref=self.commit)
+        attempt = ActionAttempt.objects.get(run_id=resp.json()["id"])
+        with self.captureOnCommitCallbacks(execute=True):
+            build = self.poll(self.token, scope := next(self.scopes))
+            self.assertEqual(build["plan"]["vars"], {"COLOR": "teal", "TARGET": "repo"})
+            self.drive(self.token, build, scope)
+        with self.captureOnCommitCallbacks(execute=True):
+            deploy = self.poll(self.token, scope := next(self.scopes))
+            self.assertEqual(deploy["plan"]["vars"], {"COLOR": "teal", "REGION": "eu", "TARGET": "production"})
+            self.drive(self.token, deploy, scope)
+        # The job keeps the values its gate opened with, even after the environment changes.
+        self.put_var("TARGET", "changed", version)
+        self.assertEqual(environments.job_vars(self.job(attempt))["TARGET"], "production")
+        self.assertEqual(environments.job_vars(self.job(attempt, "build"))["TARGET"], "repo")
+
+    def test_a_variable_write_fails_jobs_waiting_on_the_environment(self):
+        version = self.environment(reviewers="lab")
+        attempt = self.start()
+        self.assertEqual(self.decide(attempt, self.owner).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.put_var("TARGET", "eu", version).status_code, 200)
+        self.assertEqual(
+            (self.job(attempt).status, self.job(attempt).reason), ("failed", "environment_approval_invalidated")
+        )
+
+    def test_a_variable_written_in_sql_after_approval_stops_the_launch(self):
+        self.environment(reviewers="lab")
+        attempt = self.start()
+        self.assertEqual(self.decide(attempt, self.owner).status_code, 200)
+        env = ActionEnvironment.objects.get()
+        now = timezone.now()
+        ActionEnvironmentVariable.objects.create(
+            environment=env, repo=self.repo_row, name="TARGET", value="eu",
+            updated_by=self.repo_row.owner, created_at=now, updated_at=now,
+        )
+        self.nothing_claimable()
+        self.assertEqual(
+            (self.job(attempt).status, self.job(attempt).reason), ("failed", "environment_approval_invalidated")
+        )
+
+
+class EnvironmentStepConditionTests(EnvironmentRunCase):
+    """The server checks a claimed step skip with the same merged `vars` the job ran with."""
+
+    workflow = WORKFLOW.replace(
+        "      - run: echo deploy\n",
+        "      - if: ${{ vars.TARGET == 'production' }}\n        run: echo deploy\n"
+        "      - if: ${{ vars.TARGET != 'production' }}\n        run: echo elsewhere\n",
+    )
+
+    def test_a_step_condition_reads_the_environment_value(self):
+        EnvironmentVariableTests.repo_var(self, "TARGET", "repo")
+        version = self.environment()
+        resp = self.owner.post(
+            f"{self.actions_url}/environments/production/variables/TARGET",
+            json.dumps({"request_id": key(), "value": "production", "version": str(version)}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        attempt = self.start()
+        main = {"phase": "main"}
+        with self.captureOnCommitCallbacks(execute=True):
+            job = self.poll(self.token, scope := next(self.scopes))
+            self.assertEqual(job["plan"]["job_id"], "deploy")
+            responses = self.observe(
+                self.token,
+                job,
+                scope,
+                [
+                    ("step_start", {"ordinal": 1, **main}),
+                    ("step_end", {"ordinal": 1, **main, "exit_code": 0}),
+                    ("step_skip", {"ordinal": 2, **main}),
+                    ("cleanup_proof", {"workspace_removed": True, "scope_stopped": True, "residual_processes": 0}),
+                    ("complete", {}),
+                ],
+            )
+        self.assertEqual([r.status_code for r in responses], [200] * len(responses), responses[-1].content)
+        deploy = self.job(attempt)
+        self.assertEqual(deploy.status, "succeeded")
+        self.assertEqual([(s.ordinal, s.status) for s in deploy.steps.order_by("ordinal")], [(1, "completed"), (2, "skipped")])

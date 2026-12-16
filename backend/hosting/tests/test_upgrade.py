@@ -1120,3 +1120,48 @@ class UpgradeTests(unittest.TestCase):
                 list(db.execute("SELECT count(*) FROM sqlite_master WHERE name='action_environment_gate_update'")),
                 [(1,)],
             )
+
+    def test_actions_environment_variables_roundtrip_only_while_empty(self):
+        self.migrate("hosting", "0035")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                INSERT INTO hosting_actionsettingsclock(repo_id,revision) VALUES(1,4);
+                INSERT INTO hosting_actionenvironment(repo_id,name,key,version,reviewers,wait_minutes,
+                  branch_policy,patterns,updated_by_id,created_at,updated_at)
+                  VALUES(1,'Prod','prod',4,'[]',0,'all','[]',1,'2040-01-01 00:00:00','2040-01-01 00:00:00');
+            """)
+            db.commit()
+            self.migrate("hosting", "0036")
+            db.execute(
+                "INSERT INTO hosting_actionenvironmentvariable(environment_id,repo_id,name,value,updated_by_id,"
+                "created_at,updated_at) VALUES(1,1,'TARGET','eu',1,'2040-01-01 00:00:00','2040-01-01 00:00:00')"
+            )
+            db.commit()
+            # The insert advanced the clock and gave the environment that revision.
+            self.assertEqual(list(db.execute("SELECT version FROM hosting_actionenvironment")), [(5,)])
+
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0035", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0036_actions_m7_environment_variables", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DELETE FROM hosting_actionenvironmentvariable")
+            db.commit()
+            self.assertEqual(list(db.execute("SELECT version FROM hosting_actionenvironment")), [(6,)])
+            self.migrate("hosting", "0035")
+            self.assertEqual(
+                list(
+                    db.execute(
+                        "SELECT name FROM sqlite_master WHERE tbl_name IN "
+                        "('hosting_actionenvironmentvariable', 'hosting_actionenvironmentsnapshot')"
+                    )
+                ),
+                [],
+            )
+            self.migrate("hosting", "0036")

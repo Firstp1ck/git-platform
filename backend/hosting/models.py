@@ -2214,6 +2214,47 @@ class ActionEnvironmentGate(models.Model):
         indexes = [models.Index(fields=["status", "expires_at"])]
 
 
+ACTION_ENVIRONMENT_VARIABLES = 100
+ACTION_ENVIRONMENT_VARIABLE_BYTES = 256 * 1024
+
+
+class ActionEnvironmentVariable(models.Model):
+    """One environment variable for the `vars` context of jobs that name the environment. Names
+    and values follow the repository-variable rules. A variable has no version of its own: SQL
+    triggers advance the environment's version on every insert, update and delete, so an approval
+    bound to that version also covers the values."""
+
+    environment = models.ForeignKey(ActionEnvironment, on_delete=models.CASCADE, related_name="variables")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    value = models.TextField()
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment", "name"], name="action_environment_variable_name"),
+        ]
+
+
+class ActionEnvironmentSnapshot(models.Model):
+    """The variables of one environment revision, written once when the first gate at that
+    revision opens. Gates name the revision, so a job reads the values its approval covered even
+    after the environment changes or is deleted."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    environment_pk = models.PositiveBigIntegerField()
+    revision = models.PositiveBigIntegerField()
+    variables = models.JSONField(default=dict)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment_pk", "revision"], name="action_environment_snapshot"),
+        ]
+
+
 class ActionStep(models.Model):
     """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
 

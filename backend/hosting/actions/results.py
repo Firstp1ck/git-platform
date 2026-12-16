@@ -24,7 +24,7 @@ from ..models import (
     ActionStep,
     JobAttempt,
 )
-from . import admission, concurrency, expressions, graph, grants, validator, workers
+from . import admission, concurrency, environments, expressions, graph, grants, validator, workers
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -225,7 +225,7 @@ def _can_skip_step(job, spec, prior_steps, cancelled):
         "matrix": plan.get("matrix") or {},
         "needs": plan.get("needs") or {},
         "strategy": plan.get("strategy") or {},
-        "vars": graph.attempt_vars(job.attempt_id),
+        "vars": environments.job_vars(job),
         "steps": steps_ctx,
         "job": {"status": "cancelled" if cancelled else ("failure" if failed else "success")},
     }
