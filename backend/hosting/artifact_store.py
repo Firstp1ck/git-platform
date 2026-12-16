@@ -42,6 +42,9 @@ SWEEP_SCAN = 16 * SWEEP_ENTRIES
 MAX_BLOCKS = 64
 _BLOCK_ID = re.compile("[A-Za-z0-9+/=_-]{1,128}")
 _TOKEN = re.compile("[0-9a-f]{32}")
+ZIP_TYPE = "application/zip"
+# RFC 6838 type and subtype names, lower-cased, with no parameters.
+_CONTENT_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,62}/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}")
 _FORBIDDEN_NAME = re.compile(r'["*/:<>?\\|\x00-\x1f\x7f]')
 
 
@@ -252,7 +255,7 @@ def _check_size(value, low=1):
         raise invalid(f"Give a size between {low} and {FILE_LIMIT} bytes.")
 
 
-def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
+def reserve(job, name, max_size, *, content_type=ZIP_TYPE, now=None, ttl=RESERVATION_TTL):
     """Hold `max_size` bytes and one file of the repository quota for an upload by a running job.
 
     A name is unique among the attempt's open uploads and live artifacts, across its jobs; a
@@ -261,6 +264,8 @@ def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
     """
     _check_name(name)
     _check_size(max_size)
+    if not isinstance(content_type, str) or not _CONTENT_TYPE.fullmatch(content_type):
+        raise invalid("Give the artifact's media type as a lower-case type/subtype.")
     now = now or timezone.now()
     with transaction.atomic():
         job = ActionJob.objects.select_related("attempt").filter(pk=job.pk).first()
@@ -289,6 +294,7 @@ def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
             name=name,
             token=secrets.token_hex(16),
             max_size=max_size,
+            content_type=content_type,
             created_at=now,
             expires_at=now + ttl,
         )

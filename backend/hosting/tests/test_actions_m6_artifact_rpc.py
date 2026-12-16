@@ -377,6 +377,81 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         third = self.rpc(self.producer.runtime_token, "CreateArtifact", {**self.producer.ids, "name": "third", "version": 4})
         self.assertEqual(self.twirp_error(third), (412, "failed_precondition"))
 
+    def test_version_7_uploads_one_file_unzipped_and_serves_its_media_type(self):
+        """upload-artifact v7 with archive: false sends version 7 and the file's media type;
+        download-artifact v8 unzips only a zip Content-Type and checks the digest of the raw file."""
+        body = b"plain report\n"
+        create = {**self.producer.ids, "name": "report.txt", "version": 7, "mime_type": "Text/Plain"}
+        url = self.ok(self.producer.runtime_token, "CreateArtifact", create)["signed_upload_url"]
+        self.assertEqual(self.blob("put", url, body).status_code, 201)
+        finalized = self.ok(
+            self.producer.runtime_token,
+            "FinalizeArtifact",
+            {
+                **self.producer.ids,
+                "name": "report.txt",
+                "size": str(len(body)),
+                "hash": f"sha256:{hashlib.sha256(body).hexdigest()}",
+            },
+        )
+        row = RunArtifact.objects.get(pk=int(finalized["artifact_id"]))
+        self.assertEqual(row.reservation.content_type, "text/plain")
+        # A version 7 zip, with the type given or left out, is still verified as an archive.
+        for name, extra in (("zipped", {"mime_type": {"value": "application/zip"}}), ("bare", {})):
+            with self.subTest(name=name):
+                self.upload_v7(self.producer, name, extra)
+        created = self.ok(self.producer.runtime_token, "CreateArtifact", {**self.producer.ids, "name": "fake", "version": 7})
+        self.assertEqual(self.blob("put", created["signed_upload_url"], body).status_code, 201)
+        resp = self.rpc(
+            self.producer.runtime_token,
+            "FinalizeArtifact",
+            {**self.producer.ids, "name": "fake", "size": str(len(body)), "hash": f"sha256:{hashlib.sha256(body).hexdigest()}"},
+        )
+        self.assertEqual(self.twirp_error(resp), (400, "invalid_argument"))
+        self.producer.finish()
+
+        consumer = self.next_job("consume")
+        signed = self.ok(
+            consumer.runtime_token,
+            "GetSignedArtifactURL",
+            {**self.producer.ids, "name": "report.txt"},
+        )["signed_url"]
+        download = self.blob("get", signed)
+        self.assertEqual((download.status_code, download.content, download["Content-Type"]), (200, body, "text/plain"))
+        zipped = self.ok(consumer.runtime_token, "GetSignedArtifactURL", {**self.producer.ids, "name": "zipped"})
+        self.assertEqual(self.blob("head", zipped["signed_url"])["Content-Type"], "application/zip")
+
+    def upload_v7(self, running, name, extra):
+        created = self.ok(running.runtime_token, "CreateArtifact", {**running.ids, "name": name, "version": 7, **extra})
+        self.assertEqual(self.blob("put", created["signed_upload_url"], ZIP).status_code, 201)
+        self.ok(
+            running.runtime_token,
+            "FinalizeArtifact",
+            {**running.ids, "name": name, "size": str(len(ZIP)), "hash": f"sha256:{hashlib.sha256(ZIP).hexdigest()}"},
+        )
+
+    def test_create_refuses_versions_and_media_types_it_cannot_serve(self):
+        for extra in (
+            {"version": 4, "mime_type": "text/plain"},
+            {"version": "7"},
+            {"version": True},
+            {"version": 4.0},
+            {"version": 5},
+            {"version": 7, "mime_type": "text/plain; charset=utf-8"},
+            {"version": 7, "mime_type": "text"},
+            {"version": 7, "mime_type": "text/plain/x"},
+            {"version": 7, "mime_type": "-text/plain"},
+            {"version": 7, "mime_type": "text/pl\u0000ain"},
+            {"version": 7, "mime_type": "a" * 64 + "/plain"},
+            {"version": 7, "mime_type": 5},
+        ):
+            with self.subTest(extra=extra):
+                resp = self.rpc(self.producer.runtime_token, "CreateArtifact", {**self.producer.ids, "name": "dist", **extra})
+                self.assertEqual(self.twirp_error(resp), (400, "invalid_argument"))
+        self.assertFalse(artifact_rpc.ArtifactReservation.objects.filter(job=self.producer.job).exists())
+        longest = "a" * 63 + "/" + "b" * 63
+        self.ok(self.producer.runtime_token, "CreateArtifact", {**self.producer.ids, "name": "x", "version": 7, "mime_type": longest})
+
     def test_errors_use_twirp_codes(self):
         token = self.producer.runtime_token
         self.assertEqual(self.twirp_error(self.rpc(None, "ListArtifacts", self.producer.ids)), (401, "unauthenticated"))

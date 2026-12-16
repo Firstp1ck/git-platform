@@ -802,6 +802,9 @@ class ArtifactReservation(models.Model):
     name = models.CharField(max_length=120)
     token = models.CharField(max_length=32, unique=True)
     max_size = models.PositiveIntegerField()
+    # The declared media type. Artifact version 7 uploads a single file unzipped under its own
+    # type; only `application/zip` is checked as an archive, and downloads serve this type.
+    content_type = models.CharField(max_length=127, default="application/zip")
     state = models.CharField(
         max_length=16, default="open", choices=[(s, s) for s in ARTIFACT_RESERVATION_STATES]
     )

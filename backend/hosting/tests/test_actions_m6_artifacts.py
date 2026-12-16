@@ -503,6 +503,35 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
             (self.repo_row.pk, self.job.pk, "B" * 32, now, now + timedelta(hours=1)),
         )
 
+        typed = (
+            "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at,"
+            "content_type) VALUES(%s,%s,%s,%s,8,'open',%s,%s,%s)"
+        )
+        for n, bad in enumerate(
+            (
+                "text",
+                "Text/plain",
+                "text/plain; q=1",
+                "text//plain",
+                "text/plain/x",
+                "-x/plain",
+                "x/-plain",
+                "/plain",
+                "text/",
+                "text/pl\x00ain",
+                "a" * 64 + "/b",
+                "a/" + "b" * 64,
+                b"text/plain",
+                7,
+            )
+        ):
+            refused(typed, (self.repo_row.pk, self.job.pk, f"t{n}", f"{n:032x}", now, now + timedelta(hours=1), bad))
+        for n, good in enumerate(("text/plain", "a" * 63 + "/" + "b" * 63, "application/vnd.x+json")):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(typed, (self.repo_row.pk, self.job.pk, f"g{n}", f"{n:031x}f", now, now + timedelta(hours=1), good))
+        refused("UPDATE hosting_artifactreservation SET content_type='text/html' WHERE id=%s", (reservation.pk,))
+        self.assertEqual(ArtifactReservation.objects.get(pk=reservation.pk).content_type, artifact_store.ZIP_TYPE)
+
         row = self.upload("kept")
         refused(insert, (None, row.reservation_id, "", "kept", sha, len(BODY), now))  # second row
         # Review round 1 (Sol, at e6feae5): REPLACE on an existing id would displace that row.

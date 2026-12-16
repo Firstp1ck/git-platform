@@ -133,13 +133,26 @@ def _listed(row):
 
 
 def create_artifact(request, grant, body):
+    """Reserve an upload. Version 4 uploads a zip archive. Version 7 (upload-artifact v7) also
+    uploads one file unzipped, declaring the file's media type, which downloads then serve so
+    download-artifact v8 knows not to unzip it."""
     _require_own(grant, body)
-    if body.get("version") != 4:
-        raise invalid("Only artifact version 4 is supported.")
-    if rpc.value(body, "mime_type") not in (None, "", "application/zip"):
-        raise invalid("Only zip artifacts are supported.")
+    version = body.get("version")
+    if type(version) is not int or version not in (4, 7):
+        raise invalid("Only artifact versions 4 and 7 are supported.")
+    content_type = rpc.value(body, "mime_type")
+    if content_type in (None, ""):
+        content_type = artifact_store.ZIP_TYPE
+    elif not isinstance(content_type, str):
+        raise invalid("Give mime_type as a string.")
+    else:
+        content_type = content_type.lower()
+    if version == 4 and content_type != artifact_store.ZIP_TYPE:
+        raise invalid("Artifact version 4 uploads zip archives only.")
     # The request carries no size, so the upload holds the whole per-file limit until it finishes.
-    reservation = artifact_store.reserve(grant.job, _name(body), artifact_store.FILE_LIMIT)
+    reservation = artifact_store.reserve(
+        grant.job, _name(body), artifact_store.FILE_LIMIT, content_type=content_type
+    )
     url = signed_url(request, reservation.token, "w", reservation.expires_at, grant=grant)
     return {"ok": True, "signed_upload_url": url}
 
@@ -155,7 +168,8 @@ def finalize_artifact(request, grant, body):
     reservation = ArtifactReservation.objects.filter(job_id=grant.job_id, name=name, state="open").first()
     if reservation is None:
         raise Problem(404, "artifact_not_found", "This job has no open upload with this name.")
-    row = artifact_store.finalize(reservation, size=size, sha256=match.group(1), archive=True)
+    archive = reservation.content_type == artifact_store.ZIP_TYPE
+    row = artifact_store.finalize(reservation, size=size, sha256=match.group(1), archive=archive)
     return {"ok": True, "artifact_id": str(row.pk)}
 
 
@@ -308,7 +322,7 @@ def _download(request, reservation, grant_id):
     if span is None:
         return unsatisfiable(len(data))
     response = HttpResponse(data[span[0] : span[1]] if request.method == "GET" else b"")
-    return describe(response, span, len(data), "application/zip", row.sha256)
+    return describe(response, span, len(data), row.reservation.content_type, row.sha256)
 
 
 def byte_range(request, size):
