@@ -176,12 +176,16 @@ class ForkMergeTests(ForkMergeCase):
         self.restore(h1)
         self.assertEqual(self.current()["head_oid"], h1)
         self.assertEqual(self.items()["test"][0], "missing")
-        # A merge naming the earlier H2 pin is refused, though H2 passed.
+        # A merge naming the earlier H2 pin is refused for its old generation, though H2 passed.
         stale = self.merge(**h2_pin)
-        self.assertEqual(stale.status_code, 409, stale.content)
+        self.assertEqual((stale.status_code, stale.json()["code"]), (409, "state_changed"))
         self.approve_tested()
         self.assertEqual(self.run_cells(), ["test:n=1", "test:n=2"])
         self.assertEqual(self.items()["test"][0], "success")
+        self.assertEqual(self.blockers(), [])
+        # With every check passing, the current generation and base with H2's head is still refused.
+        stale_head = self.merge(head_oid=h2_pin["head_oid"])
+        self.assertEqual((stale_head.status_code, stale_head.json()["code"]), (409, "revision_changed"))
 
         # A moved base is a new pair, and so is a reopened pull request.
         self.move_base()
