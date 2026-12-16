@@ -901,6 +901,17 @@ class UpgradeTests(unittest.TestCase):
                     db.execute(sql)
             db.rollback()
 
+            # 0028 adds the primary-key REPLACE check to the binding and reverses to 0027's.
+            def binding():
+                return db.execute("SELECT sql FROM sqlite_master WHERE name='artifact_binding'").fetchone()[0]
+
+            at_0027 = binding()
+            self.migrate("hosting", "0028")
+            self.assertIn("r.id=NEW.id", binding())
+            self.assertEqual(native(), before_rows)
+            self.migrate("hosting", "0027")
+            self.assertEqual(binding(), at_0027)
+
             # Without Actions rows the migration reverses to the 0026 triggers and rows.
             self.migrate("hosting", "0026")
             self.assertEqual(native(), before_rows)

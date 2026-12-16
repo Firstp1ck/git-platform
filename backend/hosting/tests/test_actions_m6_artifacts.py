@@ -5,12 +5,15 @@ import hashlib
 import io
 import os
 import stat
+import threading
+import time
 import warnings
 import zipfile
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.db import IntegrityError, OperationalError, connection, transaction
+from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
 
@@ -148,27 +151,57 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
         artifact_store.finalize(reservation, size=4, sha256=digest(b"1234"), archive=False)
         self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_upload_closed"))
 
-    def test_a_concurrently_installed_upload_refuses_a_waiting_append(self):
+    def test_state_checks_and_file_work_share_one_write_transaction(self):
+        # Review round 1 (Sol, at e6feae5): a finalize or abandon that ran between another
+        # request's state check and its file work let an abandoned upload gain bytes and a losing
+        # finalize delete the winner's file. With SQLite's IMMEDIATE transactions, doing both
+        # inside one store transaction makes every other writer wait.
+        depths = []
+        entry = len(connection.savepoint_ids)
+
+        def recording(real):
+            def call(*args):
+                depths.append(len(connection.savepoint_ids) - entry)
+                return real(*args)
+
+            return call
+
         reservation = artifact_store.reserve(self.job, "dist", 8)
-        artifact_store.append(reservation, 0, b"1234")
-        staged = artifact_store.staged_path(reservation)
-        moved = staged.with_name("moved")
-        real = fcntl.flock
+        with patch.object(artifact_store.os, "pwrite", side_effect=recording(os.pwrite)):
+            artifact_store.append(reservation, 0, b"1234")
+        with patch.object(artifact_store.os, "rename", side_effect=recording(os.rename)):
+            artifact_store.finalize(reservation, size=4, sha256=digest(b"1234"), archive=False)
+        self.assertEqual(len(depths), 2)
+        self.assertTrue(all(depth > 0 for depth in depths), depths)
 
-        def finalized_meanwhile(fd, operation):
-            # Another request finalizes while this append waits for the lock.
-            os.rename(staged, moved)
-            real(fd, operation)
+    def test_a_losing_finalize_or_append_leaves_the_winners_files(self):
+        reservation = self.upload(finalize=False)
+        stale = ArtifactReservation.objects.get(pk=reservation.pk)
+        row = artifact_store.finalize(reservation, size=len(BODY), sha256=digest(BODY), archive=False)
+        self.assertEqual(
+            self.problem(artifact_store.finalize, stale, size=len(BODY), sha256=digest(BODY), archive=False),
+            (409, "artifact_upload_closed"),
+        )
+        self.assertEqual(self.problem(artifact_store.append, stale, 0, b"x"), (409, "artifact_upload_closed"))
+        self.assertFalse(artifact_store.staged_path(reservation).exists())
+        self.assertEqual(artifact_store.read(row).content, BODY)
 
-        with patch.object(artifact_store.fcntl, "flock", side_effect=finalized_meanwhile):
-            self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_offset"))
-        self.assertEqual(moved.read_bytes(), b"1234")
-        # After the rename, a later append finds no staging file and creates none.
-        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_offset"))
-        self.assertFalse(staged.exists())
-        moved.unlink()
+        # A refusal raised after installation keeps the installed file for a retry or the sweep.
+        second = self.upload("second", finalize=False)
+        closed = Problem(409, "artifact_upload_closed", "This upload is no longer open.")
+        with patch.object(RunArtifact.objects, "create", side_effect=closed):
+            self.assertEqual(
+                self.problem(artifact_store.finalize, second, size=len(BODY), sha256=digest(BODY), archive=False),
+                (409, "artifact_upload_closed"),
+            )
+        self.assertTrue(artifact_store.installed_path(second).exists())
+
+    def test_an_abandoned_upload_gains_no_file(self):
+        reservation = artifact_store.reserve(self.job, "dist", 8)
         artifact_store.abandon(reservation)
-        self.assertEqual(self.problem(artifact_store.append, reservation, 0, b"5"), (409, "artifact_upload_closed"))
+        self.assertEqual(self.problem(artifact_store.append, reservation, 0, b"1234"), (409, "artifact_upload_closed"))
+        staged = settings.DATA / "artifacts" / str(reservation.repo_id) / "staging" / reservation.token
+        self.assertFalse(os.path.lexists(staged))
 
     def test_names_sizes_and_running_jobs_are_checked(self):
         for name in ("", " dist", "a/b", "a\\b", "a:b", "a\x00b", "a\nb", "x" * 121, "a\ud800"):
@@ -312,6 +345,56 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
         self.assertEqual(busy.state, "abandoned")
         self.assertFalse(installed.exists())
 
+    def test_reconcile_never_waits_for_a_file_lock(self):
+        # Review round 1 (Sol, at e6feae5): cleanup took a blocking lock and overran its deadline.
+        reservation = artifact_store.reserve(self.job, "busy", 8)
+        artifact_store.append(reservation, 0, b"abcd")
+        staged = artifact_store.staged_path(reservation)
+        ready, release = threading.Event(), threading.Event()
+
+        def hold():
+            with staged.open("rb") as stream:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+                ready.set()
+                release.wait(2)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        try:
+            self.assertTrue(ready.wait(2))
+            started = time.monotonic()
+            with patch.object(artifact_store.timezone, "now", return_value=reservation.expires_at + timedelta(seconds=1)):
+                artifact_store.reconcile(repo=self.repo_row, deadline=started + 0.05)
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+            holder.join(timeout=3)
+        self.assertLess(elapsed, 0.5)
+        self.assertFalse(staged.exists())
+
+    def test_successive_sweeps_resume_where_the_last_stopped(self):
+        # Review round 1 (Sol, at e6feae5): each pass restarted at the same prefix, so live files
+        # ahead of an orphan could hide it forever.
+        for name in ("a", "b"):
+            artifact_store.append(artifact_store.reserve(self.job, name, 8), 0, b"live")
+        staging = artifact_store.staged_path(ArtifactReservation.objects.get(name="a")).parent
+        orphan = staging / ("f" * 32)
+        orphan.write_bytes(b"orphan")
+        other = staging.parent.parent / "999" / "staging"
+        with patch.object(artifact_store, "SWEEP_ENTRIES", 1):
+            for _ in range(3):
+                artifact_store.reconcile(repo=self.repo_row)
+            self.assertFalse(orphan.exists())
+            # A global sweep walks every repository in turn with its own cursor.
+            other.mkdir(mode=0o700, parents=True)
+            os.chmod(other.parent, 0o700)
+            stray = other / ("e" * 32)
+            stray.write_bytes(b"orphan")
+            for _ in range(3):
+                artifact_store.reconcile()
+            self.assertFalse(stray.exists())
+        self.assertEqual(len(list(staging.iterdir())), 2)
+
     def test_expired_actions_artifacts_are_purged_with_native_ones(self):
         row = self.upload()
         installed = artifact_store.installed_path(row.reservation)
@@ -361,6 +444,15 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
 
         row = self.upload("kept")
         refused(insert, (None, row.reservation_id, "", "kept", sha, len(BODY), now))  # second row
+        # Review round 1 (Sol, at e6feae5): REPLACE on an existing id would displace that row.
+        spare = artifact_store.reserve(self.job, "spare", 8)
+        refused(
+            "INSERT OR REPLACE INTO hosting_runartifact"
+            "(id,run_id,reservation_id,space_id,step,filename,sha256,size,expires_at,purged)"
+            " VALUES(%s,NULL,%s,NULL,'','spare',%s,4,%s,0)",
+            (row.pk, spare.pk, sha, now),
+        )
+        self.assertTrue(RunArtifact.objects.filter(pk=row.pk, reservation_id=row.reservation_id).exists())
         refused("UPDATE hosting_runartifact SET filename='renamed' WHERE id=%s", (row.pk,))
         refused("UPDATE hosting_artifactreservation SET state='abandoned', closed_at=%s WHERE id=%s", (now, row.reservation_id))
         self.stop_job()

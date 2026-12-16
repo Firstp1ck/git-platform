@@ -338,7 +338,10 @@ artifacts in the same tables and directory. Uploads stage under
 counts toward the quota at its reserved size. `reconcile_actions` closes
 expired or orphaned uploads and deletes their files. Reversing 0027 is
 refused once an Actions upload exists; restore the pre-upgrade backup
-instead.
+instead. Migration 0028 adds a trigger check that stops an
+`INSERT OR REPLACE` from displacing an existing artifact row. The sweep
+of unowned files records its position in `sweep-cursor` files under
+`artifacts/`, so each pass continues where the previous one stopped.
 
 ### Recover interrupted jobs
 

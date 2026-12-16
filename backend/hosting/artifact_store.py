@@ -1,14 +1,13 @@
 """Private, immutable run outputs from native runs and Actions jobs.
 
 Native outputs are written in one step under the execution lock. Actions uploads reserve quota,
-append to a private staging file, and are verified and installed before their row commits; a
-per-file lock serializes appends, finalization and cleanup of one upload.
+append to a private staging file, and are verified and installed before their row commits. Each
+append and finalize does its state check and file work inside one SQLite write transaction, which
+serializes them with each other and with abandonment.
 """
 
-import fcntl
 import hashlib
 import os
-import random
 import re
 import secrets
 import stat
@@ -34,7 +33,7 @@ RESERVATION_TTL = timedelta(hours=6)
 # An archive is inspected, never unpacked: its central directory must stay within these bounds.
 ARCHIVE_ENTRIES = 4096
 ARCHIVE_BYTES = 256 * 1024**2
-# Directory entries one orphan sweep may examine; repositories are visited in random order.
+# Directory entries one orphan sweep may examine; a cursor carries the walk to the next pass.
 SWEEP_ENTRIES = 1024
 _TOKEN = re.compile("[0-9a-f]{32}")
 _FORBIDDEN_NAME = re.compile(r'["*/:<>?\\|\x00-\x1f\x7f]')
@@ -279,7 +278,12 @@ def reserve(job, name, max_size, *, now=None, ttl=RESERVATION_TTL):
 
 
 def _live(reservation, now=None):
-    """The reservation, freshly read, if it is open, unexpired and its job still runs."""
+    """The reservation, freshly read, if it is open, unexpired and its job still runs.
+
+    Called inside the caller's write transaction: SQLite's IMMEDIATE mode makes that transaction
+    the only writer, so a check here and the file work after it cannot interleave with another
+    append, finalize, abandon or reconcile of the same upload.
+    """
     now = now or timezone.now()
     fresh = (
         ArtifactReservation.objects.select_related("job")
@@ -291,25 +295,20 @@ def _live(reservation, now=None):
     return fresh
 
 
-def _locked(target, flags):
-    """Open `target` without following links, take its exclusive lock, and verify that the path
-    still names the locked file: a concurrent finalize or cleanup may have moved or removed it."""
+def _open_private(target, flags):
+    """Open `target` without following links and check that it is a private regular file with one
+    link that the path still names."""
     fd = os.open(target, flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
         info = os.fstat(fd)
-        try:
-            current = os.lstat(target)
-        except FileNotFoundError:
-            current = None
+        current = os.lstat(target)
         if (
-            current is None
-            or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+            (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
             or not stat.S_ISREG(info.st_mode)
             or info.st_nlink != 1
             or info.st_uid != os.geteuid()
         ):
-            raise FileNotFoundError(target)
+            raise OSError("Artifact storage must be private")
         return fd, info
     except BaseException:
         os.close(fd)
@@ -319,41 +318,41 @@ def _locked(target, flags):
 def append(reservation, offset, data):
     """Write `data` at `offset`, which must equal the bytes staged so far. Returns the new size.
 
-    Raises 400 for bad arguments or a write past `max_size`, 409 `artifact_upload_closed` once the
-    upload is no longer open, and 409 `artifact_offset` (detail names the staged size) when
-    `offset` is not the staged size; it only creates the staging file at offset 0.
+    The state check and the write share one write transaction (see `_live`), so an abandoned or
+    finalized upload never gains bytes. Raises 400 for bad arguments or a write past `max_size`,
+    409 `artifact_upload_closed` once the upload is no longer open, and 409 `artifact_offset`
+    (detail names the staged size) when `offset` is not the staged size; only an append at offset
+    0 creates the staging file.
     """
     if type(offset) is not int or offset < 0 or not isinstance(data, bytes) or not data:
         raise invalid("Give a non-negative offset and at least one byte.")
-    fresh = _live(reservation)
-    if offset + len(data) > fresh.max_size:
-        raise invalid("The upload exceeds its reserved size.")
-    flags = os.O_WRONLY | (os.O_CREAT if offset == 0 else 0)
-    try:
-        target = staged_path(fresh, create=offset == 0)
-        fd, info = _locked(target, flags)
-    except FileNotFoundError:
-        # Nothing staged yet, or a concurrent finalize moved it: either way no byte was written.
-        _live(fresh)
-        raise _conflict("artifact_offset", "The upload has 0 bytes.") from None
-    except OSError:
-        raise Unavailable("Artifact storage") from None
-    try:
-        if info.st_mode & 0o777 != 0o600:
-            raise _conflict("artifact_upload_closed", "This upload is no longer open.")
-        if info.st_size != offset:
-            raise _conflict("artifact_offset", f"The upload has {info.st_size} bytes.")
-        view = memoryview(data)
-        while view:
-            written = os.pwrite(fd, view, offset)
-            offset += written
-            view = view[written:]
-        os.fsync(fd)
-        return offset
-    except OSError:
-        raise Unavailable("Artifact storage") from None
-    finally:
-        os.close(fd)
+    with transaction.atomic():
+        fresh = _live(reservation)
+        if offset + len(data) > fresh.max_size:
+            raise invalid("The upload exceeds its reserved size.")
+        try:
+            target = staged_path(fresh, create=offset == 0)
+            fd, info = _open_private(target, os.O_WRONLY | (os.O_CREAT if offset == 0 else 0))
+        except FileNotFoundError:
+            raise _conflict("artifact_offset", "The upload has 0 bytes.") from None
+        except OSError:
+            raise Unavailable("Artifact storage") from None
+        try:
+            if info.st_mode & 0o777 != 0o600:
+                raise Unavailable("Artifact storage")
+            if info.st_size != offset:
+                raise _conflict("artifact_offset", f"The upload has {info.st_size} bytes.")
+            view = memoryview(data)
+            while view:
+                written = os.pwrite(fd, view, offset)
+                offset += written
+                view = view[written:]
+            os.fsync(fd)
+            return offset
+        except OSError:
+            raise Unavailable("Artifact storage") from None
+        finally:
+            os.close(fd)
 
 
 def inspect_archive(stream, size):
@@ -433,68 +432,57 @@ def _sync_upload_dirs(reservation):
 def finalize(reservation, *, size, sha256, archive):
     """Verify the staged upload, install it read-only and commit its artifact row.
 
+    One write transaction covers the state check, verification, installation and the row (see
+    `_live`), so a concurrent finalize, append or abandon waits and then finds the upload closed.
     The length and SHA-256 are checked against the staged bytes, and an archive's central
     directory against the archive bounds. The verified file is renamed into place and the
-    directories synced before the row commits. A retry after a failed commit verifies the
-    installed file instead. Returns the RunArtifact row.
+    directories synced before the row commits. If the commit fails after the rename, a retry
+    verifies the installed file instead. Returns the RunArtifact row.
 
     Raises 400 when the upload does not match or is unsafe, 409 `artifact_upload_closed` when the
-    reservation is no longer open (its installed file is then removed), 503 on storage failure.
+    reservation is no longer open, 503 on storage failure. A refusal leaves every file in place;
+    the reconciler removes files of closed uploads.
     """
     _check_size(size)
     if not isinstance(sha256, str) or not re.fullmatch("[0-9a-f]{64}", sha256) or type(archive) is not bool:
         raise invalid("Give the upload's size, lower-case SHA-256 digest and whether it is an archive.")
-    fresh = _live(reservation)
-    for area in ("staging", "actions"):
+    with transaction.atomic():
+        fresh = _live(reservation)
+        for area in ("staging", "actions"):
+            try:
+                source = _token_path(fresh, area)
+                fd, info = _open_private(source, os.O_RDONLY)
+                break
+            except FileNotFoundError:
+                continue
+            except OSError:
+                raise Unavailable("Artifact storage") from None
+        else:
+            raise invalid("Nothing was uploaded.")
         try:
-            source = _token_path(fresh, area)
-            fd, info = _locked(source, os.O_RDONLY)
-            break
-        except FileNotFoundError:
-            continue
+            if area == "actions" and info.st_mode & 0o777 != 0o400:
+                raise Unavailable("Artifact storage")
+            _verify(fd, info, size, sha256, archive)
+            if area == "staging":
+                os.fchmod(fd, 0o400)
+                os.fsync(fd)
+                os.rename(source, installed_path(fresh, create=True))
+            _sync_upload_dirs(fresh)
         except OSError:
             raise Unavailable("Artifact storage") from None
-    else:
-        raise invalid("Nothing was uploaded.")
-    try:
-        installed = installed_path(fresh, create=True)
-    except OSError:
-        os.close(fd)
-        raise Unavailable("Artifact storage") from None
-    try:
-        if area == "actions" and info.st_mode & 0o777 != 0o400:
-            raise Unavailable("Artifact storage")
-        _verify(fd, info, size, sha256, archive)
-        if area == "staging":
-            os.fchmod(fd, 0o400)
-            os.fsync(fd)
-            # Rename while holding the lock, so a waiting append or cleanup finds the path gone.
-            os.rename(source, installed)
-    except OSError:
-        raise Unavailable("Artifact storage") from None
-    finally:
-        os.close(fd)
-    try:
-        _sync_upload_dirs(fresh)
-    except OSError:
-        raise Unavailable("Artifact storage") from None
-    now = timezone.now()
-    try:
-        with transaction.atomic():
-            current = _live(fresh, now)
-            row = RunArtifact.objects.create(
-                reservation=current,
-                step="",
-                filename=current.name,
-                size=size,
-                sha256=sha256,
-                expires_at=now + timedelta(days=settings.ARTIFACT_DAYS),
-            )
-            ArtifactReservation.objects.filter(pk=current.pk).update(state="finalized", closed_at=now)
-            return row
-    except Problem:
-        _unlink(installed)
-        raise
+        finally:
+            os.close(fd)
+        now = timezone.now()
+        row = RunArtifact.objects.create(
+            reservation=fresh,
+            step="",
+            filename=fresh.name,
+            size=size,
+            sha256=sha256,
+            expires_at=now + timedelta(days=settings.ARTIFACT_DAYS),
+        )
+        ArtifactReservation.objects.filter(pk=fresh.pk).update(state="finalized", closed_at=now)
+        return row
 
 
 def _unlink(target):
@@ -503,18 +491,6 @@ def _unlink(target):
         layout.sync(target.parent)
     except FileNotFoundError:
         pass
-
-
-def _remove_staged(target):
-    try:
-        fd, _ = _locked(target, os.O_RDONLY)
-    except FileNotFoundError:
-        return
-    try:
-        target.unlink()
-        layout.sync(target.parent)
-    finally:
-        os.close(fd)
 
 
 def abandon(reservation, *, now=None):
@@ -530,9 +506,11 @@ def abandon(reservation, *, now=None):
 
 
 def _remove_files(reservation):
-    for area, remove in (("staging", _remove_staged), ("actions", _unlink)):
+    """Delete a closed upload's files. Once a reservation leaves `open`, no append or finalize
+    touches its files again, so no lock is needed."""
+    for area in ("staging", "actions"):
         try:
-            remove(_token_path(reservation, area))
+            _unlink(_token_path(reservation, area))
         except FileNotFoundError:
             pass
 
@@ -568,45 +546,81 @@ def reconcile(*, repo=None, limit=PURGE_BATCH, deadline=None):
     return done
 
 
-def _sweep(repo, limit, budget):
+def _sweep_order(repo):
+    """(repository, area) directories in a stable order: numeric repository, then area."""
+    if repo is not None:
+        names = [str(repo.pk)]
+    else:
+        try:
+            with os.scandir(_private_dir()) as listing:
+                names = sorted((e.name for e in listing if e.name.isdigit()), key=int)
+        except OSError:
+            return []
+    return [(name, area) for name in names for area in ("actions", "staging")]
+
+
+def _cursor_path(repo):
+    # A repository-scoped sweep keeps its own cursor, so sweeping one repository after another
+    # does not reset either walk.
+    return (_private_dir() if repo is None else _private_dir(str(repo.pk))) / "sweep-cursor"
+
+
+def _read_cursor(repo):
     try:
-        base = _private_dir()
-    except OSError:
+        repo_id, area, name = _cursor_path(repo).read_text().split("\n")[:3]
+        return (int(repo_id), area, name)
+    except (OSError, ValueError):
+        return None
+
+
+def _sweep(repo, limit, budget):
+    """Delete files that no open upload or live artifact owns, examining at most SWEEP_ENTRIES
+    entries. A cursor file records the last entry examined, so successive passes walk every
+    directory in order instead of rescanning the same prefix."""
+    order = _sweep_order(repo)
+    if not order:
         return 0
-    names = [str(repo.pk)] if repo is not None else [e.name for e in os.scandir(base) if e.name.isdigit()]
-    random.shuffle(names)
-    removed, examined = 0, 0
-    for name in names:
-        for area in ("staging", "actions"):
-            if removed >= limit or examined >= SWEEP_ENTRIES or not budget():
-                return removed
+    cursor = _read_cursor(repo)
+    entries = []
+    for name, area in order:
+        try:
+            directory = _private_dir(name, area)
+            with os.scandir(directory) as listing:
+                tokens = sorted(e.name for e in listing if _TOKEN.fullmatch(e.name))
+        except OSError:
+            continue
+        entries.extend((int(name), area, token, directory) for token in tokens)
+    if not entries:
+        return 0
+    start = 0
+    if cursor is not None:
+        start = next((i for i, e in enumerate(entries) if e[:3] > cursor), 0)
+    batch = (entries[start:] + entries[:start])[:SWEEP_ENTRIES]
+    removed, examined = 0, None
+    for offset in range(0, len(batch), 512):
+        chunk = batch[offset : offset + 512]
+        states = dict(
+            ArtifactReservation.objects.filter(token__in=[e[2] for e in chunk]).values_list("token", "state")
+        )
+        for repo_id, area, token, directory in chunk:
+            if removed >= limit or not budget():
+                break
+            examined = (repo_id, area, token)
+            state = states.get(token)
+            if state == "open" or (state == "finalized" and area == "actions"):
+                continue
             try:
-                directory = _private_dir(name, area)
-                with os.scandir(directory) as listing:
-                    entries = []
-                    for entry in listing:
-                        if examined >= SWEEP_ENTRIES:
-                            break
-                        examined += 1
-                        entries.append(entry.name)
+                _unlink(directory / token)
+                removed += 1
             except OSError:
                 continue
-            states = dict(
-                ArtifactReservation.objects.filter(token__in=entries, repo_id=int(name)).values_list("token", "state")
-            )
-            for token in entries:
-                state = states.get(token)
-                if state == "open" or (state == "finalized" and area == "actions"):
-                    continue
-                if removed >= limit:
-                    return removed
-                target = directory / token
-                try:
-                    if area == "staging":
-                        _remove_staged(target)
-                    else:
-                        _unlink(target)
-                    removed += 1
-                except OSError:
-                    continue
+    if examined is not None:
+        try:
+            cursor_file = _cursor_path(repo)
+            temporary = cursor_file.with_name("sweep-cursor.tmp")
+            temporary.write_text("\n".join(map(str, examined)) + "\n")
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, cursor_file)
+        except OSError:
+            pass
     return removed
