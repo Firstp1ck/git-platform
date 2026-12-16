@@ -68,6 +68,14 @@ def _key_file_problem(detail):
     return Problem(503, "actions_secrets_key_file", detail)
 
 
+def _unique_members(pairs):
+    """A JSON object, refusing duplicate names so no reader can pick a different key."""
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate member name")
+    return data
+
+
 def load_keys():
     """Read and check the operator's key file; 503 when absent, unsafe or malformed."""
     configured = settings.ACTIONS_SECRET_KEYS
@@ -81,7 +89,9 @@ def load_keys():
     if not path.is_absolute() or path.resolve().is_relative_to(settings.DATA):
         raise _key_file_problem("The secret key file must be an absolute path outside the data directory.")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # Non-blocking, so a FIFO or device at the path fails the regular-file check below
+        # instead of holding the request's write transaction open.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except OSError:
         raise _key_file_problem("The secret key file cannot be opened.") from None
     with os.fdopen(fd, "rb") as handle:
@@ -95,9 +105,9 @@ def load_keys():
     if len(raw) > KEY_FILE_BYTES:
         raise _key_file_problem("The secret key file is too large.")
     try:
-        data = json.loads(raw)
-    except (UnicodeDecodeError, ValueError):
-        raise _key_file_problem("The secret key file is not JSON.") from None
+        data = json.loads(raw, object_pairs_hook=_unique_members)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise _key_file_problem("The secret key file is not JSON with unique member names.") from None
     if not isinstance(data, dict) or set(data) != {"active", "keys"}:
         raise _key_file_problem('The secret key file holds exactly "active" and "keys".')
     active, entries = data["active"], data["keys"]

@@ -4,7 +4,9 @@ import base64
 import hashlib
 import io
 import json
+import os
 import tempfile
+import threading
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from hosting.actions import secret_store
+from hosting.errors import Problem
 from hosting.models import (
     ActionEnvironment,
     ActionEnvironmentSecret,
@@ -210,6 +213,9 @@ class SecretApiTests(SecretCase):
             "not base64": dict(raw=json.dumps({"active": "k1", "keys": {"k1": "*" * 44}})),
             "bad key id": dict(raw=json.dumps({"active": "K1", "keys": {"K1": good}})),
             "no keys": dict(raw=json.dumps({"active": "k1", "keys": {}})),
+            "duplicate member": dict(raw=f'{{"active": "k1", "active": "k1", "keys": {{"k1": "{good}"}}}}'),
+            "duplicate key id": dict(raw=f'{{"active": "k1", "keys": {{"k1": "{good}", "k1": "{good}"}}}}'),
+            "deep nesting": dict(raw="[" * 30000 + "]" * 30000),
         }
         for label, options in bad_files.items():
             with self.subTest(label):
@@ -224,6 +230,23 @@ class SecretApiTests(SecretCase):
         for label, path in (("symlink", link), ("inside data", inside), ("relative", Path("keys.json")), ("absent", self.key_dir / "none")):
             with self.subTest(label), override_settings(ACTIONS_SECRET_KEYS=str(path)):
                 self.error(self.put("TOKEN", PLAIN, 0), 503, "actions_secrets_key_file")
+        # A FIFO without a writer must be refused at once, not block the write transaction.
+        fifo = self.key_dir / "fifo.json"
+        os.mkfifo(fifo, 0o600)
+        outcome = []
+
+        def load():
+            try:
+                secret_store.load_keys()
+            except Problem as problem:
+                outcome.append(problem.code)
+
+        with override_settings(ACTIONS_SECRET_KEYS=str(fifo)):
+            reader = threading.Thread(target=load, daemon=True)
+            reader.start()
+            reader.join(timeout=5)
+        self.assertFalse(reader.is_alive(), "load_keys blocked on a FIFO")
+        self.assertEqual(outcome, ["actions_secrets_key_file"])
         self.assertFalse(ActionSecret.objects.exists())
         self.assertFalse(Receipt.objects.filter(endpoint__startswith=self.secrets_url).exists())
         # A delete needs no key, so a secret whose key was lost can still be removed.
@@ -420,6 +443,7 @@ class SecretSqlTests(SecretCase):
             {"key_id": ""},
             {"key_id": "K1"},
             {"key_id": "k" * 33},
+            {"key_id": "k1\u0000" + "X" * 64},
             {"updated_at": self.now.replace(year=self.now.year + 1)},
         ):
             with self.subTest(bad=bad), self.assertRaises(IntegrityError):
@@ -453,7 +477,13 @@ class SecretSqlTests(SecretCase):
 
         later = self.now.replace(year=self.now.year + 1)
         # A same-version update is a rotation: it may not touch the updater or update time.
-        for bad in ({"updated_at": later}, {"updated_by": add_user_row("sam")}, {"name": "OTHER"}, {"nonce": b"x"}):
+        for bad in (
+            {"updated_at": later},
+            {"updated_by": add_user_row("sam")},
+            {"name": "OTHER"},
+            {"nonce": b"x"},
+            {"key_id": "k1\u0000lower-OK"},
+        ):
             with self.subTest(bad=bad), self.assertRaises(IntegrityError):
                 update(**bad)
         update(**self.crypto("OK", 1))
@@ -479,7 +509,13 @@ class SecretSqlTests(SecretCase):
             with transaction.atomic():
                 return ActionEnvironmentSecret.objects.create(**{**row, **fields})
 
-        for bad in ({"version": revision}, {"version": revision + 2}, {"name": "lower"}, {"key_id": "K"}):
+        for bad in (
+            {"version": revision},
+            {"version": revision + 2},
+            {"name": "lower"},
+            {"key_id": "K"},
+            {"key_id": "k1\u0000X"},
+        ):
             with self.subTest(bad=bad), self.assertRaises(IntegrityError):
                 insert(**bad)
         row = insert()
@@ -491,6 +527,8 @@ class SecretSqlTests(SecretCase):
         self.assertEqual(env.version, row.version)
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionEnvironmentSecret.objects.filter(pk=row.pk).update(version=row.version + 5)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionEnvironmentSecret.objects.filter(pk=row.pk).update(key_id="k1\u0000X")
         ActionEnvironmentSecret.objects.filter(pk=row.pk).delete()
         env.refresh_from_db()
         self.assertGreater(env.version, row.version)
