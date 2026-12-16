@@ -731,6 +731,74 @@ jobs:
         self.assertEqual(swapped.json()["code"], "actions_approval_mismatch")
 
 
+class EgressGatewayHeadTests(SimpleTestCase):
+    """HEAD replies describe the GET body without sending it, on every gateway branch."""
+
+    MISSING = b'{"message":"not found"}'
+
+    def setUp(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        missing = self.MISSING
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(missing)))
+                self.end_headers()
+                if self.command == "GET":
+                    self.wfile.write(missing)
+
+            do_HEAD = do_GET
+
+        self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+
+    def _raw(self, gw, method, path):
+        with socket.create_connection(("127.0.0.1", gw.port), timeout=5) as sock:
+            sock.sendall(f"{method} {path} HTTP/1.1\r\nHost: gw\r\nConnection: close\r\n\r\n".encode())
+            chunks = []
+            while chunk := sock.recv(65536):
+                chunks.append(chunk)
+        head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {k.lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+        return int(lines[0].split()[1]), headers, body
+
+    def _gateway(self, upstream_url):
+        gw = actions_runtime.JobEgressGateway(upstream_url)
+        gw.start()
+        self.addCleanup(gw.stop)
+        return gw
+
+    def test_head_error_replies_carry_length_and_no_body(self):
+        host, port = self.upstream.server_address
+        gw = self._gateway(f"http://{host}:{port}")
+        status, headers, body = self._raw(gw, "GET", "/twirp/missing")
+        self.assertEqual((status, headers["content-length"], body), (404, str(len(self.MISSING)), self.MISSING))
+        status, headers, body = self._raw(gw, "HEAD", "/twirp/missing")
+        self.assertEqual((status, headers["content-length"], body), (404, str(len(self.MISSING)), b""))
+
+        status, headers, get_body = self._raw(gw, "GET", "/elsewhere")
+        self.assertEqual((status, headers["content-length"]), (403, str(len(get_body))))
+        status, headers, body = self._raw(gw, "HEAD", "/elsewhere")
+        self.assertEqual((status, headers["content-length"], body), (403, str(len(get_body)), b""))
+        status, _, body = self._raw(gw, "HEAD", "http://api.github.com/repos")
+        self.assertEqual((status, body), (403, b""))
+
+        dead = self._gateway("http://127.0.0.1:9")
+        status, headers, body = self._raw(dead, "HEAD", "/twirp/missing")
+        self.assertEqual(status, 502)
+        self.assertEqual(body, b"")
+        self.assertGreater(int(headers["content-length"]), 0)
+
+
 class WorkflowCommandProcessorBoundsTests(SimpleTestCase):
     MATCHER = json.dumps(
         {

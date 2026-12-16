@@ -30,6 +30,10 @@ BLOCKED_EXTERNAL_HOSTS = frozenset(
 # Paths the gateway forwards to the control plane. The results clients resolve `/twirp/...`
 # against ACTIONS_RESULTS_URL as an absolute path, so it cannot live under `/_actions/`.
 FORWARDED_PREFIXES = ("/_actions/", "/twirp/")
+RELAYED_HEADERS = frozenset((
+    "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
+    "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
+))
 SIGNED_URL_FIELDS = ("signed_upload_url", "signed_url", "signed_download_url")
 WORKFLOW_CMD_RE = re.compile(r"^\s*::([^:]+)::(.*)$")
 # Workflow-supplied problem-matcher regexes run in a separate, killable process so a pathological
@@ -644,29 +648,10 @@ class JobEgressGateway:
                     host = (u.hostname or "").lower()
                     own_netloc = getattr(gateway, "listen_netloc", "")
                     if host in BLOCKED_EXTERNAL_HOSTS or u.netloc not in (gateway.allowed_netloc, own_netloc):
-                        gateway.blocked_requests.append((self.command, target))
-                        body = json.dumps(
-                            {
-                                "code": "actions_egress_blocked",
-                                "message": f"External host {host!r} is blocked by gateway_only egress policy.",
-                            }
-                        ).encode("utf-8")
-                        self.send_response(403)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self._blocked(f"External host {host!r} is blocked by gateway_only egress policy.")
                         return
                     if not u.path.startswith(FORWARDED_PREFIXES):
-                        gateway.blocked_requests.append((self.command, target))
-                        body = json.dumps(
-                            {"code": "actions_egress_blocked", "message": "Only /_actions/* and /twirp/* paths are permitted."}
-                        ).encode("utf-8")
-                        self.send_response(403)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self._blocked("Only /_actions/* and /twirp/* paths are permitted.")
                         return
                     qs = f"?{u.query}" if u.query else ""
                     forward_url = (
@@ -676,15 +661,7 @@ class JobEgressGateway:
                     )
                 else:
                     if not target.startswith(FORWARDED_PREFIXES):
-                        gateway.blocked_requests.append((self.command, target))
-                        body = json.dumps(
-                            {"code": "actions_egress_blocked", "message": "Only /_actions/* and /twirp/* paths are permitted."}
-                        ).encode("utf-8")
-                        self.send_response(403)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self._blocked("Only /_actions/* and /twirp/* paths are permitted.")
                         return
                     forward_url = gateway.control_plane_url + target
 
@@ -703,33 +680,33 @@ class JobEgressGateway:
                         data = resp.read()
                         if urlparse(forward_url).path.startswith("/twirp/"):
                             data = gateway.local_blob_urls(data, own_origin)
-                        self.send_response(resp.status)
-                        for k, v in resp.getheaders():
-                            if k.lower() in (
-                                "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
-                                "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
-                            ):
-                                self.send_header(k, v)
-                        # A HEAD response describes the body a GET would return.
-                        length = resp.headers.get("Content-Length") if self.command == "HEAD" else None
-                        self.send_header("Content-Length", length or str(len(data)))
-                        self.end_headers()
-                        if self.command != "HEAD":
-                            self.wfile.write(data)
+                        self._reply(resp.status, data, resp.getheaders(), resp.headers.get("Content-Length"))
                 except HTTPError as err:
                     data = err.read()
-                    self.send_response(err.code)
-                    self.send_header("Content-Type", err.headers.get("Content-Type", "application/json"))
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    self._reply(err.code, data, err.headers.items(), err.headers.get("Content-Length"))
                 except (URLError, OSError) as err:
-                    body = json.dumps({"code": "gateway_error", "message": str(err)}).encode("utf-8")
-                    self.send_response(502)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._local(502, {"code": "gateway_error", "message": str(err)})
+
+            def _reply(self, status, data, headers, upstream_length):
+                """Relay a response; for HEAD, keep the upstream Content-Length and send no body."""
+                self.send_response(status)
+                for k, v in headers:
+                    if k.lower() in RELAYED_HEADERS:
+                        self.send_header(k, v)
+                # A HEAD response describes the body a GET would return.
+                length = upstream_length if self.command == "HEAD" else None
+                self.send_header("Content-Length", length or str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+
+            def _local(self, status, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self._reply(status, body, [("Content-Type", "application/json")], str(len(body)))
+
+            def _blocked(self, message):
+                gateway.blocked_requests.append((self.command, self.path))
+                self._local(403, {"code": "actions_egress_blocked", "message": message})
 
             do_GET = _handle
             do_HEAD = _handle
