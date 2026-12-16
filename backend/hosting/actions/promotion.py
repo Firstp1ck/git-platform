@@ -59,7 +59,8 @@ def _eligible_ids(run, repo):
     for pk, filename in rows:
         if filename not in seen:
             seen.add(filename)
-            eligible.add(pk)
+            if files.valid_filename(filename):
+                eligible.add(pk)
     return eligible
 
 
@@ -93,6 +94,14 @@ def _source(repo, run_id, artifact_id, data):
     item = _run_rows(run).filter(pk=artifact_id).first()
     if item is None:
         raise missing()
+    if not files.valid_filename(item.filename):
+        # Actions names allow characters a release asset cannot hold; the asset keeps the name.
+        raise Problem(
+            409,
+            "artifact_name_unsupported",
+            "A release asset needs a name of up to 120 letters, digits, spaces, dots, underscores "
+            "or hyphens that starts with a letter or digit and does not end with a space or dot.",
+        )
     if item.pk not in _eligible_ids(run, repo):
         raise Problem(
             409,
@@ -112,9 +121,9 @@ def promote(request, repo, run_id, artifact_id):
 
     Fields: `request_id`, `release_id`, `filename`, `sha256` and `visibility`, which must match
     the artifact and repository the writer reviewed. Raises 404 for an unknown run, artifact or
-    release, 409 `artifact_not_promotable`, `artifact_changed`, `source_mismatch`,
-    `publication_exists` or `visibility_changed`, 400 `digest_mismatch`, and 503 when the stored
-    bytes no longer match their digest. A repeated request with the same receipt returns the
+    release, 409 `artifact_name_unsupported`, `artifact_not_promotable`, `artifact_changed`,
+    `source_mismatch`, `publication_exists` or `visibility_changed`, 400 `digest_mismatch`, and
+    503 when the stored bytes no longer match their digest. A repeated request with the same receipt returns the
     first answer.
     """
     actor = request.principal

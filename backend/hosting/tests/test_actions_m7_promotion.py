@@ -192,6 +192,32 @@ class PromotionTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         resp, _ = self.promote(run, int(shadow["artifact_id"]), release, sha256=hashlib.sha256(LOG).hexdigest())
         self.assertEqual(resp.status_code, 200, resp.content)
 
+    def test_a_name_a_release_asset_cannot_hold_is_not_promotable(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.dispatch(self.policy["id"], ref=self.commit)
+        run = ActionRun.objects.get(pk=resp.json()["id"])
+        jobs = self.claim_all(2)
+        names = ("dist+linux", "rélease", ".dist", "dist.")
+        ids = {name: int(self.upload(jobs["build"], name)[1]["artifact_id"]) for name in names}
+        _, plain = self.upload(jobs["probe"], "plain")
+        jobs["build"].finish()
+        jobs["probe"].finish()
+        listed = self.listing(run)
+        self.assertEqual({name: listed[f"{name}@1"]["promotable"] for name in (*names, "plain")}, {**dict.fromkeys(names, False), "plain": True})
+        release = self.release()
+        for name in names:
+            self.error(self.promote(run, ids[name], release, filename=name)[0], 409, "artifact_name_unsupported")
+        self.assertFalse(StoredFile.objects.filter(release_id=release).exists())
+        resp, _ = self.promote(run, int(plain["artifact_id"]), release, filename="plain")
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_a_purged_artifact_is_not_promotable(self):
+        run, dist, _log = self.produce()
+        release = self.release()
+        RunArtifact.objects.filter(pk=dist).update(purged=True)
+        self.assertFalse(self.listing(run)["dist@1"]["promotable"])
+        self.error(self.promote(run, dist, release)[0], 409, "artifact_not_promotable")
+
     def test_bytes_that_no_longer_match_their_digest_are_not_published(self):
         run, dist, _log = self.produce()
         release = self.release()
