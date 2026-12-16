@@ -236,7 +236,8 @@ CAPABILITIES = (
         ),
         "evidence": (
             "backend/hosting/tests/test_actions_m8_requirements.py, "
-            "backend/hosting/tests/test_actions_m8_queue.py, backend/hosting/tests/test_actions_m8_forks.py"
+            "backend/hosting/tests/test_actions_m8_queue.py, backend/hosting/tests/test_actions_m8_forks.py, "
+            "backend/hosting/tests/test_actions_m8_fork_merge.py"
         ),
         "target_milestone": "M8",
     },
