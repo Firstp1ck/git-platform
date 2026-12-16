@@ -237,3 +237,105 @@ test("concurrency groups evaluate per cell and for the workflow", () => {
   const long = gate({ mode: "gate", jobs: [], contexts: {}, workflow_concurrency: { group: "x".repeat(401) } });
   assert.equal(long.workflow_concurrency.error.code, "concurrency_invalid");
 });
+
+test("call jobs evaluate typed inputs, defaults and empty values", () => {
+  const call = {
+    id: "build",
+    kind: "call",
+    needs: ["plan"],
+    if_expr: null,
+    with: { flag: false, count: "${{ needs.plan.outputs.n }}", label: "v-${{ github.ref_name }}", typed: "${{ inputs.on }}" },
+    input_specs: {
+      flag: { type: "boolean", required: true, default: null },
+      count: { type: "string", required: false, default: null },
+      label: { type: "string", required: false, default: null },
+      typed: { type: "boolean", required: false, default: null },
+      fallback: { type: "number", required: false, default: 7 },
+      empty: { type: "boolean", required: false, default: null },
+      named: { type: "string", required: false, default: "${{ github.ref_name }}" },
+    },
+  };
+  const contexts = { github: { ref_name: "main" }, inputs: { on: true }, needs: { plan: { result: "success", outputs: { n: "3" } } } };
+  const out = gate({ mode: "gate", jobs: [call], contexts, results: { plan: "success" } });
+  assert.deepEqual(out.jobs.build, {
+    run: true,
+    cells: [],
+    inputs: { flag: false, count: "3", label: "v-main", typed: true, fallback: 7, empty: false, named: "main" },
+  });
+
+  const bad = (with_, specs) =>
+    gate({ mode: "gate", jobs: [{ ...call, with: with_, input_specs: specs }], contexts, results: { plan: "success" } }).jobs.build.error.code;
+  assert.equal(bad({ flag: "false" }, { flag: { type: "boolean" } }), "call_input_type");
+  assert.equal(bad({}, { flag: { type: "boolean", required: true } }), "call_input_missing");
+  assert.equal(bad({ other: 1 }, {}), "call_input_unknown");
+
+  const skipped = gate({
+    mode: "gate",
+    jobs: [call],
+    contexts: { ...contexts, needs: { plan: { result: "failure", outputs: {} } } },
+    results: { plan: "failure" },
+  });
+  assert.deepEqual(skipped.jobs.build, { run: false, cells: [], skip_reason: "needs_not_successful" });
+});
+
+test("jobs inside a call read local needs and the call's inputs", () => {
+  const member = {
+    id: "build/test",
+    needs: ["build/lint"],
+    local_needs: { lint: "build/lint" },
+    inputs: { flag: true },
+    if_expr: "needs.lint.outputs.ok == 'yes' && inputs.flag",
+    strategy: null,
+  };
+  const contexts = { inputs: { flag: false }, needs: { "build/lint": { result: "success", outputs: { ok: "yes" } } } };
+  const out = gate({ mode: "gate", jobs: [member], contexts, results: { "build/lint": "success" } });
+  assert.equal(out.jobs["build/test"].run, true);
+});
+
+test("call outputs are evaluated from member jobs before dependents", () => {
+  const dependent = { id: "deploy", needs: ["build"], if_expr: "needs.build.outputs.version == '1.2'", strategy: null };
+  const out = gate({
+    mode: "gate",
+    jobs: [dependent],
+    contexts: { needs: {} },
+    results: { build: "success" },
+    call_outputs: [
+      {
+        key: "build",
+        result: "success",
+        exprs: { version: "${{ jobs.test.outputs.v }}", broken: "${{ fromJSON('x') }}", flag: "${{ inputs.flag }}" },
+        jobs: { test: { result: "success", outputs: { v: "1.2" } } },
+        inputs: { flag: false },
+      },
+    ],
+  });
+  assert.equal(out.jobs.deploy.run, true);
+  assert.deepEqual(out.call_outputs.build, { version: "1.2", broken: "", flag: "false" });
+});
+
+test("a nested call's outputs feed the outputs of the call around it", () => {
+  const out = gate({
+    mode: "gate",
+    jobs: [{ id: "deploy", needs: ["outer"], if_expr: "needs.outer.outputs.tag == 'v-7'", strategy: null }],
+    contexts: { needs: {} },
+    results: { outer: "success" },
+    call_outputs: [
+      {
+        key: "outer/inner",
+        result: "success",
+        exprs: { n: "${{ jobs.leaf.outputs.n }}" },
+        jobs: { leaf: { result: "success", outputs: { n: "7" } } },
+        inputs: {},
+      },
+      {
+        key: "outer",
+        result: "success",
+        exprs: { tag: "v-${{ jobs.inner.outputs.n }}", missing: "${{ jobs.gone.outputs.n }}" },
+        jobs: { inner: { result: "success", call: "outer/inner" } },
+        inputs: {},
+      },
+    ],
+  });
+  assert.equal(out.jobs.deploy.run, true);
+  assert.deepEqual(out.call_outputs, { "outer/inner": { n: "7" }, outer: { tag: "v-7", missing: "" } });
+});

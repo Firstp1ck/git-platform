@@ -1920,6 +1920,28 @@ class ActionJobOutput(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class ActionCallInstance(models.Model):
+    """The decision for one reusable workflow call in an attempt's graph, recorded once.
+
+    `call_path` is the call's graph key (`build`, or `build/inner` when nested). A call that runs
+    stores its evaluated, typed `inputs`, which every job it calls reads as `inputs`; a call that
+    does not run (its `if:` was false, its needs failed, or its inputs were invalid) has its jobs
+    materialized as finished in the same transaction. Rows are append-only.
+    """
+
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="call_instances")
+    call_path = models.CharField(max_length=128)
+    run = models.BooleanField()
+    inputs = models.JSONField(default=dict)
+    reason = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["attempt", "call_path"], name="action_call_instance_identity"),
+        ]
+
+
 class ActionConcurrency(models.Model):
     """One run's or one job's place in a repository concurrency group.
 

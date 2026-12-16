@@ -11,6 +11,11 @@
 //     `needs` results and its ancestors' results), then its strategy: matrix expansion,
 //     fail-fast, max-parallel and the per-cell `continue-on-error` and `concurrency`. An optional
 //     `workflow_concurrency` spec is evaluated with the github, inputs and vars contexts.
+//     A job with `kind: "call"` is a reusable workflow call: its `if:` and typed `with:` inputs
+//     are evaluated instead of a strategy. Jobs inside a call carry `local_needs` (their
+//     `needs.<id>` names mapped to graph keys) and the call's `inputs`. `call_outputs` lists
+//     finished calls, nested calls first, whose `workflow_call` outputs are evaluated from their
+//     member jobs before any job; the report returns them so the caller can plan with them.
 //   { "mode": "expr", "cases": [{ "expr", "contexts", "status" }] }
 //     Evaluates single expressions; used to hold the supervisor's Python port to upstream.
 //
@@ -24,6 +29,9 @@ const STATUS = ["success", "failure", "cancelled", "always"];
 const JOB_IF_CONTEXTS = ["github", "needs", "vars", "inputs"];
 const STRATEGY_CONTEXTS = ["github", "needs", "vars", "inputs"];
 const CELL_CONTEXTS = ["github", "needs", "strategy", "vars", "matrix", "inputs"];
+const CALL_WITH_CONTEXTS = ["github", "needs", "strategy", "matrix", "inputs", "vars"];
+const CALL_DEFAULT_CONTEXTS = ["github", "vars"];
+const CALL_OUTPUT_CONTEXTS = ["github", "jobs", "inputs", "vars"];
 
 export class GateError extends Error {
   constructor(code, reason) {
@@ -178,6 +186,65 @@ export function evaluateConcurrency(spec, contexts, status) {
   return { group, cancel_in_progress: cancelInProgress, queue };
 }
 
+function coerceInput(name, spec, value) {
+  const type = spec?.type ?? "string";
+  if (type === "boolean") {
+    if (typeof value !== "boolean") throw new GateError("call_input_type", `input ${name} must be a boolean`);
+    return value;
+  }
+  if (type === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new GateError("call_input_type", `input ${name} must be a number`);
+    }
+    return value;
+  }
+  if (value !== null && typeof value === "object") {
+    throw new GateError("call_input_type", `input ${name} must be a string`);
+  }
+  return coerceString(value);
+}
+
+/**
+ * The `inputs` a reusable workflow call passes to its callee: each declared input from `with:`
+ * (evaluated, keeping its type), else its default, else the upstream empty value for its type.
+ */
+export function evaluateCallInputs(call, contexts, status) {
+  const specs = call.input_specs && typeof call.input_specs === "object" ? call.input_specs : {};
+  const given = call.with && typeof call.with === "object" ? call.with : {};
+  for (const name of Object.keys(given)) {
+    if (!Object.hasOwn(specs, name)) throw new GateError("call_input_unknown", `input ${name} is not declared`);
+  }
+  const out = {};
+  for (const [name, spec] of Object.entries(specs)) {
+    if (Object.hasOwn(given, name)) {
+      out[name] = coerceInput(name, spec, evaluateDeep(given[name], pick(contexts, CALL_WITH_CONTEXTS), status));
+    } else if (spec?.default !== null && spec?.default !== undefined) {
+      out[name] = coerceInput(name, spec, evaluateTemplate(spec.default, pick(contexts, CALL_DEFAULT_CONTEXTS), status));
+    } else if (spec?.required) {
+      throw new GateError("call_input_missing", `required input ${name} is not provided`);
+    } else {
+      out[name] = spec?.type === "boolean" ? false : spec?.type === "number" ? 0 : "";
+    }
+  }
+  return out;
+}
+
+/** A finished call's `workflow_call` outputs, evaluated from its member jobs; always strings. */
+export function evaluateCallOutputs(entry, contexts) {
+  const status = { success: true, failure: false, cancelled: false, always: true };
+  const ctx = pick({ ...contexts, jobs: entry.jobs ?? {}, inputs: entry.inputs ?? {} }, CALL_OUTPUT_CONTEXTS);
+  const outputs = {};
+  for (const [name, value] of Object.entries(entry.exprs ?? {})) {
+    try {
+      outputs[name] = coerceString(evaluateTemplate(value, ctx, status));
+    } catch {
+      // An output that cannot be evaluated is empty, as an unset job output is upstream.
+      outputs[name] = "";
+    }
+  }
+  return outputs;
+}
+
 // Matrix include/exclude matching uses expression equality for scalars, so `1` matches `'1'`
 // as it does upstream, and structural equality for mappings and lists.
 function sameValue(a, b) {
@@ -280,15 +347,23 @@ function pick(contexts, names) {
 function gateJob(job, request, contexts, limits) {
   const needs = Array.isArray(job.needs) ? job.needs : [];
   const needsCtx = {};
-  for (const n of needs) needsCtx[n] = contexts.needs?.[n] ?? { result: "skipped", outputs: {} };
+  const named = job.local_needs && typeof job.local_needs === "object" ? Object.entries(job.local_needs) : needs.map((n) => [n, n]);
+  for (const [name, key] of named) needsCtx[name] = contexts.needs?.[key] ?? { result: "skipped", outputs: {} };
   const ctx = { ...contexts, needs: needsCtx };
-  const status = jobStatus(job, needsCtx, request, Boolean(request.cancelled));
+  if (Object.hasOwn(job, "inputs")) ctx.inputs = job.inputs ?? {};
+  const graphNeeds = {};
+  for (const [name, key] of named) graphNeeds[key] = needsCtx[name];
+  const status = jobStatus(job, graphNeeds, request, Boolean(request.cancelled));
   const run = evaluateCondition(job.if_expr, pick(ctx, JOB_IF_CONTEXTS), status);
   if (!run) {
     // A skip is attributed to the needs when the (possibly implicit) success() gate is what failed.
     const tree = parse(conditionBody(job.if_expr), JOB_IF_CONTEXTS, statusFunctions(status));
     const gatedOnSuccess = conditionBody(job.if_expr) === "success()" || !callsStatus(tree);
     return { run: false, cells: [], skip_reason: gatedOnSuccess && !status.success ? "needs_not_successful" : "condition_false" };
+  }
+
+  if (job.kind === "call") {
+    return { run: true, cells: [], inputs: evaluateCallInputs(job, ctx, status) };
   }
 
   const strategy = job.strategy && typeof job.strategy === "object" ? job.strategy : null;
@@ -331,7 +406,22 @@ function gateJob(job, request, contexts, limits) {
 
 /** Evaluate a gate request; each job reports either a result or its own error. */
 export function gate(request) {
-  const contexts = request.contexts && typeof request.contexts === "object" ? request.contexts : {};
+  const contexts = { ...(request.contexts && typeof request.contexts === "object" ? request.contexts : {}) };
+  const callOutputs = {};
+  if (Array.isArray(request.call_outputs)) {
+    // Entries come nested calls first; a member that is itself a call names it by key.
+    contexts.needs = { ...(contexts.needs ?? {}) };
+    for (const entry of request.call_outputs) {
+      const jobs = {};
+      for (const [name, member] of Object.entries(entry.jobs ?? {})) {
+        jobs[name] = Object.hasOwn(member, "call")
+          ? { result: member.result ?? "skipped", outputs: callOutputs[member.call] ?? {} }
+          : member;
+      }
+      callOutputs[entry.key] = evaluateCallOutputs({ ...entry, jobs }, contexts);
+      contexts.needs[entry.key] = { result: entry.result ?? "skipped", outputs: callOutputs[entry.key] };
+    }
+  }
   const limits = request.limits && typeof request.limits === "object" ? request.limits : {};
   const out = {};
   for (const job of request.jobs ?? []) {
@@ -342,7 +432,7 @@ export function gate(request) {
       out[job.id] = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
     }
   }
-  const report = { jobs: out };
+  const report = { jobs: out, call_outputs: callOutputs };
   if (request.workflow_concurrency) {
     try {
       const status = { success: true, failure: false, cancelled: false, always: true };

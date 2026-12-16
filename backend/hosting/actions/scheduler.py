@@ -160,10 +160,12 @@ def validate_dispatch_inputs(declared, supplied):
     return normalized
 
 
-def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=None):
+def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=None, call=None):
     """Build one job's immutable Linux plan (shell steps and pinned local/remote actions).
 
     Matrix values, `needs` and strategy are added per cell when the job graph materializes it.
+    `call` is set for a job inside a reusable workflow: {"workflow_permissions", "caller_ceiling"}
+    from its callee file and the calling job, so its permissions can only narrow.
     Returns (runner_label, plan).
     """
     if jp.get("uses"):
@@ -310,9 +312,10 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
         )
 
     effective_permissions = grants.compute_effective_permissions(
-        workflow_spec=validated.get("workflow_permissions"),
+        workflow_spec=(call["workflow_permissions"] if call else validated.get("workflow_permissions")),
         job_spec=jp.get("permissions"),
         repo_policy_ceiling=(policy.max_permissions if policy is not None else None),
+        caller_ceiling=(call["caller_ceiling"] if call else None),
     )
 
     job_timeout_min = jp.get("timeout_minutes")
@@ -354,10 +357,18 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
     return runner_label, plan
 
 
-def _template_builder(validated, normalized_inputs, repo, policy, event=None):
-    """Return a callable that resolves one job's pool and plan for graph.build_templates."""
+class _TemplateBuilder:
+    """Resolves pools and plans for graph.build_templates."""
 
-    def build(jp):
+    def __init__(self, validated, normalized_inputs, repo, policy, event=None):
+        self.validated = validated
+        self.normalized_inputs = normalized_inputs
+        self.repo = repo
+        self.policy = policy
+        self.event = event
+
+    def job(self, jp, call=None):
+        """Return (pool, runner_label, plan) for one job; raise Problem when it cannot run here."""
         label = jp.get("runs_on")
         if not isinstance(label, str) or not label:
             raise Problem(
@@ -365,7 +376,7 @@ def _template_builder(validated, normalized_inputs, repo, policy, event=None):
                 "actions_m2_unsupported",
                 "Execution requires a single literal Linux runner label.",
             )
-        pool = find_eligible_pool(repo.pk, label)
+        pool = find_eligible_pool(self.repo.pk, label)
         if pool is None:
             raise Problem(
                 409,
@@ -373,13 +384,30 @@ def _template_builder(validated, normalized_inputs, repo, policy, event=None):
                 f"No enabled eligible Linux runner pool is enrolled for label {label!r}.",
             )
         runner_label, plan = build_job_plan(
-            validated, jp, normalized_inputs, pool, repo=repo, policy=policy
+            self.validated,
+            jp,
+            self.normalized_inputs,
+            pool,
+            repo=self.repo,
+            policy=self.policy,
+            call=call,
         )
-        if event:
-            plan.update(event)
+        if self.event:
+            plan.update(self.event)
         return pool, runner_label, plan
 
-    return build
+    def call_ceiling(self, workflow_permissions, jp, caller_ceiling):
+        """Effective permissions of a calling job: the ceiling for every job it calls."""
+        return grants.compute_effective_permissions(
+            workflow_spec=workflow_permissions,
+            job_spec=jp.get("permissions"),
+            repo_policy_ceiling=(self.policy.max_permissions if self.policy is not None else None),
+            caller_ceiling=caller_ceiling,
+        )
+
+
+def _template_builder(validated, normalized_inputs, repo, policy, event=None):
+    return _TemplateBuilder(validated, normalized_inputs, repo, policy, event)
 
 
 def step_continue_on_error(value):
@@ -397,7 +425,7 @@ def queue_limit(templates):
     return min([MAX_WAITING_RUNS_DEFAULT, *(p.max_waiting_runs for p in pools)])
 
 
-def start_graph(attempt, templates, *, workflow_concurrency=None):
+def start_graph(attempt, templates, *, calls=None, workflow_concurrency=None):
     """Store the attempt's graph. Its jobs are created by `advance_after_commit` (or the
     reconciler) once the caller's transaction commits, so the evaluator never runs under it."""
     run = attempt.run
@@ -409,6 +437,8 @@ def start_graph(attempt, templates, *, workflow_concurrency=None):
     }
     if workflow_concurrency:
         contexts[graph.WORKFLOW_CONCURRENCY_KEY] = workflow_concurrency
+    if calls:
+        contexts[graph.CALLS_KEY] = calls
     graph.create_graph(attempt, templates, contexts)
 
 
@@ -468,7 +498,7 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
         validated.get("dispatch_inputs") or {}, raw_inputs
     )
 
-    templates = graph.build_templates(
+    templates, calls = graph.build_templates(
         validated, _template_builder(validated, normalized_inputs, repo, policy)
     )
 
@@ -514,7 +544,7 @@ def dispatch(repo, actor, policy_id, validated, raw_inputs, request_id, *, trigg
         diagnostics=[],
         **cred,
     )
-    start_graph(attempt, templates, workflow_concurrency=validated.get("workflow_concurrency"))
+    start_graph(attempt, templates, calls=calls, workflow_concurrency=validated.get("workflow_concurrency"))
     log(repo, actor_user, "Dispatch Actions workflow", f"{policy.path} run #{run.number}")
     return serialize_run(run)
 
@@ -574,8 +604,10 @@ def rerun(repo, actor, run_id):
     prev_jobs = list(prev_attempt.jobs.order_by("id"))
     if run.definition is None or (prev_graph is None and not prev_jobs):
         raise Problem(409, "actions_rerun_unavailable", "Original run has no executable job plan.")
+    calls = None
     if prev_graph is not None:
         templates = prev_graph.templates
+        calls = (prev_graph.contexts or {}).get(graph.CALLS_KEY)
     else:
         # Attempts admitted before the job graph existed hold exactly one job row.
         prev_job = prev_jobs[0]
@@ -662,6 +694,7 @@ def rerun(repo, actor, run_id):
     start_graph(
         attempt,
         templates,
+        calls=calls,
         workflow_concurrency=(prev_graph.contexts or {}).get(graph.WORKFLOW_CONCURRENCY_KEY)
         if prev_graph is not None
         else None,

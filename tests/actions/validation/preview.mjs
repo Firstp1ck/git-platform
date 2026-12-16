@@ -289,12 +289,12 @@ function isM3PromotedDiagnostic(diag) {
   return false;
 }
 
-function extractDispatchInputs(doc, onVal) {
+function extractDispatchInputs(doc, onVal, eventName = "workflow_dispatch") {
   const inputs = {};
   if (!isMap(onVal)) return inputs;
   for (const ev of onVal.items) {
     const evName = isScalar(ev.key) ? String(ev.key.value ?? "") : "";
-    if (evName !== "workflow_dispatch") continue;
+    if (evName !== eventName) continue;
     const evCfg = deref(doc, ev.value);
     if (!isMap(evCfg)) continue;
     for (const field of evCfg.items) {
@@ -332,6 +332,37 @@ function extractDispatchInputs(doc, onVal) {
     }
   }
   return inputs;
+}
+
+/**
+ * `on.workflow_call` of a called workflow: typed inputs (as for dispatch) and output value
+ * expressions, or null when the workflow cannot be called.
+ */
+function extractWorkflowCall(doc, onVal) {
+  if (!isMap(onVal)) return null;
+  const pair = onVal.items.find((ev) => isScalar(ev.key) && ev.key.value === "workflow_call");
+  if (!pair) return null;
+  const outputs = {};
+  const cfg = deref(doc, pair.value);
+  if (isMap(cfg)) {
+    for (const field of cfg.items) {
+      if (!isScalar(field.key) || field.key.value !== "outputs") continue;
+      const outMap = deref(doc, field.value);
+      if (!isMap(outMap)) continue;
+      for (const out of outMap.items) {
+        const name = isScalar(out.key) ? String(out.key.value ?? "") : "";
+        const spec = deref(doc, out.value);
+        if (!name || !isMap(spec)) continue;
+        for (const sf of spec.items) {
+          const sv = deref(doc, sf.value);
+          if (isScalar(sf.key) && sf.key.value === "value" && isScalar(sv) && sv.value !== null) {
+            outputs[name] = String(sv.value);
+          }
+        }
+      }
+    }
+  }
+  return { inputs: extractDispatchInputs(doc, onVal, "workflow_call"), outputs };
 }
 
 function extractEnvMap(doc, val) {
@@ -452,24 +483,33 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
   let workflowEnv = {};
   let workflowDefaults = { shell: null, working_directory: null };
   let workflowPermissions = null;
-  if (isRoot) {
-    for (const pair of root.items) {
-      const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
-      const val = deref(doc, pair.value);
-      if (key === "name" && isScalar(val) && typeof val.value === "string") {
-        rootMeta.workflowName = val.value;
-      } else if (key === "env") workflowEnv = extractEnvMap(doc, val);
-      else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
-      else if (key === "concurrency") {
-        rootMeta.workflowConcurrency = extractConcurrency(doc, val, "concurrency", file, guard.lineCounter, extraDiagnostics);
-      } else if (key === "permissions") {
-        workflowPermissions = extractPermissions(doc, val, "permissions", file, guard.lineCounter, extraDiagnostics);
-        rootMeta.workflowPermissions = workflowPermissions;
-      } else if (key === "on") {
+  // Called workflows get the same file-level plan as the root so dispatch can flatten calls.
+  const meta = { name: "", permissions: null, concurrency: null, call: null, jobPlans: [] };
+  for (const pair of root.items) {
+    const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
+    const val = deref(doc, pair.value);
+    if (key === "name" && isScalar(val) && typeof val.value === "string") {
+      meta.name = val.value;
+    } else if (key === "env") workflowEnv = extractEnvMap(doc, val);
+    else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
+    else if (key === "concurrency") {
+      meta.concurrency = extractConcurrency(doc, val, "concurrency", file, guard.lineCounter, extraDiagnostics);
+    } else if (key === "permissions") {
+      workflowPermissions = extractPermissions(doc, val, "permissions", file, guard.lineCounter, extraDiagnostics);
+      meta.permissions = workflowPermissions;
+    } else if (key === "on") {
+      if (isRoot) {
         rootMeta.dispatchInputs = extractDispatchInputs(doc, val);
         rootMeta.triggerConfigs = extractTriggerConfigs(doc, val, file, guard.lineCounter, extraDiagnostics);
+      } else {
+        meta.call = extractWorkflowCall(doc, val);
       }
     }
+  }
+  if (isRoot) {
+    rootMeta.workflowName = meta.name;
+    rootMeta.workflowConcurrency = meta.concurrency;
+    rootMeta.workflowPermissions = meta.permissions;
   }
   for (const pair of root.items) {
     const key = isScalar(pair.key) ? String(pair.key.value ?? "") : "";
@@ -506,6 +546,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
         let jobOutputs = {};
         let jobContinueOnError = null;
         let jobConcurrency = null;
+        let callWith = {};
         let jobEnv = { ...workflowEnv };
         let jobDefaults = { ...workflowDefaults };
         const steps = [];
@@ -573,6 +614,23 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             );
           } else if (fk === "needs") {
             jobNeeds = extractNeeds(doc, fv);
+          } else if (fk === "with" && isMap(fv)) {
+            // Typed: a literal `false` must reach the callee as a boolean, not the string "false".
+            try {
+              const raw = nodeToJson(doc, fv);
+              if (raw && typeof raw === "object" && !Array.isArray(raw)) callWith = raw;
+            } catch (err) {
+              extraDiagnostics.push({
+                file,
+                ...nodeLocation(guard.lineCounter, field.value),
+                path: `jobs.${jobId}.with`,
+                key: "with",
+                kind: "invalid",
+                code: "with-too-large",
+                reason: err.message,
+                capability: "validation.limits",
+              });
+            }
           } else if (fk === "outputs") {
             jobOutputs = extractEnvMap(doc, fv);
           } else if (fk === "continue-on-error" && isScalar(fv)) {
@@ -628,8 +686,8 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
           }
         }
         jobs.push({ file, id: jobId, runs_on: runsOn, uses });
-        if (isRoot) {
-          rootMeta.jobPlans.push({
+        {
+          meta.jobPlans.push({
             id: jobId,
             name: jobName,
             runs_on: runsOn,
@@ -643,6 +701,7 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
             if_expr: jobIf,
             timeout_minutes: jobTimeout,
             permissions: jobPermissions,
+            with: callWith,
             env: jobEnv,
             steps,
           });
@@ -650,6 +709,9 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
       }
     }
   }
+  meta.jobPlans.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (isRoot) rootMeta.jobPlans = meta.jobPlans;
+  else rootMeta.calledWorkflows[file] = meta;
 }
 
 function inspectLocalAction(file, bytes, extraDiagnostics) {
@@ -704,6 +766,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
     dispatchInputs: {},
     triggerConfigs: {},
     jobPlans: [],
+    calledWorkflows: {},
   };
 
   for (const entry of report.files) {
@@ -735,7 +798,6 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
   }
 
   jobs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  rootMeta.jobPlans.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const localReferences = [...localRefMap.values()].sort((a, b) =>
     a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0,
   );
@@ -753,6 +815,9 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
       dispatch_inputs: rootMeta.dispatchInputs,
       trigger_configs: rootMeta.triggerConfigs,
       job_plans: rootMeta.jobPlans,
+      called_workflows: Object.fromEntries(
+        Object.keys(rootMeta.calledWorkflows).sort().map((f) => [f, rootMeta.calledWorkflows[f]]),
+      ),
       local_dependencies: localDeps,
       local_references: localReferences,
       limits: {

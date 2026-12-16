@@ -618,6 +618,7 @@ def validate_at_commit(work, ref, path):
         "jobs": jobs,
         "dispatch_inputs": dispatch_inputs,
         "job_plans": job_plans,
+        "called_workflows": preview.get("called_workflows") or {},
         "limits": limits,
         "diagnostics": diagnostics,
     }

@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m5-2"
+MANIFEST_VERSION = "m5-3"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -128,7 +128,7 @@ CAPABILITIES = (
             "At most 256 jobs per workflow, 256 cells per matrix, and 512 jobs per run attempt; "
             "job outputs are capped at 960 KiB JSON-encoded and dropped when they would reveal a "
             "masked value, and a job whose needs context exceeds 1 MiB fails. "
-            "Reusable workflow calls and partial reruns are not yet supported."
+            "Partial reruns are not yet supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5.py",
         "target_milestone": "M5",
@@ -145,6 +145,21 @@ CAPABILITIES = (
             "reusable workflow call jobs are not yet supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5_concurrency.py",
+        "target_milestone": "M5",
+    },
+    {
+        "id": "graph.reusable_workflows",
+        "area": "graph_and_containers",
+        "status": "limited",
+        "conditions": (
+            "Local reusable workflows (./.github/workflows/… at the run's commit) with typed with: "
+            "inputs and workflow_call outputs, nested up to 10 levels. Called jobs run in the "
+            "caller's run as 'caller / job', counted against the 256-job limit together with the "
+            "calls. A called job's token permissions are capped by the calling job's permissions "
+            "instead of being refused when they ask for more. Remote reusable workflows, secrets: "
+            "and matrices on call jobs are not yet supported."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m5_calls.py",
         "target_milestone": "M5",
     },
     {

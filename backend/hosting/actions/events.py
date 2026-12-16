@@ -1247,7 +1247,7 @@ def _process_one_event(ev):
                     "historical": bool(src.get("historical")),
                 }
                 try:
-                    templates = graph.build_templates(
+                    templates, calls = graph.build_templates(
                         val, scheduler._template_builder(val, {}, repo, pol, event=event_fields)
                     )
                 except Problem:
@@ -1257,7 +1257,7 @@ def _process_one_event(ev):
                         repo=repo, status__in=("waiting", "leased", "running", "cleaning", "cancelling")
                     ).count()
                     if current_waiting < scheduler.queue_limit(templates):
-                        planned = templates
+                        planned = (templates, calls)
 
             event_key = f"event:{ev.pk}"
             attempt = admission.admit(
@@ -1275,7 +1275,9 @@ def _process_one_event(ev):
             )
             queued_job = False
             if attempt.status == "waiting" and planned is not None:
-                scheduler.start_graph(attempt, planned, workflow_concurrency=val.get("workflow_concurrency"))
+                scheduler.start_graph(
+                    attempt, planned[0], calls=planned[1], workflow_concurrency=val.get("workflow_concurrency")
+                )
                 to_advance.append(attempt.pk)
                 queued_job = True
             diags.append(

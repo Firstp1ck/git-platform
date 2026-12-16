@@ -7,6 +7,12 @@ expression package (`tests/actions/validation/evaluate.mjs`), then inserts one w
 matrix cell, or one skipped or failed row. `refresh_attempt` is the only writer of an attempt's
 status once it has a graph: it derives the status from all job rows.
 
+Local reusable workflow calls are flattened at dispatch: a job `test` in the workflow that job
+`build` calls becomes template `build/test`, and `build` itself is a call node stored under
+`contexts["_calls"]`. When a call's needs settle, `advance` evaluates its `if:` and typed `with:`
+inputs and records the decision once as an `ActionCallInstance`; the jobs it calls become ready
+only after it runs, and see its inputs as `inputs`. A call that does not run ends all of its jobs.
+
 The Node evaluator runs between two transactions, so callers must invoke `advance` outside any
 transaction: request handlers call it after their write commits.
 """
@@ -22,7 +28,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ..errors import Problem, Unavailable
-from ..models import ActionAttemptGraph, ActionJob, ActionJobOutput, ActionPool, JobAttempt
+from ..models import ActionAttemptGraph, ActionCallInstance, ActionJob, ActionJobOutput, ActionPool, JobAttempt
 from . import concurrency, grants, validator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -32,6 +38,8 @@ EVALUATOR_MAX_STDOUT = 8 * 1024 * 1024
 # evaluate.mjs refuses input past 4 MiB; requests are encoded exactly as run_evaluator sends them.
 EVALUATOR_MAX_INPUT = 4 * 1024 * 1024 - 1024
 
+# GitHub allows ten levels of nested reusable workflows.
+MAX_CALL_DEPTH = 10
 MAX_GRAPH_TEMPLATES = 256
 MAX_GRAPH_JOBS = 512
 MAX_MATRIX_CELLS = 256
@@ -44,6 +52,11 @@ MAX_GATE_NEEDS_BYTES = 3 * 1024 * 1024
 # The workflow-level `concurrency:` spec rides in the graph contexts under this key; it is not an
 # expression context and never reaches the evaluator as one.
 WORKFLOW_CONCURRENCY_KEY = "_workflow_concurrency"
+# Reusable workflow call nodes ride in the graph contexts under this key: each call's unevaluated
+# `with:`, its callee's typed inputs and output expressions, and its direct members.
+CALLS_KEY = "_calls"
+INTERNAL_CONTEXT_KEYS = (WORKFLOW_CONCURRENCY_KEY, CALLS_KEY)
+MAX_JOB_KEY = 128
 # Reasons a run or job is cancelled for its group; cleanup and completion keep them instead of
 # the generic "cancelled", so the run reports why it stopped.
 CONCURRENCY_CANCEL_REASONS = frozenset(
@@ -125,33 +138,116 @@ def github_context(*, run, attempt, plan, repo):
     }
 
 
-def build_templates(validated, build_plan):
-    """Return {job_id: template} for every job of a validated workflow.
+def build_templates(validated, builder):
+    """Return (templates, calls) for a validated workflow, with local reusable calls flattened.
 
-    `build_plan(job_plan)` returns (pool, runner_label, plan) for one job and raises Problem when the
-    job cannot run here. Templates keep the expressions unevaluated.
+    `builder.job(job_plan, call)` returns (pool, runner_label, plan) and raises Problem when a job
+    cannot run here; `builder.call_ceiling(...)` gives a calling job's effective permissions.
+    A job `test` called by `build` becomes template `build/test` (job ids cannot contain `/`).
+    `calls` maps each call key to its unevaluated `with:`, the callee's typed inputs and output
+    expressions, and its direct members. Templates keep their expressions unevaluated.
     """
     job_plans = validated.get("job_plans") or []
     if not job_plans:
         raise Problem(400, "actions_no_jobs", "Workflow has no executable jobs.")
-    if len(job_plans) > MAX_GRAPH_TEMPLATES:
+    templates, calls = {}, {}
+    _flatten(
+        validated,
+        builder,
+        job_plans,
+        prefix="",
+        parent=None,
+        workflow_permissions=validated.get("workflow_permissions"),
+        caller_ceiling=None,
+        templates=templates,
+        calls=calls,
+        depth=0,
+    )
+    return templates, calls
+
+
+def _call_target(uses):
+    if not isinstance(uses, str) or not uses.startswith("./.github/workflows/") or "@" in uses:
         raise Problem(
             400,
-            "actions_graph_too_large",
-            f"Workflow declares more than {MAX_GRAPH_TEMPLATES} jobs.",
+            "actions_m5_unsupported",
+            "Only local reusable workflows (./.github/workflows/…) can be called.",
         )
+    return uses[2:]
+
+
+def _flatten(validated, builder, job_plans, *, prefix, parent, workflow_permissions, caller_ceiling,
+             templates, calls, depth):
+    # Validation already refuses call cycles and nesting past ten levels; this bounds the recursion
+    # even for a validated workflow from an older engine.
+    if depth > MAX_CALL_DEPTH:
+        raise Problem(400, "actions_call_depth", f"Reusable workflows nest more than {MAX_CALL_DEPTH} levels.")
     ids = {jp["id"] for jp in job_plans}
-    templates = {}
     for jp in job_plans:
+        if len(templates) + len(calls) >= MAX_GRAPH_TEMPLATES:
+            raise Problem(
+                400,
+                "actions_graph_too_large",
+                f"Workflow declares more than {MAX_GRAPH_TEMPLATES} jobs, counting called workflows.",
+            )
         needs = list(jp.get("needs") or [])
-        unknown = [n for n in needs if n not in ids]
-        if unknown:
-            raise Problem(400, "actions_needs_unknown", f"Job {jp['id']!r} needs an undefined job.")
-        pool, runner_label, plan = build_plan(jp)
-        templates[jp["id"]] = {
-            "name": jp.get("name") or jp["id"],
-            "needs": needs,
+        if any(n not in ids for n in needs):
+            raise Problem(400, "actions_needs_unknown", f"Job {prefix + jp['id']!r} needs an undefined job.")
+        key = prefix + jp["id"]
+        if len(key) > MAX_JOB_KEY:
+            raise Problem(
+                400, "actions_call_invalid", f"Job {key[:64]!r}… is nested past {MAX_JOB_KEY} characters."
+            )
+        name = jp.get("name") or jp["id"]
+        node = {
+            "name": (f"{calls[parent]['name']} / {name}" if parent is not None else name)[:200],
+            "needs": [prefix + n for n in needs],
+            "local_needs": {n: prefix + n for n in needs} if prefix else None,
             "if_expr": jp.get("if_expr"),
+            "call": parent,
+        }
+        if jp.get("uses"):
+            file = _call_target(jp["uses"])
+            callee = (validated.get("called_workflows") or {}).get(file)
+            if callee is None or callee.get("call") is None:
+                raise Problem(400, "actions_call_invalid", f"Job {key!r} calls a workflow without workflow_call.")
+            if jp.get("has_strategy"):
+                raise Problem(
+                    400, "actions_m5_unsupported", "A matrix on a reusable workflow call is not supported yet."
+                )
+            ceiling = builder.call_ceiling(workflow_permissions, jp, caller_ceiling)
+            members = [f"{key}/{m['id']}" for m in callee.get("jobPlans") or []]
+            if not members:
+                raise Problem(400, "actions_no_jobs", f"Workflow called by {key!r} has no jobs.")
+            calls[key] = {
+                **node,
+                "uses": file,
+                "with": dict(jp.get("with") or {}),
+                "input_specs": dict(callee["call"].get("inputs") or {}),
+                "outputs": dict(callee["call"].get("outputs") or {}),
+                "members": members,
+            }
+            _flatten(
+                validated,
+                builder,
+                callee.get("jobPlans") or [],
+                prefix=f"{key}/",
+                parent=key,
+                workflow_permissions=callee.get("permissions"),
+                caller_ceiling=ceiling,
+                templates=templates,
+                calls=calls,
+                depth=depth + 1,
+            )
+            continue
+        call = (
+            {"workflow_permissions": workflow_permissions, "caller_ceiling": caller_ceiling}
+            if parent is not None
+            else None
+        )
+        pool, runner_label, plan = builder.job(jp, call)
+        templates[key] = {
+            **node,
             "strategy": jp.get("strategy"),
             "continue_on_error": jp.get("continue_on_error"),
             "outputs": dict(jp.get("outputs") or {}),
@@ -161,7 +257,6 @@ def build_templates(validated, build_plan):
             "runner_label": runner_label,
             "plan": plan,
         }
-    return templates
 
 
 def create_graph(attempt, templates, contexts):
@@ -209,29 +304,121 @@ def job_outputs(rows, outputs_by_job):
     return merged
 
 
-def _settled(template_id, rows_by_template):
-    rows = rows_by_template.get(template_id)
-    return bool(rows) and all(r.status in TERMINAL_JOB for r in rows)
+def graph_calls(graph):
+    return (graph.contexts or {}).get(CALLS_KEY) or {}
 
 
-def _ready(graph, rows_by_template):
+def _node(graph, key):
+    return graph.templates[key] if key in graph.templates else graph_calls(graph)[key]
+
+
+def _members_of(key, templates):
+    """Every job template inside call `key`, nested calls included."""
+    prefix = f"{key}/"
+    return [t for t in templates if t.startswith(prefix)]
+
+
+def _rows_of(graph, key, rows_by_template):
+    """Job rows behind a graph key: a template's own rows, or every row inside a call."""
+    if key in graph.templates:
+        return rows_by_template.get(key, [])
+    return [r for t in _members_of(key, graph.templates) for r in rows_by_template.get(t, [])]
+
+
+def _result(graph, key, rows_by_template):
+    return job_result(_rows_of(graph, key, rows_by_template))
+
+
+def _settled(graph, key, rows_by_template, instances):
+    if key in graph.templates:
+        rows = rows_by_template.get(key)
+        return bool(rows) and all(r.status in TERMINAL_JOB for r in rows)
+    return key in instances and all(
+        _settled(graph, t, rows_by_template, instances) for t in _members_of(key, graph.templates)
+    )
+
+
+def _parent_running(node, instances):
+    parent = node.get("call")
+    return parent is None or (parent in instances and instances[parent].run)
+
+
+def _ready(graph, rows_by_template, instances):
+    """Graph keys with settled needs and no decision yet: calls first, then job templates."""
     ready = []
-    for job_id, tpl in graph.templates.items():
-        if job_id in rows_by_template:
-            continue
-        if all(_settled(n, rows_by_template) for n in tpl["needs"]):
-            ready.append(job_id)
+    for key, call in graph_calls(graph).items():
+        if key not in instances and _parent_running(call, instances) and all(
+            _settled(graph, n, rows_by_template, instances) for n in call["needs"]
+        ):
+            ready.append(key)
+    for key, tpl in graph.templates.items():
+        if key not in rows_by_template and _parent_running(tpl, instances) and all(
+            _settled(graph, n, rows_by_template, instances) for n in tpl["needs"]
+        ):
+            ready.append(key)
     return ready
 
 
-def _needs_context(names, rows_by_template, outputs_by_job):
-    return {
-        n: {
-            "result": job_result(rows_by_template.get(n, [])),
-            "outputs": job_outputs(rows_by_template.get(n, []), outputs_by_job),
-        }
-        for n in names
-    }
+def _needs_context(graph, names, rows_by_template, outputs_by_job, call_outputs=None):
+    """`needs` entries by graph key; a call's outputs are the evaluator's `call_outputs`."""
+    ctx = {}
+    for n in names:
+        rows = _rows_of(graph, n, rows_by_template)
+        if n in graph.templates:
+            outputs = job_outputs(rows, outputs_by_job)
+        else:
+            outputs = (call_outputs or {}).get(n) or {}
+        ctx[n] = {"result": job_result(rows), "outputs": outputs}
+    return ctx
+
+
+def _local_needs(node):
+    """A node's `needs` names mapped to graph keys: jobs inside a call name their siblings."""
+    return node.get("local_needs") or {n: n for n in node["needs"]}
+
+
+def _call_output_entries(graph, names, rows_by_template, instances, outputs_by_job):
+    """Evaluator `call_outputs` entries for the calls among `names`, nested calls first.
+
+    A call that did not run has no outputs; a member that is itself a call is named by key, so
+    the evaluator reuses the outputs it computed for it.
+    """
+    calls = graph_calls(graph)
+    entries, seen = [], set()
+
+    def visit(key):
+        if key in seen:
+            return
+        seen.add(key)
+        instance = instances.get(key)
+        running = instance is not None and instance.run
+        jobs = {}
+        for member in calls[key]["members"] if running else ():
+            local = member[len(key) + 1 :]
+            if member in calls:
+                visit(member)
+                jobs[local] = {"result": _result(graph, member, rows_by_template), "call": member}
+            else:
+                rows = rows_by_template.get(member, [])
+                jobs[local] = {"result": job_result(rows), "outputs": job_outputs(rows, outputs_by_job)}
+        entries.append(
+            {
+                "key": key,
+                "result": _result(graph, key, rows_by_template),
+                "exprs": calls[key]["outputs"] if running else {},
+                "inputs": instance.inputs if running else {},
+                "jobs": jobs,
+            }
+        )
+
+    for n in names:
+        if n in calls:
+            visit(n)
+    return entries
+
+
+def _instances(attempt_id):
+    return {c.call_path: c for c in ActionCallInstance.objects.filter(attempt_id=attempt_id)}
 
 
 def _load(attempt_id):
@@ -241,9 +428,9 @@ def _load(attempt_id):
         .first()
     )
     if graph is None:
-        return None, []
+        return None, [], {}
     rows = list(ActionJob.objects.filter(attempt_id=attempt_id).order_by("id"))
-    return graph, rows
+    return graph, rows, _instances(attempt_id) if graph_calls(graph) else {}
 
 
 def _group(rows):
@@ -260,24 +447,36 @@ def _outputs_for(rows):
     }
 
 
-def _producer_sizes(names, rows_by_template, outputs_by_job):
-    ctx = _needs_context(names, rows_by_template, outputs_by_job)
-    return {n: len(validator.canonical_json(ctx[n]).encode("utf-8")) for n in names}
+def _size(value):
+    return len(validator.canonical_json(value).encode("utf-8"))
 
 
-def plan_batch(graph, rows_by_template, ready, outputs_by_job):
+def _producer_sizes(graph, names, rows_by_template, outputs_by_job, instances):
+    """Request bytes each producer adds: its needs entry, or for a call the member outputs its
+    output expressions read (a nested call shared by two producers is counted for both)."""
+    ctx = _needs_context(graph, names, rows_by_template, outputs_by_job)
+    sizes = {}
+    for n in names:
+        if n in graph.templates:
+            sizes[n] = _size(ctx[n])
+        else:
+            sizes[n] = _size(_call_output_entries(graph, [n], rows_by_template, instances, outputs_by_job))
+    return sizes
+
+
+def plan_batch(graph, rows_by_template, ready, outputs_by_job, *, instances=None):
     """Split ready templates into (batch, oversized) for one evaluator request.
 
     `oversized` jobs have a needs context past MAX_NEEDS_CONTEXT_BYTES and fail without evaluation.
     `batch` takes ready jobs in order while the union of their needs contexts fits
     MAX_GATE_NEEDS_BYTES; the rest wait for the next round of `advance`.
     """
-    templates = graph.templates
-    needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
-    sizes = _producer_sizes(needed, rows_by_template, outputs_by_job)
+    instances = instances or {}
+    needed = sorted({n for key in ready for n in _node(graph, key)["needs"]})
+    sizes = _producer_sizes(graph, needed, rows_by_template, outputs_by_job, instances)
     batch, oversized, union = [], [], set()
     for job_id in ready:
-        needs = set(templates[job_id]["needs"])
+        needs = set(_node(graph, job_id)["needs"])
         if sum(sizes[n] for n in needs) > MAX_NEEDS_CONTEXT_BYTES:
             oversized.append(job_id)
             continue
@@ -288,7 +487,7 @@ def plan_batch(graph, rows_by_template, ready, outputs_by_job):
     return batch, oversized
 
 
-def fit_request(graph, rows_by_template, batch, outputs_by_job, *, workflow_concurrency=None):
+def fit_request(graph, rows_by_template, batch, outputs_by_job, *, instances=None, workflow_concurrency=None):
     """Build the gate request for `batch`, dropping jobs from its end until it fits the
     evaluator's input bound. Returns (request or None, batch, too_large).
 
@@ -300,7 +499,12 @@ def fit_request(graph, rows_by_template, batch, outputs_by_job, *, workflow_conc
     too_large = []
     while batch or workflow_concurrency is not None:
         request = gate_request(
-            graph, rows_by_template, batch, outputs_by_job, workflow_concurrency=workflow_concurrency
+            graph,
+            rows_by_template,
+            batch,
+            outputs_by_job,
+            instances=instances,
+            workflow_concurrency=workflow_concurrency,
         )
         if encoded_size(request) <= EVALUATOR_MAX_INPUT:
             return request, batch, too_large
@@ -313,30 +517,51 @@ def fit_request(graph, rows_by_template, batch, outputs_by_job, *, workflow_conc
     return None, batch, too_large
 
 
-def gate_request(graph, rows_by_template, ready, outputs_by_job, *, workflow_concurrency=None):
-    templates = graph.templates
-    needed = sorted({n for job_id in ready for n in templates[job_id]["needs"]})
-    contexts = {k: v for k, v in graph.contexts.items() if k != WORKFLOW_CONCURRENCY_KEY}
-    contexts["needs"] = _needs_context(needed, rows_by_template, outputs_by_job)
+def _gate_entry(graph, key, instances):
+    node = _node(graph, key)
+    entry = {"id": key, "needs": node["needs"], "if_expr": node["if_expr"]}
+    if node.get("local_needs"):
+        entry["local_needs"] = node["local_needs"]
+    if node.get("call"):
+        entry["inputs"] = instances[node["call"]].inputs
+    if key in graph.templates:
+        entry["strategy"] = node["strategy"]
+        entry["continue_on_error"] = node["continue_on_error"]
+        entry["concurrency"] = node.get("concurrency")
+    else:
+        entry["kind"] = "call"
+        entry["with"] = node["with"]
+        entry["input_specs"] = node["input_specs"]
+    return entry
+
+
+def gate_request(graph, rows_by_template, ready, outputs_by_job, *, instances=None, workflow_concurrency=None):
+    instances = instances or {}
+    calls = graph_calls(graph)
+    needed = sorted({n for key in ready for n in _node(graph, key)["needs"]})
+    contexts = {k: v for k, v in graph.contexts.items() if k not in INTERNAL_CONTEXT_KEYS}
+    contexts["needs"] = _needs_context(
+        graph, [n for n in needed if n in graph.templates], rows_by_template, outputs_by_job
+    )
+    results = {job_id: job_result(rows) for job_id, rows in rows_by_template.items()}
+    for key in calls:
+        if _settled(graph, key, rows_by_template, instances):
+            results[key] = _result(graph, key, rows_by_template)
     request = {
         "mode": "gate",
-        "jobs": [
-            {
-                "id": job_id,
-                "needs": templates[job_id]["needs"],
-                "if_expr": templates[job_id]["if_expr"],
-                "strategy": templates[job_id]["strategy"],
-                "continue_on_error": templates[job_id]["continue_on_error"],
-                "concurrency": templates[job_id].get("concurrency"),
-            }
-            for job_id in ready
-        ],
+        "jobs": [_gate_entry(graph, key, instances) for key in ready],
         "contexts": contexts,
-        "needs_map": {job_id: tpl["needs"] for job_id, tpl in templates.items()},
-        "results": {job_id: job_result(rows) for job_id, rows in rows_by_template.items()},
+        "needs_map": {
+            **{key: call["needs"] for key, call in calls.items()},
+            **{job_id: tpl["needs"] for job_id, tpl in graph.templates.items()},
+        },
+        "results": results,
         "cancelled": graph.cancel_requested_at is not None,
         "limits": {"max_matrix": MAX_MATRIX_CELLS},
     }
+    entries = _call_output_entries(graph, needed, rows_by_template, instances, outputs_by_job)
+    if entries:
+        request["call_outputs"] = entries
     if workflow_concurrency is not None:
         request["workflow_concurrency"] = workflow_concurrency
     return request
@@ -380,7 +605,7 @@ def _insert(attempt, tpl, job_id, key, plan, pool, *, status="waiting", conclusi
         repo=attempt.repo,
         pool=pool,
         pool_policy_revision=pool.policy_revision,
-        call_path=".",
+        call_path=tpl.get("call") or ".",
         job_id=job_id,
         matrix_key=key,
         runner_label=tpl["runner_label"],
@@ -412,8 +637,65 @@ def finish_waiting(job, status, conclusion, reason, now):
     _finish(job, status, conclusion, reason, now)
 
 
-def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
-    """Insert job rows for evaluated templates. Returns the number of templates materialized."""
+def _pool(tpl):
+    pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
+    if pool is None:
+        raise Unavailable("Actions pool for a graph template is missing")
+    return pool
+
+
+def _result_error(result):
+    if not isinstance(result, dict):
+        return {"code": "graph_evaluation_missing", "reason": "The evaluator returned no result for this job."}
+    if result.get("error"):
+        return {
+            "code": str(result["error"].get("code") or "expression_error")[:64],
+            "reason": str(result["error"].get("reason") or "")[:500],
+        }
+    return None
+
+
+def _decide_call(graph, key, result, now):
+    """Record a call's decision. A call that does not run ends every job inside it in the same
+    transaction (skipped, or failed with its error). Returns the number of job rows inserted."""
+    attempt = graph.attempt
+    error = _result_error(result)
+    if error is None and result.get("run"):
+        inputs = result.get("inputs")
+        if not isinstance(inputs, dict):
+            error = {"code": "call_input_invalid", "reason": "The evaluator returned no inputs for this call."}
+        elif _size(inputs) > MAX_NEEDS_CONTEXT_BYTES:
+            error = {
+                "code": "call_inputs_too_large",
+                "reason": f"The inputs of this call exceed {MAX_NEEDS_CONTEXT_BYTES} bytes.",
+            }
+        else:
+            ActionCallInstance.objects.create(attempt=attempt, call_path=key, run=True, inputs=inputs, reason="running")
+            return 0
+    reason = error["code"] if error else result.get("skip_reason") or "condition_false"
+    ActionCallInstance.objects.create(attempt=attempt, call_path=key, run=False, inputs={}, reason=reason)
+    members = _members_of(key, graph.templates)
+    for member in members:
+        tpl = graph.templates[member]
+        plan = {
+            **tpl["plan"],
+            "needs": {},
+            "job_outputs": tpl["outputs"],
+            "github": graph.contexts.get("github") or {},
+        }
+        if error:
+            row = _insert(attempt, tpl, member, "", {**plan, "graph_error": error}, _pool(tpl))
+            _finish(row, "failed", "failure", reason, now)
+        else:
+            _insert(
+                attempt, tpl, member, "", {**plan, "skip_reason": reason}, _pool(tpl),
+                status="skipped", conclusion="skipped", reason=reason, now=now,
+            )
+    return len(members)
+
+
+def _materialize(graph, rows_by_template, ready, report, outputs_by_job, instances):
+    """Insert job rows and call decisions for evaluated graph keys. Returns how many were decided."""
     attempt = graph.attempt
     now = timezone.now()
     total = sum(len(rows) for rows in rows_by_template.values())
@@ -421,30 +703,36 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job):
     # one row is reserved for each template that has none yet.
     unrowed = sum(1 for job_id in graph.templates if job_id not in rows_by_template)
     results = (report or {}).get("jobs") or {}
+    call_outputs = (report or {}).get("call_outputs") or {}
     made = 0
     for job_id in ready:
+        if job_id not in graph.templates:
+            inserted = _decide_call(graph, job_id, results.get(job_id), now)
+            total += inserted
+            unrowed -= inserted
+            made += 1
+            continue
         unrowed -= 1
         tpl = graph.templates[job_id]
         result = results.get(job_id)
-        pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
-        if pool is None:
-            raise Unavailable("Actions pool for a graph template is missing")
-        needs_ctx = _needs_context(tpl["needs"], rows_by_template, outputs_by_job)
+        pool = _pool(tpl)
+        by_key = _needs_context(graph, tpl["needs"], rows_by_template, outputs_by_job, call_outputs)
+        needs_ctx = {name: by_key[key] for name, key in _local_needs(tpl).items()}
         base = {
             **tpl["plan"],
             "needs": needs_ctx,
             "job_outputs": tpl["outputs"],
             "github": graph.contexts.get("github") or {},
         }
-        error = None
-        if not isinstance(result, dict):
-            error = {"code": "graph_evaluation_missing", "reason": "The evaluator returned no result for this job."}
-        elif result.get("error"):
+        if tpl.get("call"):
+            base["inputs"] = instances[tpl["call"]].inputs
+        error = _result_error(result)
+        if error is None and _size(needs_ctx) > MAX_NEEDS_CONTEXT_BYTES:
             error = {
-                "code": str(result["error"].get("code") or "expression_error")[:64],
-                "reason": str(result["error"].get("reason") or "")[:500],
+                "code": "needs_outputs_too_large",
+                "reason": f"The outputs this job needs exceed {MAX_NEEDS_CONTEXT_BYTES} bytes.",
             }
-        elif result.get("run") and total + len(result.get("cells") or []) + unrowed > graph.max_jobs:
+        elif error is None and result.get("run") and total + len(result.get("cells") or []) + unrowed > graph.max_jobs:
             error = {"code": "graph_too_large", "reason": f"The run would exceed {graph.max_jobs} jobs."}
 
         if error is not None:
@@ -504,9 +792,7 @@ def finish_unstarted(graph, now, status, conclusion, reason, *, error=None):
     for job_id, tpl in graph.templates.items():
         if job_id in existing:
             continue
-        pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
-        if pool is None:
-            raise Unavailable("Actions pool for a graph template is missing")
+        pool = _pool(tpl)
         plan = {
             **tpl["plan"],
             "needs": {},
@@ -551,7 +837,7 @@ def advance(attempt_id):
     """
     for _ in range(MAX_GRAPH_TEMPLATES + 1):
         with transaction.atomic():
-            graph, rows = _load(attempt_id)
+            graph, rows, instances = _load(attempt_id)
             if graph is None:
                 return
             if graph.attempt.status not in (*ACTIVE_ATTEMPT, "recovery_required"):
@@ -564,14 +850,19 @@ def advance(attempt_id):
                 return
             needs_slot = bool(spec) and slot is None
             grouped = _group(rows)
-            ready = _ready(graph, grouped)
+            ready = _ready(graph, grouped, instances)
             if not ready:
                 refresh_attempt(graph.attempt, graph=graph, rows=rows)
                 return
             outputs = _outputs_for(rows)
-            batch, oversized = plan_batch(graph, grouped, ready, outputs)
+            batch, oversized = plan_batch(graph, grouped, ready, outputs, instances=instances)
             request, batch, too_large = fit_request(
-                graph, grouped, batch, outputs, workflow_concurrency=spec if needs_slot else None
+                graph,
+                grouped,
+                batch,
+                outputs,
+                instances=instances,
+                workflow_concurrency=spec if needs_slot else None,
             )
             cancel_seen = graph.cancel_requested_at
 
@@ -597,14 +888,14 @@ def advance(attempt_id):
         chosen = [j for j in ready if j in batch or j in oversized or j in too_large]
 
         with transaction.atomic():
-            graph, rows = _load(attempt_id)
+            graph, rows, instances = _load(attempt_id)
             if graph.attempt.status not in (*ACTIVE_ATTEMPT, "recovery_required"):
                 return
             if graph.cancel_requested_at != cancel_seen:
                 # The report was computed without the cancellation; evaluate again.
                 continue
             grouped = _group(rows)
-            now_ready = _ready(graph, grouped)
+            now_ready = _ready(graph, grouped, instances)
             if [j for j in chosen if j in now_ready] != chosen:
                 continue
             if needs_slot:
@@ -615,14 +906,14 @@ def advance(attempt_id):
                     return
             try:
                 with transaction.atomic():
-                    _materialize(graph, grouped, chosen, report, _outputs_for(rows))
+                    _materialize(graph, grouped, chosen, report, _outputs_for(rows), instances)
             except IntegrityError as exc:
-                # Only a concurrent advance inserting the same job identity is a lost race.
-                if "UNIQUE constraint failed" not in str(exc):
+                # Only a concurrent advance inserting the same job or call identity is a lost race.
+                if "UNIQUE constraint failed" not in str(exc) and "actions_insert_actioncallinstance" not in str(exc):
                     raise
                 continue
     with transaction.atomic():
-        graph, rows = _load(attempt_id)
+        graph, rows, _ = _load(attempt_id)
         if graph is not None:
             refresh_attempt(graph.attempt, graph=graph, rows=rows)
 
@@ -851,7 +1142,8 @@ def incomplete_attempt_ids(*, repo=None, limit=32):
     for graph in qs.order_by("attempt_id")[: limit * 4]:
         rows = list(ActionJob.objects.filter(attempt_id=graph.attempt_id).only("job_id", "status"))
         grouped = _group(rows)
-        if _ready(graph, grouped) or (
+        instances = _instances(graph.attempt_id) if graph_calls(graph) else {}
+        if _ready(graph, grouped, instances) or (
             not any(r.status not in TERMINAL_JOB for r in rows)
         ):
             out.append(graph.attempt_id)

@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m5-2`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m5-3`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -13,8 +13,9 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `execution.linux_shell` | `limited` | Secret-free Linux shell jobs when `GIT_PLATFORM_ACTIONS_ENABLED=1` and an eligible `ActionPool` + supervisor are enrolled. Uses cgroup v2 limits, kernel network denial, single-use permits, verified teardown, and delayed 30-day log publication. | M2 |
 | `events.git_and_lifecycle` | `limited` | Durable pre/post-receive ref capture, SQL-native PR/issue/review/release/discussion/mirror/Hybrid-public events, ordered glob/diff filters, and 5-field IANA cron schedules (≥5 min). `pull_request_target` is held until M8; private space events are excluded. | M3 |
 | `actions.js_and_composite_runtime` | `limited` | Reviewed local and mirrored JS (`node20`/`node24`) and composite actions (`pre`/`main`/`post`), post-checkout local tree digest verification, scoped smart-HTTP Git (`/_actions/git/`), short-lived `GITHUB_TOKEN`/transfer grants, and bounded local REST (`/_actions/api/v3/`) & GraphQL (`/_actions/graphql`). Hardcoded GitHub endpoints are blocked by default. | M4 |
-| `graph.jobs_and_matrix` | `limited` | Multi-job graphs with `needs`, job-level `if`, job `outputs`, `continue-on-error`, and static or dynamic (`fromJSON`) matrices with `include`/`exclude`, `fail-fast`, and `max-parallel`. Limits: 256 jobs per workflow, 256 cells per matrix (checked before expansion), 512 jobs per run attempt, 960 KiB of JSON-encoded outputs per job, 1 MiB of `needs` context per job. Reusable workflow calls and partial reruns are not yet supported. | M5 |
+| `graph.jobs_and_matrix` | `limited` | Multi-job graphs with `needs`, job-level `if`, job `outputs`, `continue-on-error`, and static or dynamic (`fromJSON`) matrices with `include`/`exclude`, `fail-fast`, and `max-parallel`. Limits: 256 jobs per workflow, 256 cells per matrix (checked before expansion), 512 jobs per run attempt, 960 KiB of JSON-encoded outputs per job, 1 MiB of `needs` context per job. Partial reruns are not yet supported. | M5 |
 | `graph.concurrency` | `limited` | Workflow- and job-level `concurrency` groups per repository, compared case-insensitively, with `cancel-in-progress` and `queue: single` or `queue: max`. Limits: 400 characters per group, 100 pending entries per `max` queue, 6 hours pending. Groups on reusable workflow call jobs are not yet supported. | M5 |
+| `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. Remote reusable workflows, `secrets:` and matrices on call jobs are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. Production storage starts in M6. | M6 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |
@@ -58,6 +59,18 @@ Each run attempt stores the workflow's job templates with their expressions unev
 - A job whose `needs` context (the results and outputs of the jobs it needs) exceeds 1 MiB fails with `needs_outputs_too_large` instead of being evaluated.
 - A step's `continue-on-error` may be an expression; the supervisor evaluates it when the step fails and reports the verdict, which the control plane records.
 - The attempt finishes when every template has jobs and every job has finished. A cancelled run ends `cancelled`. Otherwise the attempt is `failed` when a job failed without `continue-on-error`, `cancelled` when a job was cancelled, and `succeeded` when neither happened. A `workflow_run` `completed` event is captured once, when the attempt finishes.
+
+### Reusable workflows
+
+A job can call another workflow in the same repository with `uses: ./.github/workflows/<file>.yml`, if that workflow has an `on: workflow_call` trigger. The called workflow is read from the run's commit and approved together with the caller. At dispatch, its jobs are copied into the caller's job graph: a job `test` in the workflow that job `build` calls becomes the job `build/test`, shown as `build / test`, in the caller's run.
+
+- The call is decided when every job in its `needs` has finished. Its `if:` is evaluated like a job's. Then its `with:` values are evaluated and checked against the called workflow's typed inputs: a `boolean` input needs a boolean, a `number` input a number, and a `string` input a scalar. An input that is not given takes its `default`, or `false`, `0` or `""` when it has none. An undeclared input fails the call with `call_input_unknown`, a missing required input with `call_input_missing`, and a value of the wrong type with `call_input_type`.
+- The jobs inside a call start only after the call's decision, and read the call's inputs as `inputs`. Their `needs` names refer to jobs in the same called workflow.
+- A call whose `if:` is false, or whose needs did not succeed, ends every job inside it `skipped`. A call whose inputs fail ends every job inside it `failed` with the input error as the reason.
+- `needs.<call>.result` combines all jobs inside the call. `needs.<call>.outputs` are the called workflow's `workflow_call` outputs, evaluated from its jobs' outputs when a dependent needs them. An output that cannot be evaluated is empty.
+- A called job's token permissions are the intersection of its own (or its workflow's) permissions, the repository ceiling and the calling job's effective permissions. GitHub refuses a called job that asks for more than its caller has; here the extra permissions are removed instead.
+- Calls nest up to 10 levels. Validation refuses call cycles. A run can hold at most 256 jobs and calls in total, counting each called workflow once per call. A rerun copies the calls with the jobs and decides them again.
+- Remote reusable workflows, `secrets:` and a `strategy` matrix on a call job are not supported yet. `concurrency` on a call job is refused by validation.
 
 ### Concurrency groups
 
