@@ -176,6 +176,7 @@ urlpatterns = [
     re_path(ACTIONS + r"/deployments\Z", actions.deployments_list),
     re_path(ACTIONS + r"/required_jobs\Z", actions.required_jobs),
     re_path(PULL + r"/required_jobs\Z", actions.pull_required_jobs),
+    re_path(PULL + r"/actions/fork_approvals\Z", actions.pull_fork_approvals),
     re_path(ACTIONS + rf"/deployments/(?P<deployment_id>{ID})\Z", actions.deployment_detail),
     re_path(ACTION_RUN + rf"/artifacts/(?P<artifact_id>{ID})/promote\Z", actions.run_artifact_promote),
     re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),

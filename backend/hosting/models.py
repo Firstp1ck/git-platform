@@ -2547,6 +2547,21 @@ class MergeCandidate(models.Model):
         ]
 
 
+class ActionForkApproval(models.Model):
+    """A member's approval to run Actions once for one published fork revision.
+
+    Fork pull request events never run on their own. Each approval captures one `pull_request`
+    event with origin `fork_approval:<id>`, and only such an event, for the revision that is still
+    current, runs, as an untrusted run on isolated pools. A new revision needs a new approval.
+    """
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    pull = models.ForeignKey(Pull, on_delete=models.PROTECT, related_name="+")
+    revision = models.ForeignKey(ProposalRevision, on_delete=models.PROTECT, related_name="+")
+    approver = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ActionEventCursor(models.Model):
     """Durable per-repository event processing cursor and unresolved discovery-gap marker."""
 

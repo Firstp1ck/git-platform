@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from ..access import auth_required, digest, forbidden
 from ..errors import Problem, invalid
-from ..models import ACTION_GRANT_KINDS, ActionGrant, JobAttempt
+from ..models import ACTION_GRANT_KINDS, ActionEvent, ActionGrant, JobAttempt
 from . import admission
 
 SUPPORTED_SCOPES = (
@@ -76,7 +76,20 @@ DEFAULT_REPO_POLICY_CEILING = {
     "statuses": "read",
 }
 
+# `event_trust` of runs from approved fork pull request revisions (set by the server, never by input).
+UNTRUSTED_FORK = "untrusted_fork"
 UNTRUSTED_FORK_CEILING = {s: ("read" if s == "contents" else "none") for s in SUPPORTED_SCOPES}
+
+
+def untrusted_run(run):
+    """Whether `run` ran an approved fork revision. Only a `fork_approval:` event can start one, and
+    SQL ties that origin to an approval, so a run's inputs or payload cannot claim or shed it."""
+    key = run.event_key or ""
+    if run.event_name != "pull_request" or not key.startswith("event:"):
+        return False
+    return ActionEvent.objects.filter(
+        pk=int(key.removeprefix("event:")), repo_id=run.repo_id, origin_op__startswith="fork_approval:"
+    ).exists()
 
 # Compatibility API and scoped Git requests one api_git grant (one claim) may make.
 API_RATE_LIMIT_PER_GRANT = 1000

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from ..errors import Problem
 from ..models import ActionJob, RunArtifact
+from . import grants
 
 
 def same_audience(reader):
@@ -40,6 +41,13 @@ def passed_attempt(grant, run):
             "A job reads its own run's artifacts without a run ID.",
         )
     reader = grant.job.attempt
+    # A fork job's token never carries `actions: read`, so only trusted runs reach this check.
+    if grants.untrusted_run(run):
+        raise Problem(
+            403,
+            "artifact_untrusted_producer",
+            "Artifacts of a fork pull request run are not readable by other runs.",
+        )
     if (latest.visibility_version, latest.mode_version) != (reader.visibility_version, reader.mode_version):
         raise Problem(
             403,

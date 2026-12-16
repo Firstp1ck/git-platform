@@ -16,7 +16,7 @@ from ..collaboration import cursor, make_submission, positive, record, replay, s
 from ..errors import Problem, invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, deployments, environments, events, manifest, promotion, requirements, results, scheduler, validator, variables, workers
+from . import definitions, deployments, environments, events, forks, manifest, promotion, requirements, results, scheduler, validator, variables, workers
 
 
 @endpoint("GET", anonymous=True)
@@ -356,6 +356,22 @@ def _required_jobs(rule):
         "jobs": requirements.required(rule),
         "queue": requirements.queue_required(rule),
     }
+
+
+@endpoint("GET", "POST", member=True, post="can_push", atomic_read=True)
+def pull_fork_approvals(request, repo, number):
+    """Members list a fork pull request's Actions approvals; writers approve its current revision."""
+    if request.method == "GET":
+        fields(request)
+        return forks.listing(repo, number)
+
+    def prepare(work, data):
+        generation = positive(data["generation"])
+        if not re.fullmatch(r"[0-9a-f]{40}", data["head_oid"]):
+            raise invalid("Expected a 40-character lowercase hexadecimal commit ID.")
+        return lambda current: forks.approve(current, request.user, number, generation, data["head_oid"])
+
+    return automation.write(request, repo, ("generation", "head_oid"), prepare)
 
 
 @endpoint("GET", member=True)

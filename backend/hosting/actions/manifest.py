@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-2"
+MANIFEST_VERSION = "m8-3"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -100,8 +100,7 @@ CAPABILITIES = (
             "Durable pre/post-receive ref capture, SQL-native PR/issue/review/release/"
             "discussion/mirror/Hybrid-public events, ordered glob and bounded diff filters, "
             "5-field IANA cron schedules (min 5-minute interval), and merge_group for queue "
-            "checks. pull_request_target "
-            "remains held until M8; private space events are excluded."
+            "checks. pull_request_target is held; private space events are excluded."
         ),
         "evidence": "backend/hosting/tests/test_actions_m3.py",
         "target_milestone": "M3",
@@ -229,10 +228,16 @@ CAPABILITIES = (
             "pull request's current generation, base and head, under the path's current policy; "
             "anything else, including a tolerated failure, blocks with checks_required. Manual "
             "reports never satisfy it. A queue-only rule can also require the jobs to pass in a "
-            "merge_group run on the exact candidate commit the queue then publishes. Fork pull "
-            "requests, Hybrid repositories and multi-pull-request batches are not supported yet."
+            "merge_group run on the exact candidate commit the queue then publishes. A member can "
+            "approve a fork pull request's revision to run once as an untrusted run on isolated "
+            "pools, with a contents: read token, no variables, environments or promotion, and "
+            "artifacts no other run reads. Queue checks for fork pull requests, Hybrid "
+            "repositories and multi-pull-request batches are not supported yet."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m8_requirements.py, backend/hosting/tests/test_actions_m8_queue.py",
+        "evidence": (
+            "backend/hosting/tests/test_actions_m8_requirements.py, "
+            "backend/hosting/tests/test_actions_m8_queue.py, backend/hosting/tests/test_actions_m8_forks.py"
+        ),
         "target_milestone": "M8",
     },
     {

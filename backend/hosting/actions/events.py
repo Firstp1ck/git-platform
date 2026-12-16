@@ -25,6 +25,7 @@ from ..models import (
     ActionAttempt,
     ActionEvent,
     ActionEventCursor,
+    ActionForkApproval,
     ActionPendingReceive,
     ActionPolicy,
     ActionRun,
@@ -977,8 +978,22 @@ def serialize_event(ev):
 # Fair bounded event processor (32 ops / 30 s, backpressure, diagnostics)
 # ---------------------------------------------------------------------------
 
+def _fork_approval(ev):
+    """The approval behind a fork pull request event, or None for an event the fork itself caused.
+
+    Only events the approval endpoint captured (origin `fork_approval:<id>`) may run. SQL ties that
+    origin to the approval's pull request, revision pair and the generation current at approval.
+    """
+    prefix, _, pk = ev.origin_op.partition(":")
+    if prefix != "fork_approval" or not pk.isdigit():
+        return None
+    return ActionForkApproval.objects.select_related("revision").filter(pk=int(pk)).first()
+
+
 def _resolve_event_source(work, ev):
     """Resolve exact commit, filter ref, and bounded diff info for one event under the writer lock."""
+    from . import grants
+
     repo = work.repo
     payload = ev.payload or {}
     # Only event-time captures are trusted: a live default tip would let a later push, or a recreated
@@ -1040,6 +1055,14 @@ def _resolve_event_source(work, ev):
         if pull is None:
             return {"ok": False, "reason": "pull_not_found"}
         base_ref = f"refs/heads/{pull.base}"
+        # A fork revision runs only through a member's approval of that revision, never on its own.
+        approval = None
+        if pull.external:
+            if ev.action not in ("opened", "synchronize", "reopened"):
+                return {"ok": False, "reason": "fork_event_held"}
+            approval = _fork_approval(ev)
+            if approval is None:
+                return {"ok": False, "reason": "fork_approval_required"}
         # Recheck live tips for open PR events (or pinned proposal snapshot for forks)
         if ev.action in ("opened", "synchronize", "reopened"):
             if pull.lifecycle.state != "open":
@@ -1051,6 +1074,10 @@ def _resolve_event_source(work, ev):
                 return {"ok": False, "reason": "pull_comparison_unavailable"}
             base_oid = comp["base_oid"]
             head_oid = comp["head_oid"]
+            # The approval covers the fork's code, its head. The base may have moved since the fork
+            # published the revision; the run tests the approved head merged into the current base.
+            if approval is not None and approval.revision.head_oid != head_oid:
+                return {"ok": False, "reason": "fork_revision_changed"}
             merged = sources.build_test_merge(repo, base_oid, head_oid)
             if not merged["ok"]:
                 return {"ok": False, "reason": merged["reason"]}
@@ -1079,6 +1106,7 @@ def _resolve_event_source(work, ev):
                 "base_oid": base_oid,
                 "head_oid": head_oid,
                 "merge_ref": merge_ref,
+                "trust": grants.UNTRUSTED_FORK if approval is not None else "trusted",
             }
         # Closed (merged vs unmerged): unmerged prefers the retained PR merge pin, merged uses target commit.
         commit_oid = ""
@@ -1288,6 +1316,7 @@ def _process_one_event(ev):
                     "event_ref": filter_ref,
                     "merge_ref": src.get("merge_ref") or "",
                     "historical": bool(src.get("historical")),
+                    "event_trust": src.get("trust") or "trusted",
                 }
                 try:
                     templates, calls = graph.build_templates(

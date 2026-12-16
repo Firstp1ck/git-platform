@@ -45,8 +45,13 @@ def ensure_execution_enabled():
         )
 
 
-def _pool_matches(pool, repo_id, runner_label):
-    if not pool.enabled:
+def _pool_class(event_trust):
+    """Untrusted fork runs use isolated pools only, and nothing else runs there."""
+    return "isolated" if event_trust == grants.UNTRUSTED_FORK else "standard"
+
+
+def _pool_matches(pool, repo_id, runner_label, event_trust="trusted"):
+    if not pool.enabled or pool.trust_class != _pool_class(event_trust):
         return False
     labels = pool.labels or []
     if runner_label not in labels:
@@ -55,9 +60,9 @@ def _pool_matches(pool, repo_id, runner_label):
     return "*" in eligible or repo_id in eligible or str(repo_id) in eligible
 
 
-def find_eligible_pool(repo_id, runner_label):
+def find_eligible_pool(repo_id, runner_label, event_trust="trusted"):
     for pool in ActionPool.objects.filter(enabled=True).order_by("id"):
-        if _pool_matches(pool, repo_id, runner_label):
+        if _pool_matches(pool, repo_id, runner_label, event_trust):
             return pool
     return None
 
@@ -163,7 +168,9 @@ def validate_dispatch_inputs(declared, supplied):
     return normalized
 
 
-def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=None, call=None):
+def build_job_plan(
+    validated, jp, normalized_inputs, pool, *, repo=None, policy=None, call=None, event_trust="trusted"
+):
     """Build one job's immutable Linux plan (shell steps and pinned local/remote actions).
 
     Matrix values, `needs` and strategy are added per cell when the job graph materializes it.
@@ -319,6 +326,7 @@ def build_job_plan(validated, jp, normalized_inputs, pool, *, repo=None, policy=
         job_spec=jp.get("permissions"),
         repo_policy_ceiling=(policy.max_permissions if policy is not None else None),
         caller_ceiling=(call["caller_ceiling"] if call else None),
+        event_trust=event_trust,
     )
 
     job_timeout_min = jp.get("timeout_minutes")
@@ -376,6 +384,7 @@ class _TemplateBuilder:
         self.repo = repo
         self.policy = policy
         self.event = event
+        self.trust = (event or {}).get("event_trust") or "trusted"
 
     def job(self, jp, call=None):
         """Return (pool, runner_label, plan) for one job; raise Problem when it cannot run here."""
@@ -386,12 +395,13 @@ class _TemplateBuilder:
                 "actions_m2_unsupported",
                 "Execution requires a single literal Linux runner label.",
             )
-        pool = find_eligible_pool(self.repo.pk, label)
+        pool = find_eligible_pool(self.repo.pk, label, self.trust)
         if pool is None:
+            kind = "isolated " if self.trust == grants.UNTRUSTED_FORK else ""
             raise Problem(
                 409,
                 "actions_pool_unavailable",
-                f"No enabled eligible Linux runner pool is enrolled for label {label!r}.",
+                f"No enabled eligible {kind}Linux runner pool is enrolled for label {label!r}.",
             )
         runner_label, plan = build_job_plan(
             self.validated,
@@ -401,6 +411,7 @@ class _TemplateBuilder:
             repo=self.repo,
             policy=self.policy,
             call=call,
+            event_trust=self.trust,
         )
         if self.event:
             plan.update(self.event)
@@ -443,7 +454,8 @@ def start_graph(attempt, templates, *, calls=None, workflow_concurrency=None):
     contexts = {
         "github": graph.github_context(run=run, attempt=attempt, plan=first_plan, repo=attempt.repo),
         "inputs": dict(attempt.inputs or {}) if run.event_name == "workflow_dispatch" else {},
-        "vars": variables.snapshot(attempt.repo),
+        # Repository variables are configuration for trusted code; a fork revision runs without them.
+        "vars": {} if first_plan.get("event_trust") == grants.UNTRUSTED_FORK else variables.snapshot(attempt.repo),
     }
     if workflow_concurrency:
         contexts[graph.WORKFLOW_CONCURRENCY_KEY] = workflow_concurrency
@@ -688,7 +700,8 @@ def rerun(repo, actor, run_id, *, jobs=None, failed=False):
 
     for tpl in templates.values():
         pool = ActionPool.objects.filter(pk=tpl["pool_id"]).first()
-        if pool is None or not _pool_matches(pool, repo.pk, tpl["runner_label"]):
+        trust = (tpl.get("plan") or {}).get("event_trust") or "trusted"
+        if pool is None or not _pool_matches(pool, repo.pk, tpl["runner_label"], trust):
             raise Problem(
                 409,
                 "actions_pool_unavailable",

@@ -40,7 +40,7 @@ from ..models import (
     Repository,
     User,
 )
-from . import deployments, graph, validator
+from . import deployments, grants, graph, validator
 from . import variables as repo_variables
 from .variables import next_revision
 
@@ -62,6 +62,7 @@ _PATTERN = re.compile(r"(branch|tag):(.+)\Z")
 
 UNKNOWN = "environment_unknown"
 BRANCH_DENIED = "environment_branch_denied"
+FORK_REFUSED = "environment_fork_refused"
 REJECTED = "environment_rejected"
 EXPIRED = "environment_approval_expired"
 INVALIDATED = "environment_approval_invalidated"
@@ -451,6 +452,9 @@ def open_gate(job, name, now):
     """Hold a new waiting job behind environment `name`. Returns a failure reason or None."""
     if not name:
         return None
+    # A fork revision never deploys: its run gets no gate, approval, deployment or environment variables.
+    if (job.plan or {}).get("event_trust") == grants.UNTRUSTED_FORK:
+        return FORK_REFUSED
     env = ActionEnvironment.objects.filter(repo_id=job.repo_id, key=name.lower()).first()
     if env is None:
         return UNKNOWN

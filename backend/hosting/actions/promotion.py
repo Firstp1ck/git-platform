@@ -19,6 +19,7 @@ from .. import artifact_store, distribution, files
 from ..collaboration import positive, submission
 from ..errors import Problem, Unavailable, missing
 from ..models import ActionJob, Repository, RepositoryMode, RunArtifact
+from . import grants
 from .scheduler import lookup_run
 
 
@@ -35,7 +36,8 @@ def _run_rows(run):
 def _eligible_ids(run, repo):
     """IDs of `run`'s artifacts that may be promoted now, ignoring the target release."""
     latest = _latest(run)
-    if latest is None or latest.status != "succeeded":
+    # Bytes a fork revision produced never become a release asset.
+    if latest is None or latest.status != "succeeded" or grants.untrusted_run(run):
         return set()
     # The caller's repository row may predate a visibility or mode change; read both again.
     # Generations only grow, so a producer at the current ones implies the latest attempt is too.

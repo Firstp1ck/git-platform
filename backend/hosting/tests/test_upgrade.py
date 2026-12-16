@@ -1328,6 +1328,51 @@ class UpgradeTests(unittest.TestCase):
             self.migrate("hosting", "0042")
             self.assertEqual([name for (name,) in db.execute(triggers)], kept)
 
+    def test_actions_fork_approvals_reverse_only_while_empty(self):
+        self.migrate("hosting", "0043")
+        triggers = (
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND "
+            "(tbl_name='hosting_actionforkapproval' OR name='action_event_fork_approval') ORDER BY name"
+        )
+        expected = [
+            "action_event_fork_approval",
+            "fork_approval_immutable",
+            "fork_approval_insert",
+            "fork_approval_keep",
+        ]
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual([name for (name,) in db.execute(triggers)], expected)
+            # The insert guard needs a current fork revision; this checks only the downgrade, so it
+            # removes the guard to store one row.
+            db.executescript("""
+                DROP TRIGGER fork_approval_insert;
+                INSERT INTO hosting_actionforkapproval(repo_id, pull_id, revision_id, approver_id, created_at)
+                  VALUES(1, 1, 1, 1, '2026-01-01');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0042", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0043_actions_m8_forks", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.executescript("""
+                DROP TRIGGER fork_approval_keep;
+                DELETE FROM hosting_actionforkapproval;
+                CREATE TRIGGER fork_approval_keep BEFORE DELETE ON hosting_actionforkapproval
+                  BEGIN SELECT RAISE(ABORT,'fork_approval_keep'); END;
+                CREATE TRIGGER fork_approval_insert BEFORE INSERT ON hosting_actionforkapproval
+                  BEGIN SELECT RAISE(ABORT,'fork_approval_insert'); END;
+            """)
+            db.commit()
+            self.migrate("hosting", "0042")
+            self.assertEqual(list(db.execute(triggers)), [])
+            self.assertEqual(
+                list(db.execute("SELECT name FROM sqlite_master WHERE name='hosting_actionforkapproval'")), []
+            )
+            self.migrate("hosting", "0043")
+            self.assertEqual([name for (name,) in db.execute(triggers)], expected)
+
     def test_actions_requirements_grammar_guard_applies_and_reverses(self):
         self.migrate("hosting", "0040")
         sql = (
