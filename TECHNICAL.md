@@ -331,6 +331,15 @@ Each processing or reconciliation pass deletes up to 64 expired files.
 If a backlog remains, processing defers waiting jobs until the next
 pass. Metadata remains available to authorized readers after cleanup.
 
+Migration 0027 lets [Actions jobs](wiki/actions.md#artifact-storage) store
+artifacts in the same tables and directory. Uploads stage under
+`artifacts/<repository>/staging/` and install under
+`artifacts/<repository>/actions/`, both private. An upload in progress
+counts toward the quota at its reserved size. `reconcile_actions` closes
+expired or orphaned uploads and deletes their files. Reversing 0027 is
+refused once an Actions upload exists; restore the pre-upgrade backup
+instead.
+
 ### Recover interrupted jobs
 
 After an interruption, stop the worker and run

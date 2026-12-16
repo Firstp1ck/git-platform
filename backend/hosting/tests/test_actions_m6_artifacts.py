@@ -1,0 +1,371 @@
+"""M6 item 32: one artifact store for native runs and Actions jobs."""
+
+import fcntl
+import hashlib
+import io
+import os
+import stat
+import warnings
+import zipfile
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.test import override_settings
+from django.utils import timezone
+
+from hosting import artifact_store, artifacts
+from hosting.actions import workers as actions_workers
+from hosting.errors import Problem
+from hosting.models import ActionJob, ArtifactReservation, RunArtifact
+
+from . import test_actions_m5 as m5
+from .test_landing import LandingCase
+
+ONE_JOB = """name: Upload
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+"""
+
+BODY = b"\x00\xffupload\x80" * 10
+
+
+def digest(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+def archive(*entries, **options):
+    """A zip of (name, bytes) entries; an entry may be a ZipInfo for unusual attributes."""
+    buffer = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with zipfile.ZipFile(buffer, "w", **options) as out:
+            for name, body in entries:
+                out.writestr(name, body)
+    return buffer.getvalue()
+
+
+class ArtifactStoreTests(m5.M5Helpers, LandingCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(ACTIONS_ENABLED=True))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.attempt, self.token = self.start(ONE_JOB)
+        self.claimed = self.poll(self.token, "m6-upload")
+        self.sequence = iter(range(1, 1000))
+        cid = self.claimed["claim_id"]
+        permit = self.sup_post(self.token, f"/api/v1/actions/supervisor/claims/{cid}/permit", {"message_id": f"{cid}-p"})
+        self.assertEqual(permit.status_code, 200, permit.content)
+        self.observe_kind("launch_ack", {"permit_id": permit.json()["permit_id"]})
+        self.job = ActionJob.objects.get(attempt=self.attempt)
+        self.assertEqual(self.job.status, "running")
+
+    def observe_kind(self, kind, payload):
+        cid = self.claimed["claim_id"]
+        n = next(self.sequence)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.sup_post(
+                self.token,
+                f"/api/v1/actions/supervisor/claims/{cid}/observe",
+                {
+                    "sequence": n,
+                    "message_id": f"{cid}-{n}",
+                    "kind": kind,
+                    "job_digest": self.claimed["job_digest"],
+                    "machine_id": "m-durable",
+                    "scope_id": "m6-upload",
+                    "payload": payload,
+                },
+            )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def stop_job(self):
+        for step in self.claimed["plan"]["steps"]:
+            self.observe_kind("step_start", {"ordinal": step["ordinal"], "phase": "main"})
+            self.observe_kind("step_end", {"ordinal": step["ordinal"], "phase": "main", "exit_code": 0})
+        self.observe_kind("cleanup_proof", {"workspace_removed": True, "scope_stopped": True, "residual_processes": 0})
+        self.observe_kind("complete", {})
+        self.job.refresh_from_db()
+        self.assertNotEqual(self.job.status, "running")
+
+    def upload(self, name="dist", body=BODY, *, max_size=None, finalize=True, is_archive=False):
+        reservation = artifact_store.reserve(self.job, name, max_size or len(body))
+        half = len(body) // 2
+        self.assertEqual(artifact_store.append(reservation, 0, body[:half]), half)
+        self.assertEqual(artifact_store.append(reservation, half, body[half:]), len(body))
+        if not finalize:
+            return reservation
+        return artifact_store.finalize(reservation, size=len(body), sha256=digest(body), archive=is_archive)
+
+    def problem(self, call, *args, **kwargs):
+        with self.assertRaises(Problem) as caught:
+            call(*args, **kwargs)
+        return caught.exception.status, caught.exception.code
+
+    def test_upload_installs_a_private_immutable_file_and_reads_back(self):
+        row = self.upload()
+        reservation = ArtifactReservation.objects.get(pk=row.reservation_id)
+        self.assertEqual((reservation.state, row.filename, row.size, row.step), ("finalized", "dist", len(BODY), ""))
+        self.assertIsNone(row.run_id)
+        installed = artifact_store.installed_path(reservation)
+        info = installed.lstat()
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o400)
+        self.assertFalse(artifact_store.staged_path(reservation).exists())
+        for directory in (installed.parent, installed.parent.parent / "staging", installed.parent.parent):
+            self.assertEqual(stat.S_IMODE(directory.lstat().st_mode), 0o700)
+        self.assertEqual(artifact_store.read(row).content, BODY)
+        # Native listings and promotion stay keyed on native runs.
+        self.assertFalse(artifacts.rows(self.repo_row).filter(pk=row.pk).exists())
+
+    def test_staged_bytes_must_match_the_claimed_length_and_digest(self):
+        reservation = self.upload(finalize=False)
+        self.assertEqual(
+            self.problem(artifact_store.finalize, reservation, size=len(BODY) - 1, sha256=digest(BODY), archive=False),
+            (400, "invalid_input"),
+        )
+        self.assertEqual(
+            self.problem(artifact_store.finalize, reservation, size=len(BODY), sha256=digest(b"other"), archive=False),
+            (400, "invalid_input"),
+        )
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.state, "open")
+        self.assertTrue(artifact_store.staged_path(reservation).exists())
+        row = artifact_store.finalize(reservation, size=len(BODY), sha256=digest(BODY), archive=False)
+        self.assertEqual(row.sha256, digest(BODY))
+
+    def test_appends_are_sequential_bounded_and_end_with_the_upload(self):
+        reservation = artifact_store.reserve(self.job, "dist", 8)
+        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"late"), (409, "artifact_offset"))
+        self.assertEqual(artifact_store.append(reservation, 0, b"1234"), 4)
+        self.assertEqual(self.problem(artifact_store.append, reservation, 0, b"1234"), (409, "artifact_offset"))
+        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"56789"), (400, "invalid_input"))
+        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b""), (400, "invalid_input"))
+        artifact_store.finalize(reservation, size=4, sha256=digest(b"1234"), archive=False)
+        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_upload_closed"))
+
+    def test_a_concurrently_installed_upload_refuses_a_waiting_append(self):
+        reservation = artifact_store.reserve(self.job, "dist", 8)
+        artifact_store.append(reservation, 0, b"1234")
+        staged = artifact_store.staged_path(reservation)
+        moved = staged.with_name("moved")
+        real = fcntl.flock
+
+        def finalized_meanwhile(fd, operation):
+            # Another request finalizes while this append waits for the lock.
+            os.rename(staged, moved)
+            real(fd, operation)
+
+        with patch.object(artifact_store.fcntl, "flock", side_effect=finalized_meanwhile):
+            self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_offset"))
+        self.assertEqual(moved.read_bytes(), b"1234")
+        # After the rename, a later append finds no staging file and creates none.
+        self.assertEqual(self.problem(artifact_store.append, reservation, 4, b"5"), (409, "artifact_offset"))
+        self.assertFalse(staged.exists())
+        moved.unlink()
+        artifact_store.abandon(reservation)
+        self.assertEqual(self.problem(artifact_store.append, reservation, 0, b"5"), (409, "artifact_upload_closed"))
+
+    def test_names_sizes_and_running_jobs_are_checked(self):
+        for name in ("", " dist", "a/b", "a\\b", "a:b", "a\x00b", "a\nb", "x" * 121, "a\ud800"):
+            with self.subTest(name=name):
+                self.assertEqual(self.problem(artifact_store.reserve, self.job, name, 8), (400, "invalid_input"))
+        for size in (0, artifact_store.FILE_LIMIT + 1, True, 1.0):
+            with self.subTest(size=size):
+                self.assertEqual(self.problem(artifact_store.reserve, self.job, "dist", size), (400, "invalid_input"))
+        first = artifact_store.reserve(self.job, "dist", 8)
+        self.assertEqual(self.problem(artifact_store.reserve, self.job, "dist", 8), (409, "artifact_name_taken"))
+        self.assertTrue(artifact_store.abandon(first))
+        self.assertFalse(artifact_store.abandon(first))
+        artifact_store.reserve(self.job, "dist", 8)
+        self.stop_job()
+        self.assertEqual(self.problem(artifact_store.reserve, self.job, "other", 8), (409, "artifact_job_not_running"))
+
+    def test_open_reservations_count_against_the_quotas(self):
+        limit = artifact_store.FILE_LIMIT
+        with override_settings(ARTIFACT_BYTES=limit + 10):
+            held = artifact_store.reserve(self.job, "a", limit)
+            self.assertEqual(self.problem(artifact_store.reserve, self.job, "b", 11), (409, "artifact_quota"))
+            artifact_store.reserve(self.job, "b", 10)
+            self.assertEqual(artifact_store._usage(self.repo_row), (2, limit + 10))
+            artifact_store.abandon(held)
+            self.assertEqual(artifact_store._usage(self.repo_row), (1, 10))
+        # The per-run limit counts per attempt: two full files fit, a third byte does not.
+        artifact_store.reserve(self.job, "c", limit)
+        artifact_store.reserve(self.job, "d", limit - 10)
+        self.assertEqual(self.problem(artifact_store.reserve, self.job, "e", 1), (409, "artifact_quota"))
+        with patch.object(artifact_store, "MAX_FILES", 3):
+            self.assertEqual(self.problem(artifact_store.reserve, self.job, "f", 1), (409, "artifact_quota"))
+
+    def test_finalize_refuses_after_the_job_stops_and_removes_its_file(self):
+        reservation = self.upload(finalize=False)
+        self.stop_job()
+        self.assertEqual(
+            self.problem(artifact_store.finalize, reservation, size=len(BODY), sha256=digest(BODY), archive=False),
+            (409, "artifact_upload_closed"),
+        )
+        self.assertFalse(RunArtifact.objects.filter(reservation=reservation).exists())
+
+    def test_a_failed_commit_retries_from_the_installed_file(self):
+        reservation = self.upload(finalize=False)
+        with patch.object(RunArtifact.objects, "create", side_effect=OperationalError("database is locked")):
+            with self.assertRaises(OperationalError):
+                artifact_store.finalize(reservation, size=len(BODY), sha256=digest(BODY), archive=False)
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.state, "open")
+        self.assertFalse(artifact_store.staged_path(reservation).exists())
+        self.assertTrue(artifact_store.installed_path(reservation).exists())
+        row = artifact_store.finalize(reservation, size=len(BODY), sha256=digest(BODY), archive=False)
+        self.assertEqual(artifact_store.read(row).content, BODY)
+
+    def test_archives_are_inspected_without_unpacking(self):
+        good = archive(("dist/app.js", b"x" * 100), ("dist/", b""), ("README", b"r"), compression=zipfile.ZIP_DEFLATED)
+        row = self.upload("good", good, is_archive=True)
+        self.assertEqual(row.size, len(good))
+
+        link = zipfile.ZipInfo("link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        overlapping = bytearray(archive(("a", b"a" * 50), ("b", b"b" * 50)))
+        second = overlapping.index(b"PK\x01\x02", overlapping.index(b"PK\x01\x02") + 1)
+        overlapping[second + 42 : second + 46] = b"\x00\x00\x00\x00"
+        cases = {
+            "not a zip": b"plain bytes",
+            "absolute": archive(("/etc/passwd", b"x")),
+            "parent": archive(("a/../../x", b"x")),
+            "dot": archive(("a/./x", b"x")),
+            "empty segment": archive(("a//x", b"x")),
+            "backslash": archive(("a\\x", b"x")),
+            "drive": archive(("C:x", b"x")),
+            "symlink": archive((link, b"/etc/passwd")),
+            "duplicate": archive(("x", b"1"), ("x", b"2")),
+            "overlapping": bytes(overlapping),
+        }
+        for label, body in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(Problem):
+                    artifact_store.inspect_archive(io.BytesIO(body), len(body))
+        with patch.object(artifact_store, "ARCHIVE_ENTRIES", 2):
+            with self.assertRaises(Problem):
+                artifact_store.inspect_archive(io.BytesIO(good), len(good))
+        with patch.object(artifact_store, "ARCHIVE_BYTES", 100):
+            with self.assertRaises(Problem):
+                artifact_store.inspect_archive(io.BytesIO(good), len(good))
+
+        # A refused archive leaves the upload open so the client can abandon or retry it.
+        unsafe = cases["parent"]
+        reservation = self.upload("unsafe", unsafe, finalize=False)
+        self.assertEqual(
+            self.problem(artifact_store.finalize, reservation, size=len(unsafe), sha256=digest(unsafe), archive=True),
+            (400, "invalid_input"),
+        )
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.state, "open")
+
+    def test_storage_must_stay_private(self):
+        reservation = artifact_store.reserve(self.job, "dist", 8)
+        artifact_store.append(reservation, 0, b"1")
+        directory = artifact_store.staged_path(reservation).parent
+        directory.chmod(0o755)
+        try:
+            self.assertEqual(self.problem(artifact_store.append, reservation, 1, b"2"), (503, "service_unavailable"))
+        finally:
+            directory.chmod(0o700)
+        staged = artifact_store.staged_path(reservation)
+        staged.unlink()
+        staged.symlink_to(directory / "elsewhere")
+        self.assertEqual(self.problem(artifact_store.append, reservation, 0, b"1"), (503, "service_unavailable"))
+
+    def test_reconcile_closes_stale_uploads_and_sweeps_orphans(self):
+        expired = artifact_store.reserve(self.job, "expired", 8, ttl=timedelta(seconds=1))
+        artifact_store.append(expired, 0, b"1")
+        busy = artifact_store.reserve(self.job, "busy", len(BODY))
+        artifact_store.append(busy, 0, BODY)
+        # An installed file of an open reservation may be a finalize in progress.
+        installed = artifact_store.installed_path(busy, create=True)
+        installed.write_bytes(BODY)
+        done = self.upload("done")
+        repo_dir = installed.parent.parent
+        orphans = [repo_dir / "staging" / ("1" * 32), repo_dir / "actions" / ("2" * 32)]
+        for orphan in orphans:
+            orphan.write_bytes(b"left over")
+        later = timezone.now() + timedelta(seconds=5)
+        with patch.object(artifact_store.timezone, "now", return_value=later):
+            summary = actions_workers.reconcile()
+        self.assertEqual(summary["artifact_uploads"], 3)
+        expired.refresh_from_db()
+        self.assertEqual(expired.state, "abandoned")
+        self.assertFalse(artifact_store.staged_path(expired).exists())
+        self.assertFalse(any(orphan.exists() for orphan in orphans))
+        self.assertTrue(installed.exists())
+        self.assertTrue(artifact_store.staged_path(busy).exists())
+        self.assertEqual(artifact_store.read(done).content, BODY)
+
+        # Once the job stops, its open uploads close too.
+        self.stop_job()
+        summary = actions_workers.reconcile()
+        self.assertEqual(summary["artifact_uploads"], 1)
+        busy.refresh_from_db()
+        self.assertEqual(busy.state, "abandoned")
+        self.assertFalse(installed.exists())
+
+    def test_expired_actions_artifacts_are_purged_with_native_ones(self):
+        row = self.upload()
+        installed = artifact_store.installed_path(row.reservation)
+        later = timezone.now() + timedelta(days=400)
+        with patch.object(artifact_store.timezone, "now", return_value=later):
+            self.assertFalse(artifact_store.purge(self.repo_row))
+        row.refresh_from_db()
+        self.assertTrue(row.purged)
+        self.assertFalse(installed.exists())
+        self.assertEqual(artifact_store._usage(self.repo_row), (0, 0))
+
+    def test_sql_guards(self):
+        reservation = artifact_store.reserve(self.job, "dist", 8)
+        now = timezone.now()
+
+        def refused(sql, params=()):
+            with self.subTest(sql=" ".join(sql.split()[:4])), self.assertRaises(IntegrityError):
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute(sql, params)
+
+        sha = "a" * 64
+        insert = (
+            "INSERT INTO hosting_runartifact(run_id,reservation_id,space_id,step,filename,sha256,size,expires_at,purged)"
+            " VALUES(%s,%s,NULL,%s,%s,%s,%s,%s,0)"
+        )
+        refused(insert, (None, reservation.pk, "", "other", sha, 4, now))  # wrong name
+        refused(insert, (None, reservation.pk, "", "dist", sha, 9, now))  # past max_size
+        refused(insert, (None, reservation.pk, "step", "dist", sha, 4, now))  # native step on an upload
+        refused(insert, (None, reservation.pk, "", "dist", "A" * 64, 4, now))  # digest
+        refused(insert, (None, None, "", "dist", sha, 4, now))  # no producer
+        refused(
+            "UPDATE hosting_artifactreservation SET state='finalized', closed_at=%s WHERE id=%s", (now, reservation.pk)
+        )
+        refused("UPDATE hosting_artifactreservation SET max_size=1 WHERE id=%s", (reservation.pk,))
+        refused("UPDATE hosting_artifactreservation SET state='open' WHERE id=%s", (reservation.pk,))
+        refused("DELETE FROM hosting_artifactreservation WHERE id=%s", (reservation.pk,))
+        refused(
+            "INSERT OR REPLACE INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
+            " VALUES(%s,%s,'dist',%s,8,'open',%s,%s)",
+            (self.repo_row.pk, self.job.pk, "b" * 32, now, now + timedelta(hours=1)),
+        )
+        refused(
+            "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
+            " VALUES(%s,%s,'x',%s,8,'open',%s,%s)",
+            (self.repo_row.pk, self.job.pk, "B" * 32, now, now + timedelta(hours=1)),
+        )
+
+        row = self.upload("kept")
+        refused(insert, (None, row.reservation_id, "", "kept", sha, len(BODY), now))  # second row
+        refused("UPDATE hosting_runartifact SET filename='renamed' WHERE id=%s", (row.pk,))
+        refused("UPDATE hosting_artifactreservation SET state='abandoned', closed_at=%s WHERE id=%s", (now, row.reservation_id))
+        self.stop_job()
+        refused(
+            "INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)"
+            " VALUES(%s,%s,'late',%s,8,'open',%s,%s)",
+            (self.repo_row.pk, self.job.pk, "c" * 32, now, now + timedelta(hours=1)),
+        )

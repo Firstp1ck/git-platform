@@ -940,6 +940,30 @@ On 16 December 2026, the reruns half of M5c (checklist item 29) landed after `49
 
 **Review round 2 (Sol, at `19e634b`):** APPROVED 98/100, the finding closed, no new findings. Sol checked that row-status selection behaves reasonably for mixed matrix results (the whole template reruns), failed call inputs (the unrun call decides again), run cancellation and `graph_error` rows (the error is recomputed). The M5c rerun review is closed.
 
+### M6a design: one artifact store, two producers
+
+Checklist item 32. Today `RunArtifact` belongs to a native `Run`. The runner writes each declared output in one step under the execution lock, so the store has no reservations, staging or partial uploads. Actions uploads (item 33) arrive in pieces while a job runs, so the store needs both.
+
+- **Producer:** `RunArtifact` keeps its table and IDs, gains a nullable one-to-one `reservation` (which names the Actions job) and makes `run` nullable. A SQL check requires exactly one of the two. Native listings, reads and promotion stay keyed on `run`, so Actions rows never appear in them. The existing per-file (8 MiB), per-run (16 MiB) and per-repository (`ARTIFACT_BYTES`, `MAX_FILES`) limits and `ARTIFACT_DAYS` expiry apply to both producers until a quota change is approved. For Actions, the per-run limit counts per attempt.
+- **Reservation:** `ArtifactReservation` (repository, job, name, generated 32-hex token, declared maximum size, state `open`/`finalized`/`abandoned`, expiry). Opening one needs a running job and counts its maximum size and one file against every limit together with stored artifacts and other open reservations. Native publication counts open reservations too. A job holds at most one live reservation per name.
+- **Staging:** bytes are appended under `artifacts/<repo>/staging/<token>`, in private directories, at the current length only and never past the maximum. No path uses a client-supplied name.
+- **Finalization:** outside a transaction, the store syncs the staging file and checks its actual length and SHA-256 against the client's claim. When the upload is an archive, it reads the zip central directory without decompressing anything. It refuses absolute or parent-relative names, backslashes, NUL, symbolic links, duplicate names, more than 4,096 entries and more than 256 MiB uncompressed. The verified file is made read-only and renamed to `artifacts/<repo>/a-<token>`, and the directories are synced. Then one transaction rechecks the reservation and the running job, inserts the row and marks the reservation finalized. A file installed for a reservation that never commits is an orphan.
+- **Cleanup:** a bounded reconciler pass abandons open reservations that expired or whose job is no longer running, and deletes their staging files. It also deletes installed or staged files that have no open reservation and no live artifact row. Expiry purges Actions rows as it does native ones.
+- **SQL guards (`0027`):**
+  - Artifacts: exactly one producer. An Actions row needs an open reservation of the same job and name with a size within its maximum. The identity is immutable, and only purging may change a row.
+  - Reservations: inserted open for a running job of the same repository with a valid token and a later expiry. Only `open` → `finalized` (which needs its artifact row) or `open` → `abandoned` may follow. No deletes.
+  - The migration drops and recreates the triggers that name `hosting_runartifact` around Django's table rebuild, and refuses a downgrade while Actions rows or reservations exist.
+- **Out of scope:** the upload-artifact and download-artifact wire protocols, names, overwrite and cross-run access stay with items 33 and 34. Item 32 delivers the store layer and its tests.
+
+**Implementation (item 32):** [artifact_store.py](../../backend/hosting/artifact_store.py) adds `reserve`, `append`, `finalize`, `abandon`, `inspect_archive` and `reconcile`; `purge`, `read` and the native quota check cover both producers. [Migration 0027](../../backend/hosting/migrations/0027_actions_m6_artifact_store.py) creates `ArtifactReservation`, rebuilds `hosting_runartifact` with the 0017 triggers lifted around it, and installs the new guards. `workers.reconcile` calls the store's reconcile within its operation budget and reports `artifact_uploads`. Choices made during implementation:
+- A per-file `flock` serializes append, finalize and cleanup of one upload, and each rechecks after locking that the path still names the locked file. Finalize renames while holding the lock.
+- Only an append at offset 0 creates the staging file. A missing file at a later offset reports `artifact_offset` with 0 bytes while the upload is open.
+- A failed commit after installation leaves the read-only file in place, and a retried finalize verifies it again. A reservation that closed meanwhile removes it.
+- The orphan sweep examines at most 1,024 directory entries per pass, visiting repositories in random order.
+- Artifact names are unique per job for now; run-wide uniqueness and `overwrite` follow the v4 protocol in item 33.
+
+Tests: [test_actions_m6_artifacts.py](../../backend/hosting/tests/test_actions_m6_artifacts.py) (13 tests) and `test_actions_m6_artifact_store_keeps_native_rows_and_guards` in [test_upgrade.py](../../backend/hosting/tests/test_upgrade.py). The 13 existing native artifact tests pass unchanged.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.
@@ -994,7 +1018,7 @@ On 16 December 2026, the reruns half of M5c (checklist item 29) landed after `49
 
 ### M6. Artifacts and caches
 
-32. [ ] Generalize the existing store with exactly one native or Actions producer. Verify migration, old IDs and SQL guards, private staging, archive bounds, durable hashes, concurrent reservations, upload interruption, orphan cleanup, expiry and existing quotas.
+32. [x] Generalize the existing store with exactly one native or Actions producer. Verify migration, old IDs and SQL guards, private staging, archive bounds, durable hashes, concurrent reservations, upload interruption, orphan cleanup, expiry and existing quotas.
 33. [ ] Exercise the original upload v4 with download v4 and v5, then v7 with v8. Check runtime claims, RPCs, signed transfers, ranges, archive and raw options, hidden files, names, patterns, IDs, collisions, overwrite, outputs and unsupported versions.
 34. [ ] Verify same-job, downstream and authorized cross-run access. Recheck cancellation, audience, membership, expiry and finalization during transfer. Test failed diagnostics, private Hybrid bytes and existing promotion restrictions.
 35. [ ] Exercise cache v4, v5 and v6 against service v2 including subactions, setup caching and cross-OS modes. Check lookup order, scope, trust, compression, immutable races, corruption, active readers, limits, eviction and cleanup. Reject legacy protocols.

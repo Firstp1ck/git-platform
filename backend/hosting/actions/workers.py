@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
+from .. import artifact_store
 from ..access import auth_required, digest, forbidden
 from ..errors import Problem, invalid, missing
 from ..models import (
@@ -709,7 +710,8 @@ def heartbeat(supervisor, claim_id, *, message_id):
 
 
 def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONCILE_SECONDS):
-    """Fence expired leases/deadlines, quarantine unverified resources, timeout stale waits, and purge expired logs.
+    """Fence expired leases/deadlines, quarantine unverified resources, timeout stale waits, purge expired logs,
+    and close abandoned artifact uploads.
 
     Runs safely even when `settings.ACTIONS_ENABLED` is False, bounded by at most
     32 operations and 30 seconds per invocation.
@@ -721,6 +723,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         "fenced_claims": 0,
         "timed_out_waiting": 0,
         "purged_log_chunks": 0,
+        "artifact_uploads": 0,
         "advanced_graphs": 0,
         "concurrency_slots": 0,
         "operations": 0,
@@ -925,6 +928,11 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                 if updated:
                     summary["purged_log_chunks"] += 1
                     summary["operations"] += 1
+
+    if _has_budget():
+        done = artifact_store.reconcile(repo=repo, limit=limit - summary["operations"], deadline=deadline)
+        summary["artifact_uploads"] += done
+        summary["operations"] += done
 
     # Create jobs whose needs settled while the evaluator was unavailable, or after timeouts above.
     if _has_budget():

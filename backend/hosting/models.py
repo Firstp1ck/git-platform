@@ -750,7 +750,13 @@ class RunLog(models.Model):
 
 
 class RunArtifact(models.Model):
-    run = models.ForeignKey(Run, on_delete=models.PROTECT)
+    """A stored output of exactly one producer: a native `Run` step, or an Actions upload whose
+    `reservation` names the job. Actions rows leave `step` empty and `space` unset."""
+
+    run = models.ForeignKey(Run, null=True, on_delete=models.PROTECT)
+    reservation = models.OneToOneField(
+        "ArtifactReservation", null=True, on_delete=models.PROTECT, related_name="artifact"
+    )
     space = models.ForeignKey("Space", null=True, on_delete=models.PROTECT)
     step = models.CharField(max_length=32)
     filename = models.CharField(max_length=120)
@@ -766,7 +772,54 @@ class RunArtifact(models.Model):
             models.CheckConstraint(
                 condition=Q(size__gte=1, size__lte=8 * 1024**2), name="artifact_size"
             ),
+            models.CheckConstraint(
+                condition=Q(run__isnull=False, reservation__isnull=True)
+                | Q(run__isnull=True, reservation__isnull=False),
+                name="artifact_producer",
+            ),
         ]
+
+
+ARTIFACT_RESERVATION_STATES = ("open", "finalized", "abandoned")
+
+
+class ArtifactReservation(models.Model):
+    """Space an Actions job holds while it uploads one artifact. An open reservation counts its
+    `max_size` and one file against the repository quota; finalizing swaps it for its artifact
+    row. The token names its private staging and installed files; no client name reaches a path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    token = models.CharField(max_length=32, unique=True)
+    max_size = models.PositiveIntegerField()
+    state = models.CharField(
+        max_length=16, default="open", choices=[(s, s) for s in ARTIFACT_RESERVATION_STATES]
+    )
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "name"],
+                condition=Q(state__in=("open", "finalized")),
+                name="reservation_name",
+            ),
+            models.CheckConstraint(
+                condition=Q(max_size__gte=1, max_size__lte=8 * 1024**2), name="reservation_size"
+            ),
+            models.CheckConstraint(
+                condition=Q(state__in=ARTIFACT_RESERVATION_STATES), name="reservation_state"
+            ),
+            models.CheckConstraint(
+                condition=Q(state="open", closed_at__isnull=True)
+                | (~Q(state="open") & Q(closed_at__isnull=False)),
+                name="reservation_closed",
+            ),
+        ]
+        indexes = [models.Index(fields=["state", "expires_at"])]
 
 
 class DispatchReceipt(models.Model):

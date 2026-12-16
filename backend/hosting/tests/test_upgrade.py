@@ -842,3 +842,83 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(b"Cannot reverse 0021_actions_m4 while ActionBundle rows exist", res_m4.stderr)
             self.assertEqual(list(db.iterdump()), before_m4_refusal)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_actions_m6_artifact_store_keeps_native_rows_and_guards(self):
+        self.migrate("hosting", "0026")
+        space_id = "d" * 32
+        sha = "a" * 64
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(f"""
+                PRAGMA foreign_keys=ON;
+                INSERT INTO auth_user(id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                VALUES(1,1,'hybrid-repo',1,'private',3);
+                UPDATE hosting_repositorymode SET mode='hybrid', store='{"e" * 32}', version=2 WHERE repo_id=1;
+                INSERT INTO hosting_space(id,repo_id,name,version,sealed,provisioned)
+                VALUES('{space_id}',1,'private-space',1,0,1);
+                INSERT INTO hosting_workflow(id,repo_id,author_id,name,version,enabled,created_at,definition,expanded)
+                VALUES(1,1,1,'native-art',1,1,CURRENT_TIMESTAMP,
+                  '{{"branch":"main","triggers":["branch"],"interval":0,"steps":[{{"name":"pack","argv":["/usr/bin/true"],"seconds":1,"artifact":{{"filename":"out.txt","space":"{space_id}","version":1}}}}]}}',
+                  '[{{"name":"pack","argv":["/usr/bin/true"],"seconds":1,"artifact":{{"filename":"out.txt","space":"{space_id}","version":1}}}}]');
+                INSERT INTO hosting_run(id,repo_id,workflow_id,"trigger",ref,oid,actor_id,authority,created_at,status,steps,cancel_requested)
+                VALUES(1,1,1,'branch','main','{"b" * 40}',1,'automatic',CURRENT_TIMESTAMP,'waiting','[]',0);
+                UPDATE hosting_run SET status='running',claim='{"c" * 32}',started_at=CURRENT_TIMESTAMP WHERE id=1;
+                INSERT INTO hosting_runartifact(id,run_id,step,filename,sha256,size,expires_at,purged,space_id)
+                VALUES(41,1,'pack','out.txt','{sha}',12,'2040-01-01 00:00:00',0,'{space_id}');
+            """)
+            columns = "id,run_id,step,filename,sha256,size,expires_at,purged,space_id"
+
+            def native():
+                return db.execute(f"SELECT {columns} FROM hosting_runartifact ORDER BY id").fetchall()
+
+            def triggers():
+                return set(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+
+            before_rows, before_triggers = native(), triggers()
+
+            self.migrate("hosting", "0027")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(native(), before_rows)
+            self.assertEqual(db.execute("SELECT reservation_id FROM hosting_runartifact").fetchall(), [(None,)])
+            names = {name for name, _sql in triggers()}
+            self.assertLessEqual(
+                {"artifact_complete", "artifact_binding", "artifact_identity", "reservation_insert",
+                 "reservation_transition", "reservation_keep"},
+                names,
+            )
+            # The recreated native guards still hold.
+            for sql in (
+                f"""INSERT INTO hosting_runartifact(run_id,step,filename,sha256,size,expires_at,purged,space_id)
+                    VALUES(1,'pack','out.txt','{sha}',12,'2040-01-01 00:00:00',1,'{space_id}')""",
+                "UPDATE hosting_runartifact SET filename='renamed.txt' WHERE id=41",
+                "UPDATE hosting_run SET status='success' WHERE id=1",
+                f"""INSERT INTO hosting_runartifact(step,filename,sha256,size,expires_at,purged)
+                    VALUES('','orphan','{sha}',12,'2040-01-01 00:00:00',0)""",
+            ):
+                with self.subTest(sql=sql.split()[0:3]), self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(sql)
+            db.rollback()
+
+            # Without Actions rows the migration reverses to the 0026 triggers and rows.
+            self.migrate("hosting", "0026")
+            self.assertEqual(native(), before_rows)
+            self.assertEqual(triggers(), before_triggers)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+            self.migrate("hosting", "0027")
+
+            # A reservation blocks the downgrade without changing anything. The row bypasses its
+            # guards and job reference, since only its presence matters here.
+            db.executescript(f"""
+                PRAGMA foreign_keys=OFF;
+                DROP TRIGGER reservation_insert;
+                INSERT INTO hosting_artifactreservation(repo_id,job_id,name,token,max_size,state,created_at,expires_at)
+                VALUES(1,999,'dist','{"f" * 32}',10,'open','2040-01-01 00:00:00','2040-01-02 00:00:00');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0026", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0027_actions_m6_artifact_store", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
