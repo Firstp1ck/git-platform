@@ -20,6 +20,7 @@ from workers.actions.confinement import IsolatedJobWorkspace  # noqa: E402
 MULTI = "multi-Secret-7Q\nsecond-line-9Z"
 SINGLE = "single-Secret-42X"
 TOKEN = "ghs_jobtoken_5551"
+DIRNAME = "wd-Secret-77"
 
 
 def _ctx(**extra):
@@ -47,6 +48,11 @@ class SecretContextTests(SimpleTestCase):
         self.assertEqual(executor.interpolate_template(text, ctx), f"{SINGLE}|{SINGLE}|{SINGLE}|{TOKEN}")
         self.assertEqual(executor.interpolate_template("[${{ secrets.MISSING }}]", ctx), "[]")
 
+    def test_continue_on_error_reads_secrets(self):
+        """Review round 1 (Sol, at eb8665d): GitHub offers secrets in step continue-on-error."""
+        self.assertTrue(executor.continue_on_error(f"${{{{ secrets.SINGLE == '{SINGLE}' }}}}", _ctx()))
+        self.assertFalse(executor.continue_on_error("${{ secrets.SINGLE == 'other' }}", _ctx()))
+
     def test_conditions_and_environment_urls_have_no_secrets_context(self):
         ctx = _ctx()
         with self.assertRaises(executor.StepExpressionError):
@@ -60,8 +66,13 @@ class SecretContextTests(SimpleTestCase):
 
     def test_outputs_that_reveal_a_mask_are_dropped(self):
         masks = {SINGLE, "second-line-9Z"}
-        outputs = {"plain": "ok", "whole": SINGLE, "part": "x second-line-9Z y", SINGLE: "name", "_annotations": [1]}
-        self.assertEqual(executor.observed_step_outputs(outputs, masks), {"plain": "ok", "_annotations": [1]})
+        outputs = {"plain": "ok", "whole": SINGLE, "part": "x second-line-9Z y", SINGLE: "name", "_annotations": "ok"}
+        # A step cannot pass anything as `_annotations`; only the processor's annotations travel there.
+        self.assertEqual(executor.observed_step_outputs(outputs, masks), {"plain": "ok"})
+        self.assertEqual(
+            executor.observed_step_outputs(outputs, masks, [{"level": "warning"}]),
+            {"plain": "ok", "_annotations": [{"level": "warning"}]},
+        )
         ctx = _ctx(steps={"s": {"outputs": {"v": "second-line-9Z"}}})
         templates = {"a": "${{ secrets.SINGLE }}", "b": "${{ steps.s.outputs.v }}", "c": "fine"}
         self.assertEqual(executor.evaluate_job_outputs(templates, ctx, masks), {"c": "fine"})
@@ -95,7 +106,7 @@ class _InspectedWorkspace(IsolatedJobWorkspace):
         for path in self.script_root.rglob("*"):
             if path.is_file() and not path.is_symlink():
                 data = path.read_bytes()
-                if any(value.encode() in data for value in (SINGLE, "second-line-9Z", TOKEN)):
+                if any(value.encode() in data for value in (SINGLE, "second-line-9Z", TOKEN, DIRNAME)):
                     type(self).leaks.append(str(path))
         return result
 
@@ -120,6 +131,8 @@ class SecretExecutionTests(SimpleTestCase):
                     'echo "out=${{ secrets.SINGLE }}" >> "$GITHUB_OUTPUT"\n'
                     'echo "second=second-line-9Z" >> "$GITHUB_OUTPUT"\n'
                     'echo "plain=ok" >> "$GITHUB_OUTPUT"\n'
+                    'echo "_annotations=${{ secrets.SINGLE }}" >> "$GITHUB_OUTPUT"\n'
+                    'echo "::warning file=${{ secrets.SINGLE }}::warned"\n'
                 ),
             },
             {
@@ -134,6 +147,14 @@ class SecretExecutionTests(SimpleTestCase):
                     "echo checked\n"
                 ),
             },
+            {
+                "ordinal": 3,
+                "id": "s3",
+                "name": "directory",
+                "working_directory": "${{ secrets.DIRNAME }}",
+                "continue_on_error": "${{ secrets.DIRNAME != '' }}",
+                "run": "pwd\nexit 3\n",
+            },
         ]
         plan = {
             "limits": {"vcpus": 1, "memory_mib": 256, "pids_max": 64, "scratch_mib": 8, "egress_policy": "deny"},
@@ -143,7 +164,7 @@ class SecretExecutionTests(SimpleTestCase):
             "repository": "owner/repo",
             "job_id": "build",
         }
-        client = _FakeClient({"github_token": TOKEN, "secrets": {"SINGLE": SINGLE, "MULTI": MULTI}})
+        client = _FakeClient({"github_token": TOKEN, "secrets": {"SINGLE": SINGLE, "MULTI": MULTI, "DIRNAME": DIRNAME}})
         launched = []
         real_popen = subprocess.Popen
 
@@ -165,7 +186,11 @@ class SecretExecutionTests(SimpleTestCase):
             )
 
         ends = [payload for kind, payload in client.observed if kind == "step_end"]
-        self.assertEqual([e["exit_code"] for e in ends], [0, 0], ends)
+        self.assertEqual([e["exit_code"] for e in ends], [0, 0, 3], ends)
+        # The directory comes from the rendered template, and the failure is allowed by a secret.
+        self.assertIn("/workspace/***", ends[2]["log"])
+        self.assertTrue(ends[2]["continue_on_error"])
+        self.assertEqual(ends[0]["outputs"]["_annotations"][0]["file"], "***")
         log = ends[0]["log"]
         self.assertIn("val=***", log)
         self.assertIn("lower=***", log)
@@ -177,11 +202,12 @@ class SecretExecutionTests(SimpleTestCase):
         self.assertEqual(
             {k: v for k, v in ends[0]["outputs"].items() if k != "_annotations"}, {"plain": "ok"}
         )
+        self.assertEqual(len(ends[0]["outputs"]["_annotations"]), 1)
         complete = [payload for kind, payload in client.observed if kind == "complete"]
         self.assertEqual(complete[0]["job_outputs"], {"ok": "fine"})
 
         everything = json.dumps(client.observed)
-        for value in (SINGLE, "multi-Secret-7Q", "second-line-9Z", TOKEN):
+        for value in (SINGLE, "multi-Secret-7Q", "second-line-9Z", TOKEN, DIRNAME):
             self.assertNotIn(value, everything)
             for argv in launched:
                 self.assertFalse(any(value in arg for arg in argv), f"{value!r} in argv {argv[:4]}")

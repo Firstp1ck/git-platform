@@ -216,7 +216,7 @@ CAPABILITIES = (
         "conditions": (
             "Administrators store repository and environment secrets (AES-256-GCM under an operator key "
             "file, 100 per scope, 48 KB each, never returned by the API) and rotate their keys. Jobs read "
-            "them as secrets.NAME in step run, name, working-directory, env, with and continue-on-error, "
+            "them as secrets.NAME in step run, working-directory, env, with and continue-on-error, "
             "and in job env and outputs, not in if: conditions. A job receives only the names it reads, "
             "environment values override repository values, and runs from forks receive none. Values are "
             "masked in logs, and an output that contains one is dropped. Reading the whole secrets object "

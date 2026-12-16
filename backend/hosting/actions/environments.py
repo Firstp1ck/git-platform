@@ -448,8 +448,11 @@ def binding(job, env):
         # Environment secrets advance the revision above; repository secrets have their own
         # versions, so rotating one after approval invalidates it too. Only jobs that read
         # secrets carry the field, which keeps the digests of other gates unchanged.
-        versions = dict(ActionSecret.objects.filter(repo_id=job.repo_id, name__in=names).values_list("name", "version"))
-        facts["secrets"] = {name: versions.get(name) for name in names}
+        from . import secret_store  # secret_store imports this module
+
+        sources = sorted(set(secret_store.repository_sources(job).values()))
+        versions = dict(ActionSecret.objects.filter(repo_id=job.repo_id, name__in=sources).values_list("name", "version"))
+        facts["secrets"] = {name: versions.get(name) for name in sources}
     return validator.sha256_bytes(validator.canonical_json(facts).encode("utf-8"))
 
 

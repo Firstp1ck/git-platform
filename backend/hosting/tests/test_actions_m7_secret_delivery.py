@@ -35,8 +35,8 @@ jobs:
     env:
       TOKEN: ${{ secrets.token }}
     steps:
-      - name: Deploy with ${{ secrets.MISSING }}
-        run: echo "${{ secrets['Shared'] }}" "${{ secrets.GITHUB_TOKEN }}"
+      - name: Deploy with ${{ secrets.NAME_ONLY }}
+        run: echo "${{ secrets['Shared'] }}" "${{ secrets.GITHUB_TOKEN }}" "${{ secrets.MISSING }}"
         env:
           EXTRA: ${{ format('{0}', secrets.ENV_ONLY) }}
   after:
@@ -216,6 +216,43 @@ class SecretReferenceTests(SecretDeliveryCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertIn("actions_secrets_call", json.dumps(resp.json()))
         self.assertFalse(ActionAttempt.objects.exists())
+
+    def test_a_stored_called_job_plan_reads_no_repository_secret(self):
+        """Review round 2 (Sol, at 5a91335): reruns reuse stored plans, so delivery enforces the
+        call rule itself. The plan is stored as the parent commit stored it, by skipping the
+        dispatch-time refusal."""
+        self.stored()
+        caller = "name: Call\non:\n  workflow_dispatch:\njobs:\n  call:\n    uses: ./.github/workflows/reusable.yml\n"
+        called = (
+            "name: Reusable\non:\n  workflow_call:\njobs:\n  inner:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo \"${{ secrets.TOKEN }}\"\n"
+        )
+        commit = self.commit_files({WORKFLOW_PATH: caller, ".github/workflows/reusable.yml": called}, "call")
+        self.policy = self.approve(WORKFLOW_PATH, commit, version=self.policy["version"])
+        with patch.object(scheduler, "_refuse_called_secrets"), self.captureOnCommitCallbacks(execute=True):
+            resp = self.dispatch(self.policy["id"], ref=commit)
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        def run_inner():
+            claimed, scope, permit = self.claim("inner")
+            self.assertEqual(permit.status_code, 200, permit.content)
+            self.assertEqual(claimed["plan"]["secrets"], ["TOKEN"])
+            self.assertEqual(permit.json()["grants"]["secrets"], {})
+            with self.captureOnCommitCallbacks(execute=True):
+                self.drive(self.token, claimed, scope, exit_code=1)
+
+        run_inner()
+        run_id = ActionAttempt.objects.get().run_id
+        for body in ({"failed": True}, {"jobs": ["call/inner"]}, {}):
+            with self.subTest(rerun=body), self.captureOnCommitCallbacks(execute=True):
+                rerun = self.owner.post(
+                    f"{self.actions_url}/runs/{run_id}/rerun",
+                    json.dumps({"request_id": key(), **body}),
+                    content_type="application/json",
+                )
+            self.assertEqual(rerun.status_code, 200, rerun.content)
+            run_inner()
+        self.assertEqual(ActionAttempt.objects.filter(run_id=run_id).count(), 4)
 
     def test_secrets_in_a_condition_are_refused(self):
         # GitHub's parser refuses them at approval; the plan builder refuses them as well.

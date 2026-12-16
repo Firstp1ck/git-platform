@@ -373,8 +373,8 @@ class WorkflowCommandProcessor:
                     "level": severity,
                     "message": self.mask_text(hit.get("message") or hit.get("line_text") or ""),
                     "file": self.mask_text(hit.get("file") or ""),
-                    "line": hit.get("line") or "",
-                    "col": hit.get("col") or "",
+                    "line": self.mask_text(str(hit.get("line") or "")),
+                    "col": self.mask_text(str(hit.get("col") or "")),
                     "matcher": hit.get("owner") or "",
                 }
             )
@@ -432,9 +432,9 @@ class WorkflowCommandProcessor:
                             {
                                 "level": cmd,
                                 "message": self.mask_text(value),
-                                "file": props.get("file", ""),
-                                "line": props.get("line", ""),
-                                "col": props.get("col", ""),
+                                "file": self.mask_text(props.get("file", "")),
+                                "line": self.mask_text(props.get("line", "")),
+                                "col": self.mask_text(props.get("col", "")),
                                 "title": self.mask_text(props.get("title", "")),
                             }
                         )

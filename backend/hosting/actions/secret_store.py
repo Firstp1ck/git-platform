@@ -167,13 +167,31 @@ class Delivery:
     refused: str | None = None
 
 
+def repository_sources(job):
+    """{name the job reads: repository secret it comes from}.
+
+    A top-level job reads repository secrets under their own names. A job inside a called
+    workflow reads only what its caller passes, recorded in its plan as `secret_sources`; a plan
+    without that map, including one stored before it existed, reads no repository secret.
+    """
+    plan = job.plan or {}
+    names = plan.get("secrets") or []
+    if getattr(job, "call_path", ".") in ("", "."):
+        return {name: name for name in names}
+    sources = plan.get("secret_sources")
+    if not isinstance(sources, dict):
+        return {}
+    return {name: sources[name] for name in names if isinstance(sources.get(name), str)}
+
+
 def deliver(job):
     """Decrypt the secrets a job's plan names, for its launch permit.
 
     The caller has rechecked the job's authority and environment gate in the same transaction,
-    so the gate's environment is at its approved revision. An environment secret overrides a
-    repository secret of the same name; a name with neither is left out and reads as empty. A
-    fork run gets none. A key file problem or a secret that no longer decrypts refuses the
+    so the gate's environment is at its approved revision. Repository values follow
+    `repository_sources`; an environment secret of the job's own environment overrides them by
+    the name the job reads. A name with neither is left out and reads as empty. A fork run gets
+    none. A key file problem or a secret that no longer decrypts refuses the
     launch instead of handing the job an empty value.
     """
     names = list((job.plan or {}).get("secrets") or [])
@@ -186,7 +204,9 @@ def deliver(job):
     except Problem:
         return Delivery({}, UNAVAILABLE)
     rows = {}
-    rows.update((r.name, r) for r in ActionSecret.objects.filter(repo_id=job.repo_id, name__in=names))
+    sources = repository_sources(job)
+    by_source = {r.name: r for r in ActionSecret.objects.filter(repo_id=job.repo_id, name__in=set(sources.values()))}
+    rows.update((name, by_source[source]) for name, source in sources.items() if source in by_source)
     environment_pk = ActionEnvironmentGate.objects.filter(job_id=job.pk).values_list("environment_pk", flat=True).first()
     if environment_pk is not None:
         environment_rows = ActionEnvironmentSecret.objects.filter(

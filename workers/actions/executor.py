@@ -107,7 +107,9 @@ def continue_on_error(value, ctx):
     if isinstance(value, bool) or value is None:
         return bool(value)
     try:
-        return expressions.truthy(expressions.evaluate_template(str(value), _contexts(ctx), _status_functions(ctx)))
+        return expressions.truthy(
+            expressions.evaluate_template(str(value), _contexts(ctx, with_secrets=True), _status_functions(ctx))
+        )
     except expressions.ExpressionError:
         return False
 
@@ -120,14 +122,19 @@ def _reveals(value, masks):
     return any(mask and mask in value for mask in masks)
 
 
-def observed_step_outputs(step_outputs, masks):
+def observed_step_outputs(step_outputs, masks, annotations=None):
     """The copy of a step's outputs sent to the control plane. An output that would reveal a masked
-    value is dropped, as GitHub drops such job outputs; later steps still read the real value."""
-    return {
+    value is dropped, as GitHub drops such job outputs; later steps still read the real value.
+    `annotations` come from the command processor, which masks their text, and travel under
+    `_annotations`."""
+    observed = {
         name: value
         for name, value in step_outputs.items()
-        if name == "_annotations" or not _reveals(name, masks) and not _reveals(str(value), masks)
+        if name != "_annotations" and not _reveals(name, masks) and not _reveals(str(value), masks)
     }
+    if annotations:
+        observed["_annotations"] = annotations
+    return observed
 
 
 def evaluate_job_outputs(templates, ctx, masks):
@@ -615,7 +622,7 @@ def execute_claimed_job(
                         script=rendered,
                         shell=sub.get("shell") or "bash",
                         action_dir=action_dir,
-                        working_directory=sub.get("working-directory") or "",
+                        working_directory=interpolate_template(sub.get("working-directory") or "", comp_ctx),
                     )
                     logs_buf.append(out)
                     if cf.get("GITHUB_ENV"):
@@ -734,7 +741,7 @@ def execute_claimed_job(
                         min(step_limit, remaining_for_step),
                         script=rendered_script,
                         shell=step.get("shell") or "bash",
-                        working_directory=step.get("working_directory") or "",
+                        working_directory=interpolate_template(step.get("working_directory") or "", ctx),
                     )
             except StepExpressionError as exc:
                 exit_code, signal_num, was_cancelled = 1, None, False
@@ -762,8 +769,6 @@ def execute_claimed_job(
             for p_line in proc.paths:
                 if p_line and "\0" not in p_line:
                     extra_path_entries.insert(0, p_line)
-            if proc.annotations:
-                step_outputs["_annotations"] = proc.annotations
             # `::save-state::` on stdout feeds this step's post hook. It is taken from the job-scoped
             # processor so an active stop-commands token suppresses it like every other command.
             for post_item in post_stack:
@@ -787,7 +792,7 @@ def execute_claimed_job(
                     "signal_num": signal_num,
                     "cancelled": was_cancelled,
                     "continue_on_error": step_continues,
-                    "outputs": observed_step_outputs(step_outputs, masks),
+                    "outputs": observed_step_outputs(step_outputs, masks, proc.annotations),
                     "log": masked_log,
                 },
             )
