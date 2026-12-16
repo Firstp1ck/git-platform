@@ -7,6 +7,7 @@ from django.db.models import Q
 
 from . import events, languages, proposal_store, receives
 from .actions import events as actions_events
+from .actions import requirements as actions_requirements
 from .access import Principal, auth_required, digest, reauthorize
 from .errors import Problem, Unavailable
 from .git import GitTimeout, budget, repository_path
@@ -15,6 +16,7 @@ from .models import (
     ACTIVE,
     HybridMerge,
     MergeAttempt,
+    MergeCandidate,
     PublicationStart,
     PullLifecycle,
     SpaceRule,
@@ -25,6 +27,8 @@ from .review_rules import effective, immediate_blockers, pinned, policy, require
 from .spaces import journal, storage
 
 RECOVERY = "Ask the operator to reconcile this attempt."
+QUEUE_REF = "refs/git-platform/queue/"
+QUEUE_REF_SWEEP = 100
 INTERRUPTED = "Publication was interrupted. Review the comparison and submit again."
 
 
@@ -189,6 +193,7 @@ def reconcile(work, *, operator=False):
         journal.public_clear(work.repo)
     receives.reconcile(work)
     proposal_store.recover(work)
+    _sweep_queue_refs(work)
     rows = (
         MergeAttempt.objects.filter(pull__repo=work.repo)
         .filter(
@@ -237,6 +242,110 @@ def authorize(work, attempt, revision=None):
     return True
 
 
+def _sweep_queue_refs(work):
+    """Delete private refs of candidates no longer under test, including refs a crash left unrecorded."""
+    names = work.run("for-each-ref", "--format=%(refname)", f"--count={QUEUE_REF_SWEEP}", QUEUE_REF).split()
+    if not names:
+        return
+    live = {
+        f"{QUEUE_REF}{pk}"
+        for pk in MergeCandidate.objects.filter(repo=work.repo, status="testing").values_list(
+            "attempt_id", flat=True
+        )
+    }
+    for name in (raw.decode() for raw in names):
+        if name not in live:
+            work.run("update-ref", "-d", name)
+
+
+def _logical_ref(attempt):
+    return f"refs/heads/gh-readonly-queue/{attempt.pull.base}/pr-{attempt.pull.number}-{attempt.head_oid}"
+
+
+def _propose(work, attempt, revision, rule):
+    """Build the attempt's candidate once, keep it under a private ref and request its checks."""
+    logical = _logical_ref(attempt)
+    if len(logical) > 255:
+        transition(attempt, "blocked", "The target branch name is too long for a queue candidate.")
+        return
+    work.prepare(attempt, revision)
+    commit, tree = attempt.candidate_oid, attempt.tree_oid
+    work.run("update-ref", f"{QUEUE_REF}{attempt.pk}", commit)
+    with transaction.atomic():
+        if not authorize(work, attempt, revision):
+            return
+        event = actions_events.capture_sql_event(
+            work.repo,
+            "merge_group",
+            "checks_requested",
+            f"queue:{attempt.pk}",
+            actor=attempt.actor,
+            ref=logical,
+            before_oid=attempt.base_oid,
+            after_oid=commit,
+            peeled_commit=commit,
+            pull_number=attempt.pull.number,
+            pull_generation=attempt.generation,
+            base_oid=attempt.base_oid,
+            head_oid=attempt.head_oid,
+            payload={
+                "merge_group": {
+                    "head_sha": commit,
+                    "head_ref": logical,
+                    "base_sha": attempt.base_oid,
+                    "base_ref": attempt.target_ref,
+                },
+            },
+            force_capture=True,
+        )
+        MergeCandidate.objects.create(
+            attempt=attempt,
+            repo=work.repo,
+            base_oid=attempt.base_oid,
+            head_oid=attempt.head_oid,
+            tree_oid=tree,
+            candidate_oid=commit,
+            logical_ref=logical,
+            rule_version=rule.version,
+            event=event,
+        )
+
+
+def _queue_ready(work, attempt, revision, rule):
+    """True once the attempt's candidate passed and its commit is on the attempt; else it waits or ends."""
+    if work.repo.mode_record.mode == "hybrid" or attempt.pull.external:
+        transition(attempt, "blocked", "Queue checks do not support Hybrid repositories or fork pull requests yet.")
+        return False
+    candidate = MergeCandidate.objects.filter(attempt=attempt).first()
+    if candidate is None:
+        _propose(work, attempt, revision, rule)
+        return False
+    if candidate.rule_version != rule.version:
+        transition(attempt, "blocked", "The branch rule changed during the queue checks. Submit again.")
+        return False
+    verdict = actions_requirements.queue_verdict(rule, candidate)
+    if verdict == "pending":
+        return False
+    if verdict != "success":
+        transition(attempt, "blocked", "A required queue check did not pass. Review the checks and submit again.")
+        return False
+    attempt.candidate_oid, attempt.tree_oid = candidate.candidate_oid, candidate.tree_oid
+    work.verify_commit(attempt)
+    return True
+
+
+def _use_candidate(attempt):
+    """Mark the attempt's candidate used if it still passes under the current rule (inside the intent)."""
+    rule = policy(attempt.pull.repo, attempt.pull.base)
+    candidate = MergeCandidate.objects.filter(attempt=attempt, status="testing").first()
+    if candidate is None or actions_requirements.queue_verdict(rule, candidate) != "success":
+        transition(attempt, "blocked", "The queue checks changed before publication. Submit again.")
+        return False
+    candidate.status = "used"
+    candidate.save(update_fields=["status"])
+    return True
+
+
 def dispatch(work, attempt):
     with transaction.atomic():
         if not authorize(work, attempt):
@@ -255,8 +364,13 @@ def dispatch(work, attempt):
         with transaction.atomic():
             if not authorize(work, attempt, revision):
                 return
+        rule = policy(work.repo, attempt.pull.base)
+        queue = attempt.queued and actions_requirements.queue_required(rule)
         body = None
-        if work.repo.mode_record.mode == "hybrid":
+        if queue:
+            if not _queue_ready(work, attempt, revision, rule):
+                return
+        elif work.repo.mode_record.mode == "hybrid":
             rule = SpaceRule.objects.filter(pull=attempt.pull).first()
             if not rule:
                 raise Unavailable("Missing managed review")
@@ -275,6 +389,8 @@ def dispatch(work, attempt):
         return
     with transaction.atomic():
         if not authorize(work, attempt, revision):
+            return
+        if queue and not _use_candidate(attempt):
             return
         if body is not None:
             journal.public_clear(work.repo)

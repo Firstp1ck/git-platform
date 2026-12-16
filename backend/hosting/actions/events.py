@@ -30,6 +30,7 @@ from ..models import (
     ActionRun,
     ActionScheduleEntry,
     ActionScheduleRun,
+    MergeCandidate,
     Pull,
     Repository,
 )
@@ -223,6 +224,17 @@ def evaluate_trigger_filters(event_name, action, ref, changed_files, cfg, *, dif
             base_branch, cfg["branches_ignore"], ignore_mode=True
         ):
             return False, f"pr_base_ignored:{base_branch}"
+
+    elif event_name == "merge_group":
+        # GitHub filters a merge group by the branch it merges into, not by its own queue ref.
+        base_ref = str((diff_info or {}).get("base_ref") or "")
+        base_branch = base_ref.removeprefix("refs/heads/")
+        if cfg.get("branches") and not match_ordered_globs(base_branch, cfg["branches"]):
+            return False, f"merge_group_base_filtered:{base_branch}"
+        if cfg.get("branches_ignore") and not match_ordered_globs(
+            base_branch, cfg["branches_ignore"], ignore_mode=True
+        ):
+            return False, f"merge_group_base_ignored:{base_branch}"
 
     elif event_name == "workflow_run":
         wf_list = cfg.get("workflows")
@@ -1087,6 +1099,37 @@ def _resolve_event_source(work, ev):
             "source_commit": commit_oid,
             "filter_ref": base_ref,
             "diff_info": {"files": [], "truncated": False, "run_on_timeout": False, "unavailable": False},
+        }
+
+    if ev.event_name == "merge_group":
+        # Only a candidate still under test for a waiting attempt is run; its commit is never rebuilt.
+        # SQL invalidates the candidate as soon as its attempt ends without publishing.
+        candidate = MergeCandidate.objects.select_related("attempt").filter(event=ev).first()
+        if candidate is None or candidate.status != "testing":
+            return {"ok": False, "reason": "queue_candidate_inactive"}
+        try:
+            sources.pin_source_commit(
+                repo,
+                event=ev,
+                ref=candidate.logical_ref,
+                commit_oid=candidate.candidate_oid,
+                base_oid=candidate.base_oid,
+                head_oid=candidate.head_oid,
+                tree_oid=candidate.tree_oid,
+            )
+        except (Problem, OSError):
+            return {"ok": False, "reason": "source_pin_failed"}
+        return {
+            "ok": True,
+            "source_commit": candidate.candidate_oid,
+            "filter_ref": candidate.logical_ref,
+            "diff_info": {
+                "files": [],
+                "truncated": False,
+                "run_on_timeout": False,
+                "unavailable": False,
+                "base_ref": candidate.attempt.target_ref,
+            },
         }
 
     # create, delete, schedule, release, issues, issue_comment, pull_request_review, discussion, repository_dispatch, workflow_run

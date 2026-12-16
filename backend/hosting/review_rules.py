@@ -37,6 +37,12 @@ def edit_policy(repo, user, data, exists):
             "requirements_present",
             "Remove required workflows and Actions jobs before removing branch protection.",
         )
+    if not data["queue_only"] and actions_requirements.queue_required(rule):
+        raise Problem(
+            409,
+            "requirements_present",
+            "Turn off queue checks for the Actions jobs before allowing immediate merges.",
+        )
     if not exists:
         raise Problem(404, "ref_not_found", "Branch not found.")
     if policy_data(rule) == data:

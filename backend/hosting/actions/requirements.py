@@ -14,7 +14,7 @@ import re
 
 from ..errors import Problem, invalid
 from ..membership import log
-from ..models import ActionEvent, ActionPolicy, ActionRequirements, ActionRun, ActionSourcePin
+from ..models import ActionEvent, ActionPolicy, ActionRequirements, ActionRun, ActionSourcePin, MergeCandidate
 
 # The review rules import this module, and the Actions modules that hold these rules import the
 # merge code, so the values are repeated here; test_actions_m8_requirements checks they match.
@@ -33,12 +33,18 @@ def required(rule):
     return ActionRequirements.objects.filter(policy=rule).values_list("jobs", flat=True).first() or []
 
 
+def queue_required(rule):
+    """True if queued merges into `rule`'s branch must pass the jobs again on a queue candidate."""
+    # SQL keeps the flag on protected, queue-only rules only.
+    return bool(rule.pk and ActionRequirements.objects.filter(policy=rule, queue=True).exists())
+
+
 def _latest_policy(repo, path):
     return ActionPolicy.objects.filter(repo=repo, path=path).order_by("-version").first()
 
 
-def _usable(policy):
-    return policy is not None and policy.enabled and "pull_request" in (policy.triggers or [])
+def _usable(policy, event="pull_request"):
+    return policy is not None and policy.enabled and event in (policy.triggers or [])
 
 
 def parse(raw):
@@ -61,21 +67,30 @@ def parse(raw):
     return sorted(jobs, key=lambda j: (j["path"], j["job"]))
 
 
-def require(rule, user, data, version):
-    """Replace the rule's required jobs if `version` is current; advances the rule's version."""
+def require(rule, user, data, version, queue=False):
+    """Replace the rule's required jobs and queue flag if `version` is current; advances the version."""
     if rule.version != version:
         raise Problem(409, "policy_changed", "The branch rule changed. Refresh the rule.")
     jobs = parse(data)
+    if queue and not jobs:
+        raise invalid("Queue checks need at least one required job.")
+    if queue and not rule.queue_only:
+        raise invalid("Queue checks need a branch rule that merges only through the queue.")
+    if queue and rule.repo.mode_record.mode == "hybrid":
+        raise invalid("Queue checks are not available for Hybrid repositories.")
     if jobs:
         if not rule.protected:
             raise invalid("Only a protected branch can require Actions jobs.")
         for path in {j["path"] for j in jobs}:
-            if not _usable(_latest_policy(rule.repo, path)):
+            policy = _latest_policy(rule.repo, path)
+            if not _usable(policy):
                 raise invalid(f"{path} has no enabled policy that runs on pull_request.")
-    if required(rule) == jobs:
+            if queue and not _usable(policy, "merge_group"):
+                raise invalid(f"{path} has no enabled policy that runs on merge_group.")
+    if required(rule) == jobs and queue_required(rule) == queue:
         return
     if jobs:
-        ActionRequirements.objects.update_or_create(policy=rule, defaults={"jobs": jobs})
+        ActionRequirements.objects.update_or_create(policy=rule, defaults={"jobs": jobs, "queue": queue})
     else:
         ActionRequirements.objects.filter(policy=rule).delete()
     rule.version += 1
@@ -139,23 +154,18 @@ def _verdict(attempt, policy, job):
     return "success", "", summary
 
 
-def checks(rule, pull, revision):
-    """One item per required job with its status; only `success` satisfies the requirement."""
-    jobs = required(rule)
-    if not jobs:
-        return []
-    runs = _runs(rule.repo, pull, revision) if revision else []
+def _evaluate(rule, runs, event, *, ready=True, no_run=("missing", "no_run_for_revision")):
     items = []
-    for req in jobs:
+    for req in required(rule):
         item = {**req, "status": "missing", "reason": "", "run_id": None, "attempt_number": None, "cells": []}
         policy = _latest_policy(rule.repo, req["path"])
         run = next((row for row in runs if row.path == req["path"]), None)
-        if not _usable(policy):
+        if not _usable(policy, event):
             item.update(status="disabled", reason="workflow_disabled")
-        elif not revision:
+        elif not ready:
             item.update(reason="comparison_unavailable")
         elif run is None:
-            item.update(reason="no_run_for_revision")
+            item.update(status=no_run[0], reason=no_run[1])
         else:
             attempt = run.attempts.order_by("-attempt_number").first()
             status, reason, cells = _verdict(attempt, policy, req["job"])
@@ -166,5 +176,47 @@ def checks(rule, pull, revision):
     return items
 
 
+def checks(rule, pull, revision):
+    """One item per required job with its status; only `success` satisfies the requirement."""
+    if not required(rule):
+        return []
+    return _evaluate(rule, _runs(rule.repo, pull, revision) if revision else [], "pull_request", ready=bool(revision))
+
+
 def satisfied(rule, pull, revision):
     return all(item["status"] == "success" for item in checks(rule, pull, revision))
+
+
+def queue_checks(rule, candidate):
+    """The required jobs on the newest merge_group run of `candidate`'s event.
+
+    The event names exactly one candidate, whose commit is never rebuilt, so its runs tested that
+    commit. Until the event has been processed, a job without a run is pending rather than missing.
+    """
+    runs = ActionRun.objects.filter(
+        repo=rule.repo, event_name="merge_group", event_key=f"event:{candidate.event_id}"
+    ).order_by("-number")
+    waiting = ActionEvent.objects.filter(pk=candidate.event_id, status="pending").exists()
+    return _evaluate(
+        rule,
+        runs,
+        "merge_group",
+        no_run=("pending", "event_pending") if waiting else ("missing", "no_run_for_candidate"),
+    )
+
+
+def queue_verdict(rule, candidate):
+    """`success` when every job passed on the candidate, `pending` while any may still pass, else `failure`."""
+    statuses = {item["status"] for item in queue_checks(rule, candidate)}
+    if statuses == {"success"}:
+        return "success"
+    return "pending" if statuses <= {"success", "pending"} else "failure"
+
+
+def active_candidate(pull):
+    """The candidate of the pull request's waiting queued attempt, if one is under test."""
+    return (
+        MergeCandidate.objects.filter(attempt__pull=pull, attempt__status="waiting", status="testing")
+        .select_related("attempt")
+        .first()
+    )

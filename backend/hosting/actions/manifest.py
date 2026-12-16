@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-1"
+MANIFEST_VERSION = "m8-2"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -99,7 +99,8 @@ CAPABILITIES = (
         "conditions": (
             "Durable pre/post-receive ref capture, SQL-native PR/issue/review/release/"
             "discussion/mirror/Hybrid-public events, ordered glob and bounded diff filters, "
-            "and 5-field IANA cron schedules (min 5-minute interval). pull_request_target "
+            "5-field IANA cron schedules (min 5-minute interval), and merge_group for queue "
+            "checks. pull_request_target "
             "remains held until M8; private space events are excluded."
         ),
         "evidence": "backend/hosting/tests/test_actions_m3.py",
@@ -227,9 +228,11 @@ CAPABILITIES = (
             "matrix cell must succeed in the latest attempt of the newest pull_request run for the "
             "pull request's current generation, base and head, under the path's current policy; "
             "anything else, including a tolerated failure, blocks with checks_required. Manual "
-            "reports never satisfy it. Fork pull requests and merge_group are not supported yet."
+            "reports never satisfy it. A queue-only rule can also require the jobs to pass in a "
+            "merge_group run on the exact candidate commit the queue then publishes. Fork pull "
+            "requests, Hybrid repositories and multi-pull-request batches are not supported yet."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m8_requirements.py",
+        "evidence": "backend/hosting/tests/test_actions_m8_requirements.py, backend/hosting/tests/test_actions_m8_queue.py",
         "target_milestone": "M8",
     },
     {

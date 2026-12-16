@@ -79,7 +79,7 @@ class RequiredJobsCase(m5.M5Helpers, LandingCase):
     def required_url(self):
         return self.actions_url + "/required_jobs"
 
-    def require(self, jobs, version=None, client=None):
+    def require(self, jobs, version=None, client=None, queue="false"):
         return self.post(
             client or self.owner,
             self.required_url,
@@ -87,10 +87,11 @@ class RequiredJobsCase(m5.M5Helpers, LandingCase):
             branch="main",
             version=str(self.version if version is None else version),
             jobs=jobs,
+            queue=queue,
         )
 
-    def require_ok(self, jobs):
-        resp = self.require(jobs)
+    def require_ok(self, jobs, queue="false"):
+        resp = self.require(jobs, queue=queue)
         self.assertEqual(resp.status_code, 200, resp.content)
         self.version = resp.json()["version"]
         return resp.json()
@@ -103,7 +104,11 @@ class RequiredJobsCase(m5.M5Helpers, LandingCase):
     def blockers(self):
         return self.review()["blockers"]
 
-    def event(self):
+    def revision(self):
+        revision = self.member.get(self.detail + "/required_jobs").json()["revision"]
+        return {"base_oid": revision["base_oid"], "head_oid": revision["head_oid"]}
+
+    def event(self, number=1):
         """Record a pull_request event for the current pair and admit its run, as a push to the head would."""
         with self.captureOnCommitCallbacks(execute=True), transaction.atomic():
             actions_events.capture_sql_event(
@@ -113,7 +118,7 @@ class RequiredJobsCase(m5.M5Helpers, LandingCase):
                 f"m8:{next(self.events)}",
                 actor=User.objects.get(username="alex"),
                 ref="refs/heads/main",
-                pull_number=1,
+                pull_number=number,
                 pull_generation=1,
             )
         with self.captureOnCommitCallbacks(execute=True):
@@ -388,10 +393,6 @@ class RequiredJobsTests(RequiredJobsCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(MergeAttempt.objects.get(pk=resp.json()["id"]).status, "blocked")
 
-    def revision(self):
-        revision = self.member.get(self.detail + "/required_jobs").json()["revision"]
-        return {"base_oid": revision["base_oid"], "head_oid": revision["head_oid"]}
-
 
 class RequiredJobsApiTests(RequiredJobsCase):
     def setUp(self):
@@ -403,7 +404,7 @@ class RequiredJobsApiTests(RequiredJobsCase):
         self.version_before = self.version
         self.assertEqual(
             self.owner.get(self.required_url, {"branch": "main"}).json(),
-            {"branch": "main", "version": self.version, "jobs": []},
+            {"branch": "main", "version": self.version, "jobs": [], "queue": False},
         )
         saved = self.require_ok(f"{PATH}:test\n{PATH}:lint")
         self.assertEqual(saved["jobs"], [{"path": PATH, "job": "lint"}, {"path": PATH, "job": "test"}])
@@ -457,7 +458,13 @@ class RequiredJobsApiTests(RequiredJobsCase):
                 self.error(resp, 400, "invalid_input")
                 self.assertIn(detail, resp.json()["detail"])
         resp = self.post(
-            self.owner, self.required_url, request_id=key(), branch="fix/http", version="0", jobs=f"{PATH}:test"
+            self.owner,
+            self.required_url,
+            request_id=key(),
+            branch="fix/http",
+            version="0",
+            jobs=f"{PATH}:test",
+            queue="false",
         )
         self.error(resp, 400, "invalid_input")
         self.assertIn("Only a protected branch", resp.json()["detail"])

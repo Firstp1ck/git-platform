@@ -330,19 +330,32 @@ def required_jobs(request, repo):
                 current = reauthorize(request.principal, repo, "can_administer")
                 native_admission.visibility(current, repo)
                 rule = review_rules.policy(current, branch)
-                return {"branch": branch, "version": rule.version, "jobs": requirements.required(rule)}
+                return _required_jobs(rule)
 
     def prepare(work, data):
         work.validate_branch(data["branch"])
+        if data["queue"] not in ("true", "false"):
+            raise invalid()
 
         def apply(current):
             rule = review_rules.policy(current, data["branch"])
-            requirements.require(rule, request.user, data["jobs"], workflows.version(data["version"]))
-            return {"branch": rule.branch, "version": rule.version, "jobs": requirements.required(rule)}
+            requirements.require(
+                rule, request.user, data["jobs"], workflows.version(data["version"]), queue=data["queue"] == "true"
+            )
+            return _required_jobs(rule)
 
         return apply
 
-    return automation.write(request, repo, ("branch", "version", "jobs"), prepare, owner=True)
+    return automation.write(request, repo, ("branch", "version", "jobs", "queue"), prepare, owner=True)
+
+
+def _required_jobs(rule):
+    return {
+        "branch": rule.branch,
+        "version": rule.version,
+        "jobs": requirements.required(rule),
+        "queue": requirements.queue_required(rule),
+    }
 
 
 @endpoint("GET", member=True)
@@ -366,10 +379,18 @@ def pull_required_jobs(request, repo, number):
             if failure:
                 raise failure
             rule = review_rules.policy(current, pull.base)
+            candidate = requirements.active_candidate(pull) if requirements.queue_required(rule) else None
             return {
                 "generation": pull.lifecycle.generation,
                 "revision": revision,
                 "items": requirements.checks(rule, pull, revision),
+                "queue": candidate
+                and {
+                    "attempt_id": candidate.attempt_id,
+                    "commit": candidate.candidate_oid,
+                    "ref": candidate.logical_ref,
+                    "items": requirements.queue_checks(rule, candidate),
+                },
             }
 
 

@@ -684,6 +684,8 @@ class ActionRequirements(models.Model):
 
     policy = models.OneToOneField(MergePolicy, primary_key=True, on_delete=models.PROTECT)
     jobs = models.JSONField()
+    # Queued merges publish only a candidate whose merge_group runs passed the same jobs.
+    queue = models.BooleanField(default=False)
 
 
 class DispatchToken(models.Model):
@@ -2413,6 +2415,7 @@ ACTION_EVENT_NAMES = (
     "repository_dispatch",
     "workflow_run",
     "workflow_dispatch",
+    "merge_group",
     "discovery_gap",
 )
 ACTION_EVENT_STATUSES = ("pending", "processed", "gap", "suppressed")
@@ -2508,6 +2511,39 @@ class ActionSourcePin(models.Model):
         indexes = [
             models.Index(fields=["repo", "purged", "expires_at"]),
             models.Index(fields=["repo", "commit_oid"]),
+        ]
+
+
+MERGE_CANDIDATE_STATUSES = ("testing", "used", "invalidated")
+
+
+class MergeCandidate(models.Model):
+    """The one commit a queued merge attempt tests with `merge_group` and publishes if it passes.
+
+    Built once at the front of the target's queue and kept under `refs/git-platform/queue/<attempt>`
+    while under test. `used` means the attempt published this exact commit; `invalidated` means the
+    attempt ended first. Never rebuilt, because preparation stamps a new commit time.
+    """
+
+    attempt = models.OneToOneField(
+        MergeAttempt, primary_key=True, on_delete=models.PROTECT, related_name="candidate"
+    )
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)
+    tree_oid = models.CharField(max_length=40)
+    candidate_oid = models.CharField(max_length=40)
+    logical_ref = models.CharField(max_length=255)
+    rule_version = models.PositiveBigIntegerField()
+    event = models.OneToOneField(ActionEvent, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=12, default="testing")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=MERGE_CANDIDATE_STATUSES), name="merge_candidate_status"
+            ),
         ]
 
 

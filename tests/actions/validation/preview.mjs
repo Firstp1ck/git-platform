@@ -48,6 +48,7 @@ const M3_ENABLED_EVENTS = new Set([
   "workflow_run",
   "workflow_dispatch",
   "workflow_call",
+  "merge_group",
 ]);
 
 const M3_EVENT_OPTIONS = {
@@ -61,6 +62,7 @@ const M3_EVENT_OPTIONS = {
   discussion_comment: new Set(["types"]),
   repository_dispatch: new Set(["types"]),
   workflow_run: new Set(["workflows", "types", "branches", "branches-ignore"]),
+  merge_group: new Set(["types", "branches", "branches-ignore"]),
 };
 
 function extractStringList(doc, node) {

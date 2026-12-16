@@ -1284,6 +1284,50 @@ class UpgradeTests(unittest.TestCase):
             self.migrate("hosting", "0040")
             self.assertEqual([name for (name,) in db.execute(names)], expected)
 
+    def test_actions_queue_migration_keeps_event_triggers_and_reverses_only_while_unused(self):
+        self.migrate("hosting", "0042")
+        triggers = (
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='hosting_actionevent' ORDER BY name"
+        )
+        event = """
+            INSERT INTO hosting_actionevent(repo_id, origin_op, occurrence, event_name, action, occurred_at,
+              visibility_version, mode_version, payload_schema, payload, ref, before_oid, after_oid,
+              peeled_commit, forced, head_oid, base_oid, is_gap, status, diagnostics, created_at)
+            VALUES(1, ?, 0, 'merge_group', 'checks_requested', '2026-01-01', 0, 0, 'v1', '{}', '', '', '',
+              '', 0, '', '', 0, 'pending', '[]', '2026-01-01')"""
+        kept = ["action_event_immutable", "actions_keep_actionevent"]
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual([name for (name,) in db.execute(triggers)], kept)
+            self.assertIn("'merge_group'", db.execute(
+                "SELECT sql FROM sqlite_master WHERE name='hosting_actionevent'").fetchone()[0])
+            db.execute(event, ["queue:1"])
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0041", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0042_actions_m8_queue", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            # Events cannot be deleted, so the guard is lifted to empty the table for the downgrade.
+            db.executescript("""
+                DROP TRIGGER actions_keep_actionevent;
+                DELETE FROM hosting_actionevent;
+                CREATE TRIGGER actions_keep_actionevent BEFORE DELETE ON hosting_actionevent
+                  BEGIN SELECT RAISE(ABORT, 'actions_keep_actionevent'); END;
+            """)
+            db.commit()
+            self.migrate("hosting", "0041")
+            self.assertEqual([name for (name,) in db.execute(triggers)], kept)
+            self.assertNotIn("queue", [row[1] for row in db.execute("PRAGMA table_info(hosting_actionrequirements)")])
+            self.assertEqual(
+                list(db.execute("SELECT name FROM sqlite_master WHERE name='hosting_mergecandidate'")), []
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(event, ["queue:2"])
+            db.rollback()
+            self.migrate("hosting", "0042")
+            self.assertEqual([name for (name,) in db.execute(triggers)], kept)
+
     def test_actions_requirements_grammar_guard_applies_and_reverses(self):
         self.migrate("hosting", "0040")
         sql = (
