@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m8-4`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m8-5`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services, their signed transfers and cross-run artifact reads through the REST API, and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
 | `contexts.repository_variables` | `limited` | Repository variables in the `vars` context, managed by administrators through the API, with GitHub's name rules and limits: 48 KiB per value, 500 per repository, 256 KiB per run. Each attempt reads the values current when it starts. Environment variables override them in jobs that name the environment (see `deployments.protected_environments`). Owner-level variables are not available. | M7 |
 | `deployments.protected_environments` | `limited` | Jobs naming a literal environment wait for its rules: up to 6 reviewers (one approval, never from the person who started the run), a wait timer up to 43,200 minutes, and all, protected or selected branch policies. No administrator override; approvals expire after 30 days, and a change to the environment fails waiting jobs. Environments must exist first. Environment variables (100 and 256 KiB per environment) override repository variables in the job's `env` and steps. `url`, `deployment`, environment expressions, environment secrets and deployment records are not supported. | M7 |
-| `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets and OIDC start in M7; protected environments are listed as `deployments.protected_environments`. | M7 |
+| `security.secrets_environments_oidc` | `unsupported` | Administrators can store and rotate encrypted repository and environment secrets (see [Secrets](#secrets)), but jobs cannot read them yet. The `secrets` context, masking and OIDC follow in M7. Protected environments are listed as `deployments.protected_environments`. | M7 |
 | `checks.required_and_forks` | `limited` | Protected branch rules can require Actions jobs (see Required Actions jobs), and queue-only rules can require them to pass on the exact merge commit through `merge_group` (see Queue checks). A member can approve a fork pull request's revision to run once as an untrusted run on isolated pools (see Fork pull requests). Queue checks for fork pull requests, Hybrid repositories and multi-pull-request batches are not supported yet. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
 
@@ -132,6 +132,33 @@ Repository variables fill the `vars` context in job `if`, `strategy`, `concurren
 - Members list variables with `GET /api/v1/repos/{id}/actions/variables` and read one with `GET /api/v1/repos/{id}/actions/variables/{name}`. Administrators write with `POST /api/v1/repos/{id}/actions/variables/{name}` and `{"request_id", "value", "version"}`, where `version` is `"0"` to create the variable or its current version to replace it, and delete with `POST .../variables/{name}/delete` and `{"request_id", "version"}`. A stale version is refused with `actions_variable_conflict`, so a concurrent change is never overwritten. Versions come from one counter per repository, so they rise but skip numbers, and a variable that is deleted and created again never reuses a version the old one had. The audit log records each write by name only.
 - Each run attempt copies the variables when it starts, in alphabetical order, until names and values reach 256 KiB together. Later variables are left out, as on GitHub. A change takes effect for the next run. A rerun reads the current values for the jobs that run again, while reused jobs keep the values they ran with.
 - Environment variables override repository variables of the same name in jobs that name the environment; see [Environments](#environments). Owner-level variables are not available, because a workflow reads only its own repository's values.
+
+### Secrets
+
+Administrators can store repository and environment secrets now, but jobs cannot read them yet. The `secrets` context and masking come in the next M7 step. Until then validation accepts `secrets.*`, but the runner fails the expression that reads it (`unrecognized named-value: 'secrets'`), so no step runs with an empty value in its place. No route ever returns a stored value.
+
+- Names follow the variable rules: letters, digits and underscores, not starting with a digit or `GITHUB_`, case-insensitive and stored upper-cased. A value holds 1 byte to 48 KiB and no NUL character. A repository holds at most 100 secrets and an environment at most 100.
+- Members list names, versions and update times with `GET /api/v1/repos/{id}/actions/secrets` and `GET .../environments/{name}/secrets`. Administrators write with `POST .../actions/secrets/{name}` and `{"request_id", "value", "version"}`, where `version` is `"0"` to create the secret or its current version to replace it, and delete with `POST .../secrets/{name}/delete` and `{"request_id", "version"}`. Environment secrets use `POST .../environments/{name}/secrets/{secret}` and `.../delete` with the environment's version, and each write advances that version, so jobs waiting on the environment fail and must be approved again.
+- The client sends the value as plain JSON over the server's HTTPS connection. GitHub's sealed-box encryption against a repository public key is not supported.
+- The server encrypts each value with AES-256-GCM under the active key of the operator's key file. The encrypted data names the repository, environment, secret name and version, so a value copied to another secret or version fails to decrypt. The audit log records names only, and a request receipt keeps only a keyed digest of the value, so a copy of the database cannot be used to test guesses.
+
+#### Secret key file
+
+The operator sets `GIT_PLATFORM_ACTIONS_SECRET_KEYS` to the absolute path of a JSON file outside `GIT_PLATFORM_DATA`:
+
+```json
+{"active": "2026-12", "keys": {"2026-12": "<base64 of 32 random bytes>"}}
+```
+
+The file must be a regular file (not a symlink) owned by the service account, with no group or other permissions (`chmod 600`). Key IDs hold 1 to 32 of `a-z`, `0-9` and `-`. The server reads the file on each write. Without the setting, listings and deletes still work and writes answer `503 actions_secrets_unconfigured`. A file that is missing, malformed or readable by others answers `503 actions_secrets_key_file`, and no part of it is used. Because the file lives outside the data directory, a backup of the database and repositories holds only encrypted values. Back up the key file separately: without it, the secrets cannot be recovered.
+
+To rotate keys:
+
+1. Add a new key to `keys` and make it `active`. New writes use it at once.
+2. Run `manage.py actions_secrets rewrap`. It encrypts every secret still under an older key again under the active key, in batches of 100 (`--batch`), each committed on its own. Versions stay the same, so environment approvals stay valid. If the command stops, run it again.
+3. Run `manage.py actions_secrets status`. When it shows no secret under the old key, remove that key from the file.
+
+`status` also lists secrets whose key is no longer in the file. Those values are lost. An administrator writes each one again at its current version, which needs no decryption, or deletes it.
 
 ### Environments
 

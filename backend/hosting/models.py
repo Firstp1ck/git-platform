@@ -922,6 +922,36 @@ class ActionVariable(models.Model):
         ]
 
 
+ACTION_SECRETS_PER_SCOPE = 100
+ACTION_SECRET_KEY_ID_LENGTH = 32
+ACTION_SECRET_NONCE_BYTES = 12
+ACTION_SECRET_TAG_BYTES = 16
+
+
+class ActionSecret(models.Model):
+    """One repository secret, stored only as AES-256-GCM ciphertext under the operator's key
+    `key_id`. Names follow the variable rules. Each value write sets the version to the
+    repository's next settings revision, which the ciphertext's associated data names, so a
+    ciphertext copied to another row or version fails to decrypt. A key rotation re-encrypts the
+    same value and keeps the version, updater and update time."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    version = models.PositiveBigIntegerField()
+    key_id = models.CharField(max_length=ACTION_SECRET_KEY_ID_LENGTH)
+    nonce = models.BinaryField(max_length=ACTION_SECRET_NONCE_BYTES)
+    ciphertext = models.BinaryField(max_length=ACTION_VARIABLE_VALUE_BYTES + ACTION_SECRET_TAG_BYTES)
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name"], name="action_secret_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_secret_version"),
+        ]
+
+
 class DispatchReceipt(models.Model):
     token = models.ForeignKey(DispatchToken, on_delete=models.PROTECT)
     request_id = models.UUIDField()
@@ -2244,6 +2274,29 @@ class ActionEnvironmentVariable(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["environment", "name"], name="action_environment_variable_name"),
+        ]
+
+
+class ActionEnvironmentSecret(models.Model):
+    """One environment secret, encrypted like a repository secret. Its version is the environment
+    version its last value write produced: SQL triggers advance the environment's version on every
+    value write and delete, but not on a key rotation, which keeps the version."""
+
+    environment = models.ForeignKey(ActionEnvironment, on_delete=models.CASCADE, related_name="secrets")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    version = models.PositiveBigIntegerField()
+    key_id = models.CharField(max_length=ACTION_SECRET_KEY_ID_LENGTH)
+    nonce = models.BinaryField(max_length=ACTION_SECRET_NONCE_BYTES)
+    ciphertext = models.BinaryField(max_length=ACTION_VARIABLE_VALUE_BYTES + ACTION_SECRET_TAG_BYTES)
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment", "name"], name="action_environment_secret_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_environment_secret_version"),
         ]
 
 

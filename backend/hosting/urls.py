@@ -70,6 +70,8 @@ ACTION_RUN = ACTIONS + rf"/runs/(?P<run_id>{ID})"
 ACTION_VARIABLE = ACTIONS + rf"/variables/(?P<name>{actions_variables.ROUTE_NAME})"
 ACTION_ENVIRONMENT = ACTIONS + rf"/environments/(?P<name>{actions_environments.ROUTE_NAME})"
 ACTION_ENVIRONMENT_VARIABLE = ACTION_ENVIRONMENT + rf"/variables/(?P<variable>{actions_variables.ROUTE_NAME})"
+ACTION_SECRET = ACTIONS + rf"/secrets/(?P<name>{actions_variables.ROUTE_NAME})"
+ACTION_ENVIRONMENT_SECRET = ACTION_ENVIRONMENT + rf"/secrets/(?P<secret>{actions_variables.ROUTE_NAME})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
@@ -171,6 +173,12 @@ urlpatterns = [
     re_path(ACTION_ENVIRONMENT + r"/variables\Z", actions.environment_variables),
     re_path(ACTION_ENVIRONMENT_VARIABLE + r"\Z", actions.environment_variable),
     re_path(ACTION_ENVIRONMENT_VARIABLE + r"/delete\Z", actions.environment_variable_delete),
+    re_path(ACTIONS + r"/secrets\Z", actions.secrets_list),
+    re_path(ACTION_SECRET + r"\Z", actions.secret),
+    re_path(ACTION_SECRET + r"/delete\Z", actions.secret_delete),
+    re_path(ACTION_ENVIRONMENT + r"/secrets\Z", actions.environment_secrets),
+    re_path(ACTION_ENVIRONMENT_SECRET + r"\Z", actions.environment_secret),
+    re_path(ACTION_ENVIRONMENT_SECRET + r"/delete\Z", actions.environment_secret_delete),
     re_path(ACTION_RUN + r"/pending_deployments\Z", actions.pending_deployments),
     re_path(ACTION_RUN + r"/artifacts\Z", actions.run_artifacts),
     re_path(ACTIONS + r"/deployments\Z", actions.deployments_list),

@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-4"
+MANIFEST_VERSION = "m8-5"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -214,8 +214,13 @@ CAPABILITIES = (
         "id": "security.secrets_environments_oidc",
         "area": "secrets_and_deployments",
         "status": "unsupported",
-        "conditions": "Encrypted secrets and local OIDC start in M7; protected environments are listed as deployments.protected_environments.",
-        "evidence": None,
+        "conditions": (
+            "Administrators can store repository and environment secrets (AES-256-GCM under an operator key "
+            "file, 100 per scope, 48 KB each, never returned by the API) and rotate their keys, but jobs "
+            "cannot read them yet: the secrets context, masking and OIDC follow in M7. Protected "
+            "environments are listed as deployments.protected_environments."
+        ),
+        "evidence": "backend/hosting/tests/test_actions_m7_secrets.py",
         "target_milestone": "M7",
     },
     {

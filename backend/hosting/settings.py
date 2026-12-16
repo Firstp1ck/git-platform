@@ -106,3 +106,8 @@ ACTIONS_ENABLED = os.environ.get("GIT_PLATFORM_ACTIONS_ENABLED") == "1"
 ACTIONS_LOG_DAYS = int(os.environ.get("GIT_PLATFORM_ACTIONS_LOG_DAYS", "30"))
 if not 1 <= ACTIONS_LOG_DAYS <= 365:
     raise RuntimeError("Use 1–365 days for GIT_PLATFORM_ACTIONS_LOG_DAYS.")
+
+# The Actions secret key file lives outside DATA, so backups of the data directory hold only
+# ciphertext. It is read on each use, never at startup: a missing or bad file disables secret
+# writes instead of the server.
+ACTIONS_SECRET_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_SECRET_KEYS", "")

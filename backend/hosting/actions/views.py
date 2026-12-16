@@ -16,7 +16,22 @@ from ..collaboration import cursor, make_submission, positive, record, replay, s
 from ..errors import Problem, invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
-from . import definitions, deployments, environments, events, forks, manifest, promotion, requirements, results, scheduler, validator, variables, workers
+from . import (
+    definitions,
+    deployments,
+    environments,
+    events,
+    forks,
+    manifest,
+    promotion,
+    requirements,
+    results,
+    scheduler,
+    secret_store,
+    validator,
+    variables,
+    workers,
+)
 
 
 @endpoint("GET", anonymous=True)
@@ -283,6 +298,69 @@ def environment_variable(request, repo, name, variable):
 def environment_variable_delete(request, repo, name, variable):
     attempt, data = submission(request, "version")
     return record(attempt, environments.variable_delete, repo, request.user, name, variable, data["version"])
+
+
+def _secret_submission(request):
+    """The write's receipt with the value replaced by a keyed digest, and the submitted fields.
+
+    The keys are read first, so an unconfigured server answers 503 before anything is recorded.
+    """
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    keys = secret_store.load_keys()
+    data = fields(request, "request_id", "value", "version")
+    attempt, _ = make_submission(request, secret_store.submission_digest_value(keys, data))
+    return attempt, keys, data
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def secrets_list(request, repo):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    return secret_store.listing(repo)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def secret(request, repo, name):
+    """Administrators create or replace a secret by version; no route returns a value."""
+    attempt, keys, data = _secret_submission(request)
+    return record(attempt, secret_store.write, repo, request.user, keys, name, data["value"], data["version"])
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def secret_delete(request, repo, name):
+    attempt, data = submission(request, "version")
+    return record(attempt, secret_store.delete, repo, request.user, name, data["version"])
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def environment_secrets(request, repo, name):
+    if request.META.get("QUERY_STRING"):
+        raise invalid()
+    return secret_store.environment_listing(repo, name)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def environment_secret(request, repo, name, secret):
+    """Administrators write an environment secret at the environment's version."""
+    attempt, keys, data = _secret_submission(request)
+    return record(
+        attempt,
+        secret_store.environment_write,
+        repo,
+        request.user,
+        keys,
+        name,
+        secret,
+        data["value"],
+        data["version"],
+    )
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def environment_secret_delete(request, repo, name, secret):
+    attempt, data = submission(request, "version")
+    return record(attempt, secret_store.environment_delete, repo, request.user, name, secret, data["version"])
 
 
 @endpoint("GET", "POST", member=True, atomic_read=True, atomic_post=True)
