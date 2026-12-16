@@ -114,15 +114,30 @@ class VariableApiTests(LandingCase):
         # Administrator A reads version 1; B deletes the variable and creates it again.
         self.assertEqual(self.put("DEPLOY_HOST", "a", 0).json()["version"], 1)
         self.assertEqual(self.remove("DEPLOY_HOST", 1).status_code, 200)
-        self.assertEqual(self.put("DEPLOY_HOST", "b", 0).json()["version"], 2)
+        # The delete consumed revision 2, so the new variable starts at 3.
+        self.assertEqual(self.put("DEPLOY_HOST", "b", 0).json()["version"], 3)
         # A's version belongs to the deleted variable, so it neither replaces nor deletes B's.
         self.error(self.put("DEPLOY_HOST", "stale", 1), 409, "actions_variable_conflict")
         self.error(self.remove("DEPLOY_HOST", 1), 409, "actions_variable_conflict")
         detail = self.member.get(f"{self.vars_url}/DEPLOY_HOST").json()
-        self.assertEqual((detail["value"], detail["version"]), ("b", 2))
+        self.assertEqual((detail["value"], detail["version"]), ("b", 3))
         # Versions come from one repository-wide clock, so another name's write moves it too.
-        self.assertEqual(self.put("OTHER", "x", 0).json()["version"], 3)
-        self.assertEqual(self.put("DEPLOY_HOST", "c", 2).json()["version"], 4)
+        self.assertEqual(self.put("OTHER", "x", 0).json()["version"], 4)
+        self.assertEqual(self.put("DEPLOY_HOST", "c", 3).json()["version"], 5)
+
+    def test_a_delete_consumes_a_revision_even_for_rows_written_in_sql(self):
+        self.assertEqual(self.put("DEPLOY_HOST", "a", 0).json()["version"], 1)
+        self.assertEqual(self.put("DEPLOY_HOST", "b", 1).json()["version"], 2)
+        self.assertEqual(self.remove("DEPLOY_HOST", 2).status_code, 200)
+        self.assertEqual(ActionSettingsClock.objects.get(repo=self.repo_row).revision, 3)
+        now = timezone.now()
+        row = dict(repo=self.repo_row, name="DEPLOY_HOST", value="raw", updated_by=self.repo_row.owner, created_at=now, updated_at=now)
+        # The deleted row's last version is no longer current, so a direct write cannot reuse it.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActionVariable.objects.create(version=2, **row)
+        ActionVariable.objects.create(version=3, **row)
+        self.error(self.put("DEPLOY_HOST", "stale", 2), 409, "actions_variable_conflict")
+        self.assertEqual(ActionVariable.objects.get(name="DEPLOY_HOST").value, "raw")
 
     def test_a_repeated_request_replays_its_receipt(self):
         request_id = key()
