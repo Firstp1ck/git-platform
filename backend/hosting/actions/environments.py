@@ -433,15 +433,18 @@ def _pending(attempt):
 
 
 def pending(repo, user, run_id):
-    """The run's latest-attempt jobs waiting for review, and whether `user` may decide each."""
+    """The run's latest-attempt jobs waiting for review, and whether `user` may decide each.
+    Each item's `id` names its gate; a decision must send back the gates it was based on."""
     attempt = _latest_attempt(repo, run_id)
     envs = {e.pk: e for e in ActionEnvironment.objects.filter(repo=repo)}
     starters = {attempt.actor_id, attempt.event_actor_id}
+    now = timezone.now()
     items = []
     for gate in _pending(attempt):
         env = envs.get(gate.environment_pk)
         items.append(
             {
+                "id": gate.pk,
                 "environment": gate.environment_name,
                 "job_id": gate.job.job_id,
                 "job_name": (gate.job.plan or {}).get("job_name") or gate.job.job_id,
@@ -453,18 +456,34 @@ def pending(repo, user, run_id):
                     and env.version == gate.revision
                     and user.pk in env.reviewers
                     and user.pk not in starters
+                    and now < gate.expires_at
                 ),
             }
         )
     return {"run_id": attempt.run_id, "attempt": attempt.attempt_number, "items": items}
 
 
-def decide(repo, user, run_id, environments, state, comment):
-    """Approve or reject every pending job of the run's latest attempt in `environments`.
+def _gate_ids(text):
+    ids = []
+    for part in text.split(","):
+        if not part.isascii() or not part.isdigit() or part.startswith("0") or len(part) > 19:
+            raise invalid("gates lists the pending deployment IDs the decision covers, separated by commas.")
+        ids.append(int(part))
+    if len(set(ids)) != len(ids):
+        raise invalid("gates names each pending deployment once.")
+    return set(ids)
 
-    Run inside the request's write transaction. The caller must be a listed reviewer of each
-    environment and must not have started the run. A job whose binding changed since its gate
-    opened fails as invalidated instead of taking the decision.
+
+def decide(repo, user, run_id, environments, gates, state, comment):
+    """Approve or reject the run's pending jobs in `environments`.
+
+    Run inside the request's write transaction. `gates` must name exactly the pending gates of
+    the run's latest attempt in those environments, as the caller last listed them, so a decision
+    prepared for one attempt or one set of jobs never lands on another. The caller must be a
+    listed reviewer of each environment and must not have started the run. A gate past its
+    expiry expires instead of taking the decision, and a job whose binding changed since its gate
+    opened fails as invalidated. A job that ended while the decision ran (for example cancelled
+    by an earlier cell's fail-fast) is left as it is.
     """
     if state not in ("approved", "rejected"):
         raise invalid("state is approved or rejected.")
@@ -473,6 +492,7 @@ def decide(repo, user, run_id, environments, state, comment):
     names = [n for n in environments.split(",") if n]
     if not 1 <= len(names) <= MAX_PATTERNS:
         raise invalid("Name the environments to decide, separated by commas.")
+    expected = _gate_ids(gates)
     keys = {canonical_name(n).lower() for n in names}
     attempt = _latest_attempt(repo, run_id)
     if user.pk in (attempt.actor_id, attempt.event_actor_id):
@@ -484,19 +504,30 @@ def decide(repo, user, run_id, environments, state, comment):
             raise missing()
         if user.pk not in env.reviewers:
             raise forbidden()
-    gates = [g for g in _pending(attempt) if g.environment_name.lower() in keys]
-    if {g.environment_name.lower() for g in gates} != keys:
+    current = [g for g in _pending(attempt) if g.environment_name.lower() in keys]
+    if {g.environment_name.lower() for g in current} != keys:
         raise Problem(
             409,
             "actions_environment_not_pending",
             "No job of the run's latest attempt waits for review in one of those environments.",
         )
+    if {g.pk for g in current} != expected:
+        raise Problem(
+            409,
+            "actions_deployments_changed",
+            "The pending deployments changed since they were listed. List them again and decide.",
+        )
     now = timezone.now()
     decided, attempts = [], []
-    for gate in gates:
+    for gate in current:
         env = envs[gate.environment_name.lower()]
         job = ActionJob.objects.select_related("attempt", "attempt__run").get(pk=gate.job_id)
-        if env.pk != gate.environment_pk or env.version != gate.revision or binding(job, env) != gate.digest:
+        if job.status != "waiting":
+            outcome = job.status
+        elif now >= gate.expires_at:
+            fail(job, EXPIRED, now, status="expired")
+            outcome = "expired"
+        elif env.pk != gate.environment_pk or env.version != gate.revision or binding(job, env) != gate.digest:
             fail(job, INVALIDATED, now)
             outcome = "invalidated"
         else:
@@ -509,8 +540,21 @@ def decide(repo, user, run_id, environments, state, comment):
                 job.reason = "queued"
                 job.save(update_fields=["reason"])
             outcome = state
+            log(
+                repo,
+                user,
+                f"{'Approve' if state == 'approved' else 'Reject'} Actions deployment",
+                f"{gate.environment_name} run {attempt.run_id}"[:200],
+            )
         attempts.append(job.attempt_id)
-        decided.append({"environment": gate.environment_name, "job_id": job.job_id, "matrix_key": job.matrix_key, "status": outcome})
-        log(repo, user, f"{'Approve' if state == 'approved' else 'Reject'} Actions deployment", f"{gate.environment_name} run {attempt.run_id}"[:200])
+        decided.append(
+            {
+                "id": gate.pk,
+                "environment": gate.environment_name,
+                "job_id": job.job_id,
+                "matrix_key": job.matrix_key,
+                "status": outcome,
+            }
+        )
     _advance_after_commit(attempts)
     return {"run_id": attempt.run_id, "attempt": attempt.attempt_number, "items": decided}

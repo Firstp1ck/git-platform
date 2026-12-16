@@ -236,13 +236,16 @@ class EnvironmentApiTests(LandingCase):
                 ActionEnvironment.objects.filter(pk=row.pk).update(**bad)
 
 
-class EnvironmentRunTests(m5.M5Helpers, LandingCase):
+class EnvironmentRunCase(m5.M5Helpers, LandingCase):
+    """Helpers for runs of a workflow whose `deploy` job names an environment."""
+
     rerun = reruns.ActionsM5RerunTests.rerun
+    workflow = WORKFLOW
 
     def setUp(self):
         super().setUp()
         self.enterContext(override_settings(ACTIONS_ENABLED=True))
-        self.commit = self.commit_files({WORKFLOW_PATH: WORKFLOW}, "add deploy workflow")
+        self.commit = self.commit_files({WORKFLOW_PATH: self.workflow}, "add deploy workflow")
         self.policy = self.approve(WORKFLOW_PATH, self.commit)
         _pool, self.token = self.enroll()
         self.scopes = (f"m7-env-{n}" for n in itertools.count())
@@ -283,14 +286,25 @@ class EnvironmentRunTests(m5.M5Helpers, LandingCase):
     def pending_url(self, attempt):
         return f"{self.actions_url}/runs/{attempt.run_id}/pending_deployments"
 
-    def decide(self, attempt, client, state="approved", environments_="production", comment="ok"):
-        with self.captureOnCommitCallbacks(execute=True):
-            return client.post(
-                self.pending_url(attempt),
-                json.dumps({"request_id": key(), "environments": environments_, "state": state, "comment": comment}),
-                content_type="application/json",
-            )
+    def listed_gates(self, attempt, environments_="production"):
+        names = {n.lower() for n in environments_.split(",")}
+        items = self.owner.get(self.pending_url(attempt)).json()["items"]
+        return ",".join(str(i["id"]) for i in items if i["environment"].lower() in names)
 
+    def decide(self, attempt, client, state="approved", environments_="production", comment="ok", gates=None):
+        """Decide as a client would: list the pending deployments, then send back their IDs."""
+        body = {
+            "request_id": key(),
+            "environments": environments_,
+            "gates": self.listed_gates(attempt, environments_) if gates is None else gates,
+            "state": state,
+            "comment": comment,
+        }
+        with self.captureOnCommitCallbacks(execute=True):
+            return client.post(self.pending_url(attempt), json.dumps(body), content_type="application/json")
+
+
+class EnvironmentRunTests(EnvironmentRunCase):
     def test_an_unknown_environment_fails_the_job(self):
         attempt = self.start()
         self.assertEqual((self.job(attempt).status, self.job(attempt).reason), ("failed", "environment_unknown"))
@@ -313,18 +327,27 @@ class EnvironmentRunTests(m5.M5Helpers, LandingCase):
         )
         self.assertTrue(self.owner.get(self.pending_url(attempt)).json()["items"][0]["current_user_can_approve"])
         self.error(self.decide(attempt, self.member), 403, "actions_self_review")
-        self.error(self.decide(attempt, self.owner, environments_="staging"), 404, "not_found")
+        self.error(self.decide(attempt, self.owner, environments_="staging", gates="1"), 404, "not_found")
         self.error(self.decide(attempt, self.owner, state="maybe"), 400, "invalid_input")
+        for gates in ("", "x", "01", "1,1"):
+            with self.subTest(gates=gates):
+                self.error(self.decide(attempt, self.owner, gates=gates), 400, "invalid_input")
+        gate_id = ActionEnvironmentGate.objects.get().pk
+        self.error(self.decide(attempt, self.owner, gates=str(gate_id + 1)), 409, "actions_deployments_changed")
+        self.error(
+            self.decide(attempt, self.owner, gates=f"{gate_id},{gate_id + 1}"), 409, "actions_deployments_changed"
+        )
 
         decided = self.decide(attempt, self.owner)
         self.assertEqual(decided.status_code, 200, decided.content)
         self.assertEqual(
-            decided.json()["items"], [{"environment": "production", "job_id": "deploy", "matrix_key": "", "status": "approved"}]
+            decided.json()["items"],
+            [{"id": gate_id, "environment": "production", "job_id": "deploy", "matrix_key": "", "status": "approved"}],
         )
         gate = ActionEnvironmentGate.objects.get(job__attempt=attempt)
         self.assertEqual((gate.status, gate.decided_by.username, gate.comment), ("approved", "lab", "ok"))
         # A second decision finds nothing pending.
-        self.error(self.decide(attempt, self.owner), 409, "actions_environment_not_pending")
+        self.error(self.decide(attempt, self.owner, gates=str(gate_id)), 409, "actions_environment_not_pending")
         # The approval restarts the run's deadline and the job's capacity wait.
         self.assertEqual(concurrency.run_started_at(attempt), gate.decided_at)
         self.assertEqual(graph.capacity_wait_started_at(self.job(attempt)), gate.decided_at)
@@ -334,6 +357,58 @@ class EnvironmentRunTests(m5.M5Helpers, LandingCase):
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "succeeded")
         self.assertTrue(Audit.objects.filter(action="Approve Actions deployment", subject=f"production run {attempt.run_id}").exists())
+
+    def test_a_decision_prepared_for_one_attempt_never_lands_on_a_rerun(self):
+        self.environment(reviewers="lab")
+        first = self.start()
+        prepared = self.listed_gates(first)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.member.post(
+                f"{self.actions_url}/runs/{first.run_id}/cancel",
+                json.dumps({"request_id": key()}),
+                content_type="application/json",
+            )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.rerun(first, client=self.member).status_code, 200)
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.run_job("build")
+        # The request listed attempt 1's gate; attempt 2's gate stays pending.
+        self.error(self.decide(first, self.owner, gates=prepared), 409, "actions_deployments_changed")
+        gate = ActionEnvironmentGate.objects.get(job__attempt=second)
+        self.assertEqual(gate.status, "pending")
+        self.assertEqual(environments.recheck(self.job(second), timezone.now()), environments.INVALIDATED)
+
+    def test_an_approval_after_expiry_expires_the_gate_instead(self):
+        self.environment(reviewers="lab")
+        attempt = self.start()
+        gate = ActionEnvironmentGate.objects.get()
+        self.assertTrue(self.owner.get(self.pending_url(attempt)).json()["items"][0]["current_user_can_approve"])
+        gates = self.listed_gates(attempt)
+        with patch("hosting.actions.environments.timezone.now", return_value=gate.expires_at):
+            self.assertFalse(self.owner.get(self.pending_url(attempt)).json()["items"][0]["current_user_can_approve"])
+            resp = self.decide(attempt, self.owner, gates=gates)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["items"][0]["status"], "expired")
+        gate.refresh_from_db()
+        self.assertEqual((gate.status, gate.decided_by_id), ("expired", None))
+        self.assertEqual((self.job(attempt).status, self.job(attempt).reason), ("failed", "environment_approval_expired"))
+        self.assertFalse(Audit.objects.filter(action="Approve Actions deployment").exists())
+
+    def test_sql_refuses_a_decision_outside_the_gate_lifetime(self):
+        self.environment(reviewers="lab")
+        self.start()
+        gate = ActionEnvironmentGate.objects.get()
+        lab = self.repo_row.owner
+        for moment in (gate.expires_at, gate.expires_at + timedelta(days=1), gate.created_at - timedelta(seconds=1)):
+            with self.subTest(moment=moment), self.assertRaises(IntegrityError), transaction.atomic():
+                ActionEnvironmentGate.objects.filter(pk=gate.pk).update(
+                    status="approved", decided_by=lab, decided_at=moment
+                )
+        with transaction.atomic():
+            ActionEnvironmentGate.objects.filter(pk=gate.pk).update(
+                status="approved", decided_by=lab, decided_at=gate.expires_at - timedelta(seconds=1)
+            )
+
 
     def test_a_rejection_fails_the_job(self):
         # A grant change cancels running jobs, so the reader joins before the run starts.
@@ -460,7 +535,8 @@ class EnvironmentRunTests(m5.M5Helpers, LandingCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(self.job(attempt).status, "cancelled")
         self.assertEqual(self.owner.get(self.pending_url(attempt)).json()["items"], [])
-        self.error(self.decide(attempt, self.owner), 409, "actions_environment_not_pending")
+        gate_id = ActionEnvironmentGate.objects.get(job__attempt=attempt).pk
+        self.error(self.decide(attempt, self.owner, gates=str(gate_id)), 409, "actions_environment_not_pending")
 
         # alex starts the rerun too, so lab may still review it.
         resp = self.rerun(attempt, client=self.member)
@@ -495,6 +571,60 @@ class EnvironmentRunTests(m5.M5Helpers, LandingCase):
                 needs_review=False, release_at=gate.created_at, expires_at=gate.expires_at, digest="a" * 64,
                 status="approved", created_at=gate.created_at,
             )
+
+
+class EnvironmentMatrixTests(EnvironmentRunCase):
+    """A matrix deployment: each cell waits behind its own gate."""
+
+    workflow = WORKFLOW.replace(
+        "    environment: production\n",
+        "    environment: production\n    strategy:\n      matrix:\n        target: [one, two]\n",
+    )
+
+    def test_rejecting_a_fail_fast_matrix_fails_one_cell_and_cancels_the_rest(self):
+        self.environment(reviewers="lab")
+        attempt = self.start()
+        self.assertEqual(len(self.listed_gates(attempt).split(",")), 2)
+        resp = self.decide(attempt, self.owner, state="rejected")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        cells = self.rows(attempt, "deploy")
+        self.assertEqual(
+            sorted((c.status, c.reason) for c in cells),
+            [("cancelled", "fail_fast"), ("failed", "environment_rejected")],
+        )
+        self.assertEqual(sorted(i["status"] for i in resp.json()["items"]), ["cancelled", "rejected"])
+        self.assertEqual(self.owner.get(self.pending_url(attempt)).json()["items"], [])
+
+    def test_approving_a_matrix_releases_every_cell(self):
+        self.environment(reviewers="lab")
+        attempt = self.start()
+        self.assertEqual(self.decide(attempt, self.owner).status_code, 200)
+        self.run_job("deploy")
+        self.run_job("deploy")
+        self.run_job("after")
+
+
+class EnvironmentConcurrencyTests(EnvironmentRunCase):
+    """A deployment that also waits for a job-level concurrency group."""
+
+    workflow = WORKFLOW.replace(
+        "    environment: production\n", "    environment: production\n    concurrency: shared-production\n"
+    )
+
+    def test_waiting_for_review_does_not_use_the_run_deadline_behind_a_group(self):
+        self.environment(reviewers="lab")
+        self.start()
+        second = self.start()
+        job = self.job(second)
+        self.assertEqual(job.concurrency_slots.get().status, "pending")
+        later = timezone.now() + timedelta(seconds=job.pool.run_timeout_seconds + 1)
+        with patch("hosting.actions.workers.timezone.now", return_value=later), self.captureOnCommitCallbacks(
+            execute=True
+        ):
+            actions_workers.reconcile(repo=self.repo_row)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.reason), ("waiting", "environment_pending"))
+        self.assertEqual(ActionEnvironmentGate.objects.get(job=job).status, "pending")
 
 
 class EnvironmentSyntaxTests(m5.M5Helpers, LandingCase):

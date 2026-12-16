@@ -264,7 +264,7 @@ def pending_deployments(request, repo, run_id):
         if request.META.get("QUERY_STRING"):
             raise invalid()
         return environments.pending(repo, request.user, run_id)
-    attempt, data = submission(request, "environments", "state", "comment")
+    attempt, data = submission(request, "environments", "gates", "state", "comment")
     return record(
         attempt,
         environments.decide,
@@ -272,6 +272,7 @@ def pending_deployments(request, repo, run_id):
         request.user,
         run_id,
         data["environments"],
+        data["gates"],
         data["state"],
         data["comment"],
     )

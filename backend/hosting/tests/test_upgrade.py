@@ -1112,4 +1112,11 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(
                 list(db.execute("SELECT name FROM sqlite_master WHERE tbl_name LIKE 'hosting_actionenvironment%'")), []
             )
+            self.migrate("hosting", "0035")
+            # 0035 only swaps a trigger, so it reverses and reapplies cleanly.
             self.migrate("hosting", "0034")
+            self.migrate("hosting", "0035")
+            self.assertEqual(
+                list(db.execute("SELECT count(*) FROM sqlite_master WHERE name='action_environment_gate_update'")),
+                [(1,)],
+            )

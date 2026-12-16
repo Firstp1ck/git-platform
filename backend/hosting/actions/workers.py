@@ -917,6 +917,9 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
             )
             if repo is not None:
                 overdue = overdue.filter(repo=repo)
+            # A job its environment still holds has not started its run deadline; its group
+            # queue keeps its own CONCURRENCY_MAX_WAIT_SECONDS limit in concurrency.sweep.
+            overdue = environments.held(overdue, now)
             for job in overdue.order_by("attempt__created_at", "id")[: limit * 4]:
                 if not _has_budget():
                     break
@@ -926,7 +929,11 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
                         .filter(pk=job.pk, status="waiting")
                         .first()
                     )
-                    if fresh_job is None or concurrency.run_started_at(fresh_job.attempt) > started_cutoff:
+                    if (
+                        fresh_job is None
+                        or not environments.held(ActionJob.objects.filter(pk=fresh_job.pk), now).exists()
+                        or concurrency.run_started_at(fresh_job.attempt) > started_cutoff
+                    ):
                         continue
                     for slot in fresh_job.concurrency_slots.filter(status="pending"):
                         concurrency.cancel_slot(slot, "run_timeout", now)
