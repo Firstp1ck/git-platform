@@ -395,6 +395,62 @@ class ArtifactStoreTests(m5.M5Helpers, LandingCase):
             self.assertFalse(stray.exists())
         self.assertEqual(len(list(staging.iterdir())), 2)
 
+    def counted_listing(self, delay=0.0):
+        """A scandir stand-in that records each entry read, optionally slowly."""
+        read, real = [], os.scandir
+
+        class Listing:
+            def __init__(self, path):
+                self.inner = real(path)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.inner.close()
+
+            def __iter__(self):
+                for entry in self.inner:
+                    read.append(entry.name)
+                    time.sleep(delay)
+                    yield entry
+
+        return read, patch.object(artifact_store.os, "scandir", Listing)
+
+    def test_a_sweep_reads_a_bounded_part_of_large_directories(self):
+        # Review round 2 (Sol, at a380766): the sweep listed and sorted every directory before it
+        # applied its entry budget, so work and memory grew with the whole tree.
+        live = artifact_store.reserve(self.job, "live", 8)
+        artifact_store.append(live, 0, b"live")
+        staging = artifact_store.staged_path(live).parent
+        orphans = [staging / f"{n:032x}" for n in range(1, 41)]
+        for orphan in orphans:
+            orphan.write_bytes(b"orphan")
+        read, listing = self.counted_listing()
+        with patch.object(artifact_store, "SWEEP_SCAN", 10), patch.object(artifact_store, "SWEEP_ENTRIES", 4):
+            with listing:
+                removed = artifact_store.reconcile(repo=self.repo_row)
+            self.assertLessEqual(len(read), 11)
+            self.assertTrue(0 < removed <= 4)
+            # The read budget covers only part of the directory, yet passes still empty it.
+            for _ in range(20):
+                artifact_store.reconcile(repo=self.repo_row)
+        self.assertFalse(any(orphan.exists() for orphan in orphans))
+        self.assertTrue(artifact_store.staged_path(live).exists())
+
+    def test_a_sweep_stops_reading_at_its_deadline(self):
+        live = artifact_store.reserve(self.job, "live", 8)
+        artifact_store.append(live, 0, b"live")
+        staging = artifact_store.staged_path(live).parent
+        for n in range(1, 601):
+            (staging / f"{n:032x}").write_bytes(b"orphan")
+        read, listing = self.counted_listing(delay=0.001)
+        started = time.monotonic()
+        with listing:
+            artifact_store.reconcile(repo=self.repo_row, deadline=started + 0.05)
+        self.assertLess(time.monotonic() - started, 0.3)
+        self.assertLess(len(read), 200)
+
     def test_expired_actions_artifacts_are_purged_with_native_ones(self):
         row = self.upload()
         installed = artifact_store.installed_path(row.reservation)

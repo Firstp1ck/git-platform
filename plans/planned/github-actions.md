@@ -959,7 +959,7 @@ Checklist item 32. Today `RunArtifact` belongs to a native `Run`. The runner wri
 - Append and finalize check the reservation and do their file work inside one write transaction. SQLite's IMMEDIATE mode takes the write lock at BEGIN, so append, finalize and abandon of one upload run one at a time without file locks. Files are opened without following links and checked to be private regular files that the path still names.
 - Only an append at offset 0 creates the staging file. A missing file at a later offset reports `artifact_offset` with 0 bytes while the upload is open.
 - A failed commit after installation leaves the read-only file in place, and a retried finalize verifies it again. A refusal never deletes files; the reconciler removes those of closed uploads.
-- The orphan sweep examines at most 1,024 directory entries per pass, in repository, area and token order. A cursor file per repository (and one for global passes) makes each pass continue after the last entry it examined.
+- The orphan sweep examines at most 1,024 files and reads at most 16,384 directory entries per pass, checking its deadline while it reads, in repository, area and token order. A cursor file per repository (and one for global passes) makes each pass continue after the last file it examined. Listings stream through a bounded heap, so memory stays within the per-pass limit.
 - Artifact names are unique per job for now; run-wide uniqueness and `overwrite` follow the v4 protocol in item 33.
 
 Tests: [test_actions_m6_artifacts.py](../../backend/hosting/tests/test_actions_m6_artifacts.py) (13 tests) and `test_actions_m6_artifact_store_keeps_native_rows_and_guards` in [test_upgrade.py](../../backend/hosting/tests/test_upgrade.py). The 13 existing native artifact tests pass unchanged.
@@ -972,6 +972,8 @@ Tests: [test_actions_m6_artifacts.py](../../backend/hosting/tests/test_actions_m
 5. P2: each sweep restarted at the same prefix, so live files could hide orphans indefinitely. A persistent cursor now carries each walk forward.
 
 Regression tests for each finding (five tests plus a REPLACE case in `test_sql_guards`) failed at `e6feae5` for the intended reason and pass now; the upgrade test covers 0028 forward and back.
+
+**Review round 2 (Sol, at `a380766`):** BLOCKED 98/100. All five round-1 findings were confirmed closed, findings 1 and 2 with cross-process probes. Sol measured an 8 MiB append at 10 ms and a finalize at 61 ms under the write lock, which is no availability blocker on local disk. One new P2: the cursor sweep listed and sorted every upload directory before applying its entry budget or deadline (1,200 entries read under a 1,024 cap; a 50 ms deadline took 1.26 s). Fixed: listings stream through a bounded heap under a per-pass read budget, and the deadline is checked during reads. A directory larger than the budget yields the smallest tokens of the part read; at most `MAX_FILES` of a repository's files are live, so each pass still deletes garbage until the directory fits. `test_a_sweep_stops_reading_at_its_deadline` failed at `a380766` (0.64 s against 0.3 s), and `test_a_sweep_reads_a_bounded_part_of_large_directories` needs the new read budget. Per the two-round limit, the fix is verified by these tests and the full suite (558 passed, 28 skipped) instead of a third review. Item 32 is closed.
 
 ### Decisions and evidence
 

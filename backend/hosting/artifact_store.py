@@ -7,6 +7,7 @@ serializes them with each other and with abandonment.
 """
 
 import hashlib
+import heapq
 import os
 import re
 import secrets
@@ -35,6 +36,8 @@ ARCHIVE_ENTRIES = 4096
 ARCHIVE_BYTES = 256 * 1024**2
 # Directory entries one orphan sweep may examine; a cursor carries the walk to the next pass.
 SWEEP_ENTRIES = 1024
+# Directory entries one sweep may read, so listing stays bounded however large a directory grows.
+SWEEP_SCAN = 16 * SWEEP_ENTRIES
 _TOKEN = re.compile("[0-9a-f]{32}")
 _FORBIDDEN_NAME = re.compile(r'["*/:<>?\\|\x00-\x1f\x7f]')
 
@@ -546,17 +549,62 @@ def reconcile(*, repo=None, limit=PURGE_BATCH, deadline=None):
     return done
 
 
-def _sweep_order(repo):
-    """(repository, area) directories in a stable order: numeric repository, then area."""
-    if repo is not None:
-        names = [str(repo.pk)]
-    else:
-        try:
-            with os.scandir(_private_dir()) as listing:
-                names = sorted((e.name for e in listing if e.name.isdigit()), key=int)
-        except OSError:
-            return []
-    return [(name, area) for name in names for area in ("actions", "staging")]
+_AREAS = ("actions", "staging")
+_REPO = re.compile("[1-9][0-9]{0,18}")
+
+
+class _Scan:
+    """Directory entries one sweep may still read, and whether reading stopped early."""
+
+    def __init__(self, budget):
+        self.left = SWEEP_SCAN
+        self.budget = budget
+        self.stopped = False
+
+    def names(self, directory, pattern):
+        with os.scandir(directory) as listing:
+            for entry in listing:
+                if self.left <= 0 or (self.left % 64 == 0 and not self.budget()):
+                    self.stopped = True
+                    return
+                self.left -= 1
+                if pattern.fullmatch(entry.name):
+                    yield entry.name
+
+
+def _smallest(scan, directory, pattern, key, after, count):
+    """At most `count` names in `directory` sorted by `key`, all after `after`, reading through
+    `scan` so memory stays within `count` and reading within the pass's entry budget. When the
+    budget stops the read early, the names are the smallest of the part read."""
+    try:
+        return heapq.nsmallest(
+            count, (n for n in scan.names(directory, pattern) if key(n) > after), key=key
+        )
+    except OSError:
+        return []
+
+
+def _directories(repo, scan, start):
+    """(repository, area index, token after) from `start` onwards, wrapping once to the beginning.
+    Repository directories are listed through `scan` in batches, never all at once."""
+    for lap_start in (start, (0, 0, "")):
+        repo_after = lap_start[0] - 1
+        while not scan.stopped:
+            if repo is not None:
+                ids = [repo.pk] if repo.pk > repo_after else []
+            else:
+                ids = _smallest(scan, _private_dir(), _REPO, int, repo_after, 64)
+                ids = [int(name) for name in ids]
+            if not ids:
+                break
+            for repo_id in ids:
+                for index in range(len(_AREAS)):
+                    if (repo_id, index) >= lap_start[:2]:
+                        after = lap_start[2] if (repo_id, index) == lap_start[:2] else ""
+                        yield repo_id, index, after
+            repo_after = ids[-1]
+            if repo is not None:
+                break
 
 
 def _cursor_path(repo):
@@ -568,52 +616,59 @@ def _cursor_path(repo):
 def _read_cursor(repo):
     try:
         repo_id, area, name = _cursor_path(repo).read_text().split("\n")[:3]
-        return (int(repo_id), area, name)
+        if area not in _AREAS or not (name == "" or _TOKEN.fullmatch(name)):
+            return None
+        return (int(repo_id), _AREAS.index(area), name)
     except (OSError, ValueError):
         return None
 
 
 def _sweep(repo, limit, budget):
-    """Delete files that no open upload or live artifact owns, examining at most SWEEP_ENTRIES
-    entries. A cursor file records the last entry examined, so successive passes walk every
-    directory in order instead of rescanning the same prefix."""
-    order = _sweep_order(repo)
-    if not order:
-        return 0
-    cursor = _read_cursor(repo)
-    entries = []
-    for name, area in order:
-        try:
-            directory = _private_dir(name, area)
-            with os.scandir(directory) as listing:
-                tokens = sorted(e.name for e in listing if _TOKEN.fullmatch(e.name))
-        except OSError:
-            continue
-        entries.extend((int(name), area, token, directory) for token in tokens)
-    if not entries:
-        return 0
-    start = 0
-    if cursor is not None:
-        start = next((i for i, e in enumerate(entries) if e[:3] > cursor), 0)
-    batch = (entries[start:] + entries[:start])[:SWEEP_ENTRIES]
-    removed, examined = 0, None
-    for offset in range(0, len(batch), 512):
-        chunk = batch[offset : offset + 512]
-        states = dict(
-            ArtifactReservation.objects.filter(token__in=[e[2] for e in chunk]).values_list("token", "state")
-        )
-        for repo_id, area, token, directory in chunk:
-            if removed >= limit or not budget():
+    """Delete files that no open upload or live artifact owns.
+
+    One pass examines at most SWEEP_ENTRIES files and reads at most SWEEP_SCAN directory entries,
+    checking the deadline while it reads. A cursor file records the last file examined, so the
+    next pass continues after it in (repository, area, token) order and wraps at the end. A
+    directory larger than the read budget yields the smallest tokens of the part read; at most
+    MAX_FILES of a repository's files are live, so that part always holds garbage to delete and
+    the directory shrinks until it fits.
+    """
+    scan = _Scan(budget)
+    start = _read_cursor(repo) or (0, 0, "")
+    left, removed, examined = SWEEP_ENTRIES, 0, None
+    try:
+        for repo_id, index, after in _directories(repo, scan, start):
+            if left <= 0 or removed >= limit or not budget():
                 break
-            examined = (repo_id, area, token)
-            state = states.get(token)
-            if state == "open" or (state == "finalized" and area == "actions"):
-                continue
+            area = _AREAS[index]
             try:
-                _unlink(directory / token)
-                removed += 1
+                directory = _private_dir(str(repo_id), area)
             except OSError:
                 continue
+            tokens = _smallest(scan, directory, _TOKEN, str, after, left)
+            states = {
+                token: "purged" if purged else state
+                for token, state, purged in ArtifactReservation.objects.filter(token__in=tokens).values_list(
+                    "token", "state", "artifact__purged"
+                )
+            }
+            for token in tokens:
+                if removed >= limit or not budget():
+                    break
+                left -= 1
+                examined = (repo_id, area, token)
+                state = states.get(token)
+                if state == "open" or (state == "finalized" and area == "actions"):
+                    continue
+                try:
+                    _unlink(directory / token)
+                    removed += 1
+                except OSError:
+                    continue
+            if scan.stopped:
+                break
+    except OSError:
+        pass
     if examined is not None:
         try:
             cursor_file = _cursor_path(repo)
