@@ -434,3 +434,77 @@ jobs:
             resp.json(),
             {"code": "actions_unsupported", "detail": "workflow-level concurrency in a called workflow is not supported yet"},
         )
+
+    # Review round 2 (Sol, at 0132dc0).
+
+    BIG_LEAF = """name: Big leaf
+on:
+  workflow_call:
+    outputs:
+      large:
+        value: ${{ format('{0}{0}', jobs.only.outputs.v) }}
+jobs:
+  only:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.s.outputs.v }}
+    steps:
+      - id: s
+        run: echo value
+"""
+
+    def test_a_quoted_jobs_reference_does_not_read_nested_outputs(self):
+        outer = """name: Outer
+on:
+  workflow_call:
+    outputs:
+      tag:
+        value: ${{ 'jobs.inner' }}
+jobs:
+  inner:
+    uses: ./.github/workflows/leaf.yml
+"""
+        after = "  after:\n    needs: first\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo after\n"
+        pol, commit = self.approved(
+            {
+                ".github/workflows/main.yml": caller("  first:\n    uses: ./.github/workflows/outer.yml\n", extra_jobs=after),
+                ".github/workflows/outer.yml": outer,
+                ".github/workflows/leaf.yml": self.BIG_LEAF,
+            },
+            "main.yml",
+        )
+        attempt = self.dispatched(pol, commit)
+        self.finish("r2-literal", job_outputs={"v": "x" * (900 * 1024)})
+        after = self.rows(attempt, "after")[0]
+        self.assertEqual(after.status, "waiting", after.reason)
+        self.assertEqual(after.plan["needs"]["first"]["outputs"], {"tag": "jobs.inner"})
+
+    def test_referenced_members_ignore_literals_and_properties(self):
+        members = actions_graph._referenced_members
+        self.assertEqual(members({"a": "${{ 'jobs.inner' }}", "b": "jobs.plain ${{ github.jobs.x }}"}), set())
+        self.assertEqual(members({"a": "${{ format('it''s jobs.x', jobs.Only.outputs.v) }}"}), {"only"})
+        self.assertEqual(members({"a": "${{ '}}' }}-${{ jobs . my-job .outputs.v }}"}), {"my-job"})
+        self.assertIsNone(members({"a": "${{ toJSON(jobs) }}"}))
+        self.assertIsNone(members({"a": "${{ jobs['a'] }}"}))
+
+    def test_a_call_checks_the_size_of_its_evaluated_needs(self):
+        producer = self.BIG_LEAF.replace("format('{0}{0}', jobs.only.outputs.v)", "jobs.only.outputs.v")
+        consumer = "on:\n  workflow_call:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo consumer\n"
+        root = caller(
+            "  a:\n    uses: ./.github/workflows/leaf.yml\n  b:\n    uses: ./.github/workflows/leaf.yml\n"
+            "  after:\n    needs: [a, b]\n    uses: ./.github/workflows/consumer.yml\n"
+        )
+        pol, commit = self.approved(
+            {
+                ".github/workflows/main.yml": root,
+                ".github/workflows/leaf.yml": producer,
+                ".github/workflows/consumer.yml": consumer,
+            },
+            "main.yml",
+        )
+        attempt = self.dispatched(pol, commit)
+        self.finish("r2-cap-a", job_outputs={"v": "x" * (600 * 1024)})
+        self.finish("r2-cap-b", job_outputs={"v": "y" * (600 * 1024)})
+        decided = self.instances(attempt)["after"]
+        self.assertEqual((decided[0], decided[2]), (False, "needs_outputs_too_large"))
+        self.assertEqual(self.rows(attempt, "after/run")[0].reason, "needs_outputs_too_large")

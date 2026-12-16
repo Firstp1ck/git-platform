@@ -382,18 +382,45 @@ def _local_needs(node):
     return node.get("local_needs") or {n: n for n in node["needs"]}
 
 
-_JOBS_REFERENCE = re.compile(r"\bjobs\b(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*))?", re.IGNORECASE)
+# `jobs` as a context name: not a property (`x.jobs`) or part of a longer identifier.
+_JOBS_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_.-])jobs(?![A-Za-z0-9_-])(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*))?", re.IGNORECASE
+)
+
+
+def _expression_code(text):
+    """The `${{ }}` bodies of a value, with string literals blanked out.
+
+    Text outside `${{ }}` is literal, and so is a quoted string inside one ('' escapes a quote);
+    neither reads a context. An unterminated expression keeps the rest of the text.
+    """
+    parts, i = [], 0
+    while (start := text.find("${{", i)) != -1:
+        j = start + 3
+        while j < len(text) and not text.startswith("}}", j):
+            if text[j] == "'":
+                j += 1
+                while j < len(text) and not (text[j] == "'" and text[j + 1 : j + 2] != "'"):
+                    j += 2 if text[j] == "'" else 1
+                parts.append(" ")
+            else:
+                parts.append(text[j])
+            j += 1
+        parts.append(" ")
+        i = j + 2
+    return "".join(parts)
 
 
 def _referenced_members(exprs):
     """Lower-cased member names that `workflow_call` output expressions read as `jobs.<name>`,
     or None when one names `jobs` any other way (`jobs[...]`, `toJSON(jobs)`) and may read all.
 
-    Property names compare case-insensitively upstream. A false match only sends more data.
+    Property names compare case-insensitively upstream. A false match sends more data and, when
+    that member's outputs are too large, fails the call, so literals and plain text never match.
     """
     names = set()
     for text in exprs.values():
-        for match in _JOBS_REFERENCE.finditer(str(text)):
+        for match in _JOBS_REFERENCE.finditer(_expression_code(str(text))):
             if match.group(1) is None:
                 return None
             names.add(match.group(1).lower())
@@ -744,7 +771,19 @@ def _materialize(graph, rows_by_template, ready, report, outputs_by_job, instanc
     made = 0
     for job_id in ready:
         if job_id not in graph.templates:
-            inserted = _decide_call(graph, job_id, results.get(job_id), now)
+            result = results.get(job_id)
+            node = _node(graph, job_id)
+            # plan_batch cannot size call producers before evaluation, so the evaluated needs of a
+            # call get the same bound as a job's.
+            by_key = _needs_context(graph, node["needs"], rows_by_template, outputs_by_job, call_outputs)
+            if _result_error(result) is None and _size(
+                {name: by_key[key] for name, key in _local_needs(node).items()}
+            ) > MAX_NEEDS_CONTEXT_BYTES:
+                result = {"error": {
+                    "code": "needs_outputs_too_large",
+                    "reason": f"The outputs this call needs exceed {MAX_NEEDS_CONTEXT_BYTES} bytes.",
+                }}
+            inserted = _decide_call(graph, job_id, result, now)
             total += inserted
             unrowed -= inserted
             made += 1
