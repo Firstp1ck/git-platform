@@ -799,6 +799,24 @@ class EgressGatewayHeadTests(SimpleTestCase):
         self.assertGreater(int(headers["content-length"]), 0)
 
 
+class SignedUrlRewriteTests(SimpleTestCase):
+    def test_artifact_and_cache_transfer_urls_point_at_the_gateway(self):
+        gw = actions_runtime.JobEgressGateway("http://control:8000")
+        own = "http://127.0.0.1:4000"
+        query = "?sp=w&se=1&sig=" + "a" * 64
+        body = json.dumps(
+            {
+                "signed_upload_url": "http://control:8000/_actions/runtime/cache/" + "c" * 32 + query,
+                "signed_url": "http://other-spelling/_actions/runtime/blob/" + "b" * 32 + query,
+                "signed_download_url": "http://control:8000/elsewhere/x",
+            }
+        ).encode()
+        rewritten = json.loads(gw.local_blob_urls(body, own))
+        self.assertEqual(rewritten["signed_upload_url"], own + "/_actions/runtime/cache/" + "c" * 32 + query)
+        self.assertEqual(rewritten["signed_url"], own + "/_actions/runtime/blob/" + "b" * 32 + query)
+        self.assertEqual(rewritten["signed_download_url"], "http://control:8000/elsewhere/x")
+
+
 class WorkflowCommandProcessorBoundsTests(SimpleTestCase):
     MATCHER = json.dumps(
         {
@@ -979,8 +997,8 @@ jobs:
           const token = process.env.ACTIONS_RUNTIME_TOKEN;
           const [, run, job] = JSON.parse(Buffer.from(token.split(".")[1], "base64url")).scp.split(":");
           const ids = {{workflow_run_backend_id: run, workflow_job_run_backend_id: job}};
-          const rpc = async (method, body) => {{
-            const url = new URL("/twirp/github.actions.results.api.v1.ArtifactService/" + method, process.env.ACTIONS_RESULTS_URL);
+          const rpc = async (method, body, service = "ArtifactService") => {{
+            const url = new URL("/twirp/github.actions.results.api.v1." + service + "/" + method, process.env.ACTIONS_RESULTS_URL);
             const r = await fetch(url, {{method: "POST", headers: {{"Content-Type": "application/json", Authorization: "Bearer " + token}}, body: JSON.stringify(body)}});
             if (!r.ok) throw new Error(method + " " + r.status + " " + (await r.text()));
             return r.json();
@@ -999,6 +1017,11 @@ jobs:
             console.log("ARTIFACT_E2E put=" + put.status + " listed=" + listed.artifacts.length +
               " upload_origin=" + (new URL(created.signed_upload_url).origin === origin) +
               " head=" + head.status + ":" + head.headers.get("content-length") + " same=" + got.equals(zip));
+            // A dispatch run has no branch or tag: it may look caches up but not save them.
+            const version = crypto.createHash("sha256").update("e2e").digest("hex");
+            const miss = await rpc("GetCacheEntryDownloadURL", {{key: "e2e", restore_keys: ["e2"], version}}, "CacheService");
+            const save = await rpc("CreateCacheEntry", {{key: "e2e", version}}, "CacheService");
+            console.log("CACHE_E2E v2=" + process.env.ACTIONS_CACHE_SERVICE_V2 + " lookup=" + miss.ok + " save=" + save.ok);
           }})().catch((e) => {{ console.log("ARTIFACT_E2E_ERROR=" + e.message); process.exit(1); }});
           JS
 '''.replace("__CO4__", co4_commit).replace("__LIFE__", life_commit)
@@ -1238,6 +1261,7 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             self.assertIn(
                 "ARTIFACT_E2E put=201 listed=1 upload_origin=true head=200:22 same=true", combined_logs
             )
+            self.assertIn("CACHE_E2E v2=True lookup=false save=false", combined_logs)
             self.assertIn("PHASE=pre", combined_logs)
             self.assertIn("PHASE=main state=ready_42", combined_logs)
             self.assertIn("PHASE=post state=done_99 stdout_state=via_stdout", combined_logs)

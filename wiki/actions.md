@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-2`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m6-3`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 | `graph.concurrency` | `limited` | Workflow- and job-level `concurrency` groups per repository, compared case-insensitively, with `cancel-in-progress` and `queue: single` or `queue: max`. Limits: 400 characters per group, 100 pending entries per `max` queue, 6 hours pending. Groups on reusable workflow call jobs are not yet supported. | M5 |
 | `graph.reusable_workflows` | `limited` | Local reusable workflows (`./.github/workflows/…` at the run's commit) with typed `with:` inputs and `workflow_call` outputs, nested up to 10 levels. Called jobs run in the caller's run and count toward its 256-job limit together with the calls. A called job's token permissions are capped by the calling job's instead of being refused. A call's evaluated outputs are capped at 1 MiB. Remote reusable workflows, `secrets:`, matrices on call jobs and workflow-level `concurrency` in a called workflow are not yet supported. | M5 |
 | `execution.containers_and_services` | `unsupported` | Container actions, service containers, and privileged operations are deferred to M2/M5. | M5 |
-| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 service and signed transfers and passes protocol tests; the original actions have not yet run against it in a guest, and the cache service is not connected. | M6 |
+| `transfers.artifacts_and_cache` | `unsupported` | Artifact v4/v5 and cache v2 passed against the M0 local double. The server implements the artifact v4 and cache v2 services and their signed transfers and passes protocol tests; the original actions have not yet run against them in a guest. | M6 |
 | `security.secrets_environments_oidc` | `unsupported` | Encrypted secrets, protected environments, and OIDC start in M7. | M7 |
 | `checks.required_and_forks` | `unsupported` | Required Actions checks, fork isolation, and merge queue support start in M8. | M8 |
 | `runners.windows_and_macos` | `unsupported` | No native Windows or macOS pools are enrolled. | M9 |
@@ -102,3 +102,15 @@ Actions artifacts use the same private store as [native workflow artifacts](runs
 - An artifact name is unique among a run attempt's open uploads and stored artifacts. `overwrite: true` deletes the job's own artifact first; a job cannot delete another job's artifact. A refused archive keeps the upload open so it can be abandoned.
 - A job can list and download its own artifacts and those of the jobs it needs, directly or through other needed jobs, including jobs a rerun reused. Matrix cells of the same job do not read each other's artifacts. A newer attempt's artifact hides an older one with the same name. Download URLs expire after 10 minutes and accept one byte range. Access across runs is not available yet.
 - The reconciler closes uploads that expired (after six hours) or whose job stopped running, and deletes files that no upload or artifact owns. Actions artifacts expire with native ones.
+
+### Dependency caches
+
+`actions/cache` v4 and later save and restore through the cache service v2 that the server implements. The executor sets `ACTIONS_CACHE_SERVICE_V2`. Protocol tests replay the pinned client's requests; the original actions have not yet run against the service in a guest. The client uses service v2 only when `GITHUB_SERVER_URL` names `github.com`, a `*.ghe.com` host or a `*.localhost` host. With any other origin it falls back to service v1, which the server refuses.
+
+- An entry belongs to one repository and one scope: the run's branch or tag, or `refs/pull/<n>/merge` for a pull request. A lookup searches the job's own scope, then the pull request's base branch, then the default branch. Within a scope it tries the exact key, then the key as a prefix, then each restore key as a prefix, and takes the newest entry of the same version. Keys are case-sensitive.
+- Runs for `push`, `schedule`, `workflow_dispatch`, `repository_dispatch`, `create`, `release` and `pull_request` save to their own scope. Other events, such as comments, reviews and `workflow_run`, act on untrusted input: they restore but do not save. A dispatched run has no recorded branch yet, so it restores from the default branch and does not save.
+- The first job to save a key and version in a scope wins. A later save of the same key and version is skipped with a warning in the job log.
+- An entry holds at most 64 MiB, the server's request limit, because the client uploads archives of up to 128 MiB in a single request. Each repository has a 1 GiB budget (`GIT_PLATFORM_ACTIONS_CACHE_BYTES`) and at most 512 entries, and `GIT_PLATFORM_ACTIONS_CACHE_TOTAL_BYTES` (default 8 GiB) caps all repositories together. An upload in progress counts at the full entry limit. To make room, a save evicts the least recently used entries, skipping any restored in the last 10 minutes; if that is not enough, the save is skipped with a warning.
+- A download checks the archive's SHA-256 digest before sending it. A damaged or missing archive is removed; the restore fails with a warning and the job continues without the cache. A download already in progress completes even if its entry is evicted.
+- Entries not restored for 7 days expire. The reconciler closes uploads whose job stopped or that are older than six hours, and deletes files that no entry owns.
+- A request to cache service v1 (`_apis/artifactcache`) is refused with `actions_cache_legacy_protocol` and fails the job.

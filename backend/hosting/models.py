@@ -821,6 +821,51 @@ class ArtifactReservation(models.Model):
         indexes = [models.Index(fields=["state", "expires_at"])]
 
 
+CACHE_ENTRY_STATES = ("open", "finalized", "abandoned", "evicted")
+
+
+class CacheEntry(models.Model):
+    """One Actions dependency cache entry: an archive saved under a key and version in one scope
+    (a branch, tag or pull request merge ref) of a repository. The first writer of a live key and
+    version wins; a finalized entry is immutable apart from its last use. The token names the
+    private file; no client key reaches a path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    scope = models.CharField(max_length=255)
+    key = models.CharField(max_length=512)
+    version = models.CharField(max_length=64)
+    token = models.CharField(max_length=32, unique=True)
+    state = models.CharField(max_length=16, default="open", choices=[(s, s) for s in CACHE_ENTRY_STATES])
+    size = models.PositiveIntegerField(null=True)
+    sha256 = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField()
+    # The upload deadline of an open entry.
+    expires_at = models.DateTimeField()
+    finalized_at = models.DateTimeField(null=True)
+    used_at = models.DateTimeField(null=True)
+    closed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "scope", "key", "version"],
+                condition=Q(state__in=("open", "finalized")),
+                name="cache_entry_live",
+            ),
+            models.CheckConstraint(condition=Q(state__in=CACHE_ENTRY_STATES), name="cache_entry_state"),
+            models.CheckConstraint(
+                condition=Q(state__in=("open", "finalized"), closed_at__isnull=True)
+                | Q(state__in=("abandoned", "evicted"), closed_at__isnull=False),
+                name="cache_entry_closed",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "scope", "version", "state"]),
+            models.Index(fields=["state", "used_at"]),
+        ]
+
+
 class DispatchReceipt(models.Model):
     token = models.ForeignKey(DispatchToken, on_delete=models.PROTECT)
     request_id = models.UUIDField()

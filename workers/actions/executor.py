@@ -315,6 +315,8 @@ def execute_claimed_job(
                 env_map["GITHUB_GRAPHQL_URL"] = github_ctx["graphql_url"]
                 env_map["ACTIONS_RUNTIME_URL"] = f"{base_origin}/_actions/runtime/"
                 env_map["ACTIONS_RESULTS_URL"] = f"{base_origin}/_actions/runtime/"
+                # The cache client chooses service v2 only with this flag and a non-GHES server URL.
+                env_map["ACTIONS_CACHE_SERVICE_V2"] = "True"
                 if runtime_token:
                     env_map["ACTIONS_RUNTIME_TOKEN"] = runtime_token
                 if gateway_url:

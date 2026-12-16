@@ -976,3 +976,21 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"Cannot reverse 0029_actions_m6_artifact_rpc", result.stderr)
             self.assertEqual(list(db.iterdump()), before_refusal)
+
+    def test_actions_m6_cache_roundtrip(self):
+        self.migrate("hosting", "0029")
+        with closing(sqlite3.connect(self.database)) as db:
+
+            def schema():
+                return set(db.execute("SELECT type,name,sql FROM sqlite_master WHERE tbl_name='hosting_cacheentry'"))
+
+            self.assertEqual(schema(), set())
+            self.migrate("hosting", "0030")
+            names = {name for _type, name, _sql in schema()}
+            self.assertLessEqual(
+                {"cache_entry_insert", "cache_entry_transition", "cache_entry_keep", "cache_entry_live"}, names
+            )
+            # Caches are disposable: the downgrade drops the table, its index and triggers.
+            self.migrate("hosting", "0029")
+            self.assertEqual(schema(), set())
+            self.migrate("hosting", "0030")

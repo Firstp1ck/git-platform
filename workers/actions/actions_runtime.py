@@ -34,6 +34,7 @@ RELAYED_HEADERS = frozenset((
     "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
     "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
 ))
+TRANSFER_PREFIXES = ("/_actions/runtime/blob/", "/_actions/runtime/cache/")
 SIGNED_URL_FIELDS = ("signed_upload_url", "signed_url", "signed_download_url")
 WORKFLOW_CMD_RE = re.compile(r"^\s*::([^:]+)::(.*)$")
 # Workflow-supplied problem-matcher regexes run in a separate, killable process so a pathological
@@ -623,8 +624,8 @@ class JobEgressGateway:
         for field in SIGNED_URL_FIELDS:
             value = payload.get(field)
             parsed = urlparse(value) if isinstance(value, str) else None
-            # Only the control plane's own blob route is rewritten, whatever host spelling it used.
-            if parsed and parsed.scheme in ("http", "https") and parsed.path.startswith("/_actions/runtime/blob/"):
+            # Only the control plane's own transfer routes are rewritten, whatever host spelling it used.
+            if parsed and parsed.scheme in ("http", "https") and parsed.path.startswith(TRANSFER_PREFIXES):
                 payload[field] = own_origin + parsed.path + (f"?{parsed.query}" if parsed.query else "")
                 changed = True
         return json.dumps(payload).encode("utf-8") if changed else body

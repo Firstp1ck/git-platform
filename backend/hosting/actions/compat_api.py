@@ -756,6 +756,17 @@ def runtime_unsupported(request, rest=""):
         grant = grants.authenticate_grant(request, kind=grants.runtime_kind(request))
     except Problem as err:
         return _gh_error(err.status, err.code, err.detail)
+    if rest.startswith("_apis/artifactcache"):
+        # Cache service v1 would otherwise read as a miss; the recorded failure fails the job.
+        return _gh_error(
+            501,
+            "actions_cache_legacy_protocol",
+            "Cache service v1 (_apis/artifactcache) is not supported; use actions/cache v4 or later, "
+            "which uses cache service v2.",
+            grant=grant,
+            surface="runtime",
+            request=request,
+        )
     return _gh_error(
         501,
         "actions_runtime_unsupported",

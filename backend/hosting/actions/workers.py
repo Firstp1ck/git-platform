@@ -27,7 +27,7 @@ from ..models import (
     ActionSupervisor,
     JobAttempt,
 )
-from . import admission, concurrency, graph, grants, validator
+from . import admission, cache_store, concurrency, graph, grants, validator
 
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -713,7 +713,7 @@ def heartbeat(supervisor, claim_id, *, message_id):
 
 def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONCILE_SECONDS):
     """Fence expired leases/deadlines, quarantine unverified resources, timeout stale waits, purge expired logs,
-    and close abandoned artifact uploads.
+    close abandoned artifact uploads, and expire and collect dependency caches.
 
     Runs safely even when `settings.ACTIONS_ENABLED` is False, bounded by at most
     32 operations and 30 seconds per invocation.
@@ -726,6 +726,7 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
         "timed_out_waiting": 0,
         "purged_log_chunks": 0,
         "artifact_uploads": 0,
+        "cache_entries": 0,
         "advanced_graphs": 0,
         "concurrency_slots": 0,
         "operations": 0,
@@ -934,6 +935,11 @@ def reconcile(*, repo=None, limit=MAX_RECONCILE_OPS, deadline_seconds=MAX_RECONC
     if _has_budget():
         done = artifact_store.reconcile(repo=repo, limit=limit - summary["operations"], deadline=deadline)
         summary["artifact_uploads"] += done
+        summary["operations"] += done
+
+    if _has_budget():
+        done = cache_store.reconcile(repo=repo, limit=limit - summary["operations"], deadline=deadline)
+        summary["cache_entries"] += done
         summary["operations"] += done
 
     # Create jobs whose needs settled while the evaluator was unavailable, or after timeouts above.

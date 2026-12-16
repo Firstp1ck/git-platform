@@ -68,9 +68,11 @@ class PrivateOrigin:
             response = invalid().response()
         else:
             api_limit = UPLOAD_LIMIT if binary_post(request) else JSON_LIMIT
-            # Signed artifact transfers carry up to one artifact file; other runtime calls are JSON.
+            # Signed artifact transfers carry up to one artifact file and cache transfers one
+            # archive, which the cache store bounds; other runtime calls are JSON.
             is_blob = request.path.startswith("/_actions/runtime/blob/")
-            is_compat_json = not is_blob and request.path.startswith(
+            is_archive = request.path.startswith("/_actions/runtime/cache/")
+            is_compat_json = not (is_blob or is_archive) and request.path.startswith(
                 ("/_actions/api/", "/_actions/graphql", "/_actions/runtime/", "/twirp/")
             )
             if not valid_origin(request, origin):

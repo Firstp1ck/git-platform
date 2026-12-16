@@ -402,7 +402,7 @@ class ArtifactRpcTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         )
         self.assertEqual(prefixed.status_code, 501)
         unsupported = self.client.post(
-            "/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
+            "/twirp/github.actions.results.api.v1.UnknownService/GetSomething",
             data="{}",
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {token}",

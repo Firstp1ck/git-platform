@@ -95,6 +95,12 @@ ARTIFACT_BYTES = int(os.environ.get("GIT_PLATFORM_ARTIFACT_BYTES", 128 * 1024**2
 if not 1 <= ARTIFACT_DAYS <= 365 or not 1 <= ARTIFACT_BYTES <= 2**40:
     raise RuntimeError("Use 1–365 days and a positive artifact quota of at most 1 TiB.")
 
+# Actions dependency caches: a budget per repository and a high-water mark across all of them.
+ACTIONS_CACHE_BYTES = int(os.environ.get("GIT_PLATFORM_ACTIONS_CACHE_BYTES", 1024**3))
+ACTIONS_CACHE_TOTAL_BYTES = int(os.environ.get("GIT_PLATFORM_ACTIONS_CACHE_TOTAL_BYTES", 8 * 1024**3))
+if not 1 <= ACTIONS_CACHE_BYTES <= 2**40 or not 1 <= ACTIONS_CACHE_TOTAL_BYTES <= 2**42:
+    raise RuntimeError("Use positive Actions cache budgets of at most 1 TiB per repository and 4 TiB in total.")
+
 # Actions execution stays disabled independently of the native GIT_PLATFORM_RUNNER toggle.
 ACTIONS_ENABLED = os.environ.get("GIT_PLATFORM_ACTIONS_ENABLED") == "1"
 ACTIONS_LOG_DAYS = int(os.environ.get("GIT_PLATFORM_ACTIONS_LOG_DAYS", "30"))

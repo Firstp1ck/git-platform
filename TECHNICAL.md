@@ -350,6 +350,14 @@ first. The artifact service is served at `/twirp/` and signed transfers
 under `/_actions/runtime/blob/`; blob bodies may reach the 8 MiB file
 limit instead of the 1 MiB request limit. Reversing 0029 is refused
 while any artifact reservation exists.
+Migration 0030 adds the Actions dependency cache. Archives live under
+`caches/<repository>/entries/` and uploads in progress under
+`caches/<repository>/incoming/`, both private; `sweep-cursor` files
+under `caches/` record where the sweep of unowned files stopped. The
+cache service is served at `/twirp/` and signed transfers under
+`/_actions/runtime/cache/`, whose bodies may reach the 64 MiB request
+limit. Caches are disposable: reversing 0030 drops the table, after
+which the `caches` directory can be deleted.
 
 ### Recover interrupted jobs
 

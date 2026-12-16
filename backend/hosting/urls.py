@@ -1,3 +1,5 @@
+import re
+
 from django.urls import path, re_path
 
 from . import (
@@ -27,7 +29,8 @@ from . import (
     transport,
 )
 from .access import SLUG
-from .actions import artifact_rpc
+from .actions import artifact_rpc, cache_rpc
+from .actions import twirp as actions_twirp
 from .actions import compat_api as actions_compat
 from .actions import git_compat as actions_git
 from .actions import views as actions
@@ -298,11 +301,14 @@ urlpatterns = [
         actions_compat.runtime_bundle_download,
     ),
     re_path(r"^_actions/runtime/blob/(?P<token>[0-9a-f]{32})\Z", artifact_rpc.blob),
+    re_path(r"^_actions/runtime/cache/(?P<token>[0-9a-f]{32})\Z", cache_rpc.archive),
     re_path(r"^_actions/runtime/(?P<rest>.*)\Z", actions_compat.runtime_unsupported),
     # The results clients resolve `/twirp/...` against ACTIONS_RESULTS_URL, so the path is absolute.
+    re_path(rf"^twirp/{re.escape(artifact_rpc.SERVICE)}/(?P<method>[A-Za-z0-9_]{{1,64}})\Z", artifact_rpc.twirp),
+    re_path(rf"^twirp/{re.escape(cache_rpc.SERVICE)}/(?P<method>[A-Za-z0-9_]{{1,64}})\Z", cache_rpc.twirp),
     re_path(
         r"^twirp/(?P<service>[A-Za-z0-9_.]{1,128})/(?P<method>[A-Za-z0-9_]{1,64})\Z",
-        artifact_rpc.twirp,
+        actions_twirp.unknown,
     ),
     path("assets/<path:asset>", http.web),
     re_path(r"^(?!(?:api|assets|git|_actions|twirp)(?:/|$)).*\Z", http.web),

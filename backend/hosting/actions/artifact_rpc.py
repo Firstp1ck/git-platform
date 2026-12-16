@@ -17,12 +17,11 @@ a download URL cannot upload and an expired URL is refused. Each transfer rechec
 artifact it names.
 """
 
-import json
 import re
 from datetime import timedelta
 from xml.sax.saxutils import escape
 
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.csrf import csrf_exempt
@@ -30,7 +29,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .. import artifact_store
 from ..errors import JSON_LIMIT, Problem, invalid
 from ..models import ActionAttemptGraph, ActionJob, ArtifactReservation, RunArtifact
-from . import grants
+from . import twirp as rpc
 from .graph import graph_calls
 
 SERVICE = "github.actions.results.api.v1.ArtifactService"
@@ -39,75 +38,6 @@ _SIGNING_SALT = "hosting.actions.artifact_rpc.blob"
 _HASH = re.compile("sha256:([0-9a-f]{64})")
 _BLOCK_ENTRY = re.compile(r"<(Latest|Uncommitted|Committed)>([^<]{1,128})</\1>")
 _RANGE = re.compile(r"bytes=(?:([0-9]{1,10})-([0-9]{0,10})|-([0-9]{1,10}))")
-
-# Twirp error codes and their HTTP statuses (twirp spec v7).
-_TWIRP_STATUS = {
-    "invalid_argument": 400,
-    "malformed": 400,
-    "unauthenticated": 401,
-    "permission_denied": 403,
-    "bad_route": 404,
-    "not_found": 404,
-    "already_exists": 409,
-    "failed_precondition": 412,
-    "resource_exhausted": 429,
-    "internal": 500,
-    "unimplemented": 501,
-    "unavailable": 503,
-}
-
-
-def _twirp_error(code, msg, reason=None):
-    body = {"code": code, "msg": msg}
-    if reason:
-        body["meta"] = {"reason": reason}
-    return JsonResponse(body, status=_TWIRP_STATUS[code])
-
-
-def _twirp_code(problem):
-    """The Twirp code for a store or grant Problem. Quota and closed uploads are not retried."""
-    if problem.code in _TWIRP_STATUS:
-        return problem.code
-    if problem.status == 409:
-        return "already_exists" if problem.code == "artifact_name_taken" else "failed_precondition"
-    return {
-        400: "invalid_argument",
-        401: "unauthenticated",
-        403: "permission_denied",
-        404: "not_found",
-        413: "invalid_argument",
-        429: "resource_exhausted",
-        503: "unavailable",
-    }.get(problem.status, "internal")
-
-
-def _body(request):
-    if request.content_type != "application/json":
-        raise Problem(400, "malformed", "Send the request as Twirp JSON.")
-    try:
-        body = json.loads(request.body)
-    except (ValueError, UnicodeDecodeError):
-        raise Problem(400, "malformed", "The request body is not valid JSON.") from None
-    if not isinstance(body, dict):
-        raise Problem(400, "malformed", "The request body must be a JSON object.")
-    return body
-
-
-def _value(body, key):
-    """A protojson field, unwrapping the `{"value": ...}` form of wrapper types."""
-    value = body.get(key)
-    if isinstance(value, dict) and set(value) == {"value"}:
-        value = value["value"]
-    return value
-
-
-def _decimal(value, field):
-    if type(value) is int and value >= 0:
-        return value
-    if isinstance(value, str) and re.fullmatch("0|[1-9][0-9]{0,18}", value):
-        return int(value)
-    raise invalid(f"Give {field} as a decimal number.")
-
 
 def _own_ids(job):
     return str(job.attempt.run_id), str(job.pk)
@@ -120,21 +50,22 @@ def _require_own(grant, body):
 
 
 def _name(body):
-    name = _value(body, "name")
+    name = rpc.value(body, "name")
     if not isinstance(name, str):
         raise invalid("Name the artifact.")
     return name
 
 
-def _signature(token, direction, expires):
+def _signature(token, direction, expires, salt):
     message = f"{token}:{direction}:{expires}"
-    return salted_hmac(_SIGNING_SALT, message, algorithm="sha256").hexdigest()
+    return salted_hmac(salt, message, algorithm="sha256").hexdigest()
 
 
-def _signed_url(request, token, direction, expires_at):
+def signed_url(request, token, direction, expires_at, *, route="blob", salt=_SIGNING_SALT):
+    """A transfer URL under `/_actions/runtime/<route>/` bound to `direction` and `expires_at`."""
     expires = int(expires_at.timestamp())
-    query = f"sp={direction}&se={expires}&sig={_signature(token, direction, expires)}"
-    return request.build_absolute_uri(f"/_actions/runtime/blob/{token}?{query}")
+    query = f"sp={direction}&se={expires}&sig={_signature(token, direction, expires, salt)}"
+    return request.build_absolute_uri(f"/_actions/runtime/{route}/{token}?{query}")
 
 
 def readable_jobs(job):
@@ -194,18 +125,18 @@ def create_artifact(request, grant, body):
     _require_own(grant, body)
     if body.get("version") != 4:
         raise invalid("Only artifact version 4 is supported.")
-    if _value(body, "mime_type") not in (None, "", "application/zip"):
+    if rpc.value(body, "mime_type") not in (None, "", "application/zip"):
         raise invalid("Only zip artifacts are supported.")
     # The request carries no size, so the upload holds the whole per-file limit until it finishes.
     reservation = artifact_store.reserve(grant.job, _name(body), artifact_store.FILE_LIMIT)
-    return {"ok": True, "signed_upload_url": _signed_url(request, reservation.token, "w", reservation.expires_at)}
+    return {"ok": True, "signed_upload_url": signed_url(request, reservation.token, "w", reservation.expires_at)}
 
 
 def finalize_artifact(request, grant, body):
     _require_own(grant, body)
     name = _name(body)
-    size = _decimal(_value(body, "size"), "size")
-    digest = _value(body, "hash")
+    size = rpc.decimal(rpc.value(body, "size"), "size")
+    digest = rpc.value(body, "hash")
     match = _HASH.fullmatch(digest) if isinstance(digest, str) else None
     if match is None:
         raise invalid("Give the hash as sha256:<lower-case hex>.")
@@ -218,10 +149,10 @@ def finalize_artifact(request, grant, body):
 
 def list_artifacts(request, grant, body):
     _require_own(grant, body)
-    name = _value(body, "name_filter")
-    wanted_id = _value(body, "id_filter")
+    name = rpc.value(body, "name_filter")
+    wanted_id = rpc.value(body, "id_filter")
     if wanted_id is not None:
-        wanted_id = _decimal(wanted_id, "id_filter")
+        wanted_id = rpc.decimal(wanted_id, "id_filter")
     rows = [
         row
         for row in _readable(grant.job)
@@ -237,7 +168,7 @@ def get_signed_artifact_url(request, grant, body):
         producer = row.reservation.job
         if row.filename == name and (str(producer.attempt.run_id), str(producer.pk)) == (run_id, job_id):
             expires_at = min(timezone.now() + DOWNLOAD_TTL, row.expires_at)
-            return {"signed_url": _signed_url(request, row.reservation.token, "r", expires_at)}
+            return {"signed_url": signed_url(request, row.reservation.token, "r", expires_at)}
     raise Problem(404, "artifact_not_found", "No artifact with this name is readable by this job.")
 
 
@@ -247,7 +178,7 @@ def delete_artifact(request, grant, body):
     return {"ok": True, "artifact_id": str(row.pk)}
 
 
-_METHODS = {
+METHODS = {
     "CreateArtifact": (create_artifact, "write"),
     "FinalizeArtifact": (finalize_artifact, "write"),
     "ListArtifacts": (list_artifacts, "read"),
@@ -257,23 +188,14 @@ _METHODS = {
 
 
 @csrf_exempt
-def twirp(request, service, method):
-    """Dispatch one Twirp JSON call. Unknown services and methods report `bad_route`."""
-    handler = _METHODS.get(method) if service == SERVICE else None
-    if handler is None or request.method != "POST":
-        return _twirp_error("bad_route", f"No route for {request.method} {service}/{method}.")
-    call, level = handler
-    try:
-        grant = grants.authenticate_grant(request, kind="runtime", required_scope="artifacts", required_level=level)
-        return JsonResponse(call(request, grant, _body(request)))
-    except Problem as err:
-        return _twirp_error(_twirp_code(err), err.detail, err.code)
+def twirp(request, method):
+    return rpc.serve(request, SERVICE, method, METHODS, "artifacts")
 
 
 # Blob transfers.
 
 
-def _blob_error(status, code, message):
+def blob_error(status, code, message):
     body = (
         '<?xml version="1.0" encoding="utf-8"?>'
         f"<Error><Code>{escape(code)}</Code><Message>{escape(message)}</Message></Error>"
@@ -283,13 +205,14 @@ def _blob_error(status, code, message):
     return response
 
 
-def _authorized(request, token):
+def authorized(request, token, *, salt=_SIGNING_SALT):
+    """The direction a signed transfer URL grants; raises 403 for a bad or expired signature."""
     direction, expires, signature = (request.GET.get(key, "") for key in ("sp", "se", "sig"))
     if (
         direction not in ("r", "w")
         or not re.fullmatch("[0-9]{1,12}", expires)
         or not re.fullmatch("[0-9a-f]{64}", signature)
-        or not constant_time_compare(signature, _signature(token, direction, int(expires)))
+        or not constant_time_compare(signature, _signature(token, direction, int(expires), salt))
     ):
         raise Problem(403, "AuthenticationFailed", "The signature is not valid for this blob.")
     if int(expires) <= timezone.now().timestamp():
@@ -334,33 +257,50 @@ def _download(request, reservation):
     if row is None:
         raise Problem(404, "BlobNotFound", "The artifact no longer exists.")
     data = artifact_store.content(row)
-    status, start, end = 200, 0, len(data)
+    span = byte_range(request, len(data))
+    if span is None:
+        return unsatisfiable(len(data))
+    response = HttpResponse(data[span[0] : span[1]] if request.method == "GET" else b"")
+    return describe(response, span, len(data), "application/zip", row.sha256)
+
+
+def byte_range(request, size):
+    """(start, end, ranged) for the bytes a GET or HEAD asks for: one Range, or the whole blob
+    without one. Returns None when the range is not satisfiable; raises 400 for any other form."""
     requested = request.headers.get("Range")
-    if requested:
-        match = _RANGE.fullmatch(requested.strip())
-        if match is None:
-            raise invalid("Request one byte range.")
-        if match.group(3) is not None:
-            # A suffix range names the last N bytes, all of them when N exceeds the size.
-            start, end = max(len(data) - int(match.group(3)), 0), len(data)
-            if int(match.group(3)) == 0:
-                start = len(data)
-        else:
-            start = int(match.group(1))
-            end = min(int(match.group(2)) + 1, len(data)) if match.group(2) else len(data)
-        if start >= len(data) or end <= start:
-            response = _blob_error(416, "InvalidRange", "The range is not satisfiable.")
-            response["Content-Range"] = f"bytes */{len(data)}"
-            return response
-        status = 206
-    response = HttpResponse(data[start:end] if request.method == "GET" else b"", status=status)
-    response["Content-Type"] = "application/zip"
+    if not requested:
+        return 0, size, False
+    match = _RANGE.fullmatch(requested.strip())
+    if match is None:
+        raise invalid("Request one byte range.")
+    if match.group(3) is not None:
+        # A suffix range names the last N bytes, all of them when N exceeds the size.
+        start, end = max(size - int(match.group(3)), 0), size
+        if int(match.group(3)) == 0:
+            start = size
+    else:
+        start = int(match.group(1))
+        end = min(int(match.group(2)) + 1, size) if match.group(2) else size
+    return None if start >= size or end <= start else (start, end, True)
+
+
+def unsatisfiable(size):
+    response = blob_error(416, "InvalidRange", "The range is not satisfiable.")
+    response["Content-Range"] = f"bytes */{size}"
+    return response
+
+
+def describe(response, span, size, content_type, sha256):
+    """Set the status and blob headers of a download of `span` (from `byte_range`) of `size` bytes."""
+    start, end, ranged = span
+    response.status_code = 206 if ranged else 200
+    response["Content-Type"] = content_type
     response["Content-Length"] = str(end - start)
     response["Accept-Ranges"] = "bytes"
-    response["ETag"] = f'"{row.sha256}"'
+    response["ETag"] = f'"{sha256}"'
     response["x-ms-blob-type"] = "BlockBlob"
-    if status == 206:
-        response["Content-Range"] = f"bytes {start}-{end - 1}/{len(data)}"
+    if ranged:
+        response["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
     return response
 
 
@@ -368,10 +308,10 @@ def _download(request, reservation):
 def blob(request, token):
     """Serve one signed blob transfer: uploads to an open upload, downloads of a live artifact."""
     try:
-        direction = _authorized(request, token)
+        direction = authorized(request, token)
         reservation = ArtifactReservation.objects.filter(token=token).first()
         if reservation is None:
             raise Problem(404, "BlobNotFound", "No upload or artifact has this URL.")
         return _upload(request, reservation) if direction == "w" else _download(request, reservation)
     except Problem as err:
-        return _blob_error(err.status, err.code, err.detail)
+        return blob_error(err.status, err.code, err.detail)
