@@ -85,7 +85,13 @@ def create_entry(request, grant, body):
     key, version = _key_and_version(body)
     _, scope = scopes(grant.job)
     if scope is None:
-        return {"ok": False, "signed_upload_url": "", "message": "This run may restore caches but not save them."}
+        # actions/cache 6.1 (toolkit #2435) reports this prefix as a policy denial instead of a
+        # key another job is creating.
+        return {
+            "ok": False,
+            "signed_upload_url": "",
+            "message": "cache write denied: this run may restore caches but not save them.",
+        }
     try:
         entry = cache_store.create(grant.job, scope, key, version)
     except cache_store.Refused as err:

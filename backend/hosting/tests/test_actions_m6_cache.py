@@ -187,7 +187,8 @@ class CacheRpcTests(CacheCase):
         # This dispatch run has no recorded ref: it reads the default branch and cannot save.
         refused = self.ok(self.a.runtime_token, "CreateCacheEntry", {"key": "k", "version": VERSION})
         self.assertEqual((refused["ok"], refused["signed_upload_url"]), (False, ""))
-        self.assertIn("not save", refused["message"])
+        # The prefix the cache action matches to report a policy denial, not a busy key.
+        self.assertTrue(refused["message"].startswith("cache write denied: "), refused["message"])
         seeded = cache_store.create(self.a.job, self.default_ref, "k", VERSION)
         cache_store.upload(seeded, _Stream(ARCHIVE), len(ARCHIVE))
         cache_store.finalize(seeded, len(ARCHIVE))
