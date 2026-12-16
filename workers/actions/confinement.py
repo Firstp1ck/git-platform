@@ -222,6 +222,17 @@ def _bwrap_rootfs_args(rootfs_dir=None):
     return args
 
 
+def _write_and_close(fd, data):
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def _in_scope_verify_shell_snippet(memory_bytes, pids_max, fsize_blocks):
     """Shell pre-flight run inside the launched systemd scope before `exec`ing the sandbox."""
     return (
@@ -275,7 +286,8 @@ if os.path.exists(base):
 
 _NS_PREPARE_STEP_PY = """
 import os, sys
-ws_root, cmd_root, step_name, work_rel = sys.argv[1:5]
+ws_root, cmd_root, step_name = sys.argv[1:4]
+work_rel = sys.stdin.read()
 cmd_dir = os.path.join(cmd_root, step_name)
 os.makedirs(cmd_dir, mode=0o700, exist_ok=True)
 os.chmod(cmd_dir, 0o700)
@@ -916,8 +928,9 @@ class IsolatedJobWorkspace:
                 str(self.workspace_dir),
                 str(self.cmd_root),
                 step_name,
-                working_directory or "",
             ],
+            # The directory may come from a template that reads a secret, so it stays off argv.
+            input=working_directory or "",
             capture_output=True,
             text=True,
             timeout=10,
@@ -929,10 +942,12 @@ class IsolatedJobWorkspace:
         workdir = prep.stdout.strip() or "/workspace"
 
         # Mount step script in a dedicated read-only directory separate from writable /gp-cmd.
+        # The script may hold secret values, so the host file stays an empty mount point and the
+        # content arrives through a pipe (`--ro-bind-data`).
         step_script_dir = self.script_root / step_name
         step_script_dir.mkdir(mode=0o700, exist_ok=True)
         script_file = step_script_dir / "run.sh"
-        script_file.write_text(script or "", encoding="utf-8")
+        script_file.write_text("", encoding="utf-8")
         os.chmod(script_file, 0o400)
         if action_dir is not None:
             (step_script_dir / "action").mkdir(mode=0o700, exist_ok=True)
@@ -984,6 +999,20 @@ class IsolatedJobWorkspace:
         if gateway is not None:
             step_env["GP_GATEWAY_PORT"] = str(int(gateway["port"]))
 
+        # Environment values and the working directory may hold secrets. systemd-run logs its
+        # command line to the journal and /proc shows it, so they travel in a pipe read by
+        # `bwrap --args`. Arguments there are NUL-separated, so a NUL would split them.
+        private_args = ["--chdir", workdir]
+        for k, v in sorted(step_env.items()):
+            private_args.extend(["--setenv", k, str(v)])
+        if any("\0" in arg for arg in private_args) or any("=" in k or not k for k in step_env):
+            return 126, None, "confinement error: invalid environment variable\n", {}, False
+        args_data = b"".join(arg.encode("utf-8", "surrogateescape") + b"\0" for arg in private_args)
+        script_data = (script or "").encode("utf-8")
+
+        args_read, args_write = os.pipe()
+        script_read, script_write = os.pipe()
+
         host_uid = os.getuid()
         host_gid = os.getgid()
         bwrap_cmd = [
@@ -1006,6 +1035,9 @@ class IsolatedJobWorkspace:
             "--ro-bind",
             str(step_script_dir),
             "/gp-script",
+            "--ro-bind-data",
+            str(script_read),
+            "/gp-script/run.sh",
             *(["--ro-bind", str(action_dir), "/gp-script/action"] if action_dir is not None else []),
             *(["--ro-bind", str(gateway["socket_dir"]), "/gp-script/gw"] if gateway is not None else []),
             "--unshare-all",
@@ -1018,11 +1050,9 @@ class IsolatedJobWorkspace:
             "--die-with-parent",
             "--new-session",
             "--clearenv",
-            "--chdir",
-            workdir,
+            "--args",
+            str(args_read),
         ]
-        for k, v in sorted(step_env.items()):
-            bwrap_cmd.extend(["--setenv", k, str(v)])
         bwrap_cmd.extend(shell_argv)
 
         verify_snippet = _in_scope_verify_shell_snippet(
@@ -1058,13 +1088,28 @@ class IsolatedJobWorkspace:
             *bwrap_cmd,
         ]
 
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        try:
+            # systemd-run --scope, sh, nsenter and bwrap all exec in place, so the read ends
+            # reach bwrap under the same numbers.
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                pass_fds=(args_read, script_read),
+            )
+        except BaseException:
+            os.close(args_write)
+            os.close(script_write)
+            raise
+        finally:
+            os.close(args_read)
+            os.close(script_read)
+        # A pipe holds 64 KiB, so each blob is written from its own thread. A write ends when bwrap
+        # has read it, or with EPIPE once the launch exits and closes the read ends.
+        for fd, data in ((args_write, args_data), (script_write, script_data)):
+            threading.Thread(target=_write_and_close, args=(fd, data), daemon=True).start()
         with self._lock:
             self._active_proc = proc
             self._active_unit = unit

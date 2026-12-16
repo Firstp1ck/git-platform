@@ -9,7 +9,7 @@ from django.conf import settings
 
 SCHEMA = "git-platform/actions-compatibility"
 SCHEMA_VERSION = 1
-MANIFEST_VERSION = "m8-6"
+MANIFEST_VERSION = "m8-7"
 ENGINE_REVISION = "m4-rust-worker-v1"
 PARSER_PACKAGES = {
     "@actions/workflow-parser": "0.3.62",
@@ -84,7 +84,7 @@ CAPABILITIES = (
         "area": "runners_and_execution",
         "status": "limited",
         "conditions": (
-            "Secret-free Linux shell jobs via an enrolled supervisor "
+            "Linux shell jobs via an enrolled supervisor "
             "with cgroup v2 limits, kernel network denial, single-use permits, verified "
             "teardown, and delayed log publication. Disabled by default until "
             "GIT_PLATFORM_ACTIONS_ENABLED=1 and an eligible pool is enrolled."
@@ -204,8 +204,7 @@ CAPABILITIES = (
             "a change to the environment. Each such job records a deployment with its commit, ref, "
             "actor, reviewer and environment version, and a status history derived from the gate "
             "and the job; `deployment: false` skips the record. `url` is evaluated after the steps "
-            "and kept if it is HTTPS (or loopback HTTP). Environment expressions and environment "
-            "secrets are not supported."
+            "and kept if it is HTTPS (or loopback HTTP). Environment expressions are not supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m7_environments.py, backend/hosting/tests/test_actions_m7_deployments.py",
         "target_milestone": "M7",
@@ -213,14 +212,22 @@ CAPABILITIES = (
     {
         "id": "security.secrets_environments_oidc",
         "area": "secrets_and_deployments",
-        "status": "unsupported",
+        "status": "limited",
         "conditions": (
-            "Administrators can store repository and environment secrets (AES-256-GCM under an operator key "
-            "file, 100 per scope, 48 KB each, never returned by the API) and rotate their keys, but jobs "
-            "cannot read them yet: the secrets context, masking and OIDC follow in M7. Protected "
-            "environments are listed as deployments.protected_environments."
+            "Administrators store repository and environment secrets (AES-256-GCM under an operator key "
+            "file, 100 per scope, 48 KB each, never returned by the API) and rotate their keys. Jobs read "
+            "them as secrets.NAME in step run, name, working-directory, env, with and continue-on-error, "
+            "and in job env and outputs, not in if: conditions. A job receives only the names it reads, "
+            "environment values override repository values, and runs from forks receive none. Values are "
+            "masked in logs, and an output that contains one is dropped. Reading the whole secrets object "
+            "or a computed name, and reading secrets in a called workflow, are refused at dispatch. "
+            "Passing secrets to reusable workflows and OIDC are not supported yet. Protected environments "
+            "are listed as deployments.protected_environments."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m7_secrets.py",
+        "evidence": (
+            "backend/hosting/tests/test_actions_m7_secrets.py, backend/hosting/tests/test_actions_m7_secret_delivery.py, "
+            "backend/hosting/tests/test_actions_m7_secret_executor.py"
+        ),
         "target_milestone": "M7",
     },
     {

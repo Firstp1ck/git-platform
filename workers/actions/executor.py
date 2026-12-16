@@ -55,8 +55,12 @@ class StepExpressionError(Exception):
 CONTEXT_NAMES = ("github", "env", "inputs", "steps", "runner", "matrix", "needs", "strategy", "job", "vars")
 
 
-def _contexts(ctx):
+def _contexts(ctx, *, with_secrets=False):
+    """The expression contexts of `ctx`. `secrets` is offered only where GitHub offers it:
+    templates in step fields and job outputs, never conditions."""
     contexts = {name: ctx[name] for name in CONTEXT_NAMES if name in ctx}
+    if with_secrets and "secrets" in ctx:
+        contexts["secrets"] = ctx["secrets"]
     contexts["job"] = {
         "status": "cancelled" if ctx["cancelled"] else ("failure" if ctx["failed"] else "success")
     }
@@ -72,12 +76,12 @@ def _status_functions(ctx):
     }
 
 
-def interpolate_template(text, ctx):
+def interpolate_template(text, ctx, *, with_secrets=True):
     """Replace every `${{ }}` span in `text` with its string value."""
     if not isinstance(text, str) or "${{" not in text:
         return text
     try:
-        return expressions.interpolate(text, _contexts(ctx), _status_functions(ctx))
+        return expressions.interpolate(text, _contexts(ctx, with_secrets=with_secrets), _status_functions(ctx))
     except expressions.ExpressionError as exc:
         raise StepExpressionError(str(exc)) from None
 
@@ -112,6 +116,20 @@ def continue_on_error(value, ctx):
 MAX_JOB_OUTPUTS_JSON_BYTES = 1024 * 1024 - 64 * 1024
 
 
+def _reveals(value, masks):
+    return any(mask and mask in value for mask in masks)
+
+
+def observed_step_outputs(step_outputs, masks):
+    """The copy of a step's outputs sent to the control plane. An output that would reveal a masked
+    value is dropped, as GitHub drops such job outputs; later steps still read the real value."""
+    return {
+        name: value
+        for name, value in step_outputs.items()
+        if name == "_annotations" or not _reveals(name, masks) and not _reveals(str(value), masks)
+    }
+
+
 def evaluate_job_outputs(templates, ctx, masks):
     """Evaluate the job's `outputs:` after its steps; masked or oversized values are dropped."""
     outputs = {}
@@ -121,7 +139,7 @@ def evaluate_job_outputs(templates, ctx, masks):
             value = interpolate_template(str(template), ctx)
         except StepExpressionError:
             continue
-        if any(mask and mask in value for mask in masks):
+        if _reveals(value, masks):
             # GitHub drops an output that would reveal a secret rather than masking it.
             continue
         # Measured as the client encodes it, since the whole completion request must fit the
@@ -144,7 +162,7 @@ def evaluate_environment_url(template, ctx, masks):
     if not isinstance(template, str):
         return None
     try:
-        value = interpolate_template(template, ctx)
+        value = interpolate_template(template, ctx, with_secrets=False)
     except StepExpressionError:
         return None
     if not value or len(value) > MAX_ENVIRONMENT_URL_CHARS or any(mask and mask in value for mask in masks):
@@ -158,6 +176,31 @@ def process_log_and_commands(raw_output, masks, *, processor=None):
     out = proc.process_output(raw_output)
     masks.update(proc.masks)
     return out
+
+
+def composite_context(ctx, action_inputs):
+    """The context of a composite action's steps. It has no `secrets`: a composite action reads
+    secrets only through its inputs, as on GitHub."""
+    return {
+        **{name: value for name, value in ctx.items() if name != "secrets"},
+        "inputs": action_inputs,
+        "steps": {},
+        "github": {**ctx["github"], "action_path": ACTION_MOUNT},
+    }
+
+
+def delivered_secrets(grant_info, github_token):
+    """The job's `secrets` context: the values its permit delivered, which the control plane limits
+    to the names the job reads, plus `GITHUB_TOKEN` as the job token. Malformed entries are
+    ignored; a name the job reads but was not delivered evaluates to an empty string."""
+    delivered = grant_info.get("secrets")
+    values = {}
+    if isinstance(delivered, dict):
+        for name, value in delivered.items():
+            if isinstance(name, str) and isinstance(value, str):
+                values[name] = value
+    values["GITHUB_TOKEN"] = github_token
+    return values
 
 
 def execute_claimed_job(
@@ -286,6 +329,8 @@ def execute_claimed_job(
         for secret in (transfer_token, runtime_token):
             if secret:
                 masks.add(secret)
+        secret_ctx = delivered_secrets(grant_info, github_token)
+        masks.update(value for value in secret_ctx.values() if value)
 
         base_origin = (gateway_url or getattr(client, "base_url", "") or "").rstrip("/")
         repo_slug = plan.get("repository") or ""
@@ -312,13 +357,16 @@ def execute_claimed_job(
             "needs": dict(plan.get("needs") or {}),
             "strategy": dict(plan.get("strategy") or {}),
             "vars": dict(plan.get("vars") or {}),
+            "secrets": secret_ctx,
             "failed": False,
             "cancelled": False,
         }
         # Workflow and job `env` values may use the job-level contexts; GitHub offers no `env`,
         # `steps` or `runner` context there. An expression error fails every step that runs, the
         # nearest local equivalent of GitHub failing the job during setup.
-        env_contexts = {name: ctx[name] for name in ("github", "inputs", "matrix", "needs", "strategy", "vars")}
+        env_contexts = {
+            name: ctx[name] for name in ("github", "inputs", "matrix", "needs", "strategy", "vars", "secrets")
+        }
         job_env_error = None
         for k, v in list(job_env.items()):
             if "${{" not in v:
@@ -390,6 +438,8 @@ def execute_claimed_job(
             return reader(path) if reader is not None else None
 
         cmd_proc = actions_runtime.WorkflowCommandProcessor(masks=masks, file_reader=_read_command_file)
+        # The processor also masks each line of a multi-line value; job outputs check these too.
+        masks.update(cmd_proc.masks)
 
         def _run_confined(step_ordinal, env_map, timeout, *, script="", shell="bash", argv=None,
                           action_dir=None, working_directory=""):
@@ -521,12 +571,7 @@ def execute_claimed_job(
                 return ec, sig, "".join(logs_buf), merged_cmds, canc
 
             if using == "composite":
-                comp_ctx = {
-                    **ctx,
-                    "inputs": action_inputs,
-                    "steps": {},
-                    "github": {**ctx["github"], "action_path": ACTION_MOUNT},
-                }
+                comp_ctx = composite_context(ctx, action_inputs)
                 logs_buf = []
                 merged_env_lines = []
                 merged_path_lines = []
@@ -742,7 +787,7 @@ def execute_claimed_job(
                     "signal_num": signal_num,
                     "cancelled": was_cancelled,
                     "continue_on_error": step_continues,
-                    "outputs": step_outputs,
+                    "outputs": observed_step_outputs(step_outputs, masks),
                     "log": masked_log,
                 },
             )
