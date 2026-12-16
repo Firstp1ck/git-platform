@@ -1164,4 +1164,7 @@ class UpgradeTests(unittest.TestCase):
                 ),
                 [],
             )
+            self.migrate("hosting", "0037")
+            # 0037 only swaps a trigger, so it reverses and reapplies cleanly.
             self.migrate("hosting", "0036")
+            self.migrate("hosting", "0037")

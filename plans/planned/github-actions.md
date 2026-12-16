@@ -1097,6 +1097,8 @@ Environment variables complete the variable half of item 37 and bind to the M7b 
 
 **Implementation (M7c).** `ActionEnvironmentVariable` and `ActionEnvironmentSnapshot` with SQL guards and the version-advancing triggers in `0036`, the variable API under `.../environments/{name}/variables`, the snapshot taken in `open_gate`, and `environments.job_vars` used by the claim plan and by the server-side step checks. Mutation checks confirmed the tests fail without the merge, the snapshot, the claim or results wiring, the waiting-job failure on write, and the insert trigger.
 
+**Review (M7c), round 1.** Sol reviewed `6cace6e`: BLOCKED, 96/100. P2, accepted: the snapshot insert guard checked the revision but not the contents, so a snapshot written directly could hold values the environment never had, and approved jobs would run with them. Migration `0037` now requires a snapshot to equal the environment's variable rows exactly (same count, every name present with the same text value). P3, accepted: the wiki capability table still listed environment variables as unavailable and had no protected-environments row; both now match the manifest.
+
 ### Decisions and evidence
 
 1. [x] Confirm the task base, plan revision and migration leaf. `git diff --stat 41ea2e5 dffc224` identified only this plan. Inspected the migration, store and endpoints on the new branch.

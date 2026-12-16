@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
@@ -808,6 +808,31 @@ class EnvironmentVariableTests(EnvironmentRunCase):
             ActionEnvironmentSnapshot.objects.filter(pk=snap.pk).update(variables={"A": "b"})
         with self.assertRaises(IntegrityError), transaction.atomic():
             ActionEnvironmentSnapshot.objects.filter(pk=snap.pk).delete()
+
+    def test_a_snapshot_must_hold_exactly_the_environment_values(self):
+        version = self.environment()
+        version = self.put_var("TARGET", "eu", version).json()["version"]
+        version = self.put_var("REGION", "west", version).json()["version"]
+        env = ActionEnvironment.objects.get()
+        fields = dict(repo=self.repo_row, environment_pk=env.pk, revision=env.version, created_at=timezone.now())
+        for bad in (
+            {"TARGET": "other", "REGION": "west"},
+            {"TARGET": "eu"},
+            {"TARGET": "eu", "REGION": "west", "EXTRA": "x"},
+            {"TARGET": "eu", "REGION": 1},
+            {"TARGET": "eu", "REGION": None},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(IntegrityError), transaction.atomic():
+                ActionEnvironmentSnapshot.objects.create(variables=bad, **fields)
+        with connection.cursor() as cursor:
+            # A duplicate key cannot stand in for a missing one.
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                cursor.execute(
+                    "INSERT INTO hosting_actionenvironmentsnapshot(repo_id,environment_pk,revision,variables,created_at)"
+                    " VALUES(%s,%s,%s,%s,%s)",
+                    [self.repo_row.pk, env.pk, env.version, '{"TARGET":"eu","TARGET":"eu"}', timezone.now()],
+                )
+        ActionEnvironmentSnapshot.objects.create(variables={"REGION": "west", "TARGET": "eu"}, **fields)
 
     def test_a_job_naming_the_environment_reads_its_values_first(self):
         self.repo_var("TARGET", "repo")
