@@ -163,6 +163,10 @@ def approval_ceiling(workflow_spec, job_specs):
         s: RANK_LEVEL[max(LEVEL_RANK[m.get(s, "none")] for m in requested)] for s in SUPPORTED_SCOPES
     }
     capped = intersect_permissions(union, APPROVABLE_CEILING)
+    # `id-token: read` grants nothing (tokens need write), so it stays out of the fingerprint, as
+    # it did before approval could grant write: `read-all` approvals keep their fingerprints.
+    if capped["id-token"] != "write":
+        capped["id-token"] = "none"
     return {s: level for s, level in sorted(capped.items()) if level != "none"}
 
 

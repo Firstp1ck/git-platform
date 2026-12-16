@@ -25,7 +25,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from ..errors import Problem
 from ..membership import log
-from ..models import ActionGrant
+from ..models import ActionEvent, ActionGrant
 from . import grants, keyfile
 
 ISSUER_PATH = "/_actions/oidc"
@@ -200,7 +200,8 @@ def _audience(request, repo):
 
 
 def _ref_type(ref):
-    if ref.startswith("refs/heads/"):
+    # GitHub classifies a pull request's merge ref as a branch.
+    if ref.startswith(("refs/heads/", "refs/pull/")):
         return "branch"
     if ref.startswith("refs/tags/"):
         return "tag"
@@ -226,9 +227,10 @@ def job_claims(job, audience, now):
     plan = job.plan or {}
     ctx = github_context(run=run, attempt=attempt, plan=plan, repo=repo)
     repository = ctx["repository"]
-    ref = ctx["ref"]
+    # A pull request run tested its merge ref; `event_ref` is the target branch it was filtered by.
+    ref = plan.get("merge_ref") or ctx["ref"]
     environment = plan.get("environment") or ""
-    actor = attempt.event_actor or attempt.actor
+    actor = triggering_actor(run)
     claims = {
         "iss": issuer(),
         "aud": audience,
@@ -258,6 +260,25 @@ def job_claims(job, audience, now):
     if environment:
         claims["environment"] = environment
     return claims
+
+
+def triggering_actor(run):
+    """GitHub's `actor`: who triggered the run's first attempt, kept on reruns.
+
+    An automatic run is admitted under the owner's authority, so its attempts do not name the
+    person; the captured event does. Other runs name their first attempt's actor.
+    """
+    key = run.event_key or ""
+    if key.startswith("event:"):
+        event = (
+            ActionEvent.objects.select_related("actor")
+            .filter(pk=int(key.removeprefix("event:")), repo_id=run.repo_id)
+            .first()
+        )
+        if event is not None and event.actor is not None:
+            return event.actor
+    first = run.attempts.select_related("actor", "event_actor").order_by("attempt_number").first()
+    return first.event_actor or first.actor
 
 
 @csrf_exempt

@@ -6,16 +6,21 @@ import tempfile
 from io import StringIO
 from pathlib import Path
 
+from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, transaction
 from django.test import SimpleTestCase, override_settings
 
+from hosting import receives
+from hosting.actions import events as actions_events
 from hosting.actions import grants, oidc
-from hosting.models import ActionAttempt, ActionGrant, ActionJob, Audit
+from hosting.models import ActionAttempt, ActionGrant, ActionJob, ActionRun, Audit, Pull
+from hosting.publication import locked
 
 from .test_actions_m7_environments import WORKFLOW_PATH, EnvironmentRunCase
 from .test_actions_m7_oidc import verify
 from .test_actions_m7_secret_executor import _FakeClient, executor
+from .test_actions_m8_forks import PATH, ForkCase
 from .test_reviews import key
 
 ORIGIN = "https://git.example"
@@ -54,15 +59,44 @@ class ApprovalCeilingTests(SimpleTestCase):
         self.assertEqual(ceiling["id-token"], "write")
         self.assertEqual({s for s, level in ceiling.items() if level == "write"}, {"id-token"})
 
+    def test_read_all_keeps_its_fingerprint(self):
+        """Review round 1 (Sol, at b9af21b): `id-token: read` grants nothing, so `read-all` and an
+        explicit read keep the approval ceilings, and fingerprints, they had before."""
+        before = {s: level for s, level in grants.DEFAULT_REPO_POLICY_CEILING.items() if level == "read"}
+        self.assertEqual(grants.approval_ceiling("read-all", [None]), before)
+        self.assertEqual(grants.approval_ceiling(None, [{"id-token": "read"}]), {})
 
-class OidcTokenCase(EnvironmentRunCase):
-    workflow = WORKFLOW
 
+class TokenHelpers:
     def setUp(self):
         super().setUp()
         key_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(override_settings(ACTIONS_OIDC_KEYS=str(key_dir / "oidc-keys.json")))
         call_command("actions_oidc", "add", "k1", stdout=StringIO())
+
+    def permit(self, token, claimed):
+        cid = claimed["claim_id"]
+        with self.captureOnCommitCallbacks(execute=True):
+            permit = self.sup_post(token, f"/api/v1/actions/supervisor/claims/{cid}/permit", {"message_id": f"{cid}-p"})
+        self.assertEqual(permit.status_code, 200, permit.content)
+        return permit.json()["grants"]
+
+    def request_token(self, bearer, audience=None, **settings_):
+        params = {"api-version": "2.0"}
+        if audience is not None:
+            params["audience"] = audience
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {bearer}"} if bearer else {}
+        with override_settings(HTTPS_ORIGIN=ORIGIN, ALLOWED_HOSTS=[HOST, "testserver"], **settings_):
+            return self.client.get(TOKEN_PATH, params, HTTP_HOST=HOST, **headers)
+
+    def claims(self, response):
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(set(response.json()), {"value"})
+        return verify(response.json()["value"], oidc.jwks(oidc.load_keys()))
+
+
+class OidcTokenCase(TokenHelpers, EnvironmentRunCase):
+    workflow = WORKFLOW
 
     def claim(self, job_id):
         """Poll one job and ask for its permit; return (claimed, scope, permit grants)."""
@@ -77,19 +111,6 @@ class OidcTokenCase(EnvironmentRunCase):
             )
         self.assertEqual(permit.status_code, 200, permit.content)
         return claimed, scope, permit.json()["grants"]
-
-    def request_token(self, bearer, audience=None, **settings_):
-        params = {"api-version": "2.0"}
-        if audience is not None:
-            params["audience"] = audience
-        headers = {"HTTP_AUTHORIZATION": f"Bearer {bearer}"} if bearer else {}
-        with override_settings(HTTPS_ORIGIN=ORIGIN, ALLOWED_HOSTS=[HOST, "testserver"], **settings_):
-            return self.client.get(TOKEN_PATH, params, HTTP_HOST=HOST, **headers)
-
-    def claims(self, response):
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(set(response.json()), {"value"})
-        return verify(response.json()["value"], oidc.jwks(oidc.load_keys()))
 
 
 class OidcTokenTests(OidcTokenCase):
@@ -197,6 +218,51 @@ class OidcTokenTests(OidcTokenCase):
         self.assertTrue(claims["job_workflow_ref"].startswith(f"{slug}/.github/workflows/reusable.yml@"))
         self.assertEqual(claims["sub"], f"repo:{slug}:ref:{claims['ref']}")
         self.assertNotIn("environment", claims)
+
+
+class AutomaticRunTokenTests(OidcTokenCase):
+    def test_a_pushed_run_names_the_person_who_pushed(self):
+        """Review round 1 (Sol, at b9af21b): an automatic run is admitted under the owner's
+        authority, but its token names who pushed, like GitHub's `actor`."""
+        pushed = WORKFLOW.replace("on:\n  workflow_dispatch:\n", "on:\n  push:\n  workflow_dispatch:\n")
+        commit = self.commit_files({WORKFLOW_PATH: pushed}, "run on push")
+        self.approve(WORKFLOW_PATH, commit, version=self.policy["version"])
+        self.environment()
+        alex = User.objects.get(username="alex")
+        self.assertNotEqual(alex.pk, self.repo_row.owner_id)
+        with locked(self.repo_row) as work:
+            captured = actions_events.begin_receive(self.repo_row, actor=alex, origin="http_receive")
+            with transaction.atomic():
+                actions_events.persist_pending_receive(self.repo_row, captured)
+            self.commit_files({"notes.txt": "pushed by alex\n"}, "alex pushes")
+            receives.reconcile(work)
+        with self.captureOnCommitCallbacks(execute=True):
+            actions_events.process_events(repo=self.repo_row)
+        run = ActionRun.objects.get(event_name="push")
+        self.assertIsNone(run.attempts.get().event_actor)
+        self.run_job("build")
+        _claimed, _scope, issued = self.claim("deploy")
+        claims = self.claims(self.request_token(issued["oidc_token"]))
+        self.assertEqual((claims["actor"], claims["actor_id"]), ("alex", str(alex.pk)))
+        self.assertEqual((claims["event_name"], claims["ref"], claims["ref_type"]), ("push", "refs/heads/main", "branch"))
+
+
+class PullRequestTokenTests(TokenHelpers, ForkCase):
+    isolated_pool = False
+
+    def test_a_pull_request_token_names_the_merge_ref_it_tested(self):
+        """Review round 1 (Sol, at b9af21b): `event_ref` is the target branch the run was filtered
+        by; the token names the merge ref the run actually tested."""
+        self.done(self.owner, self.pulls, base="main", head="fix/http", title="Branch", body="")
+        self.process()
+        number = Pull.objects.get(head="fix/http").number
+        claimed = self.claim(self.standard)
+        self.assertEqual(claimed["plan"]["merge_ref"], f"refs/pull/{number}/merge")
+        claims = self.claims(self.request_token(self.permit(self.standard, claimed)["oidc_token"]))
+        slug = f"{self.repo_row.owner.username}/{self.repo_row.name}"
+        self.assertEqual(claims["sub"], f"repo:{slug}:pull_request")
+        self.assertEqual((claims["ref"], claims["ref_type"]), (f"refs/pull/{number}/merge", "branch"))
+        self.assertEqual(claims["workflow_ref"], f"{slug}/{PATH}@refs/pull/{number}/merge")
 
 
 class _OriginClient(_FakeClient):
