@@ -18,6 +18,7 @@ transaction: request handlers call it after their write commits.
 """
 
 import json
+import re
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -49,6 +50,10 @@ MAX_MATRIX_KEY = 128
 # evaluate.mjs's 4 MiB input bound; an oversized needs context fails the job instead of retrying.
 MAX_NEEDS_CONTEXT_BYTES = 1024 * 1024
 MAX_GATE_NEEDS_BYTES = 3 * 1024 * 1024
+# evaluate.mjs caps one call's evaluated outputs at MAX_NEEDS_CONTEXT_BYTES and all reported call
+# outputs at this bound, which keeps its report under run_evaluator's output limit. A request is
+# planned so that the calls its jobs need fit this bound even at the per-call cap.
+MAX_GATE_CALL_OUTPUT_BYTES = 4 * 1024 * 1024
 # The workflow-level `concurrency:` spec rides in the graph contexts under this key; it is not an
 # expression context and never reaches the evaluator as one.
 WORKFLOW_CONCURRENCY_KEY = "_workflow_concurrency"
@@ -377,11 +382,32 @@ def _local_needs(node):
     return node.get("local_needs") or {n: n for n in node["needs"]}
 
 
+_JOBS_REFERENCE = re.compile(r"\bjobs\b(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*))?", re.IGNORECASE)
+
+
+def _referenced_members(exprs):
+    """Lower-cased member names that `workflow_call` output expressions read as `jobs.<name>`,
+    or None when one names `jobs` any other way (`jobs[...]`, `toJSON(jobs)`) and may read all.
+
+    Property names compare case-insensitively upstream. A false match only sends more data.
+    """
+    names = set()
+    for text in exprs.values():
+        for match in _JOBS_REFERENCE.finditer(str(text)):
+            if match.group(1) is None:
+                return None
+            names.add(match.group(1).lower())
+    return names
+
+
 def _call_output_entries(graph, names, rows_by_template, instances, outputs_by_job):
     """Evaluator `call_outputs` entries for the calls among `names`, nested calls first.
 
     A call that did not run has no outputs; a member that is itself a call is named by key, so
-    the evaluator reuses the outputs it computed for it.
+    the evaluator reuses the outputs it computed for it. Only members the call's output
+    expressions read are sent, so private job outputs stay out of the request. Entries for the
+    calls in `names` are marked `report`: the evaluator returns their outputs and keeps the
+    nested ones to itself.
     """
     calls = graph_calls(graph)
     entries, seen = [], set()
@@ -392,9 +418,12 @@ def _call_output_entries(graph, names, rows_by_template, instances, outputs_by_j
         seen.add(key)
         instance = instances.get(key)
         running = instance is not None and instance.run
+        wanted = _referenced_members(calls[key]["outputs"]) if running else set()
         jobs = {}
         for member in calls[key]["members"] if running else ():
             local = member[len(key) + 1 :]
+            if wanted is not None and local.lower() not in wanted:
+                continue
             if member in calls:
                 visit(member)
                 jobs[local] = {"result": _result(graph, member, rows_by_template), "call": member}
@@ -408,6 +437,7 @@ def _call_output_entries(graph, names, rows_by_template, instances, outputs_by_j
                 "exprs": calls[key]["outputs"] if running else {},
                 "inputs": instance.inputs if running else {},
                 "jobs": jobs,
+                "report": key in names,
             }
         )
 
@@ -472,15 +502,22 @@ def plan_batch(graph, rows_by_template, ready, outputs_by_job, *, instances=None
     MAX_GATE_NEEDS_BYTES; the rest wait for the next round of `advance`.
     """
     instances = instances or {}
+    calls = graph_calls(graph)
     needed = sorted({n for key in ready for n in _node(graph, key)["needs"]})
     sizes = _producer_sizes(graph, needed, rows_by_template, outputs_by_job, instances)
     batch, oversized, union = [], [], set()
     for job_id in ready:
         needs = set(_node(graph, job_id)["needs"])
-        if sum(sizes[n] for n in needs) > MAX_NEEDS_CONTEXT_BYTES:
+        # A call's outputs are only known after evaluation, which checks them; what it sends to
+        # the evaluator is not part of the dependent's needs.
+        if sum(sizes[n] for n in needs if n not in calls) > MAX_NEEDS_CONTEXT_BYTES:
             oversized.append(job_id)
             continue
-        if batch and sum(sizes[n] for n in union | needs) > MAX_GATE_NEEDS_BYTES:
+        joined = union | needs
+        if batch and (
+            sum(sizes[n] for n in joined) > MAX_GATE_NEEDS_BYTES
+            or sum(1 for n in joined if n in calls) * MAX_NEEDS_CONTEXT_BYTES > MAX_GATE_CALL_OUTPUT_BYTES
+        ):
             continue
         batch.append(job_id)
         union |= needs

@@ -326,6 +326,7 @@ test("a nested call's outputs feed the outputs of the call around it", () => {
         exprs: { n: "${{ jobs.leaf.outputs.n }}" },
         jobs: { leaf: { result: "success", outputs: { n: "7" } } },
         inputs: {},
+        report: false,
       },
       {
         key: "outer",
@@ -337,5 +338,72 @@ test("a nested call's outputs feed the outputs of the call around it", () => {
     ],
   });
   assert.equal(out.jobs.deploy.run, true);
-  assert.deepEqual(out.call_outputs, { "outer/inner": { n: "7" }, outer: { tag: "v-7", missing: "" } });
+  assert.deepEqual(out.call_outputs, { outer: { tag: "v-7", missing: "" } });
+});
+
+test("call outputs past the bounds fail their dependents instead of growing the report", () => {
+  const big = "x".repeat(900 * 1024);
+  const repeat = (from) => ({ v: `\${{ format('{0}{0}', ${from}) }}` });
+  const out = gate({
+    mode: "gate",
+    jobs: [
+      { id: "after_inner", needs: ["outer"], if_expr: null, strategy: null },
+      { id: "after_wide", needs: ["wide"], if_expr: null, strategy: null },
+      { id: "fine", needs: ["small"], if_expr: null, strategy: null },
+    ],
+    contexts: { needs: {} },
+    results: { outer: "success", wide: "success", small: "success" },
+    call_outputs: [
+      {
+        key: "outer/inner",
+        result: "success",
+        exprs: repeat("jobs.leaf.outputs.v"),
+        jobs: { leaf: { result: "success", outputs: { v: big } } },
+        report: false,
+      },
+      {
+        key: "outer",
+        result: "success",
+        exprs: { v: "${{ jobs.inner.outputs.v }}" },
+        jobs: { inner: { result: "success", call: "outer/inner" } },
+      },
+      {
+        key: "wide",
+        result: "success",
+        exprs: repeat("jobs.leaf.outputs.v"),
+        jobs: { leaf: { result: "success", outputs: { v: "y".repeat(400 * 1024) } } },
+      },
+      {
+        key: "small",
+        result: "success",
+        exprs: { v: "${{ jobs.leaf.outputs.v }}" },
+        jobs: { leaf: { result: "success", outputs: { v: "ok" } } },
+      },
+    ],
+  });
+  assert.deepEqual(out.call_outputs_too_large, ["outer/inner", "outer"]);
+  assert.equal(out.jobs.after_inner.error.code, "needs_outputs_too_large");
+  assert.equal(out.jobs.after_wide.run, true);
+  assert.equal(out.call_outputs.wide.v.length, 800 * 1024);
+  assert.equal(out.jobs.fine.run, true);
+  assert.deepEqual(Object.keys(out.call_outputs).sort(), ["small", "wide"]);
+});
+
+test("reported call outputs share one total bound", () => {
+  const entries = [0, 1, 2, 3, 4].map((n) => ({
+    key: `c${n}`,
+    result: "success",
+    exprs: { v: "${{ jobs.leaf.outputs.v }}" },
+    jobs: { leaf: { result: "success", outputs: { v: String(n).repeat(1000 * 1024) } } },
+  }));
+  const out = gate({
+    mode: "gate",
+    jobs: entries.map((e) => ({ id: `after_${e.key}`, needs: [e.key], if_expr: null, strategy: null })),
+    contexts: { needs: {} },
+    results: Object.fromEntries(entries.map((e) => [e.key, "success"])),
+    call_outputs: entries,
+  });
+  assert.deepEqual(out.call_outputs_too_large, ["c4"]);
+  assert.equal(out.jobs.after_c3.run, true);
+  assert.equal(out.jobs.after_c4.error.code, "needs_outputs_too_large");
 });

@@ -911,6 +911,12 @@ On 16 December 2026, the calls half of M5c (checklist item 29) landed on `feat/a
 - **Schema ([0025_actions_m5_calls.py](../../backend/hosting/migrations/0025_actions_m5_calls.py)):** `ActionCallInstance`; triggers require the call path to name a call in the attempt's graph, forbid inputs on a call that does not run, and forbid updates, deletes and duplicate inserts.
 - **Verification:** 8 tests in [test_actions_m5_calls.py](../../backend/hosting/tests/test_actions_m5_calls.py): nested calls with typed `false`, a number default and output propagation through a nested call; permission narrowing below the repository ceiling; a skipped call; an input type error; cancellation before a call is decided; a rerun; matrix refusal; the recursion and growth bounds; the SQL guards. Node tests cover input coercion, member contexts and nested call outputs. Also passed: the full hosting suite (519 tests, 28 skipped), `makemigrations --check --dry-run` and 221 offline validation tests.
 
+**Review round 1 (Sol, at `49cd7f1`):** BLOCKED 99/100 with four findings. All four were accepted after reproducing them, and each new test fails at `0cf594f` without its fix.
+1. *Call output expansion stranded the attempt (P1).* Output expressions such as `format('{0}{0}…', …)` can grow a call's outputs past the evaluator's 8 MiB report limit, which made every `advance` fail. evaluate.mjs now caps each call's outputs at 1 MiB and the reported total at 4 MiB. A nested call over the bound makes the calls that read it too large. Every job that needs a call over the bound fails with `needs_outputs_too_large`. `plan_batch` charges each distinct call a batch needs at the 1 MiB cap against the 4 MiB total, so the total bound only fires for a single job whose needs are too large anyway.
+2. *Callee workflow concurrency was ignored (P1).* Preview now reports `called-workflow-concurrency` as unsupported, so approval refuses it. It is not enforced, because an attempt has a single workflow-level slot.
+3. *Shorthand `on: workflow_call` failed dispatch (P2).* `extractWorkflowCall` accepts the scalar and list forms.
+4. *Private member outputs counted toward the caller's needs (P2).* Only members whose names the call's output expressions read (`jobs.<name>`, compared case-insensitively) are sent; any other use of `jobs` sends all members. A call's transport no longer counts toward the dependent's pre-evaluation needs check.
+
 ### M5c implementation: reruns
 
 On 16 December 2026, the reruns half of M5c (checklist item 29) landed after `49cd7f1`.

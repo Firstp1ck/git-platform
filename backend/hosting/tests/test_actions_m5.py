@@ -845,7 +845,7 @@ class ActionsM5ReviewFixTests(M5Helpers, LandingCase):
             "d4": {"needs": ["p4"]},
             "d5": {"needs": ["p1", "p2"]},
         }
-        fake = SimpleNamespace(templates=templates)
+        fake = SimpleNamespace(templates=templates, contexts={})
         batch, oversized = actions_graph.plan_batch(
             fake, producers, ["d1", "d2", "d3", "d4", "d5"], outputs
         )

@@ -339,6 +339,15 @@ function extractDispatchInputs(doc, onVal, eventName = "workflow_dispatch") {
  * expressions, or null when the workflow cannot be called.
  */
 function extractWorkflowCall(doc, onVal) {
+  // `on: workflow_call` and `on: [workflow_call, …]` declare a call without inputs or outputs.
+  if (isScalar(onVal)) return onVal.value === "workflow_call" ? { inputs: {}, outputs: {} } : null;
+  if (isSeq(onVal)) {
+    const named = onVal.items.some((item) => {
+      const v = deref(doc, item);
+      return isScalar(v) && v.value === "workflow_call";
+    });
+    return named ? { inputs: {}, outputs: {} } : null;
+  }
   if (!isMap(onVal)) return null;
   const pair = onVal.items.find((ev) => isScalar(ev.key) && ev.key.value === "workflow_call");
   if (!pair) return null;
@@ -494,6 +503,20 @@ function parseWorkflowPreview(file, bytes, isRoot, triggers, runnerPools, jobs, 
     else if (key === "defaults") workflowDefaults = extractDefaults(doc, val);
     else if (key === "concurrency") {
       meta.concurrency = extractConcurrency(doc, val, "concurrency", file, guard.lineCounter, extraDiagnostics);
+      if (!isRoot && meta.concurrency) {
+        // Called jobs run inside the caller's attempt, which has no slot for a second
+        // workflow-level group; refuse instead of silently running without it.
+        extraDiagnostics.push({
+          file,
+          ...nodeLocation(guard.lineCounter, pair.value),
+          path: "concurrency",
+          key: "concurrency",
+          kind: "unsupported",
+          code: "called-workflow-concurrency",
+          reason: "workflow-level concurrency in a called workflow is not supported yet",
+          capability: "graph.reusable_workflows",
+        });
+      }
     } else if (key === "permissions") {
       workflowPermissions = extractPermissions(doc, val, "permissions", file, guard.lineCounter, extraDiagnostics);
       meta.permissions = workflowPermissions;

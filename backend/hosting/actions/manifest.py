@@ -157,8 +157,9 @@ CAPABILITIES = (
             "inputs and workflow_call outputs, nested up to 10 levels. Called jobs run in the "
             "caller's run as 'caller / job', counted against the 256-job limit together with the "
             "calls. A called job's token permissions are capped by the calling job's permissions "
-            "instead of being refused when they ask for more. Remote reusable workflows, secrets: "
-            "and matrices on call jobs are not yet supported."
+            "instead of being refused when they ask for more. A call's evaluated outputs are capped "
+            "at 1 MiB. Remote reusable workflows, secrets:, matrices on call jobs and workflow-level "
+            "concurrency in a called workflow are not yet supported."
         ),
         "evidence": "backend/hosting/tests/test_actions_m5_calls.py",
         "target_milestone": "M5",

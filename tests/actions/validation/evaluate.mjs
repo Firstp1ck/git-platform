@@ -15,7 +15,11 @@
 //     are evaluated instead of a strategy. Jobs inside a call carry `local_needs` (their
 //     `needs.<id>` names mapped to graph keys) and the call's `inputs`. `call_outputs` lists
 //     finished calls, nested calls first, whose `workflow_call` outputs are evaluated from their
-//     member jobs before any job; the report returns them so the caller can plan with them.
+//     member jobs before any job; the report returns those marked `report` so the caller can
+//     plan with them. A call whose outputs exceed MAX_CALL_OUTPUT_BYTES, or would take the
+//     reported outputs past MAX_REPORTED_CALL_OUTPUT_BYTES, is listed in
+//     `call_outputs_too_large` instead, and every job that needs it fails with
+//     `needs_outputs_too_large`.
 //   { "mode": "expr", "cases": [{ "expr", "contexts", "status" }] }
 //     Evaluates single expressions; used to hold the supervisor's Python port to upstream.
 //
@@ -25,6 +29,11 @@ import { equals, truthy } from "@actions/expressions/result";
 
 export const MAX_MATRIX_CELLS = 256;
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+// Output expressions can repeat their inputs (`format('{0}{0}', …)`), so evaluated call outputs
+// are bounded here: per call like one `needs` context, and in total well under the caller's
+// 8 MiB output limit. A nested call over the bound makes every call that reads it too large.
+export const MAX_CALL_OUTPUT_BYTES = 1024 * 1024;
+export const MAX_REPORTED_CALL_OUTPUT_BYTES = 4 * 1024 * 1024;
 const STATUS = ["success", "failure", "cancelled", "always"];
 const JOB_IF_CONTEXTS = ["github", "needs", "vars", "inputs"];
 const STRATEGY_CONTEXTS = ["github", "needs", "vars", "inputs"];
@@ -408,23 +417,58 @@ function gateJob(job, request, contexts, limits) {
 export function gate(request) {
   const contexts = { ...(request.contexts && typeof request.contexts === "object" ? request.contexts : {}) };
   const callOutputs = {};
+  const reportedOutputs = {};
+  const tooLarge = new Set();
   if (Array.isArray(request.call_outputs)) {
     // Entries come nested calls first; a member that is itself a call names it by key.
     contexts.needs = { ...(contexts.needs ?? {}) };
+    let reportedBytes = 0;
     for (const entry of request.call_outputs) {
       const jobs = {};
+      let readsTooLarge = false;
       for (const [name, member] of Object.entries(entry.jobs ?? {})) {
-        jobs[name] = Object.hasOwn(member, "call")
-          ? { result: member.result ?? "skipped", outputs: callOutputs[member.call] ?? {} }
-          : member;
+        if (Object.hasOwn(member, "call")) {
+          readsTooLarge ||= tooLarge.has(member.call);
+          jobs[name] = { result: member.result ?? "skipped", outputs: callOutputs[member.call] ?? {} };
+        } else {
+          jobs[name] = member;
+        }
       }
-      callOutputs[entry.key] = evaluateCallOutputs({ ...entry, jobs }, contexts);
-      contexts.needs[entry.key] = { result: entry.result ?? "skipped", outputs: callOutputs[entry.key] };
+      const report = entry.report !== false;
+      let outputs = readsTooLarge ? null : evaluateCallOutputs({ ...entry, jobs }, contexts);
+      if (outputs !== null) {
+        const size = Buffer.byteLength(JSON.stringify(outputs), "utf8");
+        if (size > MAX_CALL_OUTPUT_BYTES || (report && reportedBytes + size > MAX_REPORTED_CALL_OUTPUT_BYTES)) {
+          outputs = null;
+        } else if (report) {
+          reportedBytes += size;
+        }
+      }
+      if (outputs === null) {
+        tooLarge.add(entry.key);
+        outputs = {};
+      } else if (report) {
+        reportedOutputs[entry.key] = outputs;
+      }
+      callOutputs[entry.key] = outputs;
+      contexts.needs[entry.key] = { result: entry.result ?? "skipped", outputs };
     }
   }
   const limits = request.limits && typeof request.limits === "object" ? request.limits : {};
   const out = {};
   for (const job of request.jobs ?? []) {
+    const oversized = (job.needs ?? []).find((n) => tooLarge.has(n));
+    if (oversized !== undefined) {
+      out[job.id] = {
+        run: false,
+        cells: [],
+        error: {
+          code: "needs_outputs_too_large",
+          reason: `the outputs of ${String(oversized).slice(0, 200)} exceed ${MAX_CALL_OUTPUT_BYTES} bytes`,
+        },
+      };
+      continue;
+    }
     try {
       out[job.id] = gateJob(job, request, contexts, limits);
     } catch (err) {
@@ -432,7 +476,8 @@ export function gate(request) {
       out[job.id] = { run: false, cells: [], error: { code, reason: String(err.message).slice(0, 500) } };
     }
   }
-  const report = { jobs: out, call_outputs: callOutputs };
+  const report = { jobs: out, call_outputs: reportedOutputs };
+  if (tooLarge.size > 0) report.call_outputs_too_large = [...tooLarge];
   if (request.workflow_concurrency) {
     try {
       const status = { success: true, failure: false, cancelled: false, always: true };

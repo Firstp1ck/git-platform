@@ -334,3 +334,103 @@ class ActionsM5CallTests(m5.M5Helpers, LandingCase):
         )
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, "cancelled")
+
+    # Review round 1 (Sol, at 49cd7f1).
+
+    AFTER = "  after:\n    needs: first\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo after\n"
+
+    def with_callee(self, callee, name):
+        return self.approved(
+            {f".github/workflows/{name}.yml": caller("  first:\n    uses: ./.github/workflows/simple.yml\n", extra_jobs=self.AFTER),
+             ".github/workflows/simple.yml": callee},
+            f"{name}.yml",
+        )
+
+    def test_shorthand_workflow_call_triggers_dispatch(self):
+        mapping = "on:\n  workflow_call:\n    inputs:\n      flag:\n        type: boolean\n        default: true\n"
+        for name, trigger in (("scalar", "on: workflow_call\n"), ("listed", "on: [push, workflow_call]\n")):
+            with self.subTest(trigger=trigger):
+                pol, commit = self.with_callee(SIMPLE.replace(mapping, trigger), name)
+                attempt = self.dispatched(pol, commit)
+                self.assertEqual(self.instances(attempt), {"first": (True, {}, "running")})
+
+    def test_private_member_outputs_do_not_count_toward_the_callers_needs(self):
+        sized = SIMPLE.replace(
+            "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    outputs:\n      v: ${{ steps.s.outputs.v }}\n"
+        ).replace("      - run:", "      - id: s\n        run:")
+        pol, commit = self.with_callee(sized, "private")
+        attempt = self.dispatched(pol, commit)
+        self.finish("sc-only", job_outputs={"v": "x" * (600 * 1024)})
+        self.finish("sc-second", job_outputs={"v": "y" * (600 * 1024)})
+        after = self.rows(attempt, "after")[0]
+        self.assertEqual((after.status, after.plan["needs"]), ("waiting", {"first": {"result": "success", "outputs": {}}}))
+        stored, rows, instances = actions_graph._load(attempt.pk)
+        entries = actions_graph._call_output_entries(
+            stored, ["first"], actions_graph._group(rows), instances, actions_graph._outputs_for(rows)
+        )
+        self.assertEqual(entries[0]["jobs"], {})
+
+    def test_expanded_call_outputs_fail_the_dependent_instead_of_stranding(self):
+        expand = """name: Expand
+on:
+  workflow_call:
+    outputs:
+      large:
+        value: ${{ format('{0}{0}{0}{0}{0}{0}{0}{0}{0}{0}', jobs.only.outputs.v) }}
+jobs:
+  only:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.s.outputs.v }}
+    steps:
+      - id: s
+        run: echo value
+"""
+        pol, commit = self.with_callee(expand, "expand")
+        attempt = self.dispatched(pol, commit)
+        self.finish("sc-only", job_outputs={"v": "x" * (900 * 1024)})
+        after = self.rows(attempt, "after")
+        self.assertEqual([(r.status, r.reason) for r in after], [("failed", "needs_outputs_too_large")])
+        attempt.refresh_from_db()
+        self.assertEqual((attempt.status, attempt.reason), ("failed", "needs_outputs_too_large"))
+
+    def test_a_batch_needs_at_most_four_calls_at_the_output_cap(self):
+        def row(pk, job_id):
+            return SimpleNamespace(
+                pk=pk, job_id=job_id, conclusion="success", status="succeeded", plan={},
+                finished_at=None, created_at=None,
+            )
+
+        calls = {
+            f"c{i}": {"needs": [], "members": [f"c{i}/j"], "outputs": {"v": "${{ jobs.j.outputs.v }}"}}
+            for i in range(1, 6)
+        }
+        templates = {
+            **{f"c{i}/j": {"needs": [], "call": f"c{i}"} for i in range(1, 6)},
+            **{f"e{i}": {"needs": [f"c{i}"]} for i in range(1, 6)},
+        }
+        fake = SimpleNamespace(templates=templates, contexts={actions_graph.CALLS_KEY: calls})
+        rows = {f"c{i}/j": [row(i, f"c{i}/j")] for i in range(1, 6)}
+        instances = {f"c{i}": SimpleNamespace(run=True, inputs={}) for i in range(1, 6)}
+        ready = [f"e{i}" for i in range(1, 6)]
+        batch, oversized = actions_graph.plan_batch(fake, rows, ready, {}, instances=instances)
+        self.assertEqual((batch, oversized), (["e1", "e2", "e3", "e4"], []))
+
+    def test_called_workflow_concurrency_is_refused_at_validation(self):
+        commit = self.commit_files(
+            {
+                ".github/workflows/serial.yml": caller("  first:\n    uses: ./.github/workflows/simple.yml\n"),
+                ".github/workflows/simple.yml": SIMPLE.replace("jobs:\n", "concurrency: callee-serial\njobs:\n", 1),
+            },
+            "add serial",
+        )
+        resp = self.owner.post(
+            self.actions_url + "/approve",
+            json.dumps({"path": ".github/workflows/serial.yml", "ref": commit, "version": "0", "request_id": key()}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(
+            resp.json(),
+            {"code": "actions_unsupported", "detail": "workflow-level concurrency in a called workflow is not supported yet"},
+        )
