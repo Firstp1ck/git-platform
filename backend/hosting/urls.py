@@ -30,11 +30,11 @@ from . import (
 )
 from .access import SLUG
 from .actions import artifact_rpc, cache_rpc, oidc
-from .actions import twirp as actions_twirp
-from .actions import environments as actions_environments
-from .actions import variables as actions_variables
 from .actions import compat_api as actions_compat
+from .actions import environments as actions_environments
 from .actions import git_compat as actions_git
+from .actions import twirp as actions_twirp
+from .actions import variables as actions_variables
 from .actions import views as actions
 from .collaboration import ID
 from .mirrors import views as mirrors
@@ -165,6 +165,9 @@ urlpatterns = [
     re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),
     re_path(ACTION_RUN + r"/cancel\Z", actions.run_cancel),
     re_path(ACTION_RUN + r"/rerun\Z", actions.run_rerun),
+    re_path(ACTIONS + r"/caches\Z", actions.caches),
+    re_path(ACTIONS + r"/caches/usage\Z", actions.cache_usage),
+    re_path(ACTIONS + rf"/caches/(?P<cache_id>{ID})/delete\Z", actions.cache_delete),
     re_path(ACTIONS + r"/variables\Z", actions.variables_list),
     re_path(ACTION_VARIABLE + r"\Z", actions.variable),
     re_path(ACTION_VARIABLE + r"/delete\Z", actions.variable_delete),

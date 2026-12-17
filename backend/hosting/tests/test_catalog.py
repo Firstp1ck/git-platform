@@ -106,6 +106,8 @@ def expected_access(view, method, params):
                 "actions.views.collection",
                 "actions.views.detail",
                 "actions.views.repo_events",
+                "actions.views.caches",
+                "actions.views.cache_usage",
                 "actions.views.variables_list",
                 "actions.views.variable",
                 "actions.views.environments_list",
@@ -214,6 +216,7 @@ def expected_access(view, method, params):
                 "actions.views.approve",
                 "actions.views.disable",
                 "actions.views.variable",
+                "actions.views.cache_delete",
                 "actions.views.variable_delete",
                 "actions.views.environment",
                 "actions.views.environment_delete",
@@ -303,6 +306,18 @@ class CatalogTests(SimpleTestCase):
         for (a, method), (b, other) in combinations(keys, 2):
             if method == other:
                 self.assertFalse(overlap(a, b), (method, a, b))
+
+    def test_actions_cache_management(self):
+        path = "/repos/{id}/actions/caches"
+        rows = {row["path"]: row for row in self.rows if row["path"].startswith(path)}
+        listing = rows[path]
+        usage = rows[path + "/usage"]
+        delete = rows[path + "/{cache_id}/delete"]
+        self.assertEqual((listing["query"], listing["response"]), (["before"], "items"))
+        self.assertEqual((usage["query"], usage["response"]), ([], "object"))
+        self.assertEqual(delete["body"], ["request_id"])
+        self.assertTrue(listing["client"] and usage["client"])
+        self.assertFalse(delete["client"])
 
     def test_actions_artifact_download(self):
         path = "/repos/{id}/actions/runs/{run_id}/artifacts/{artifact_id}/content"

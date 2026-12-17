@@ -7,16 +7,16 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from .. import admission as native_admission
-from .. import automation
-from .. import review_rules, workflows
+from .. import automation, review_rules, workflows
 from ..access import authorized, reauthorize
-from ..reviews import get_pull
 from ..api import endpoint, fields, json_object, newest
 from ..collaboration import cursor, make_submission, positive, record, replay, submission
 from ..errors import Problem, invalid, missing
 from ..models import ActionEvent
 from ..publication import locked
+from ..reviews import get_pull
 from . import (
+    cache_management,
     definitions,
     deployment_requests,
     deployments,
@@ -229,6 +229,23 @@ def run_cancel(request, repo, run_id):
 def run_rerun(request, repo, run_id):
     submitted, options = _rerun_body(request)
     return _write_then_advance(request, scheduler.rerun, repo, run_id, submitted, **options)
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def caches(request, repo):
+    return cache_management.listing(repo, cursor(request))
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def cache_usage(request, repo):
+    fields(request)
+    return cache_management.usage(repo)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def cache_delete(request, repo, cache_id):
+    attempt, _ = submission(request)
+    return record(attempt, cache_management.delete, repo, request.user, int(cache_id))
 
 
 @endpoint("GET", member=True, atomic_read=True)
