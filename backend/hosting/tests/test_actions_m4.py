@@ -110,13 +110,16 @@ console.log(`Checked out ${ref} (persist=${persist})`);
 console.log("::endgroup::");
 """
     post_js = r"""
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 const serverUrl = process.env.GITHUB_SERVER_URL;
 const ws = process.env.GITHUB_WORKSPACE || process.cwd();
 if (process.env.STATE_persisted === "true") {
-  try {
-    execFileSync("git", ["config", "--unset-all", `http.${serverUrl}/.extraheader`], { cwd: ws });
-  } catch (e) {}
+  const key = `http.${serverUrl}/.extraheader`;
+  const options = { cwd: ws, stdio: "ignore", timeout: 5000 };
+  const headerStatus = () => spawnSync("git", ["config", "--local", "--get-all", key], options).status;
+  if (headerStatus() !== 0) throw new Error("Checkout did not persist the header");
+  execFileSync("git", ["config", "--local", "--unset-all", key], options);
+  if (headerStatus() !== 1) throw new Error("Checkout did not remove the header");
   console.log("POST_CLEANED_CREDENTIALS=true");
 } else {
   console.log("POST_NO_CREDENTIALS_TO_CLEAN=true");

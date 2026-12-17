@@ -9,6 +9,8 @@ how much history a sparse checkout transfers or about upstream `actions/checkout
 import base64
 import json
 import os
+import select
+import signal
 import subprocess
 import tempfile
 import time
@@ -22,7 +24,6 @@ from django.db import close_old_connections
 from django.test import override_settings
 
 from hosting.actions import git_compat
-from hosting.actions import grants as actions_grants
 from hosting.actions import workers as actions_workers
 from hosting.git import repository_path
 from hosting.models import JobAttempt
@@ -133,9 +134,10 @@ class LoopbackGit:
                 GIT_CONFIG_KEY_0=f"http.{self.base}/_actions/git/.extraheader",
                 GIT_CONFIG_VALUE_0=f"AUTHORIZATION: basic {self.auth}",
             )
-        out_path = self.root / f"git-out-{key()[:8]}"
-        err_path = self.root / f"git-err-{key()[:8]}"
-        with open(out_path, "wb") as out, open(err_path, "wb") as err:
+        with (
+            tempfile.TemporaryFile(dir=self.root) as out,
+            tempfile.TemporaryFile(dir=self.root) as err,
+        ):
             proc = subprocess.Popen(
                 ["git", "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", *args],
                 cwd=cwd,
@@ -143,22 +145,44 @@ class LoopbackGit:
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
+                start_new_session=True,
             )
-            deadline = time.monotonic() + GIT_DEADLINE_SECONDS
-            with mock.patch.object(
-                git_compat.tempfile, "TemporaryDirectory", self._recording_tempdir()
-            ):
-                while proc.poll() is None:
-                    if time.monotonic() > deadline:
-                        proc.kill()
-                        proc.wait(timeout=5)
-                        self.test.fail(f"git {args[0]} exceeded {GIT_DEADLINE_SECONDS}s")
-                    self.httpd.handle_request()
-        stdout = self.redact(out_path.read_text(errors="replace"))
-        stderr = self.redact(err_path.read_text(errors="replace"))
-        out_path.unlink()
-        err_path.unlink()
+            try:
+                self._serve(proc, args[0])
+            finally:
+                self._stop_client(proc)
+            out.seek(0)
+            err.seek(0)
+            stdout = self.redact(out.read().decode(errors="replace"))
+            stderr = self.redact(err.read().decode(errors="replace"))
         return proc.returncode, stdout, stderr
+
+    def _serve(self, proc, command):
+        deadline = time.monotonic() + GIT_DEADLINE_SECONDS
+        with mock.patch.object(
+            git_compat.tempfile, "TemporaryDirectory", self._recording_tempdir()
+        ):
+            while proc.poll() is None:
+                if time.monotonic() > deadline:
+                    self.test.fail(f"git {command} exceeded {GIT_DEADLINE_SECONDS}s")
+                self.httpd.handle_request()
+
+    def _stop_client(self, proc):
+        # Git runs remote-http as a separate process. It can outlive the client on errors.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait(timeout=5)
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(proc.pid, 0)
+            except ProcessLookupError:
+                return
+            if time.monotonic() >= deadline:
+                self.test.fail("Git client group survived teardown")
+            time.sleep(0.02)
 
     def ok(self, *args, cwd, auth=True):
         code, stdout, stderr = self.run(*args, cwd=cwd, auth=auth)
@@ -240,13 +264,11 @@ class ScopedCheckoutTests(ActionsM1Case):
         )
         self.assertIsNotNone(claimed["job"])
         attempt = JobAttempt.objects.select_related("job").get(claim_id=claimed["job"]["claim_id"])
-        actions_workers.issue_permit(self.sup, attempt.claim_id, message_id=f"p-{key()[:8]}")
-        issued = actions_grants.issue_claim_grants(
-            attempt,
-            scopes=actions_grants.compute_effective_permissions(workflow_spec={"contents": "read"}),
+        permit = actions_workers.issue_permit(
+            self.sup, attempt.claim_id, message_id=f"p-{key()[:8]}"
         )
         self.assertEqual(attempt.job.plan["source_commit"], commit)
-        return attempt.job, issued["api_token"]
+        return attempt.job, permit["grants"]["github_token"]
 
     def git_client(self, token):
         return LoopbackGit(self, self.scratch, self.slug, token)
@@ -267,6 +289,23 @@ class ScopedCheckoutTests(ActionsM1Case):
         for path in remote.server_tempdirs:
             self.assertTrue(path.name.startswith("gp-act-"), path)
             self.assertFalse(path.exists(), f"scoped view left {path.name} behind")
+
+    def test_serving_error_stops_git_and_its_http_helper(self):
+        remote = self.git_client("unused")
+        clients = []
+
+        def fail_while_connected(proc, command):
+            clients.append(proc)
+            ready, _, _ = select.select([remote.httpd.socket], [], [], 5)
+            self.assertTrue(ready, "Git never connected to the test server")
+            raise RuntimeError("interrupted fixture")
+
+        with mock.patch.object(remote, "_serve", side_effect=fail_while_connected):
+            with self.assertRaisesRegex(RuntimeError, "interrupted fixture"):
+                remote.run("ls-remote", remote.url, cwd=self.scratch, auth=False)
+        self.assertIsNotNone(clients[0].returncode)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(clients[0].pid, 0)
 
     def test_sparse_checkout_materializes_only_selected_paths_of_the_pinned_commit(self):
         content = {
@@ -384,52 +423,55 @@ class ScopedCheckoutTests(ActionsM1Case):
         self.assertEqual(_local(ws, "show", "FETCH_HEAD:event.txt"), "moved tip content")
         self.assert_server_tempdirs_removed(remote)
 
-    def test_a_missing_commit_fails_and_checks_out_nothing(self):
-        pinned = self.commit_files({WORKFLOW_PATH: WORKFLOW, "real.txt": "real\n"}, "real")
-        _job, token = self.claim(pinned)
-
-        # A well-formed commit that exists only in an unrelated disposable repository.
-        elsewhere = self.scratch / "elsewhere"
-        elsewhere.mkdir()
-        git(elsewhere, "init", "-q")
-        (elsewhere / "real.txt").write_text("substitute content\n")
-        git(elsewhere, "add", "-A")
-        git(elsewhere, "commit", "-q", "-m", "never pushed")
-        absent = git(elsewhere, "rev-parse", "HEAD")
-        bare = repository_path(self.repo_row)
-        git(bare, "cat-file", "-e", f"{absent}^{{commit}}", success=False)
-
+    def test_missing_pinned_commit_never_falls_back_to_the_available_branch(self):
+        previous = self.commit_files({WORKFLOW_PATH: WORKFLOW, "version": "old"}, "before event")
+        # Serve a snapshot from before the event without touching the admitted job or its store.
+        snapshot = self.scratch / "snapshot"
+        repos = snapshot / "repos"
+        repos.mkdir(parents=True)
+        git(repos, "clone", "--bare", "--no-local", str(self.bare), self.bare.name)
+        pinned = self.commit_files({"version": "event"}, "event")
+        job, token = self.claim(pinned)
         remote = self.git_client(token)
-        refs = self.advertised(remote)
-        self.assertEqual(refs[f"refs/actions/commit/{pinned}"], pinned)
-        self.assertNotIn(absent, refs.values())
+        pin_ref = f"refs/actions/commit/{pinned}"
+        self.assertEqual(self.advertised(remote)[pin_ref], pinned)
 
-        def assert_fetch_refused(name):
-            ws = self.workspace(remote, name)
-            code, _stdout, stderr = remote.run(
-                "fetch", "--no-tags", "--depth", "1", "origin", absent, cwd=ws
-            )
-            self.assertNotEqual(code, 0)
-            # Current behavior: upload-pack refuses the want and exits non-zero, which the scoped
-            # view reports as HTTP 503, so Git's own "not our ref" reason does not reach the client.
-            self.assertIn("HTTP 503", stderr)
-            self.assertNotIn("[redacted]", stderr)
-            git(ws, "rev-parse", "--verify", "-q", "HEAD", success=False)
-            git(ws, "cat-file", "-e", absent, success=False)
-            # Git creates FETCH_HEAD before the transfer; a refused fetch must leave it empty.
-            fetch_head = ws / ".git" / "FETCH_HEAD"
-            self.assertEqual(fetch_head.read_text() if fetch_head.exists() else "", "")
-            self.assertEqual(_worktree_files(ws), set())
+        with override_settings(DATA=snapshot):
+            bare = repository_path(self.repo_row)
+            git(bare, "cat-file", "-e", f"{pinned}^{{commit}}", success=False)
+            refs = self.advertised(remote)
+            self.assertEqual(refs["refs/heads/main"], previous)
+            self.assertNotIn(pin_ref, refs)
+            self.assertNotIn(pinned, refs.values())
 
-        assert_fetch_refused("missing")
-        # A second attempt, as a retrying checkout would make, gets the same refusal.
-        assert_fetch_refused("missing-retry")
+            for name in ("missing", "retry"):
+                ws = self.workspace(remote, name)
+                code, _, stderr = remote.run(
+                    "fetch",
+                    "--no-tags",
+                    "--depth",
+                    "1",
+                    "origin",
+                    job.plan["source_commit"],
+                    cwd=ws,
+                )
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("[redacted]", stderr)
+                git(ws, "rev-parse", "--verify", "-q", "HEAD", success=False)
+                git(ws, "cat-file", "-e", pinned, success=False)
+                fetch_head = ws / ".git" / "FETCH_HEAD"
+                self.assertEqual(fetch_head.read_text() if fetch_head.exists() else "", "")
+                self.assertEqual(_worktree_files(ws), set())
 
-        # The same grant and client still fetch a commit that exists, so the refusals above are
-        # specific to the absent object rather than a broken client, grant or server.
-        ws = self.workspace(remote, "present")
-        remote.ok("fetch", "--no-tags", "--depth", "1", "origin", pinned, cwd=ws)
+            # The same permit still works for the available tip in this snapshot.
+            ws = self.workspace(remote, "available")
+            remote.ok("fetch", "--no-tags", "origin", "refs/heads/main", cwd=ws)
+            self.assertEqual(_local(ws, "rev-parse", "FETCH_HEAD"), previous)
+
+        ws = self.workspace(remote, "recovered")
+        remote.ok("fetch", "--no-tags", "origin", pinned, cwd=ws)
         self.assertEqual(_local(ws, "rev-parse", "FETCH_HEAD"), pinned)
+        self.assertEqual(_local(ws, "show", "FETCH_HEAD:version"), "event")
         self.assert_server_tempdirs_removed(remote)
 
     def test_persisted_checkout_credentials_are_removed_and_stop_working(self):
