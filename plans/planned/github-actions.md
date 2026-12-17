@@ -2120,6 +2120,10 @@ The repository secret has version 2 and the environment secret has version 3. Ed
 
 After integrating at `bff1649`, the owner ran `manage.py test --parallel 1 --noinput` for `test_actions_settings_contract` and the CLI environment, variable and secret modules. All nine passed. Scoped Ruff check and format, Prettier at width 100, `bun run typecheck` and `bun test tests/unit` passed (176 tests). The checks used Python 3.13.12, Django 5.2.20, cryptography 46.0.7, Ruff 0.17.7, Zod 4.6.7 and the M9ab frontend tools. The change adds tests and examples only. The owner reused the 488 browser and 369 CLI results because the applications and their existing fixtures were unchanged.
 
+### Item 45 local checks for absent platforms
+
+On 17 December 2026 the integration host was Linux x86-64. T3 listed no linked environments. At `43c3b5f` an owner test committed three workflows to a temporary repository with a Linux pool enrolled. The Node-backed Django preview returned `unsupported` and `runner-label` for both `windows-latest` and `macos-latest`. Both approvals returned HTTP 400 with `actions_unsupported`. The otherwise identical `ubuntu-latest` preview was valid and its approval returned HTTP 200. No runs, jobs or claims appeared. The separate dispatch test for a supported label without an eligible pool returned HTTP 409 with `actions_pool_unavailable`. These are refusal checks only. Certification still requires actual licensed Windows and macOS workers.
+
 ### Item 46 baseline for additional source repositories
 
 On 17 December 2026 the integration owner checked the existing boundary at `6ddc7ce` with the M4 checkout fixture. A disposable launch permit allowed Git discovery of the pinned commit. Discovery for a second repository under the same owner returned HTTP 403 with `actions_cross_repo_forbidden`. The first repository remained readable. The current job credential must retain this restriction. Additional source approval, submodule traversal and LFS object transfers remain unverified.
