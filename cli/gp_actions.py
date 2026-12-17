@@ -1,5 +1,5 @@
-"""YAML Actions manifest, workflow policies and required jobs, owner validation and writes, and
-manual dispatch.
+"""YAML Actions manifest, workflow policies and required jobs, owner validation and writes,
+manual dispatch and read-only run inspection.
 
 Reads, `validate`, the receipt-protected writes (`approve`, `disable`, `require`) and `dispatch`
 never fall back to native `gp workflow` automation or its dispatch tokens. Response checks follow
@@ -11,6 +11,7 @@ import json
 import re
 from urllib.parse import urlencode
 
+import gp_actions_inspect
 import gp_actions_runs
 from gp_http import strict_json
 from gp_response import (
@@ -158,6 +159,12 @@ def endpoint(args):
                 "jobs": "\n".join(f"{row['path']}:{row['job']}" for row in selected_jobs(args)),
                 "queue": args.queue_choice,
             }
+        case "actions_run_list":
+            path = f"{root}/runs"
+            return (path + "?" + urlencode({"before": args.before}) if args.before else path), None
+        case "actions_run_show" | "actions_run_jobs":
+            # Both read the same detail document, so --json is identical for the two.
+            return f"{root}/runs/{args.run}", None
         case "actions_dispatch":
             # The pinned commit, never a branch, so a moved ref cannot change what runs.
             return f"{root}/{args.policy}/dispatch", {
@@ -692,6 +699,10 @@ def validate(args, data):
                 return preview(args, data)
             case "actions_approve" | "actions_disable":
                 return written(args, data)
+            case "actions_run_list":
+                return gp_actions_inspect.runs_page(args, data)
+            case "actions_run_show" | "actions_run_jobs":
+                return gp_actions_inspect.detail(args, data)
             case "actions_dispatch":
                 return workflow_path(data["path"]) and gp_actions_runs.dispatched(
                     args, data, getattr(args, "identity", None)
@@ -707,6 +718,8 @@ def problem_hint(args, status, code):
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
     if args.action == "actions_require":
         return require_hint(args, status, code, workflow)
+    if args.action.startswith("actions_run_"):
+        return run_hint(args, status, code)
     if status == 404 and code == "not_found":
         if args.action in (*unsupported, "actions_validate", "actions_approve"):
             return " This server may not support Actions policies."
@@ -742,6 +755,36 @@ def problem_hint(args, status, code):
         return (
             f" Review the diagnostics with {workflow} validate {args.id}"
             f" {shell_argument(args.path)} --ref {args.oid}."
+        )
+    return ""
+
+
+def run_hint(args, status, code):
+    if status == 404 and code == "not_found":
+        if args.action == "actions_run_list":
+            return (
+                f" Check the repository ID with {command(args, 'repo show')} {args.id}."
+                " An older server may not support reading Actions runs."
+            )
+        return (
+            f" Use the numeric run ID from {command(args, 'actions run list')} {args.id} or the"
+            " dispatch receipt, not the #N run number. An older server may not support reading"
+            " Actions runs."
+        )
+    if status == 404 and code == "repository_not_found":
+        return f" Check the repository ID and your membership with {command(args, 'repo list')}."
+    if status == 403:
+        return " Reading Actions runs needs repository membership."
+    return ""
+
+
+def invalid_hint(args):
+    """Extra guidance for a response that failed validation; nothing has been printed."""
+    if args.action.startswith("actions_run_"):
+        return (
+            " Nothing was printed. The run data did not match this gp version's checks; an older"
+            " or newer server may send a different format. Use a gp version that matches the"
+            " server, or report the command to the operator."
         )
     return ""
 
@@ -1152,4 +1195,10 @@ def human(args, data):
             return written_block(args, data)
         case "actions_dispatch":
             return gp_actions_runs.receipt_block(data)
+        case "actions_run_list":
+            return gp_actions_inspect.list_block(args, data)
+        case "actions_run_show":
+            return gp_actions_inspect.show_block(args, data)
+        case "actions_run_jobs":
+            return gp_actions_inspect.jobs_block(args, data)
     raise ValueError(args.action)

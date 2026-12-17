@@ -914,6 +914,12 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    runs = actions.add_parser("run").add_subparsers(required=True)
+    listing = command(runs, "list", "actions_run_list")
+    paged(listing)
+    for name in ("show", "jobs"):
+        parser = command(runs, name, "actions_run_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
 
 
 def actions_path(value):
@@ -1179,7 +1185,7 @@ TOP_LEVEL_COMMANDS = (
     (
         "actions",
         "actions",
-        "Validate, approve, disable, dispatch and read YAML Actions workflow policies",
+        "Validate, approve, disable, dispatch and read YAML Actions workflow policies and runs",
     ),
     ("workflow", "automation", None),
     ("run", "automation", None),
@@ -2217,7 +2223,8 @@ def request(
         report(
             args.json,
             "invalid_response",
-            "Invalid or incomplete API response.",
+            "Invalid or incomplete API response."
+            + (gp_actions.invalid_hint(args) if is_actions(args.action) else ""),
             status=status,
             request_id=request_id,
             uncertain=write,
