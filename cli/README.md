@@ -1543,6 +1543,38 @@ can be replayed even after the source expires. With `--json`, stdout holds
 the saved asset ID as `{"id": 91}`, for example. Use `gp release assets 7 17`
 to check current availability.
 
+## Inspect and delete YAML Actions caches
+
+Repository members can list dependency caches and check how much of
+the budget they use. These examples use repository 7.
+
+```bash
+gp actions cache usage 7
+gp actions cache list 7
+```
+
+Usage includes all pages. Each upload in progress reserves the full
+entry limit. To see older entries, use the next command printed by
+`list` or pass the `next` ID from `--json` as `--before ID`.
+
+As an administrator, check the entry’s numeric ID, key, scope and
+version before deleting it. For example, to remove cache ID 81, run
+`gp actions cache delete 7 81 --confirm`. A later job may need to
+rebuild those dependencies. A save or restore protects the entry for
+ten minutes. If a job used it since you checked, list the entries
+again to see the new deadline.
+
+The CLI prints the request ID on stderr before sending. If the outcome
+is unknown, keep the same server, account and credentials. Use the
+original cache ID even if the same key appears under a new ID.
+
+```bash
+gp actions cache delete 7 81 --confirm --request-id "$REQUEST_ID"
+```
+
+A replay returns the recorded deletion. With `--json`, the receipt
+on stdout is `{"id": 81}`. The replacement remains available.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
