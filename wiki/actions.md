@@ -258,6 +258,14 @@ From the [CLI](../cli/README.md#manage-yaml-actions-variables), use `gp actions 
 
 Administrators store repository and environment secrets, and jobs read them through the `secrets` context. No route ever returns a stored value.
 
+Open **Actions → Secrets** to list names, versions, authors and dates. The page starts with repository secrets. To work in a different scope, enter the environment name and choose **Open environment**. The same name can exist in both places. An environment secret takes precedence for jobs using that environment.
+
+An administrator can create, replace or delete a secret. Before confirming, check the account, repository, scope, name and expected version. A change to an environment secret invalidates jobs waiting for that environment’s approval. The page checks the current account and administrator access before each submission. Use HTTPS or a loopback address for local development.
+
+For a single line, use the masked **New secret value** field. For multiple lines, choose **Use UTF-8 file**. The file contents keep their original line endings and final newline. The page clears the input when you submit or cancel.
+
+If the server does not confirm the change, stay on the page and choose **Retry original request**. Enter the exact original value again for a save. A different value cannot recover the saved receipt. A successful retry can describe an earlier change, so check the refreshed version before editing again.
+
 - A job reads a secret as `secrets.NAME` or `secrets['NAME']` (case-insensitive) in step `run`, `working-directory`, `env`, `with` and `continue-on-error`, and in job `env` and `outputs`. `if:` conditions cannot read secrets; GitHub's parser refuses them at approval. Step names are shown as written and never evaluated, so a secret named there is not delivered. A composite action reads secrets only through its inputs.
 - When the run is created, the server records the names each job reads. Reading the whole object (`toJSON(secrets)`), a computed name (`secrets[github.ref]`) or `secrets.*` refuses the run with `actions_secrets_dynamic`, because the job would see less than the author meant. A job reads at most 200 secrets.
 - The permit that starts a job carries only those names. An environment secret overrides a repository secret of the same name. A name with no stored value reads as an empty string, as on GitHub. `secrets.GITHUB_TOKEN` is the job token. Runs from forks receive no secrets.
