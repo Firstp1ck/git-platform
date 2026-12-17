@@ -1316,6 +1316,13 @@ Validation saves nothing. A successful request can report `valid`,
 `status` before proceeding. The report includes diagnostics, permissions,
 runner pools and changes to workflow files and dependency pins.
 
+If no local pool matches a job, check the `runner-label` diagnostic and
+the job's `runs-on` selection. The terminal shows up to 128 labels per
+list and shortens labels longer than 256 characters. Quotes make leading
+and trailing whitespace visible. Use `gp --json actions workflow validate`
+with the same arguments for the complete report, including repeated labels
+in their original order.
+
 For a valid workflow, review the suggested approval command. It uses the
 full commit from `source_commit`, so a branch update cannot change which
 commit you approve. Use `--version 0` for the first approval. For later
