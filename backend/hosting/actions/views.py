@@ -528,6 +528,12 @@ def run_artifacts(request, repo, run_id):
     return promotion.listing(repo, run_id)
 
 
+@endpoint("GET", member=True)
+def run_artifact_content(request, repo, run_id, artifact_id):
+    fields(request)
+    return promotion.download(request.principal, repo, run_id, artifact_id)
+
+
 @endpoint("POST", post="can_push")
 def run_artifact_promote(request, repo, run_id, artifact_id):
     """Copy an eligible artifact into a release. Manages its own transactions, like native

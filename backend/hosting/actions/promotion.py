@@ -1,11 +1,11 @@
-"""Members list a run's Actions artifacts; writers copy an eligible one into a release.
+"""Members download verified Actions artifacts. Writers can also promote them to a release.
 
 An artifact is eligible when it is the output a passing run would hand to another run (see
 `artifact_access`): the run's latest attempt succeeded, a succeeded job of that attempt produced
 it (directly or through a rerun's reused job), it is the newest artifact of its name, and it is
-live. Promotion also requires the producing attempt's visibility and mode generations to equal the
+live. Both the latest and producing attempts need visibility and mode generations equal to the
 repository's current ones, so bytes made for a narrower audience are never published to a wider
-one. The client confirms the release, filename, digest and visibility it reviewed, and the release
+one. For promotion, the client confirms the release, filename, digest and visibility it reviewed, and the release
 must point at the commit the run tested. Promotion reuses the release permissions and receipts of
 native artifact promotion.
 """
@@ -15,9 +15,10 @@ import hashlib
 from django.db import transaction
 from django.utils import timezone
 
-from .. import artifact_store, distribution, files
+from .. import artifact_store, artifacts, distribution, files
+from ..api import read_snapshot
 from ..collaboration import positive, submission
-from ..errors import Problem, Unavailable, missing
+from ..errors import Problem, Unavailable
 from ..models import ActionJob, Repository, RepositoryMode, RunArtifact
 from . import grants
 from .scheduler import lookup_run
@@ -34,15 +35,15 @@ def _run_rows(run):
 
 
 def _eligible_ids(run, repo):
-    """IDs of `run`'s artifacts that may be promoted now, ignoring the target release."""
+    """Live outputs eligible for member download, before release filename checks."""
     latest = _latest(run)
-    # Bytes a fork revision produced never become a release asset.
     if latest is None or latest.status != "succeeded" or grants.untrusted_run(run):
         return set()
     # The caller's repository row may predate a visibility or mode change; read both again.
-    # Generations only grow, so a producer at the current ones implies the latest attempt is too.
     visibility = Repository.objects.values_list("visibility_version", flat=True).get(pk=repo.pk)
     mode = RepositoryMode.objects.values_list("version", flat=True).get(repo_id=repo.pk)
+    if (latest.visibility_version, latest.mode_version) != (visibility, mode):
+        return set()
     jobs = ActionJob.objects.filter(attempt=latest, status="succeeded").values_list("pk", "reused_from_id")
     producers = {pk for row in jobs for pk in row if pk is not None}
     rows = (
@@ -61,8 +62,7 @@ def _eligible_ids(run, repo):
     for pk, filename in rows:
         if filename not in seen:
             seen.add(filename)
-            if files.valid_filename(filename):
-                eligible.add(pk)
+            eligible.add(pk)
     return eligible
 
 
@@ -78,7 +78,7 @@ def _serialize(row, eligible):
         "job_status": job.status,
         "expires_at": row.expires_at,
         "expired": row.purged or row.expires_at <= timezone.now(),
-        "promotable": row.pk in eligible,
+        "promotable": row.pk in eligible and files.valid_filename(row.filename),
     }
 
 
@@ -90,12 +90,33 @@ def listing(repo, run_id):
     return {"items": [_serialize(row, eligible) for row in rows]}
 
 
+def download(actor, repo, run_id, artifact_id):
+    def lookup():
+        distribution.read_access(actor, repo, discussion=True)
+        run = lookup_run(repo, run_id)
+        item = distribution.one(_run_rows(run), pk=artifact_id)
+        eligible = _eligible_ids(run, repo)
+        artifacts.active(item)
+        if item.pk not in eligible:
+            raise Problem(
+                409, "artifact_not_downloadable", "This artifact is not available for download."
+            )
+        return item
+
+    with read_snapshot():
+        item = lookup()
+    try:
+        return files.attachment(item, artifact_store.content(item), filename=f"artifact-{item.pk}")
+    finally:
+        # Access loss or expiry takes precedence even when storage verification failed.
+        with read_snapshot():
+            lookup()
+
+
 def _source(repo, run_id, artifact_id, data):
     """The artifact to promote, after every check that does not involve the release."""
     run = lookup_run(repo, run_id)
-    item = _run_rows(run).filter(pk=artifact_id).first()
-    if item is None:
-        raise missing()
+    item = distribution.one(_run_rows(run), pk=artifact_id)
     if not files.valid_filename(item.filename):
         # Actions names allow characters a release asset cannot hold; the asset keeps the name.
         raise Problem(

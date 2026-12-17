@@ -164,19 +164,21 @@ def verified_content(row):
     return attachment(row, body)
 
 
-def attachment(row, body):
+def attachment(row, body, *, filename=None):
     if (
         not isinstance(body, bytes)
         or len(body) != row.size
         or hashlib.sha256(body).hexdigest() != row.sha256
     ):
         raise Unavailable("File verification")
+    if filename is None:
+        filename = row.filename
     return HttpResponse(
         body,
         content_type=OCTETS,
         headers={
             "Content-Length": str(row.size),
-            "Content-Disposition": f'attachment; filename="{row.filename}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-SHA256": row.sha256,
             "X-Content-Type-Options": "nosniff",
         },
