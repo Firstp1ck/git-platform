@@ -101,6 +101,7 @@ test("the owner opens and cancels by keyboard without writing, then disables wit
   await expect(panel(page)).toContainText("new disabled revision");
   await expect(panel(page)).toContainText("Pending and waiting runs of this path are invalidated");
   await expect(panel(page)).toContainText("already started may keep running");
+  await expect(panel(page)).toContainText("Actions API");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await expect(offer(page)).toBeFocused();
@@ -117,7 +118,7 @@ test("the owner opens and cancels by keyboard without writing, then disables wit
   await offer(page).click();
   await confirm(page).focus();
   await page.keyboard.press("Enter");
-  await expect(status(page).getByRole("heading")).toHaveText("Workflow disabled");
+  await expect(status(page).getByRole("heading")).toHaveText("Disablement recorded");
   await expect(status(page)).toBeFocused();
   expectBodies(sent, 1);
   const link = status(page).getByRole("link", { name: "Version 4 · Policy #14" });
@@ -198,7 +199,7 @@ test("a lost reply keeps the original target and request ID through a newer appr
   // The server replays the receipt it saved before the newer approval.
   reply = mock(a.disabled);
   await button(page, "Retry disable").click();
-  await expect(shown.getByRole("heading")).toHaveText("Workflow disabled");
+  await expect(shown.getByRole("heading")).toHaveText("Disablement recorded");
   await expect(shown).toContainText("A later change may have replaced this version");
   await expect(page.getByText("List offline")).toBeVisible();
   expectBodies(sent, 4);
@@ -208,6 +209,34 @@ test("a lost reply keeps the original target and request ID through a newer appr
   await expect(page.getByRole("article").first()).toContainText("Policy #15");
   await expect(shown).toContainText("Version 4 · Policy #14");
   await expect(offer(page)).toBeEnabled();
+});
+
+test("a session check or rate limit on retry keeps the original disable request", async ({
+  page,
+}) => {
+  const sent: Body[] = [];
+  let reply: Reply = (r) => r.abort("failed");
+  await open(page, api, {
+    [api]: mock(enabled),
+    [disable13]: recorder(sent, () => reply),
+  });
+  await offer(page).click();
+  await confirm(page).click();
+  const shown = status(page);
+  await expect(shown.getByRole("heading")).toHaveText("Disablement result unknown");
+  const id = sent[0]!.request_id;
+  reply = (r) => failure(r, 403, "csrf_failed");
+  await button(page, "Retry disable").click();
+  await expect(shown.getByRole("alert")).toContainText("Retry after the session refreshes");
+  await expect(shown).toContainText(id);
+  reply = (r) => failure(r, 429, "rate_limited");
+  await button(page, "Retry disable").click();
+  await expect(shown.getByRole("alert")).toContainText("Too many attempts");
+  await expect(shown).toContainText(id);
+  reply = mock(a.disabled);
+  await button(page, "Retry disable").click();
+  await expect(shown.getByRole("heading")).toHaveText("Disablement recorded");
+  expectBodies(sent, 4);
 });
 
 test("mismatched receipts never count as success", async ({ page }) => {
@@ -234,7 +263,7 @@ test("mismatched receipts never count as success", async ({ page }) => {
     reply = value;
     await (index ? button(page, "Retry disable") : confirm(page)).click();
     await expect(status(page).getByRole("heading")).toHaveText("Disablement result unknown");
-    await expect(status(page)).not.toContainText("Workflow disabled");
+    await expect(status(page)).not.toContainText("Disablement recorded");
   }
   expectBodies(sent, bad.length);
 });
@@ -270,7 +299,7 @@ test("definitive refusals explain the next step, drop the request ID and need a 
     await offer(page).click();
     await confirm(page).click();
     const shown = status(page);
-    await expect(shown.getByRole("heading")).toHaveText("Workflow not disabled");
+    await expect(shown.getByRole("heading")).toHaveText("Disable request refused");
     await expect(shown.getByRole("alert")).toContainText(text);
     await expect(page.locator("body")).not.toContainText(sent[index]!.request_id);
     await expect(button(page, "Retry disable")).toHaveCount(0);
@@ -347,7 +376,7 @@ test("approval and disablement never overlap in confirmations or writes", async 
   await expect(guards).toContainText("this disablement");
   await guards.getByRole("button", { name: "Stay" }).click();
   slowDisable.release();
-  await expect(status(page).getByRole("heading")).toHaveText("Workflow disabled");
+  await expect(status(page).getByRole("heading")).toHaveText("Disablement recorded");
   // The preview compared against policy #13 is stale once the disablement settles.
   await expect(page.locator(".preview-report")).toHaveCount(0);
   await expect(page.getByLabel("Workflow path")).toHaveValue(ci);
@@ -387,7 +416,7 @@ test("a pending disablement survives a routine recheck, hides while checking and
   gate = undefined;
   await expect(status(page).getByRole("heading")).toHaveText("Disabling workflow");
   slow.release();
-  await expect(status(page).getByRole("heading")).toHaveText("Workflow disabled");
+  await expect(status(page).getByRole("heading")).toHaveText("Disablement recorded");
   await page.waitForTimeout(200);
   expectBodies(sent, 1);
 });
@@ -484,7 +513,7 @@ test("the confirmation and receipt fit at 320px and desktop in light and dark", 
     await capture(page, "actions-disable-confirm-desktop-" + scheme);
   }
   await confirm(page).click();
-  await expect(status(page).getByRole("heading")).toHaveText("Workflow disabled");
+  await expect(status(page).getByRole("heading")).toHaveText("Disablement recorded");
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 320, height: 780 });
@@ -513,7 +542,7 @@ test("an unknown disablement result discards the preview but keeps the draft", a
   await confirm(page).click();
   await expect(status(page).getByRole("heading")).toHaveText("Disablement result unknown");
   await expect(page.locator(".preview-report")).toHaveCount(0);
-  await expect(page.getByText("A workflow policy changed after this preview.")).toBeVisible();
+  await expect(page.getByText("This preview may be out of date.")).toBeVisible();
   await expect(page.getByLabel("Workflow path")).toHaveValue(ci);
   await expect(page.getByLabel("Branch, ref or commit")).toHaveValue("main");
   await expect(page.getByLabel("Workflow path")).not.toHaveAttribute("readonly", "");

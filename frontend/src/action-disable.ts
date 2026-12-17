@@ -66,7 +66,7 @@ export function staleTarget(error: Failure) {
 }
 
 /** Guidance for a disable request the server refused or did not confirm. */
-export function explainDisable(error: Failure, target: DisableTarget) {
+export function explainDisable(error: Failure, target: DisableTarget, retry = false) {
   const name = "policy #" + target.id;
   if (error.uncertain)
     return error.code === "bad_response"
@@ -102,7 +102,9 @@ export function explainDisable(error: Failure, target: DisableTarget) {
     case "auth_required":
       return "Your session ended. Sign in again, then select the workflow again.";
     case "csrf_failed":
-      return "The session check failed. Select the workflow again after the session refreshes.";
+      return retry
+        ? "The session check failed. Retry after the session refreshes to recover the original result."
+        : "The session check failed. Select the workflow again after the session refreshes.";
     default:
       return error.message;
   }

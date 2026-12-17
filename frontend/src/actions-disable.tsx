@@ -95,7 +95,7 @@ export function useDisable({
     } catch (error) {
       if (scope.current !== current) return;
       if (!(error instanceof Failure)) throw error;
-      const message = explainDisable(error, target);
+      const message = explainDisable(error, target, retry);
       setSaved({
         user,
         slot: keepsAttempt(error, retry)
@@ -221,9 +221,7 @@ export function DisableOffer({
           unchanged.
         </li>
         <li>Pending and waiting runs of this path are invalidated and will not start.</li>
-        <li>
-          Runs that already started may keep running. Cancel them from Runs if they must stop.
-        </li>
+        <li>Runs that already started may keep running. Use the Actions API to cancel them.</li>
         <li>Approving a reviewed commit later enables the path again.</li>
       </ul>
       {blocked && (
@@ -284,8 +282,8 @@ export function DisableStatus({
           : slot.phase === "uncertain"
             ? "Disablement result unknown"
             : slot.phase === "failed"
-              ? "Workflow not disabled"
-              : "Workflow disabled"}
+              ? "Disable request refused"
+              : "Disablement recorded"}
       </h2>
       <p className="subtle">
         <code className="policy-path">{target.path}</code>, version {target.version} · policy #
@@ -331,9 +329,9 @@ export function DisableStatus({
               The server recorded{" "}
               <Link to={root + "/actions/" + slot.receipt.id}>
                 Version {slot.receipt.version} · Policy #{slot.receipt.id}
-              </Link>
-              , which disables this path. A later change may have replaced this version. Check the
-              policy list for the current version. Runs that already started are not stopped.
+              </Link>{" "}
+              as disabled. A later change may have replaced this version. Check the policy list for
+              the current version. Runs that already started are not stopped by this request.
             </span>
           </p>
           <div className="row">

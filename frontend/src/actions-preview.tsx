@@ -249,8 +249,7 @@ export function PreviewWorkflow({
             outcome.kind === "report" &&
             (stale ? (
               <p className="notice" role="status">
-                A workflow policy changed after this preview. Validate again to compare with the
-                current version.
+                This preview may be out of date. Validate again to compare with the current version.
               </p>
             ) : (
               <Report report={outcome.report} requested={outcome.ref} root={root}>
