@@ -6,19 +6,27 @@ only the URL the job reports is added later. The status history is derived from 
 and its claims, which are already immutable once written, plus statuses the job posts through the
 compatibility API. Deriving it means every path that ends a job (results, cancellation, the
 reconciler, decisions, invalidation) produces the right end state without its own hook.
+
+When the environment names a receiver, the deployment also shows its request (M7f): the state,
+every attempt with the receiver's latest ledger answer, and an administrator's resolution. The
+history gains `pending` when the request is written and the receiver's outcome when it settles.
+The destination's address, path and key never appear.
 """
 
 import re
 from urllib.parse import urlsplit
 
+from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
 from django.utils import timezone
 
 from ..api import newest
 from ..errors import invalid, missing
 from ..models import (
+    ACTION_DEPLOYMENT_ATTEMPTS,
     ACTION_DEPLOYMENT_URL_CHARS,
     ActionDeployment,
+    ActionDeploymentResolution,
     ActionDeploymentStatus,
     JobAttempt,
 )
@@ -26,6 +34,7 @@ from ..models import (
 _LOOPBACK = ("127.0.0.1", "localhost")
 _UNSAFE = re.compile(r"[\x00-\x20\x7f]")
 END_STATES = {"succeeded": "success", "failed": "failure", "cancelled": "error"}
+RECEIVER_STATES = {"accepted": "success", "rejected": "failure", "stopped": "error"}
 
 
 def create(job, gate, now):
@@ -121,6 +130,32 @@ def _released_at(gate, job):
     return released if released <= (job.finished_at or timezone.now()) else None
 
 
+def _request_of(deployment):
+    try:
+        return deployment.request
+    except ObjectDoesNotExist:
+        return None
+
+
+def _resolution_of(request):
+    try:
+        return request.resolution
+    except ActionDeploymentResolution.DoesNotExist:
+        return None
+
+
+def _settled(request):
+    """The description of how `request` settled, or None while it is open."""
+    if request.state == "stopped":
+        again = " again" if request.attempt_count else ""
+        return f"The receiver request was not sent{again}: {request.reason}."
+    if request.state not in ("accepted", "rejected"):
+        return None
+    if _resolution_of(request) is not None:
+        return f"An administrator recorded the deployment as {request.state} by the receiver."
+    return f"The receiver {request.state} the deployment."
+
+
 def history(deployment):
     """Every status of `deployment`, oldest first, as dicts with state, description, URL and time."""
     gate, job = deployment.gate, deployment.job
@@ -153,13 +188,63 @@ def history(deployment):
         add(END_STATES[job.status], job.finished_at, job.reason, environment_url=deployment.url)
         if job.status == "succeeded" and (later := _successor(deployment)) and later.job.finished_at:
             add("inactive", later.job.finished_at, f"Replaced by deployment {later.pk}.")
-    order = {"server": 0, "job": 1}
+    if (request := _request_of(deployment)) is not None:
+        add("pending", request.created_at, "Waiting for the receiver to confirm the deployment.", source="receiver")
+        if (settled := _settled(request)) and request.resolved_at is not None:
+            add(RECEIVER_STATES[request.state], request.resolved_at, settled, source="receiver")
+    order = {"server": 0, "job": 1, "receiver": 2}
     out.sort(key=lambda item: (item["created_at"], order[item["source"]]))
     return out
 
 
+def _attempt(row):
+    return {
+        "number": row.number,
+        "started_at": row.started_at,
+        "finished_at": row.finished_at,
+        "outcome": row.outcome,
+        "http_status": row.http_status,
+        "checks": row.checks,
+        "checked_at": row.checked_at,
+        "check_outcome": row.check_outcome or None,
+        "check_status": row.check_status,
+    }
+
+
+def receiver_request(deployment):
+    """The deployment's receiver request with its attempts and resolution, or None."""
+    request = _request_of(deployment)
+    if request is None:
+        return None
+    attempts = list(request.attempts.order_by("number"))
+    resolution = _resolution_of(request)
+    return {
+        "receiver": request.destination,
+        "state": request.state,
+        "reason": request.reason,
+        "attempt_count": request.attempt_count,
+        "attempt_limit": ACTION_DEPLOYMENT_ATTEMPTS,
+        "created_at": request.created_at,
+        "resolved_at": request.resolved_at,
+        "resolvable": request.state == "unresolved"
+        and request.attempt_count == ACTION_DEPLOYMENT_ATTEMPTS
+        and bool(attempts)
+        and attempts[-1].outcome != "sending",
+        "resolution": None
+        if resolution is None
+        else {
+            "state": resolution.state,
+            "comment": resolution.comment,
+            "actor": resolution.actor.username,
+            "created_at": resolution.created_at,
+        },
+        "attempts": [_attempt(row) for row in attempts],
+    }
+
+
 def _summary(deployment, state):
     job, gate = deployment.job, deployment.gate
+    request = _request_of(deployment)
     return {
         "id": deployment.pk,
         "environment": deployment.environment_name,
@@ -178,12 +263,13 @@ def _summary(deployment, state):
         "digest": deployment.digest,
         "created_at": deployment.created_at,
         "state": state,
+        "receiver_state": None if request is None else request.state,
     }
 
 
 def _rows(repo):
     return ActionDeployment.objects.filter(repo=repo).select_related(
-        "job__attempt", "gate__decided_by", "actor"
+        "job__attempt", "gate__decided_by", "actor", "request__resolution__actor"
     )
 
 
@@ -203,4 +289,9 @@ def detail(repo, deployment_id):
     if row is None:
         raise missing()
     statuses = history(row)
-    return {**_summary(row, statuses[-1]["state"]), "comment": row.gate.comment, "statuses": statuses}
+    return {
+        **_summary(row, statuses[-1]["state"]),
+        "comment": row.gate.comment,
+        "statuses": statuses,
+        "request": receiver_request(row),
+    }

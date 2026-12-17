@@ -8,7 +8,7 @@ from hosting.models import Repository
 
 
 class Command(BaseCommand):
-    help = "Send one bounded batch of a repository's pending deployment requests."
+    help = "Send one bounded batch of a repository's deployment requests and check unresolved ones."
 
     def add_arguments(self, parser):
         parser.add_argument("repo_id", type=int)
@@ -26,11 +26,11 @@ class Command(BaseCommand):
                 try:
                     if not Repository.objects.filter(pk=repo_id, ready=True).exists():
                         raise CommandError("Unknown repository.")
-                    count = deliver(repo_id, limit)
+                    count, checks = deliver(repo_id, limit)
                 finally:
                     cursor.execute(f"PRAGMA busy_timeout={original}")
         except (DatabaseError, OSError):
             raise CommandError(
                 "Deployment delivery failed. Check storage and retry; open attempts end unresolved."
             ) from None
-        self.stdout.write(f"Repository {repo_id} deployment requests sent: {count}")
+        self.stdout.write(f"Repository {repo_id} deployment requests sent: {count}, receiver checks: {checks}")

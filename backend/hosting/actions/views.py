@@ -18,6 +18,7 @@ from ..models import ActionEvent
 from ..publication import locked
 from . import (
     definitions,
+    deployment_requests,
     deployments,
     environments,
     events,
@@ -405,6 +406,22 @@ def deployments_list(request, repo):
 def deployment_detail(request, repo, deployment_id):
     fields(request)
     return deployments.detail(repo, deployment_id)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def deployment_resolve(request, repo, deployment_id):
+    """Administrators settle a receiver request still unresolved after its last attempt."""
+    attempt, data = submission(request, "state", "comment", "attempts")
+    return record(
+        attempt,
+        deployment_requests.resolve,
+        repo,
+        request.user,
+        deployment_id,
+        data["state"],
+        data["comment"],
+        data["attempts"],
+    )
 
 
 @endpoint("GET", "POST", admin=True)

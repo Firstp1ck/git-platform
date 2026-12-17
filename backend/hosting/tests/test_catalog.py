@@ -221,6 +221,7 @@ def expected_access(view, method, params):
                 "actions.views.secret_delete",
                 "actions.views.environment_secret",
                 "actions.views.environment_secret_delete",
+                "actions.views.deployment_resolve",
                 "actions.views.required_jobs",
                 "community.settings",
                 "advice.policy",

@@ -11,6 +11,43 @@ from pathlib import Path
 from .base import git
 
 
+def store_unguarded(db, tables):
+    """Store row 1 in each table with placeholder values, bypassing and then restoring its triggers.
+
+    Upgrade tests use this for parent rows whose guards need a full Actions history. ``tables`` maps
+    each table to the values its CHECK constraints need. Foreign keys point at row 1 of their parent,
+    so tables must be listed parents first.
+    """
+    for table, given in tables.items():
+        triggers = list(db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+                                   (table,)))
+        for name, _ in triggers:
+            db.execute(f"DROP TRIGGER {name}")
+        (schema,) = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+        parents = {row[3] for row in db.execute(f"PRAGMA foreign_key_list('{table}')")}
+        names, values = [], []
+        for _, name, kind, required, default, primary in db.execute(f"PRAGMA table_info('{table}')"):
+            if not required or default is not None or primary:
+                continue
+            kind = kind.lower()
+            names.append(name)
+            if name in given:
+                values.append(given[name])
+            elif name in parents:
+                values.append(1)
+            elif f'JSON_VALID("{name}")' in schema:
+                values.append("[]")
+            elif "datetime" in kind:
+                values.append("2040-01-01 00:00:00")
+            elif any(word in kind for word in ("int", "bool", "real", "decimal")):
+                values.append(1)
+            else:
+                values.append("")
+        db.execute(f"INSERT INTO {table}(id,{','.join(names)}) VALUES(1,{','.join('?' * len(names))})", values)
+        for _, sql in triggers:
+            db.execute(sql)
+
+
 class UpgradeTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -1485,3 +1522,99 @@ class UpgradeTests(unittest.TestCase):
             )
             self.migrate("hosting", "0048")
             self.assertEqual(len(list(db.execute(columns))), 3)
+
+    def test_actions_deployment_reconciliation_keeps_ledger_history_and_reverses_only_while_unused(self):
+        triggers = (
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
+            "('hosting_actiondeploymentrequest', 'hosting_actiondeploymentattempt', 'hosting_actionjob', "
+            "'hosting_actionenvironment', 'hosting_actionenvironmentsnapshot') ORDER BY name"
+        )
+        columns = "SELECT name FROM pragma_table_info('hosting_actiondeploymentattempt') WHERE name LIKE 'check%'"
+        self.migrate("hosting", "0048")
+        with closing(sqlite3.connect(self.database)) as db:
+            before = dict(db.execute(triggers))
+            # An attempt recorded under 0048, written past its guards as restored data would be. The
+            # forward migration checks every foreign key, so the deployment's parents exist too.
+            db.executescript(
+                """
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                """
+            )
+            store_unguarded(db, {
+                "hosting_actionpool": {"trust_class": "standard", "egress_policy": "deny", "swap_mib": 0},
+                "hosting_actionrun": {},
+                "hosting_actionattempt": {"status": "running", "trigger_kind": "manual"},
+                "hosting_actionjob": {"status": "succeeded", "conclusion": "success"},
+                "hosting_actionenvironmentgate": {"status": "approved"},
+                "hosting_actiondeployment": {},
+            })
+            guarded = [
+                name for name in before
+                if name.startswith(("action_deployment_request_", "action_deployment_attempt_"))
+                and name.endswith(("_insert", "_start"))
+            ]
+            for name in guarded:
+                db.execute(f"DROP TRIGGER {name}")
+            db.executescript(
+                """
+                INSERT INTO hosting_actiondeploymentrequest(id,repo_id,deployment_id,environment_pk,
+                  environment_key,destination,destination_generation,destination_revision,body,state,
+                  attempt_count,reason,created_at)
+                  VALUES(1,1,1,1,'prod','builds',2,'','{}','unresolved',1,'','2040-01-01 00:00:00');
+                INSERT INTO hosting_actiondeploymentattempt(id,request_id,number,started_at,finished_at,outcome)
+                  VALUES(1,1,1,'2040-01-01 00:00:00','2040-01-01 00:00:01','timeout');
+                """
+            )
+            for name in guarded:
+                db.execute(before[name])
+            db.commit()
+
+            # The columns are added in place: the attempt keeps its row and the other guards survive.
+            self.migrate("hosting", "0049")
+            after = dict(db.execute(triggers))
+            replaced = {
+                "action_deployment_request_update",
+                "action_deployment_attempt_insert",
+                "action_deployment_attempt_update",
+                "action_deployment_attempt_finish",
+            }
+            for name, sql in before.items():
+                if name not in replaced:
+                    self.assertEqual(after.get(name), sql, name)
+            for name in replaced - {"action_deployment_attempt_finish"}:
+                self.assertIn("check_outcome", after[name], name)
+            self.assertIn("UPDATE OF outcome", after["action_deployment_attempt_finish"])
+            self.assertIn("action_deployment_attempt_check", after)
+            self.assertEqual(
+                list(db.execute("SELECT outcome, checks, checked_at, check_outcome, check_status "
+                                "FROM hosting_actiondeploymentattempt")),
+                [("timeout", 0, None, "", None)],
+            )
+
+            # A recorded check is history 0048 cannot hold.
+            db.execute("DROP TRIGGER action_deployment_attempt_update")
+            db.execute("UPDATE hosting_actiondeploymentattempt SET checks=1")
+            db.execute(after["action_deployment_attempt_update"])
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0048", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0049_actions_m7_deployment_reconciliation", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DROP TRIGGER action_deployment_attempt_update")
+            db.execute("UPDATE hosting_actiondeploymentattempt SET checks=0")
+            db.execute(after["action_deployment_attempt_update"])
+            db.commit()
+            self.migrate("hosting", "0048")
+            self.assertEqual(list(db.execute(columns)), [])
+            self.assertEqual(dict(db.execute(triggers)), before)
+            self.assertEqual(
+                list(db.execute("SELECT id, outcome FROM hosting_actiondeploymentattempt")), [(1, "timeout")]
+            )
+            self.migrate("hosting", "0049")
+            self.assertEqual(len(list(db.execute(columns))), 4)

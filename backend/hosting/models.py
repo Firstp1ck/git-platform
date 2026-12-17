@@ -2372,6 +2372,11 @@ ACTION_DEPLOYMENT_ATTEMPT_OUTCOMES = (
     "interrupted",
 )
 ACTION_DEPLOYMENT_ATTEMPTS = 4
+# What the receiver's signed ledger GET answered about an unresolved attempt (M7f2): 200 with
+# `accepted` or `rejected`, 404 for a request it never recorded, a 200 without a readable state,
+# another status, or no answer at all.
+ACTION_DEPLOYMENT_CHECK_OUTCOMES = ("accepted", "rejected", "absent", "invalid", "uncertain", "timeout", "transport")
+ACTION_DEPLOYMENT_RESOLUTIONS = ("accepted", "rejected")
 
 
 class ActionDeploymentRequest(models.Model):
@@ -2379,8 +2384,11 @@ class ActionDeploymentRequest(models.Model):
 
     Written in the transaction that records the job's success, with the destination's name,
     generation and revision from the environment revision the job ran under and a body fixed at
-    that moment. Only attempt rows move the state (SQL triggers in migration 0048), apart from
-    `stopped`, which ends a request that was never sent because its authority or target lapsed.
+    that moment. Only attempt rows move the state (SQL triggers in migrations 0048 and 0049):
+    sending, its result, a receiver check that settles an unresolved request, and a resend after
+    the receiver answered that it never recorded it. `stopped` ends a request whose authority or
+    target lapsed before it was sent, or after the receiver confirmed it never recorded it. After
+    the last attempt only an `ActionDeploymentResolution` settles a request the receiver did not.
     """
 
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
@@ -2409,7 +2417,11 @@ class ActionDeploymentRequest(models.Model):
 
 
 class ActionDeploymentAttempt(models.Model):
-    """One transmission of a deployment request, written before the request is sent."""
+    """One transmission of a deployment request, written before the request is sent.
+
+    The check fields record the receiver's latest answer to the signed ledger GET about this
+    attempt while it is the request's last and unresolved; `checks` counts the queries. Only the
+    latest answer is kept, so an unresolved request cannot grow without bound."""
 
     request = models.ForeignKey(ActionDeploymentRequest, on_delete=models.PROTECT, related_name="attempts")
     number = models.PositiveSmallIntegerField()
@@ -2417,6 +2429,10 @@ class ActionDeploymentAttempt(models.Model):
     finished_at = models.DateTimeField(null=True)
     outcome = models.CharField(max_length=12, default="sending")
     http_status = models.PositiveSmallIntegerField(null=True)
+    checks = models.PositiveIntegerField(default=0)
+    checked_at = models.DateTimeField(null=True)
+    check_outcome = models.CharField(max_length=12, default="")
+    check_status = models.PositiveSmallIntegerField(null=True)
 
     class Meta:
         constraints = [
@@ -2427,6 +2443,17 @@ class ActionDeploymentAttempt(models.Model):
                 name="valid_action_deployment_attempt",
             ),
         ]
+
+
+class ActionDeploymentResolution(models.Model):
+    """An administrator's audited decision on a request still unresolved after its last attempt.
+    Written once and never changed; a SQL trigger (migration 0049) settles the request with it."""
+
+    request = models.OneToOneField(ActionDeploymentRequest, on_delete=models.PROTECT, related_name="resolution")
+    state = models.CharField(max_length=16)
+    comment = models.CharField(max_length=1000)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
 
 
 class ActionStep(models.Model):

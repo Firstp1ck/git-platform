@@ -109,11 +109,16 @@ class ReceiverCase(ArtifactRpcHelpers, EnvironmentRunCase):
     def request_of(self, deployment):
         return ActionDeploymentRequest.objects.get(deployment=deployment)
 
-    def send(self, *replies, **options):
+    def send(self, *replies, query=None, **options):
         """Run the operator command with receiver.send answering `replies` in order, or calling
-        a single callable reply for every send."""
+        a single callable reply for every send. Ledger queries answer `query` (by default none
+        arrives, so an unresolved request stays unresolved)."""
         answers = replies[0] if len(replies) == 1 and callable(replies[0]) else list(replies)
-        with patch.object(receiver, "send", side_effect=answers) as send:
+        query = TimeoutError("private") if query is None else query
+        with (
+            patch.object(receiver, "send", side_effect=answers) as send,
+            patch.object(receiver, "query", side_effect=query) as self.queried,
+        ):
             output = self.operate("deliver_deployments", **options)
         return send, output
 
@@ -422,7 +427,11 @@ def interrupt(*args):
     assert not connection.in_atomic_block
     os._exit(76)
 
-with patch.object(socket.socket, "connect", side_effect=AssertionError), patch.object(receiver, "send", interrupt):
+with (
+    patch.object(socket.socket, "connect", side_effect=AssertionError),
+    patch.object(receiver, "send", interrupt),
+    patch.object(receiver, "query", side_effect=TimeoutError),
+):
     call_command("deliver_deployments", os.environ["TEST_REPOSITORY"])
 """
             result = subprocess.run(
