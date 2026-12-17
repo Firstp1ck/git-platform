@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { RefreshCw } from "lucide-react";
 import { Access, positiveId, useRead, type Repo } from "./api";
@@ -13,6 +13,7 @@ import {
   type Policy,
   type PolicySummary,
 } from "./action-policy";
+import { emptyDraft, PreviewWorkflow, type PreviewDraft } from "./actions-preview";
 import { cursor } from "./routes";
 import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
 import "./actions.css";
@@ -49,12 +50,32 @@ function Refresh({ label, className }: { label: string; className?: string }) {
 /** Latest Actions policy per workflow path. Callers must render it only for confirmed members. */
 export function ActionsList({ repo }: { repo: Repo }) {
   const root = "/repos/" + repo.id;
-  const { generation, checking } = useContext(Access);
+  const { generation, checking, user } = useContext(Access);
   // A request made during a permission check could show data the check is about to revoke.
   const list = useRead(checking ? null : root + "/actions", policies, true, null, {
     version: generation,
   });
   const legacy = unsupported(list.error);
+  // The server lets any administrator validate; the web preview stays with the owner.
+  const owner = !checking && !!user && repo.role === "owner" && repo.can_administer;
+  // Drafts survive a permission refresh but never pass to another account or a confirmed non-owner.
+  const [saved, setSaved] = useState<{
+    user: string | null;
+    draft: PreviewDraft;
+  }>({
+    user,
+    draft: emptyDraft,
+  });
+  const draft = saved.user === user ? saved.draft : emptyDraft;
+  const setDraft = (update: (previous: PreviewDraft) => PreviewDraft) =>
+    setSaved((previous) => ({
+      user,
+      draft: update(previous.user === user ? previous.draft : emptyDraft),
+    }));
+  const denied = !checking && !owner;
+  useEffect(() => {
+    if (denied) setSaved({ user, draft: emptyDraft });
+  }, [denied, user]);
   return (
     <div className="automation action-policies stack">
       <div className="heading">
@@ -77,6 +98,15 @@ export function ActionsList({ repo }: { repo: Repo }) {
         list.error && <Problem error={list.error} retry={list.retry} />
       )}
       {!list.data && !list.error && <Loading>Loading Actions policies</Loading>}
+      {owner && list.data && (
+        <PreviewWorkflow
+          key={generation + "\0" + user}
+          root={root}
+          paths={list.data.items.map((item) => item.path)}
+          draft={draft}
+          setDraft={setDraft}
+        />
+      )}
       {list.data && (
         <section className="panel" aria-label="Actions policies">
           {!list.data.items.length ? (

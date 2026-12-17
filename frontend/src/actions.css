@@ -71,6 +71,88 @@
     margin-top: 10px;
   }
 }
+/* Owner-only workflow preview. Compact until opened; results reuse the
+   revision layout so long paths and digests wrap instead of scrolling. */
+.action-preview > .disclosure {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 0;
+  padding: 14px var(--pad);
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  color: var(--violet);
+}
+.action-preview > .disclosure .lucide {
+  transition: rotate 0.13s;
+}
+.action-preview > .disclosure[aria-expanded="true"] {
+  border-bottom: 1px solid var(--edge);
+  border-radius: 12px 12px 0 0;
+}
+.action-preview > .disclosure[aria-expanded="true"] .lucide {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-preview > .disclosure .lucide {
+    transition: none;
+  }
+}
+.action-preview > .stack {
+  gap: 14px;
+}
+.action-preview .hint {
+  margin: 0;
+}
+.preview-form {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.preview-form input {
+  font-family: var(--mono);
+}
+.preview-report {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+.preview-report h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.preview-report .row > h2 {
+  margin: 0;
+  min-width: 0;
+}
+.outcome.preview-valid {
+  color: var(--spruce);
+}
+.outcome.preview-invalid {
+  color: var(--red);
+}
+.outcome.preview-unsupported {
+  color: var(--warning);
+}
+.outcome:is(.preview-valid, .preview-invalid)::before {
+  background: currentColor;
+}
+.preview-match {
+  color: var(--spruce);
+}
+.preview-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 620px) {
+  .preview-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preview-form button {
+    justify-self: start;
+  }
+}
 /* The Actions destination adds a tab. Tighten the workspace tabs on wide
    screens just below the point where they would otherwise wrap. */
 @media (min-width: 1211px) and (max-width: 1360px) {
