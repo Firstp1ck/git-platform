@@ -2034,5 +2034,39 @@
   },
   "artifact_promoted": {
     "id": 91
+  },
+  "cache_list": {
+    "items": [
+      {
+        "id": 1,
+        "key": "Linux-node-abc",
+        "scope": "refs/heads/main",
+        "version": "f1cccf041773f7b8605ad75c6d129d4c96b259dbfc7e7e19355f222915478576",
+        "size": 772,
+        "finalized_at": "2026-12-17T08:00:00Z",
+        "used_at": "2026-12-17T09:00:00.125Z",
+        "expires_at": "2026-12-24T09:00:00.125Z",
+        "protected_until": "2026-12-17T09:10:00.125Z",
+        "expired": false,
+        "protected": true
+      }
+    ],
+    "next": null
+  },
+  "cache_usage": {
+    "stored_count": 1,
+    "stored_bytes": 772,
+    "reserved_count": 1,
+    "reserved_bytes": 67108864,
+    "entry_limit_bytes": 67108864,
+    "repository_limit_bytes": 1073741824,
+    "repository_limit_entries": 512,
+    "installation_limit_bytes": 8589934592
+  },
+  "cache_delete_request": {
+    "request_id": "f626d4ea-05ab-47b1-a84a-4fa6ed59676a"
+  },
+  "cache_deleted": {
+    "id": 1
   }
 }
