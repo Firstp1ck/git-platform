@@ -1564,6 +1564,16 @@ The new browser regression failed at `725a608` because the owner saw a prompt to
 
 The final frontend checks ran serially through `t3-build` with Bun 1.4.5, React 19.3.1, Zod 4.6.7 and Playwright 1.65.0. `bun run typecheck`, `bun test tests/unit` (87 passed), `bun run build` and `bun run playwright test --workers=1` (318 passed) succeeded. No backend application code changed. The full Django suite and `scripts/check.sh` were outside this frontend change.
 
+### M9i design for item 47, dispatching an approved workflow on the web
+
+A repository writer can start a manual run from the latest enabled policy if it allows `workflow_dispatch`. Link to a separate dispatch page at `/repos/{id}/actions/{policyId}/dispatch` so the draft and any unresolved request have one owner. Check the latest policy list on entry, including direct navigation. Keep historical revisions read-only. Check push access before showing private data or offering dispatch.
+
+Start with the approved commit. Allow a different full commit ID because an unchanged workflow may run on newer code. Show the workflow path, policy ID, version and exact commit for confirmation. The policy summary omits input declarations. Provide named rows with text, number and boolean values. Use text for choices, preserve false, zero, fractions and empty text, and leave defaults to the server. Warn that run data includes inputs and that secrets belong in the secrets service.
+
+Post the reviewed commit, typed inputs and a new request ID to the existing policy dispatch route. A lost reply can mean that work has already started. Protect the original target, inputs and request ID for explicit retry, even if the policy list changes. Never repeat a write automatically. Clear private state on access loss or identity change. Check the first manual attempt against the target, actor and supplied inputs, allowing server defaults. Show the run ID, number and recorded status separately from any later progress. Keep native Runs separate.
+
+Check direct navigation, stale policy selection, malformed replies, access loss, recovery, keyboard use and narrow layouts. Use a disposable repository and an enrolled test pool without a polling worker. Drop the first committed reply, retry and verify exactly one run with the requested input types and no job claims.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
