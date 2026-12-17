@@ -40,6 +40,12 @@ To review a workflow on the web, open **Actions → Preview workflow**. Enter th
 
 Check the resolved commit and the changes to files and action pins. The report compares the approval fingerprint with the current policy. Before the first approval, the current version is 0. For an invalid or unsupported workflow, use the locations in **Diagnostics** to find what needs to change. Editing either field clears the report. You can validate again without creating a policy or starting a run.
 
+For a valid report, select **Approve workflow**. Check the path, full commit and expected policy version, then select **Confirm approval**. The server uses that commit even if the branch has moved. If someone changed the policy, select **Validate again** and review the new comparison. **Already approved** links to the matching revision.
+
+Approval records a policy without starting a run. The server resolves action pins again when you confirm. If the recorded fingerprint differs from the preview, the approval still took effect. Open the linked revision to check which pins the server recorded.
+
+If the result is unknown, keep the page open and select **Retry approval**. The browser sends the same request ID so the server can return the original receipt without creating another revision. Leaving the page discards the retry. Check the policy list and version history before submitting again, since someone may have changed the policy after the server issued the receipt.
+
 The [CLI approval guide](../cli/README.md#review-and-approve-a-yaml-actions-workflow) shows how to preview a branch, approve the exact commit and recover a lost response. Check the report's `status` even when validation exits successfully. The server resolves pins again when you approve, so compare the recorded pins and fingerprint with the preview.
 
 Writers can [dispatch an approved workflow with gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow). The receipt records admission. Use the run ID to read the latest state. Inputs appear in run data, so pass secrets through the secrets service instead.
