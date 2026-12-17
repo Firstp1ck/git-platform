@@ -51,7 +51,7 @@ runs:
   using: composite
   steps:
     - id: inner
-      uses: ./.github/actions/inner
+      uses: ./.github/actions/inner # reviewed child
       with:
         mode: ${{ inputs.scenario }}
 """
@@ -70,7 +70,7 @@ runs:
   using: composite
   steps:
     - id: one
-      uses: ./.github/actions/leaf
+      uses: './.github/actions/leaf' # first invocation
       with:
         label: first
     - id: edit
@@ -79,6 +79,8 @@ runs:
       run: echo '// changed before the second call' >> .github/actions/leaf/main.js
     - id: two
       uses: ./.github/actions/leaf
+      env:
+        FROM_EXPR: ${{ env.NESTED_SETUP }}
       with:
         label: ${{ steps.one.outputs.result }}-${{ inputs.mode }}
 """
@@ -101,6 +103,13 @@ runs:
 MAIN = r"""
 const fs = require("node:fs");
 const label = process.env.INPUT_LABEL;
+if (label === "first") {
+  fs.appendFileSync(process.env.GITHUB_ENV, "NESTED_SETUP=ready\n");
+  fs.appendFileSync(process.env.GITHUB_PATH, "/workspace/nested-bin\n");
+} else if (process.env.FROM_EXPR !== "ready" || process.env.NESTED_SETUP !== "ready" ||
+           !process.env.PATH.startsWith("/workspace/nested-bin:")) {
+  process.exit(4);
+}
 fs.appendFileSync("trace", "main=" + label + "\n");
 fs.appendFileSync(process.env.GITHUB_OUTPUT, "result=" + label + "-ok\n");
 fs.appendFileSync(process.env.GITHUB_STATE, "saved=" + label + "\n");

@@ -151,6 +151,57 @@ class CompositeExecutorTests(TestCase):
             all(not c.kwargs["action_dir"].exists() for c in self.ws.run_shell_step.call_args_list)
         )
 
+    def test_setup_exports_cross_composite_boundaries_once(self):
+        outer = self.local(
+            "outer",
+            composite("./setup")
+            + """    - uses: ./consumer
+      with:
+        text: ${{ env.FILE }}-${{ env.STDOUT }}
+""",
+        )
+        self.local("setup", composite("./js"), "outer")
+        self.local("js", JS.split("  post:")[0], "setup")
+        self.local("consumer", JS.split("  post:")[0], "outer")
+        follow = self.local("follow", SHELL)
+        self.ws.run_shell_step.side_effect = [
+            (
+                0,
+                None,
+                "::set-env name=STDOUT::yes\n::add-path::/bar\n",
+                {"GITHUB_ENV": "FILE=ok\nGITHUB_SHA=wrong", "GITHUB_PATH": "/foo\n"},
+                False,
+            ),
+            (0, None, "", {}, False),
+            (0, None, "", {}, False),
+        ]
+        main, later = self.execute(outer, follow)
+        self.assertEqual([main["exit_code"], later["exit_code"]], [0, 0])
+        _, consumer, following = self.ws.run_shell_step.call_args_list
+        self.assertEqual(consumer.kwargs["env"]["INPUT_TEXT"], "ok-yes")
+        for launch in (consumer, following):
+            env = launch.kwargs["env"]
+            self.assertEqual(env["FILE"], "ok")
+            self.assertEqual(env["STDOUT"], "yes")
+            self.assertNotEqual(env["GITHUB_SHA"], "wrong")
+            self.assertEqual(env["PATH"], "/bar:/foo:/usr/local/bin:/usr/bin:/bin")
+
+    def test_commented_literals_match_only_the_approved_scalar(self):
+        outer = self.local(
+            "outer",
+            composite("./inner # leaf")
+            + """    - id: second
+      uses: "./inner" # same leaf
+    - uses: './inner #two' # hash is part of the path
+""",
+        )
+        self.local("inner", SHELL, "outer")
+        self.local("inner #two", SHELL, "outer")
+        (main,) = self.execute(outer)
+        self.assertEqual(main["exit_code"], 0, main)
+        dirs = [call.kwargs["action_dir"].name for call in self.ws.run_shell_step.call_args_list]
+        self.assertEqual(dirs, ["inner", "inner", "inner #two"])
+
     def test_unbound_edges_are_refused_before_export(self):
         outer = self.local("outer", composite("./js"))
         js = self.local("js", JS, "outer")

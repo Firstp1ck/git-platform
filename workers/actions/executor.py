@@ -502,13 +502,31 @@ def execute_claimed_job(
                 gateway=gateway_info,
             )
 
-        def _run_action_process(*args, outputs, state=None, **kwargs):
+        def _apply_exports(files, scopes):
+            # Each process publishes once, to the job and every still-running composite.
+            # Only command exports cross these boundaries, never the child's explicit env.
+            updates, _ = actions_runtime.parse_kv_file_bounded(files.get("GITHUB_ENV") or "")
+            updates.update(cmd_proc.envs)
+            updates = {k: v for k, v in updates.items() if not k.startswith(RESERVED_ENV_PREFIXES)}
+            paths = [line.strip() for line in (files.get("GITHUB_PATH") or "").splitlines()]
+            paths.extend(cmd_proc.paths)
+            additions = [path for path in reversed(paths) if path and "\0" not in path]
+            if additions:
+                extra_path_entries[:0] = additions
+                updates["PATH"] = ":".join(extra_path_entries) + ":/usr/local/bin:/usr/bin:/bin"
+            for scope in (ctx["env"], *scopes):
+                scope.update(updates)
+
+        def _run_action_process(*args, outputs, scopes, state=None, **kwargs):
             # Only masks, annotations, matchers and environment commands span invocations.
             # Consume stdout here while the matcher reader still points at this action.
             ec, sig, raw, files, cancelled = _run_confined(*args, **kwargs)
+            cmd_proc.envs.clear()
+            cmd_proc.paths.clear()
             cmd_proc.states.clear()
             cmd_proc.outputs.clear()
             log = process_log_and_commands(raw, masks, processor=cmd_proc)
+            _apply_exports(files, scopes)
             outputs.update(cmd_proc.outputs)
             if state is not None:
                 saved, _ = actions_runtime.parse_kv_file_bounded(files.get("GITHUB_STATE") or "")
@@ -516,7 +534,7 @@ def execute_claimed_job(
                 state.update(cmd_proc.states)
             return ec, sig, log, files, cancelled
 
-        def _execute_action(step, step_env_base, step_timeout, caller, outputs, depth=0):
+        def _execute_action(step, step_env_base, step_timeout, caller, outputs, depth=0, scopes=()):
             nonlocal nested_calls
             remaining = _remaining_time()
             if not remaining:
@@ -586,7 +604,6 @@ def execute_claimed_job(
                     act_env[f"INPUT_{k.replace(' ', '_').upper()}"] = v
 
                 logs_buf = []
-                merged_cmds = {"GITHUB_ENV": "", "GITHUB_OUTPUT": "", "GITHUB_PATH": "", "GITHUB_STATE": ""}
                 saved_state = {}
 
                 pre_rel = runs.get("pre")
@@ -597,7 +614,7 @@ def execute_claimed_job(
                         return 1, None, "actions_entry_escape: pre\n", {}, False
                     ec, sig, out, cf, canc = _run_action_process(
                         step["ordinal"], act_env, step_timeout, argv=pre_argv, action_dir=action_dir,
-                        outputs=outputs, state=saved_state,
+                        outputs=outputs, state=saved_state, scopes=(*scopes, act_env),
                     )
                     logs_buf.append(out)
                     if ec != 0 or sig is not None or canc:
@@ -613,11 +630,9 @@ def execute_claimed_job(
                     act_env[f"STATE_{sk}"] = sv
                 ec, sig, out, cf, canc = _run_action_process(
                     step["ordinal"], act_env, step_timeout, argv=main_argv, action_dir=action_dir,
-                    outputs=outputs, state=saved_state,
+                    outputs=outputs, state=saved_state, scopes=scopes,
                 )
                 logs_buf.append(out)
-                for k in merged_cmds:
-                    merged_cmds[k] = cf.get(k) or ""
 
                 if post_rel:
                     post_argv = _entry_argv(post_rel)
@@ -634,7 +649,7 @@ def execute_claimed_job(
                                 "timeout": step_timeout,
                             }
                         )
-                return ec, sig, "".join(logs_buf), merged_cmds, canc
+                return ec, sig, "".join(logs_buf), cf, canc
 
             if using == "composite":
                 comp_ctx = composite_context(caller, action_inputs)
@@ -643,8 +658,7 @@ def execute_claimed_job(
                     if not key.startswith(RESERVED_ENV_PREFIXES):
                         comp_ctx["env"][key] = step_env_base[key]
                 logs_buf = []
-                merged_env_lines = []
-                merged_path_lines = []
+                scopes = (*scopes, comp_ctx["env"], step_env_base)
                 for sub in runs.get("steps") or []:
                     sub_id = sub.get("id") or ""
                     sub_if = sub.get("if")
@@ -682,7 +696,7 @@ def execute_claimed_job(
                             "env": sub.get("env") or {},
                         }
                         ec, sig, out, cf, canc = _execute_action(
-                            child_step, sub_env, step_timeout, comp_ctx, sub_outputs, depth + 1
+                            child_step, sub_env, step_timeout, comp_ctx, sub_outputs, depth + 1, scopes
                         )
                     elif sub.get("run"):
                         ec, sig, out, cf, canc = _run_action_process(
@@ -693,16 +707,12 @@ def execute_claimed_job(
                             shell=sub.get("shell") or "bash",
                             action_dir=action_dir,
                             working_directory=interpolate_template(sub.get("working-directory") or "", comp_ctx),
-                            outputs=sub_outputs,
+                            outputs=sub_outputs, scopes=scopes,
                         )
                     else:
                         logs_buf.append("actions_composite_step_invalid: step needs run or uses\n")
                         return 1, None, "".join(logs_buf), {}, False
                     logs_buf.append(out)
-                    if cf.get("GITHUB_ENV"):
-                        merged_env_lines.append(cf["GITHUB_ENV"])
-                    if cf.get("GITHUB_PATH"):
-                        merged_path_lines.append(cf["GITHUB_PATH"])
                     sub_out, overflow = bounded_file_outputs(cf.get("GITHUB_OUTPUT") or "", sub_outputs)
                     if overflow:
                         logs_buf.append(STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC)
@@ -715,7 +725,7 @@ def execute_claimed_job(
                             "outputs": sub_out,
                         }
                     if ec != 0 or sig is not None or canc:
-                        return ec, sig, "".join(logs_buf), {"GITHUB_ENV": "\n".join(merged_env_lines), "GITHUB_PATH": "\n".join(merged_path_lines), "GITHUB_OUTPUT": ""}, canc
+                        return ec, sig, "".join(logs_buf), {}, canc
                 for out_name, out_def in (meta.get("outputs") or {}).items():
                     val_expr = out_def.get("value") or ""
                     try:
@@ -723,17 +733,7 @@ def execute_claimed_job(
                     except StepExpressionError:
                         resolved_val = ""
                     outputs[out_name] = actions_runtime.bounded_output_value(resolved_val)
-                return (
-                    0,
-                    None,
-                    "".join(logs_buf),
-                    {
-                        "GITHUB_ENV": "\n".join(merged_env_lines),
-                        "GITHUB_PATH": "\n".join(merged_path_lines),
-                        "GITHUB_OUTPUT": "",
-                    },
-                    False,
-                )
+                return 0, None, "".join(logs_buf), {}, False
 
             return 1, None, f"actions_unsupported_using: {using}\n", {}, False
 
@@ -825,12 +825,6 @@ def execute_claimed_job(
                 exit_code, signal_num, was_cancelled = 1, None, False
                 raw_out, cmd_files = f"actions_expression_error: {exc}\n", {}
 
-            # Parse file commands (protecting reserved prefixes, supporting multiline & truncation).
-            new_env, _ = actions_runtime.parse_kv_file_bounded(cmd_files.get("GITHUB_ENV") or "")
-            for k, v in new_env.items():
-                if not k.startswith(RESERVED_ENV_PREFIXES):
-                    ctx["env"][k] = v
-
             step_outputs, outputs_overflowed = bounded_file_outputs(
                 cmd_files.get("GITHUB_OUTPUT") or "", action_outputs
             )
@@ -838,23 +832,13 @@ def execute_claimed_job(
                 raw_out += STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC
                 if exit_code == 0 and signal_num is None and not was_cancelled:
                     exit_code = 1
-            for p_line in (cmd_files.get("GITHUB_PATH") or "").splitlines():
-                p_line = p_line.strip()
-                if p_line and "\0" not in p_line:
-                    extra_path_entries.insert(0, p_line)
-
             proc = cmd_proc
             if step.get("uses"):
                 masked_log = proc.mask_text(raw_out)
             else:
                 masked_log = process_log_and_commands(raw_out, masks, processor=proc)
                 step_outputs.update(proc.outputs)
-            for k, v in proc.envs.items():
-                if not k.startswith(RESERVED_ENV_PREFIXES):
-                    ctx["env"][k] = v
-            for p_line in proc.paths:
-                if p_line and "\0" not in p_line:
-                    extra_path_entries.insert(0, p_line)
+                _apply_exports(cmd_files, ())
             # Evaluated before step_end so the control plane records the same conclusion.
             step_continues = (
                 not was_cancelled

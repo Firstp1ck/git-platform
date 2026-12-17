@@ -570,6 +570,17 @@ def parse_action_yaml_simple(text):
             return v[1:-1]
         return v
 
+    def _step_value(key, raw):
+        # A comment follows whitespace outside the scalar. A quoted path can contain " #".
+        if key == "uses":
+            if raw.startswith(("'", '"')):
+                match = re.fullmatch(r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")[ \t]+#.*""", raw)
+                if match:
+                    raw = match[1]
+            else:
+                raw = re.split(r"(?<=[ \t])#", raw, maxsplit=1)[0]
+        return _unquote(raw)
+
     i = 0
     while i < len(lines):
         raw = lines[i]
@@ -641,7 +652,7 @@ def parse_action_yaml_simple(text):
                                     break
                             cur_step[fk] = "\n".join(block)
                         else:
-                            cur_step[fk] = _unquote(fv_raw)
+                            cur_step[fk] = _step_value(fk, fv_raw)
                 elif cur_step is not None and ":" in stripped:
                     fk, _, fv = stripped.partition(":")
                     fk = fk.strip()
@@ -671,7 +682,7 @@ def parse_action_yaml_simple(text):
                                     break
                             cur_step[fk] = "\n".join(block)
                         else:
-                            cur_step[fk] = _unquote(fv_raw)
+                            cur_step[fk] = _step_value(fk, fv_raw)
     return data
 
 
