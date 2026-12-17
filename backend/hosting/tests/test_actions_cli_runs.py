@@ -133,13 +133,31 @@ class RunReadCliTests(m5.M5Helpers, LandingCase):
             list(ActionStep.objects.order_by("pk").values()),
         )
 
-    def started(self):
-        commit = self.commit_files({PATH: WORKFLOW}, "add inspect")
+    def started(self, workflow=WORKFLOW):
+        commit = self.commit_files({PATH: workflow}, "add inspect")
         policy = self.approve(PATH, commit)
         with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
             response = self.dispatch(policy["id"], ref=commit)
         self.assertEqual(response.status_code, 200, response.content)
         return commit, policy, response.json()
+
+    def test_long_step_identity_survives_real_reads(self):
+        step_id, name = "s" * 65, "N" * 201
+        workflow = WORKFLOW.replace("id: greet", f"id: {step_id}").replace(
+            "name: Greet", f"name: {name}"
+        )
+        _, _, receipt = self.started(workflow)
+        self.drain()
+        run_id = receipt["id"]
+        detail = self.read(f"runs/{run_id}")
+        build = next(j for j in detail["latest_attempt"]["jobs"] if j["job_id"] == "build")
+        step = build["steps"][0]
+        self.assertEqual((step["step_id"], step["name"]), (step_id, name))
+        self.accepted("actions_run_list", self.read("runs"), before=None)
+        self.accepted("actions_run_show", detail, run=run_id)
+        rendered = self.accepted("actions_run_jobs", detail, run=run_id)
+        self.assertIn(name[:80] + "…", rendered)
+        self.assertNotIn(name, rendered)
 
     def repository_dispatch(self):
         response = self.member.post(

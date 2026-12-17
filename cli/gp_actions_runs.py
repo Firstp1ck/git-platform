@@ -11,6 +11,7 @@ import re
 
 from gp_response import positive, safe, sha1, slug, text, timestamp
 
+WORKFLOW_PATH = re.compile(r"\.github/workflows/[^/\\$@\0]+\.(?:yml|yaml)")
 INPUTS_LIMIT = 1024 * 1024
 # Python's json module accepts integers of any size; beyond this they lose precision as numbers.
 SAFE_INTEGER = 2**53 - 1
@@ -120,6 +121,14 @@ NOTE = (
 
 class InputError(ValueError):
     """A local inputs file problem; the message never contains an input value."""
+
+
+def sha256(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def workflow_path(value):
+    return isinstance(value, str) and len(value) <= 255 and bool(WORKFLOW_PATH.fullmatch(value))
 
 
 def clean(value):

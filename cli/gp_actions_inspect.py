@@ -21,6 +21,8 @@ from gp_actions_runs import (
     count,
     label,
     nullable,
+    sha256,
+    workflow_path,
 )
 from gp_response import page, positive, safe, sha1, slug, text, timestamp
 
@@ -55,8 +57,9 @@ def step(row):
         and row.keys() == STEP_FIELDS
         and positive(row["ordinal"])
         and row["phase"] in STEP_PHASES
-        and string(row["step_id"], 64)
-        and string(row["name"], 200)
+        # SQLite stores the validator's full step identity even beyond CharField.max_length.
+        and string(row["step_id"])
+        and string(row["name"])
         and row["status"] in STEP_STATUSES
         and string(row["outcome"], 16)
         and string(row["conclusion"], 16)
@@ -82,7 +85,7 @@ def job(row):
         and string(row["matrix_key"], 128)
         and nullable(row["reused_from"], positive)
         and label(row["runner_label"], 64)
-        and label(row["job_digest"], 64)
+        and sha256(row["job_digest"])
         and row["status"] in JOB_STATUSES
         and row["conclusion"] in JOB_CONCLUSIONS
         and label(row["reason"], 64)
@@ -177,7 +180,8 @@ def run(row):
         and row.keys() == RUN_FIELDS
         and positive(row["id"])
         and positive(row["number"])
-        and text(row["path"], 255)
+        and workflow_path(row["path"])
+        and len(row["path"].encode("utf-8")) <= 255
         and text(row["event_name"], 64)
         and sha1(row["source_commit"])
         and timestamp(row["created_at"])
@@ -192,7 +196,9 @@ def run(row):
     latest = row["latest_attempt"]
     total = row["attempt_count"]
     # Attempt numbers count up from 1 without gaps and come newest first.
-    if [item["attempt_number"] for item in history] != list(range(total, 0, -1)):
+    if len(history) != total or any(
+        item["attempt_number"] != total - index for index, item in enumerate(history)
+    ):
         return False
     if len({item["id"] for item in history}) != total:
         return False

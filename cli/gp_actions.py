@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 
 import gp_actions_inspect
 import gp_actions_runs
+from gp_actions_runs import sha256, workflow_path
 from gp_http import strict_json
 from gp_response import (
     branch_name,
@@ -56,8 +57,7 @@ POLICY_FIELDS = {
 }
 FILE_FIELDS = {"file", "sha256", "bytes"}
 FILE_DIGESTS = {"tree_sha256", "content_tree_sha256"}
-# Mirrors requirements.WORKFLOW_PATH and JOB_KEY on the server.
-WORKFLOW_PATH = re.compile(r"\.github/workflows/[^/\\$@\0]+\.(?:yml|yaml)")
+# Mirrors requirements.JOB_KEY on the server.
 JOB_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:/[A-Za-z_][A-Za-z0-9_-]*)*")
 # requirements.MAX_REQUIREMENTS on the server.
 MAX_REQUIRED_JOBS = 16
@@ -258,10 +258,6 @@ def validation_ref(value):
     return sha1(value) or branch_name(value)
 
 
-def sha256(value):
-    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
-
-
 def object_id(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value))
 
@@ -270,10 +266,6 @@ def token(value, limit=64):
     return isinstance(value, str) and bool(
         re.fullmatch(rf"[a-z0-9][a-z0-9_.-]{{0,{limit - 1}}}", value)
     )
-
-
-def workflow_path(value):
-    return isinstance(value, str) and len(value) <= 255 and bool(WORKFLOW_PATH.fullmatch(value))
 
 
 def strings(values, limit, size=255):
