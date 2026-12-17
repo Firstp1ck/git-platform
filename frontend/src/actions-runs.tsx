@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { Access, positiveId, useRead, type Failure, type Repo } from "./api";
 import { unsupported } from "./automation";
@@ -8,7 +8,7 @@ import {
   formatDuration,
   matchReviews,
   pendingReviews,
-  run,
+  runDetail,
   runsPage,
   consistentPage,
   stepPhases,
@@ -22,6 +22,7 @@ import {
   type Run,
   type Step,
 } from "./action-runs";
+import { StepAnnotations } from "./actions-annotations";
 import { RunControl } from "./actions-run-control";
 import { Refresh } from "./actions";
 import { cursor, signIn } from "./routes";
@@ -204,7 +205,7 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
   const { generation, checking, user } = useContext(Access);
   const [params] = useSearchParams();
   const before = cursor(params);
-  const result = useRead(checking ? null : api, run, true, null, { version: generation });
+  const result = useRead(checking ? null : api, runDetail, true, null, { version: generation });
   const item = result.data?.id === Number(id) ? result.data : undefined;
   return (
     <div className="automation action-policies action-runs stack">
@@ -390,6 +391,7 @@ type ReviewLookup =
   | { kind: "listed"; items: Map<number, Review[]> };
 
 function JobRow({ job, lookup, logPath }: { job: Job; lookup: ReviewLookup; logPath: string }) {
+  const [expanded, setExpanded] = useState(false);
   const heading = "action-job-" + job.id;
   const duration = elapsed(job.started_at, job.finished_at);
   const pending = job.status === "waiting" && job.reason === "environment_pending";
@@ -497,14 +499,17 @@ function JobRow({ job, lookup, logPath }: { job: Job; lookup: ReviewLookup; logP
       </dl>
       {pending && <ReviewState lookup={lookup} job={job} />}
       {job.steps.length > 0 ? (
-        <details className="action-steps">
+        <details
+          className="action-steps"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
           <summary>
             Steps · {job.steps.length}
             <span className="sr"> for {job.name}</span>
           </summary>
           <ol>
             {ordered(job.steps).map((step) => (
-              <StepRow key={step.phase + "\0" + step.ordinal} step={step} />
+              <StepRow key={step.phase + "\0" + step.ordinal} step={step} expanded={expanded} />
             ))}
           </ol>
         </details>
@@ -526,7 +531,7 @@ function ordered(steps: Step[]) {
     .map(({ step }) => step);
 }
 
-function StepRow({ step }: { step: Step }) {
+function StepRow({ step, expanded }: { step: Step; expanded: boolean }) {
   const duration = elapsed(step.started_at, step.finished_at);
   const result = step.conclusion || step.outcome;
   return (
@@ -551,6 +556,7 @@ function StepRow({ step }: { step: Step }) {
           {step.output_count > 0 &&
             " · " + step.output_count + (step.output_count === 1 ? " output" : " outputs")}
         </span>
+        {expanded && step.annotations !== undefined && <StepAnnotations items={step.annotations} />}
       </div>
     </li>
   );

@@ -7,6 +7,7 @@ import {
   matchReviews,
   pendingReviews,
   run,
+  runDetail,
   runsPage,
   waitingForReview,
   type Run,
@@ -181,4 +182,73 @@ test("sign-in returns to Actions run pages with their cursor", () => {
   expect(signIn({ pathname: "/repos/7/actions/runs/51", search: "?before=52" })).toBe(
     "/login?next=" + encodeURIComponent("/repos/7/actions/runs/51?before=52"),
   );
+});
+
+test("only detail reads retain masked annotation fields for available published jobs", () => {
+  const data: any = clone(sample.run);
+  const job = data.latest_attempt.jobs[0];
+  const command = {
+    level: "error",
+    title: "***",
+    message: "",
+    file: "",
+    line: "***",
+    col: "4",
+  } as const;
+  const matcher = {
+    level: "warning",
+    message: "reported ***",
+    file: "***",
+    line: "",
+    col: "",
+  } as const;
+  const records = [
+    command,
+    { ...matcher, matcher: "sensitive-owner", extra: "sensitive-extra" },
+    { level: "notice", message: "minimal" },
+  ];
+  job.steps[0].outputs = { "sensitive-name": "sensitive-value", _annotations: records };
+  const detail = () => runDetail.parse(data).latest_attempt!.jobs[0]!.steps[0]!;
+  expect(detail().annotations).toEqual([command, matcher, { level: "notice", message: "minimal" }]);
+  expect(detail().output_count).toBe(1);
+  expect(JSON.stringify(runDetail.parse(data))).not.toMatch(/sensitive|ping/);
+  for (const parsed of [run.parse(data), runsPage.parse({ items: [data], next: null }).items[0]!]) {
+    expect(JSON.stringify(parsed)).not.toMatch(/reported|sensitive|minimal/);
+    expect(parsed.latest_attempt!.jobs[0]!.steps[0]!.output_count).toBe(1);
+  }
+  job.logs_available = false;
+  job.logs_expired = true;
+  expect(detail().annotations).toBeUndefined();
+  job.logs_expired = false;
+  job.published_at = null;
+  expect(detail().annotations).toBeUndefined();
+});
+
+test("malformed collections fail locally and empty collections stay quiet", () => {
+  const data: any = clone(sample.run);
+  const steps = data.latest_attempt.jobs[0].steps;
+  const valid = { level: "notice", message: "kept" } as const;
+  steps[1].outputs = { _annotations: [valid] };
+  for (const invalid of [
+    null,
+    {},
+    "bad",
+    [null],
+    [{ level: "debug", message: "bad" }],
+    [{ level: "error" }],
+    [{ ...valid, line: 5 }],
+    [{ ...valid, title: "\ud800" }],
+    [{ ...valid, message: "discard" }, 42],
+  ]) {
+    steps[0].outputs = { _annotations: invalid };
+    const parsed = runDetail.parse(data).latest_attempt!.jobs[0]!.steps;
+    expect(parsed[0]!.annotations).toBeNull();
+    expect(parsed[0]!.output_count).toBe(0);
+    expect(parsed[1]!.annotations).toEqual([valid]);
+    expect(JSON.stringify(parsed)).not.toContain("discard");
+  }
+  for (const outputs of [{}, { _annotations: [] }]) {
+    steps[0].outputs = outputs;
+    expect(runDetail.parse(data).latest_attempt!.jobs[0]!.steps[0]!.annotations).toBeUndefined();
+  }
 });

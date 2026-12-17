@@ -344,15 +344,19 @@ test("losing membership removes run data and sends no further run reads", async 
       await r.fulfill({ json: denied ? visitor : { ...f.repo, role: "reader", can_push: false } });
     },
     ...runRoutes(reads, {
-      [api + "/51"]: (r) => (denied ? failure(r, 403, "forbidden") : r.fulfill({ json: a.run })),
+      [api + "/51"]: (r) =>
+        denied ? failure(r, 403, "forbidden") : r.fulfill({ json: annotatedRun() }),
     }),
   });
   await expect(page.getByText("Attempt 2 of 2")).toBeVisible();
+  await page.locator(".action-job summary").first().click();
+  await expect(page.getByText("Lint ***", { exact: true })).toBeVisible();
   denied = true;
   const count = reads.length;
   try {
     await button(page, "Refresh run").click();
     await expect(page.locator("body")).not.toContainText("Attempt 2 of 2");
+    await expect(page.locator("body")).not.toContainText("Lint ***");
   } finally {
     resume();
   }
@@ -432,4 +436,77 @@ test("long labels wrap at 320px in light and dark themes", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await fits(page);
   }
+});
+
+function annotatedRun() {
+  const data = structuredClone(a.run);
+  const steps = data.latest_attempt.jobs[0]!.steps;
+  Object.assign(steps[0]!.outputs, {
+    privateKey: "privateValue",
+    _annotations: [
+      {
+        level: "warning",
+        title: "Lint ***",
+        message: "Reported ***\n\u202e<img>",
+        file: "https://example.org/" + "a".repeat(90),
+        line: "***",
+        col: "9",
+      },
+      { level: "error", matcher: "privateOwner", message: "Missing import" },
+      ...Array.from({ length: 999 }, (_, i) => ({ level: "notice", message: "Note " + i })),
+      { level: "notice", message: "x".repeat(510) + "a😀end" },
+    ],
+  });
+  Object.assign(steps[1]!, {
+    phase: "post",
+    ordinal: 1,
+    outputs: { _annotations: [{ level: "warning", message: "invalidPrivate", file: 9 }] },
+  });
+  return data;
+}
+
+test("published step annotations page locally by keyboard on the reused job", async ({ page }) => {
+  const reads: string[] = [];
+  await open(page, list + "/51", runRoutes(reads, { [api + "/51"]: mock(annotatedRun()) }));
+  const summary = page.locator(".action-job summary").first();
+  await summary.focus();
+  await expect(page.locator("body")).not.toContainText("Lint ***");
+  await page.keyboard.press("Enter");
+  const first = page.locator(".action-step").first();
+  await expect(first).toContainText("Lint ***");
+  await expect(first).toContainText("2 outputs");
+  await expect(first.getByRole("list", { name: "Annotations" }).getByRole("listitem")).toHaveCount(
+    5,
+  );
+  await expect(first).toContainText("warning");
+  await expect(first).toContainText("https://example.org/");
+  await expect(first).toContainText("Reported ***\\n\\u202e<img>");
+  await expect(first).toContainText("Line ***");
+  await expect(first).toContainText("Column 9");
+  await expect(first).toContainText("Missing import");
+  await expect(first.locator("a, img")).toHaveCount(0);
+  await expect(first).not.toContainText("Note 998");
+  const post = page.locator(".action-step").nth(1);
+  await expect(post).toContainText("post 1");
+  await expect(post).toContainText("Could not read annotations");
+  expect(await page.content()).not.toMatch(
+    /privateKey|privateValue|privateOwner|invalidPrivate|step-output-value/,
+  );
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize(small);
+    await capture(page, "actions-annotations-" + colorScheme);
+  }
+  await button(page, "Last annotations").focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toContainText("Note 998");
+  await expect(first).not.toContainText("😀end");
+  await button(page, "Next message part").focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toContainText("😀end");
+  await fits(page);
+  await button(page, "Previous message part").click();
+  await button(page, "Previous annotations").click();
+  await expect(first).not.toContainText("Note 998");
+  expect(reads).toEqual([api + "/51"]);
 });

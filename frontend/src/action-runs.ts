@@ -8,9 +8,9 @@ import { workflowPath } from "./action-policy";
  *
  * Shapes follow backend/hosting/actions/scheduler.py (serialize_run, serialize_attempt,
  * serialize_job, serialize_step), hosting/api.py (newest) and environments.pending, and the
- * checks mirror cli/gp_actions_inspect.py. A document that fails any check is refused whole.
+ * checks mirror cli/gp_actions_inspect.py. Only malformed annotations fail locally.
  *
- * Input and step output values never leave this module: parsing replaces them with a count,
+ * Input and ordinary step output values never leave this module: parsing replaces them with a count,
  * so no component, URL, storage entry or error can show them.
  */
 
@@ -33,16 +33,14 @@ const count = z
   .min(0)
   .max(2 ** 53 - 1);
 const integer = z.number().int();
-/** A JSON object whose values are dropped. Only the number of clean keys is kept. */
-const valuesHidden = z
-  .custom<object>(
-    (value) =>
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.keys(value).every(clean),
-  )
-  .transform((value) => Object.keys(value).length);
+const valuesObject = z.custom<Record<string, unknown>>(
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).every(clean),
+);
+const valuesHidden = valuesObject.transform((value) => Object.keys(value).length);
 
 export const attemptStatuses = [
   "pending",
@@ -75,24 +73,21 @@ export const terminalJob = new Set<string>(["succeeded", "failed", "cancelled", 
 export const stepPhases = ["setup", "main", "post", "cleanup"] as const;
 const stepStatuses = ["pending", "running", "completed", "skipped", "failed", "cancelled"] as const;
 
-const step = z
-  .object({
-    ordinal: id,
-    phase: z.enum(stepPhases),
-    // The validator's full step identity can exceed the model's column, so no cap applies.
-    step_id: string(),
-    name: string(),
-    status: z.enum(stepStatuses),
-    outcome: string(16),
-    conclusion: string(16),
-    exit_code: integer.nullable(),
-    signal_num: integer.nullable(),
-    outputs: valuesHidden,
-    started_at: timestamp.nullable(),
-    finished_at: timestamp.nullable(),
-  })
-  .transform(({ outputs, ...rest }) => ({ ...rest, output_count: outputs }));
-export type Step = z.infer<typeof step>;
+const step = z.object({
+  ordinal: id,
+  phase: z.enum(stepPhases),
+  // The validator's full step identity can exceed the model's column, so no cap applies.
+  step_id: string(),
+  name: string(),
+  status: z.enum(stepStatuses),
+  outcome: string(16),
+  conclusion: string(16),
+  exit_code: integer.nullable(),
+  signal_num: integer.nullable(),
+  outputs: valuesObject,
+  started_at: timestamp.nullable(),
+  finished_at: timestamp.nullable(),
+});
 
 const job = z
   .object({
@@ -140,7 +135,6 @@ const job = z
       (row.reused_from === null || (row.reused_from < row.id && terminalJob.has(row.status)))
     );
   });
-export type Job = z.infer<typeof job>;
 
 const attempt = z
   .object({
@@ -188,7 +182,6 @@ const attempt = z
     input_count: inputs,
     diagnostic_count: diagnostics.length,
   }));
-export type Attempt = z.infer<typeof attempt>;
 
 const summaryFields = [
   "id",
@@ -208,7 +201,7 @@ const summary = z.object({
 });
 export type AttemptSummary = z.infer<typeof summary>;
 
-export const run = z
+const rawRun = z
   .object({
     id,
     number: id,
@@ -240,7 +233,58 @@ export const run = z
       summaryFields.every((key) => newest[key] === latest[key])
     );
   });
+
+const annotationText = z.string().refine((value) => !/[\ud800-\udfff]/u.test(value));
+// Project only masked fields. Matcher owners are unmasked configuration metadata.
+const annotation = z.object({
+  level: z.enum(["error", "warning", "notice"]),
+  message: annotationText,
+  title: annotationText.optional(),
+  file: annotationText.optional(),
+  line: annotationText.optional(),
+  col: annotationText.optional(),
+});
+export type Annotation = z.infer<typeof annotation>;
+
+function readAnnotations(value: unknown) {
+  if (!Array.isArray(value)) return null;
+  const result: Annotation[] = [];
+  for (const record of value) {
+    const parsed = annotation.safeParse(record);
+    if (!parsed.success) return null;
+    result.push(parsed.data);
+  }
+  return result.length ? result : undefined;
+}
+
+function projectJob(row: z.infer<typeof job>, detail: boolean) {
+  const steps = row.steps.map(({ outputs, ...rest }) => {
+    const reserved = Object.hasOwn(outputs, "_annotations");
+    const output_count = Object.keys(outputs).length - Number(reserved);
+    const annotations =
+      detail && reserved && row.logs_available && row.published_at !== null
+        ? readAnnotations(outputs._annotations)
+        : undefined;
+    return { ...rest, output_count, ...(annotations !== undefined && { annotations }) };
+  });
+  return { ...row, steps };
+}
+
+function runSchema(detail: boolean) {
+  return rawRun.transform(({ latest_attempt, ...rest }) => ({
+    ...rest,
+    latest_attempt: latest_attempt && {
+      ...latest_attempt,
+      jobs: latest_attempt.jobs.map((row) => projectJob(row, detail)),
+    },
+  }));
+}
+export const run = runSchema(false);
+export const runDetail = runSchema(true);
 export type Run = z.infer<typeof run>;
+export type Attempt = NonNullable<Run["latest_attempt"]>;
+export type Job = Attempt["jobs"][number];
+export type Step = Job["steps"][number];
 
 export const runsPage = z.object({ items: z.array(run).max(50), next: id.nullable() });
 export type RunsPage = z.infer<typeof runsPage>;
