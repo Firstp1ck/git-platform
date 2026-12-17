@@ -82,8 +82,10 @@ class ActionsArtifacts(LoopbackCase):
             {"name": "x/y"},
             {"name": " x"},
             {"name": "x" * 121},
+            {"name": "dist+linux"},
             {"name": "x\x7f"},
             {"size": True},
+            {"size": 0},
             {"size": -1},
             {"size": 8 * 1024**2 + 1},
             {"size": 1.0},
@@ -165,8 +167,8 @@ class ActionsArtifacts(LoopbackCase):
             self.assertIn("verification", result.stderr)
             self.assertEqual(list(self.directory.iterdir()), [])
 
-    def test_empty_and_archive_bytes_are_saved_verbatim(self):
-        for i, body in enumerate((b"", b"PK\x05\x06" + bytes(18))):
+    def test_one_byte_and_archive_bytes_are_saved_verbatim(self):
+        for i, body in enumerate((b"x", b"PK\x05\x06" + bytes(18))):
             data = copy.deepcopy(ARTIFACTS)
             digest = hashlib.sha256(body).hexdigest()
             data["items"][2].update(size=len(body), sha256=digest)

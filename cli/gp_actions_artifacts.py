@@ -3,7 +3,7 @@
 import re
 
 from gp_actions_runs import JOB_STATUSES, sha256
-from gp_response import command, positive, safe, text, timestamp
+from gp_response import command, filename, positive, safe, text, timestamp
 
 FIELDS = {
     "id",
@@ -31,7 +31,7 @@ def artifact(row):
         and row["name"] == row["name"].strip()
         and not FORBIDDEN.search(row["name"])
         and type(row["size"]) is int
-        and 0 <= row["size"] <= FILE_LIMIT
+        and 1 <= row["size"] <= FILE_LIMIT
         and sha256(row["sha256"])
         and positive(row["attempt_number"])
         and text(row["job"], 128)
@@ -39,7 +39,10 @@ def artifact(row):
         and timestamp(row["expires_at"])
         and type(row["expired"]) is bool
         and type(row["promotable"]) is bool
-        and (not row["promotable"] or (not row["expired"] and row["job_status"] == "succeeded"))
+        and (
+            not row["promotable"]
+            or (not row["expired"] and row["job_status"] == "succeeded" and filename(row["name"]))
+        )
     )
 
 
