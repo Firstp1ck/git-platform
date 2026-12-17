@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import gp_actions_artifacts
 import gp_actions_caches
 import gp_actions_control
+import gp_actions_environments as environments
 import gp_actions_inspect
 import gp_actions_logs
 import gp_actions_runs
@@ -142,6 +143,8 @@ def endpoint(args):
     root = f"/api/v1/repos/{args.id}/actions"
     if args.action.startswith("actions_secret_"):
         return secrets.endpoint(args, root)
+    if args.action.startswith("actions_environment_"):
+        return environments.endpoint(args, root)
     if args.action.startswith("actions_variable_"):
         return variables.endpoint(args, root)
     match args.action:
@@ -692,6 +695,8 @@ def validate(args, data):
     try:
         if args.action.startswith("actions_secret_"):
             return secrets.validate(args, data)
+        if args.action.startswith("actions_environment_"):
+            return environments.validate(args, data)
         if args.action.startswith("actions_variable_"):
             return variables.validate(args, data)
         match args.action:
@@ -756,7 +761,7 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
-    if args.action.startswith(("actions_variable_", "actions_secret_")):
+    if args.action.startswith(("actions_variable_", "actions_secret_", "actions_environment_")):
         return ""
     if args.action.startswith("actions_cache_"):
         return gp_actions_caches.hint(args, status, code)
@@ -938,6 +943,8 @@ def warning(args):
     """The pre-send notice for a receipt-protected write, printed with its request ID."""
     if args.action.startswith("actions_secret_"):
         return secrets.warning(args)
+    if args.action.startswith("actions_environment_"):
+        return environments.warning(args)
     if args.action.startswith("actions_variable_"):
         return variables.warning(args)
     if args.action == "actions_approve":
@@ -1262,6 +1269,8 @@ def written_block(args, data):
 def human(args, data):
     if args.action.startswith("actions_secret_"):
         return secrets.human(args, data)
+    if args.action.startswith("actions_environment_"):
+        return environments.human(args, data)
     if args.action.startswith("actions_variable_"):
         return variables.human(args, data)
     match args.action:
