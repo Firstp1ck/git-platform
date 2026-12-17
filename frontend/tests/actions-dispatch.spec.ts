@@ -189,7 +189,8 @@ test("a writer follows the list link by keyboard, reviews typed inputs and start
   await expect(done).toContainText("Version 3 · Policy #13");
   await expect(done).toContainText("manual by lab");
   await expect(done).toContainText("5 values, including defaults");
-  await expect(done).toContainText("None created yet");
+  await expect(done).toContainText("Jobs at admission");
+  await expect(done).toContainText("None recorded");
   await expect(done).toContainText("may have changed since");
   await expect(done).toContainText("does not show that a job has run");
   // No link to the native Runs page, and no request ID once the run is confirmed.
@@ -238,6 +239,11 @@ test("values keep their types and Unicode, and a different full commit is confir
   await expect(page.getByRole("alert")).toContainText("full 40-character commit ID in lowercase");
   await expect(commit).toBeFocused();
   await expect(commit).toHaveAttribute("aria-invalid", "true");
+  await commit.fill(newer + "a");
+  await expect(commit).toHaveValue(newer + "a");
+  await button(page, "Review run").click();
+  await expect(page.getByRole("alert")).toContainText("full 40-character");
+  await expect(confirmPanel(page)).toHaveCount(0);
   await commit.fill(newer.slice(0, 39));
   await button(page, "Review run").click();
   await expect(page.getByRole("alert")).toContainText("full 40-character");
@@ -440,6 +446,42 @@ test("a lost reply keeps the original request for identical retries through a ne
   expectBodies(sent, 7);
   expect(sent[0]!.ref).toBe(sha);
   await expect(page.locator("body")).not.toContainText(id);
+});
+
+test("an unexpected job or a reflected server error preserves the original retry", async ({
+  page,
+}) => {
+  const sent: Body[] = [];
+  const data = receipt({ greeting: "private-value" });
+  const malformed = structuredClone(data);
+  Object.assign(malformed.latest_attempt, {
+    jobs: [{ id: 4, job_id: "build", status: "nonsense", reused_from: null }],
+  });
+  let reply: Reply = mock(malformed);
+  await open(page, page13, {
+    [api]: mock(list),
+    [dispatch13]: recorder(sent, () => reply),
+  });
+  await addInput(page, "greeting", "Text", "private-value");
+  await review(page);
+  await button(page, "Start run").click();
+  const shown = status(page);
+  await expect(shown.getByRole("alert")).toContainText("did not confirm");
+  const id = sent[0]!.request_id;
+  await expect(shown).toContainText(id);
+  reply = (r) =>
+    r.fulfill({
+      status: 502,
+      json: { code: "actions_input_type", detail: "Input greeting got private-value" },
+    });
+  await button(page, "Retry run request").click();
+  await expect(shown.getByRole("alert")).toContainText("server did not confirm");
+  await expect(shown).not.toContainText("private-value");
+  await expect(shown).toContainText(id);
+  reply = mock(data);
+  await button(page, "Retry run request").click();
+  await expect(shown.getByRole("heading")).toHaveText("Run recorded");
+  expectBodies(sent, 3);
 });
 
 test("definitive refusals explain recovery without echoing values and unlock the draft", async ({

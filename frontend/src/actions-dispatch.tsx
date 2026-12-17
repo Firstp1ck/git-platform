@@ -390,7 +390,6 @@ function DispatchForm({
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
-              maxLength={40}
               readOnly={frozen}
               aria-invalid={invalid(0, "ref")}
               aria-describedby="dispatch-commit-hint"
@@ -422,7 +421,7 @@ function DispatchForm({
             <legend>Inputs</legend>
             <p className="notice dispatch-warning">
               Inputs are recorded with the run and visible to repository members. Never enter
-              secrets here; use repository secrets instead.
+              secrets here. Use repository secrets instead.
             </p>
             <p className="hint">
               Add only inputs you want to set. The server applies the workflow's defaults and
@@ -750,8 +749,7 @@ function Receipt({ receipt, clear }: { receipt: Dispatched; clear: () => void })
         <CircleCheck aria-hidden="true" />
         <span>
           The server recorded run #{receipt.number} (ID {receipt.id}) with status{" "}
-          <strong>{receipt.status.replaceAll("_", " ")}</strong>
-          {receipt.reason && <> ({receipt.reason.replaceAll("_", " ")})</>}.
+          <strong>{receipt.status.replaceAll("_", " ")}</strong>.
         </span>
       </p>
       <dl className="facts">
@@ -777,8 +775,8 @@ function Receipt({ receipt, clear }: { receipt: Dispatched; clear: () => void })
             ? inputs + (inputs === 1 ? " value" : " values") + ", including defaults"
             : "None"}
         </dd>
-        <dt>Jobs</dt>
-        <dd>{first.jobs.length ? first.jobs.length + " created" : "None created yet"}</dd>
+        <dt>Jobs at admission</dt>
+        <dd>None recorded</dd>
       </dl>
       <p className="hint">
         This status was recorded when the server admitted the run and may have changed since. It

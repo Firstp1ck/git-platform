@@ -168,17 +168,36 @@ const attemptStatus = z.enum([
   "failed",
   "cancelled",
 ]);
-const job = z.object({
-  id,
-  job_id: label(128),
-  status: label(64),
-  // A first attempt reuses nothing.
-  reused_from: z.null(),
-});
-const summaryFields = ["id", "attempt_number", "admission_id", "status", "reason", "created_at"];
+const summaryFields = [
+  "id",
+  "attempt_number",
+  "admission_id",
+  "status",
+  "reason",
+  "created_at",
+] as const;
 
 function number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+// Python float() accepts Unicode decimal digits and underscores between digits.
+// Number() alone also accepts hex, octal and binary strings that the server rejects.
+function numericText(value: string): number {
+  if (value.includes("\uFEFF")) return NaN;
+  const decimalText = value
+    .replaceAll("\u0085", " ")
+    .trim()
+    .replace(/\p{Nd}/gu, (digit) => {
+      if (digit <= "9") return digit;
+      // Decimal digit blocks consist of consecutive ordered sets of ten.
+      const code = digit.codePointAt(0)!;
+      let start = code;
+      while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+      return String((code - start) % 10);
+    });
+  if (!/^[+\d.eE_-]+$/.test(decimalText) || /(?<!\d)_|_(?!\d)/.test(decimalText)) return NaN;
+  return Number(decimalText.replaceAll("_", ""));
 }
 
 /**
@@ -193,8 +212,7 @@ export function normalized(sent: InputValue, saved: unknown) {
   if (typeof sent === "number") return number(saved) && saved === sent;
   if (typeof saved === "string") return saved === sent;
   if (typeof saved === "boolean") return sent.toLowerCase() === (saved ? "true" : "false");
-  if (!number(saved) || !sent.trim()) return false;
-  return Number(sent.trim()) === saved;
+  return number(saved) && numericText(sent) === saved;
 }
 
 /** Saved inputs hold every submitted name with a compatible value; the server may add defaults. */
@@ -223,8 +241,8 @@ export type DispatchAttempt = {
  * Mirrors dispatched() in cli/gp_actions_runs.py: a new workflow_dispatch run at
  * the submitted commit whose only attempt is the first manual attempt by the
  * signed-in user for the target policy and version. The receipt is saved at
- * admission, so its job list can be empty and its status can be any attempt
- * status. Input values pass through unparsed so names such as `__proto__`
+ * admission, before advance_after_commit creates jobs. A later run detail
+ * is not a dispatch receipt. Inputs pass through unparsed so names such as `__proto__`
  * remain data.
  */
 export function dispatchedFor(attempt: DispatchAttempt, user: string) {
@@ -245,10 +263,7 @@ export function dispatchedFor(attempt: DispatchAttempt, user: string) {
       .array(z.custom<object>((v) => typeof v === "object" && v !== null && !Array.isArray(v)))
       .max(1000),
     created_at: timestamp,
-    jobs: z
-      .array(job)
-      .max(4096)
-      .refine((jobs) => new Set(jobs.map((row) => row.id)).size === jobs.length),
+    jobs: z.array(z.unknown()).length(0),
   });
   return z
     .strictObject({
@@ -277,7 +292,8 @@ export function dispatchedFor(attempt: DispatchAttempt, user: string) {
     })
     .refine((run) => {
       const first = run.latest_attempt;
-      const summary = run.attempts[0]! as Record<string, unknown>;
+      const summary = run.attempts[0];
+      if (!summary) return false;
       return (
         run.path === attempt.target.path &&
         run.source_commit === attempt.ref &&
@@ -288,7 +304,7 @@ export function dispatchedFor(attempt: DispatchAttempt, user: string) {
         first.triggering_actor === user &&
         first.policy_id === attempt.target.id &&
         first.policy_version === attempt.target.version &&
-        summaryFields.every((key) => summary[key] === (first as Record<string, unknown>)[key]) &&
+        summaryFields.every((key) => summary[key] === first[key]) &&
         savedInputs(attempt.inputs, first.inputs)
       );
     });
@@ -303,16 +319,15 @@ export function staleTarget(error: Failure) {
 /**
  * Guidance for a dispatch the server refused or did not confirm.
  *
- * Server details are shown only for workflow validation, which describes the
- * repository files. Input errors are explained without the server's text, so a
- * submitted value can never be echoed back onto the page.
+ * Server error details can echo submitted input values.
  */
 export function explainDispatch(error: Failure, target: DispatchTarget, retry = false) {
   const name = "policy #" + target.id;
   if (error.uncertain)
     return error.code === "bad_response"
       ? "The reply did not confirm a run for " + name + ". The run may or may not have started."
-      : error.message + " The run may or may not have started.";
+      : (error.status ? "The server did not confirm this request." : error.message) +
+          " The run may or may not have started.";
   if (error.status === 429) return error.message + " Nothing was started by this attempt.";
   if (error.code.startsWith("actions_input_"))
     return (
@@ -355,9 +370,7 @@ export function explainDispatch(error: Failure, target: DispatchTarget, retry = 
       return (
         "The server validated the workflow at this commit and found it " +
         error.code.slice("actions_".length) +
-        ": " +
-        error.message +
-        " Nothing was started."
+        ". Check the workflow diagnostics with the owner. Nothing was started."
       );
     case "workflow_not_found":
       return "The workflow file does not exist at this commit. Nothing was started. Check the commit.";
@@ -385,11 +398,9 @@ export function explainDispatch(error: Failure, target: DispatchTarget, retry = 
         ? "The session check failed. Retry after the session refreshes to recover the original result."
         : "The session check failed. Nothing was started. Review the run again after the session refreshes.";
     default:
-      // Only a plain code is shown; a malformed envelope could carry anything.
       return (
         "The server refused the run" +
         (error.status ? " with HTTP " + error.status : "") +
-        (/^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? " (" + error.code + ")" : "") +
         ". Nothing was started."
       );
   }

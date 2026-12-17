@@ -189,6 +189,17 @@ test("the shared receipt matches its request, allowing defaults the server added
   expect(normalized(0, false)).toBe(false);
 });
 
+test("text sent for a numeric input follows the server's decimal conversions", () => {
+  expect(normalized("1_2.5", 12.5)).toBe(true);
+  expect(normalized("٠", 0)).toBe(true);
+  expect(normalized(" +.２e-１ ", 0.02)).toBe(true);
+  expect(normalized("0x10", 16)).toBe(false);
+  expect(normalized("0b10", 2)).toBe(false);
+  expect(normalized("1__2", 12)).toBe(false);
+  expect(normalized("1_.2", 1.2)).toBe(false);
+  expect(normalized("1_2.5", 12)).toBe(false);
+});
+
 test("a receipt for anything other than this first manual attempt is refused", () => {
   const mutate = (change: (r: typeof sample.dispatched) => void, user = "alex") => {
     const copy = clone(sample.dispatched);
@@ -214,6 +225,7 @@ test("a receipt for anything other than this first manual attempt is refused", (
   expect(mutate((r) => (r.attempt_count = 2))).toBe(false);
   expect(mutate((r) => (r.status = "running"))).toBe(false);
   expect(mutate((r) => (r.attempts[0]!.admission_id = 10))).toBe(false);
+  expect(mutate((r) => (r.attempts = []))).toBe(false);
   expect(mutate((r) => r.attempts.push(clone(r.attempts[0]!)))).toBe(false);
   expect(mutate((r) => Object.assign(r, { extra: 1 }))).toBe(false);
   expect(mutate((r) => Object.assign(r.latest_attempt, { extra: 1 }))).toBe(false);
@@ -225,28 +237,19 @@ test("a receipt for anything other than this first manual attempt is refused", (
   );
   expect(mutate((r) => (r.latest_attempt.inputs = [] as never))).toBe(false);
   expect(mutate((r) => Object.assign(r.latest_attempt.inputs, { nested: {} }))).toBe(false);
-  // A later status is still a receipt, and jobs may already exist.
-  expect(
-    mutate((r) => {
-      r.status = r.latest_attempt.status = r.attempts[0]!.status = "running";
-      (r.latest_attempt.jobs as unknown[]).push({
-        id: 4,
-        job_id: "build",
-        status: "running",
-        reused_from: null,
-      });
-    }),
-  ).toBe(true);
-  expect(
-    mutate((r) =>
-      (r.latest_attempt.jobs as unknown[]).push({
-        id: 4,
-        job_id: "build",
-        status: "waiting",
-        reused_from: 3,
+  // The server saves this receipt before advancing the graph and creating any jobs.
+  for (const status of ["waiting", "nonsense"]) {
+    expect(
+      mutate((r) => {
+        (r.latest_attempt.jobs as unknown[]).push({
+          id: 4,
+          job_id: "build",
+          status,
+          reused_from: null,
+        });
       }),
-    ),
-  ).toBe(false);
+    ).toBe(false);
+  }
 });
 
 test("a received __proto__ input is compared as data", () => {
@@ -263,6 +266,10 @@ test("guidance never repeats server text for inputs and keeps lost replies uncer
   const target = dispatchTarget(row13);
   const fail = (code: string, status = 409, detail = "detail") =>
     explainDispatch(new Failure(code, detail, false, status, true), target);
+  expect(
+    explainDispatch(new Failure("server_error", "raw-value", true, 502), target),
+  ).not.toContain("raw-value");
+  expect(fail("actions_invalid", 400, "raw-value")).not.toContain("raw-value");
   expect(fail("actions_input_type", 400, "Input 'verbose' got 'hunter2'")).not.toContain("hunter2");
   expect(fail("actions_input_unknown", 400, "secret-value")).toContain("does not declare");
   expect(fail("actions_input_choice", 400, "secret-value")).not.toContain("secret-value");
