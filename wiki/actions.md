@@ -66,6 +66,10 @@ Repository members can open **Actions runs** from **Actions** or **Runs**. Choos
 
 The latest attempt shows jobs and matrix cells. Expand **Steps** to see the recorded results and durations. The page shows counts for inputs and step outputs and hides their values. **Reused** identifies a job kept from an earlier attempt. Its steps and logs belong to the original job.
 
+Under **Steps**, look for notices, warnings and errors from workflow commands and problem matchers. These annotations appear once the job publishes its results and only while its log is available. They have a separate count from ordinary outputs. File paths appear as plain text, and masked text stays masked.
+
+Use **Next** above the annotations to read the next five. A long message has its own **Next** button. If the page cannot read a step’s annotations, it flags that step and keeps the other results visible.
+
 For a job waiting on an environment, check the review status, wait timer and expiry. If the review list is unavailable or belongs to a different attempt, refresh the run. A missing review alone does not establish approval.
 
 ### Cancel or rerun a workflow
