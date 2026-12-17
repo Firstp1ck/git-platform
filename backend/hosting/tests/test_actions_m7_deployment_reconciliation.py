@@ -64,9 +64,10 @@ class ReconcileCase(ReceiverCase):
 
     def exhaust(self, row):
         """Lose every answer until the attempt limit, with the ledger reporting 404 each time."""
-        while row.attempt_count < 4:
+        for number in range(row.attempt_count + 1, 5):
             self.send(LOST, query=[ABSENT])
             row.refresh_from_db()
+            self.assertEqual(row.attempt_count, number)
         self.assertEqual(row.state, "unresolved")
         return row
 
@@ -85,6 +86,21 @@ class ReconcileCase(ReceiverCase):
 
 
 class ReconciliationTests(ReconcileCase):
+    def test_another_sender_cannot_enter_during_a_ledger_query(self):
+        row = self.unresolved()
+
+        def query(target, delivery):
+            self.assertEqual(delivery, row.deployment_id)
+            with self.assertRaisesRegex(CommandError, "busy"):
+                self.operate("deliver_deployments")
+            return ACCEPTED
+
+        send, _ = self.send(query=query)
+        send.assert_not_called()
+        self.assertEqual(self.queried.call_count, 1)
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.attempts.get().checks), ("accepted", 1))
+
     def test_a_lost_answer_settles_from_the_ledger_with_one_effect(self):
         row = self.unresolved(artifact=True)
         send, output = self.send(query=[ACCEPTED])
@@ -122,6 +138,7 @@ class ReconciliationTests(ReconcileCase):
             ((200, None), "invalid", 200),
             ((200, b"accepted"), "invalid", 200),
             ((200, b'{"state":"done"}'), "invalid", 200),
+            ((200, b'{"state":"rejected","state":"accepted"}'), "invalid", 200),
             ((200, b'["accepted"]'), "invalid", 200),
             ((200, b"\xff"), "invalid", 200),
             ((200, b"[" * 1024), "invalid", 200),
@@ -261,6 +278,26 @@ class IndependentEnvironmentTests(ReconcileCase):
         "    steps:\n      - run: echo stage\n  after:\n",
     )
 
+    def test_two_older_requests_cannot_take_both_turns_in_a_batch(self):
+        self.post_environment(receiver="builds")
+        self.post_environment(name="staging", receiver="audit")
+        runs = []
+        for _ in range(2):
+            self.start()
+            jobs = [Job(self, next(self.scopes)) for _ in range(2)]
+            runs.append({job.job.job_id: job for job in jobs})
+        self.finish(runs[0]["deploy"])
+        self.finish(runs[1]["deploy"])
+        self.finish(runs[0]["stage"])
+
+        send, _ = self.send(202, 202, limit=2)
+        self.assertEqual([call.args[0].name for call in send.call_args_list], ["builds", "audit"])
+        waiting = ActionDeploymentRequest.objects.get(state="pending")
+        self.assertEqual(waiting.deployment.job_id, runs[1]["deploy"].job.pk)
+        self.send(202)
+        waiting.refresh_from_db()
+        self.assertEqual(waiting.state, "accepted")
+
     def test_an_unresolved_environment_neither_holds_nor_starves_another(self):
         self.post_environment(receiver="builds")
         self.post_environment(name="staging", receiver="audit")
@@ -357,6 +394,44 @@ class ResolutionTests(ReconcileCase):
 
 
 class HistoryTests(ReconcileCase):
+    def test_only_an_accepted_replacement_retires_the_previous_deployment(self):
+        self.post_environment(receiver="builds")
+        original = self.deploy()
+        self.send(202)
+        rejected = self.deploy()
+        self.assertEqual(self.deployment_view(original.pk)["state"], "success")
+        self.send(403)
+        self.assertEqual(self.deployment_view(original.pk)["state"], "success")
+        replacement = self.deploy()
+        self.send(LOST)
+        self.assertEqual(self.deployment_view(original.pk)["state"], "success")
+        self.send(query=[ACCEPTED])
+        previous = self.deployment_view(original.pk)
+        self.assertEqual(previous["state"], "inactive")
+        self.assertEqual(previous["statuses"][-1]["description"], f"Replaced by deployment {replacement.pk}.")
+        self.assertEqual(
+            previous["statuses"][-1]["created_at"], self.deployment_view(replacement.pk)["request"]["resolved_at"]
+        )
+        self.assertEqual(self.deployment_view(rejected.pk)["state"], "failure")
+
+    def test_overlapping_jobs_stay_pending_until_the_receiver_answers_in_order(self):
+        self.post_environment(receiver="builds")
+        self.start()
+        slow = self.claim()
+        self.start()
+        fast = self.claim()
+        self.finish(fast)
+        self.finish(slow)
+        first = ActionDeployment.objects.get(job=fast.job)
+        second = ActionDeployment.objects.get(job=slow.job)
+        self.assertEqual(self.deployment_view(first.pk)["state"], "pending")
+        self.send(202)
+        self.assertEqual(self.deployment_view(first.pk)["state"], "success")
+        self.assertEqual(self.deployment_view(second.pk)["state"], "pending")
+        self.send(202)
+        self.assertEqual(self.deployment_view(first.pk)["state"], "inactive")
+        self.assertEqual(self.deployment_view(second.pk)["state"], "success")
+
     def test_members_see_attempts_and_outcomes_without_destination_internals(self):
         row = self.unresolved(artifact=True)
         self.send(202, query=[ABSENT])
@@ -407,6 +482,28 @@ class HistoryTests(ReconcileCase):
 
 class TransportTests(ReconcileCase):
     disposable_receiver = delivery_tests.DeliveryTests.disposable_receiver
+
+    def test_one_local_receiver_recovers_a_lost_post_reply_without_a_second_effect(self):
+        self.post_environment(receiver="builds")
+        deployment = self.deploy(artifact=True)
+        pool, receive, client, _names = self.disposable_receiver()
+        self.enterContext(patch.object(receiver, "trust", return_value=client))
+        posted = pool.submit(receive, None)
+        self.operate("deliver_deployments")
+        method, headers, body = posted.result(timeout=4)
+        self.assertEqual(method, "POST /deployments HTTP/1.1")
+        delivery = headers["X-GP-Delivery"]
+        self.assertEqual(int(delivery), deployment.pk)
+        self.assertEqual(json.loads(body)["deployment_id"], deployment.pk)
+        self.assertEqual(self.request_of(deployment).state, "unresolved")
+        ledger = {delivery: {"state": "accepted"}}
+        answer = json.dumps(ledger[delivery]).encode()
+        checked = pool.submit(receive, reply(200, answer, Content_Length=len(answer)))
+        self.operate("deliver_deployments")
+        method, headers, body = checked.result(timeout=4)
+        self.assertEqual((method, headers["X-GP-Delivery"], body), (f"GET /deployments/{delivery} HTTP/1.1", delivery, b""))
+        request = self.request_of(deployment)
+        self.assertEqual((request.state, request.attempt_count, request.attempts.get().checks), ("accepted", 1, 1))
 
     def test_a_signed_ledger_query_reaches_the_pinned_receiver(self):
         row = self.unresolved()

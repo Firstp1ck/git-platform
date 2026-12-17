@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from ..api import newest
@@ -98,20 +99,22 @@ def _started_at(deployment):
     )
 
 
-def _successor(deployment):
-    """The deployment to the same environment name whose success came next after this one's,
-    or None. Completion order decides, not creation order: of two overlapping deployments the
-    one that finished last is the one serving the environment."""
-    finished = deployment.job.finished_at
+def _successor(deployment, request):
+    """Return the next deployment to take effect and when it replaced this one."""
+    if request is not None and request.state != "accepted":
+        return None
+    activated = request.resolved_at if request is not None else deployment.job.finished_at
     return (
-        ActionDeployment.objects.filter(
-            Q(job__finished_at__gt=finished) | Q(job__finished_at=finished, pk__gt=deployment.pk),
+        ActionDeployment.objects.annotate(activated_at=Coalesce("request__resolved_at", "job__finished_at"))
+        .filter(
+            Q(request__isnull=True) | Q(request__state="accepted"),
+            Q(activated_at__gt=activated) | Q(activated_at=activated, pk__gt=deployment.pk),
             repo_id=deployment.repo_id,
             environment_key=deployment.environment_key,
             job__status="succeeded",
         )
-        .select_related("job")
-        .order_by("job__finished_at", "pk")
+        .order_by("activated_at", "pk")
+        .values_list("pk", "activated_at")
         .first()
     )
 
@@ -186,14 +189,16 @@ def history(deployment):
         add(row.state, row.created_at, row.description, environment_url="", log_url=row.target_url, source="job")
     if job.status in END_STATES and job.finished_at is not None:
         add(END_STATES[job.status], job.finished_at, job.reason, environment_url=deployment.url)
-        if job.status == "succeeded" and (later := _successor(deployment)) and later.job.finished_at:
-            add("inactive", later.job.finished_at, f"Replaced by deployment {later.pk}.")
-    if (request := _request_of(deployment)) is not None:
+    request = _request_of(deployment)
+    if request is not None:
         add("pending", request.created_at, "Waiting for the receiver to confirm the deployment.", source="receiver")
         if (settled := _settled(request)) and request.resolved_at is not None:
             add(RECEIVER_STATES[request.state], request.resolved_at, settled, source="receiver")
+    if job.status == "succeeded" and job.finished_at and (later := _successor(deployment, request)):
+        successor_id, replaced_at = later
+        add("inactive", replaced_at, f"Replaced by deployment {successor_id}.")
     order = {"server": 0, "job": 1, "receiver": 2}
-    out.sort(key=lambda item: (item["created_at"], order[item["source"]]))
+    out.sort(key=lambda item: (item["created_at"], item["state"] == "inactive", order[item["source"]]))
     return out
 
 

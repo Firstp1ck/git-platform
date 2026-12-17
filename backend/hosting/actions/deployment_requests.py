@@ -35,6 +35,7 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from .. import destinations, receiver
+from ..api import unique_fields
 from ..delivery import result_transaction
 from ..errors import Problem, invalid, missing
 from ..management.locks import exclusive
@@ -172,10 +173,12 @@ def _next(repo_id, skip, pk=None):
     return rows.order_by("pk").first()
 
 
-def _heads(repo_id, skip):
-    """Pending and unresolved heads not in `skip`, least recently served first: a pending one by
+def _heads(repo_id, served_environments):
+    """Heads of unserved environments, least recently served first: a pending one by
     when it was written, an unresolved one by its last send or check."""
-    rows = list(_open_heads(repo_id, ("pending", "unresolved")).exclude(pk__in=skip))
+    rows = list(
+        _open_heads(repo_id, ("pending", "unresolved")).exclude(environment_key__in=served_environments)
+    )
     counts = {row.pk: row.attempt_count for row in rows if row.state == "unresolved"}
     last = {
         attempt.request_id: attempt
@@ -319,8 +322,8 @@ def check_of(status, body):
     if body is None:
         return "invalid"
     try:
-        data = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (UnicodeDecodeError, ValueError, RecursionError, Problem):
         return "invalid"
     state = data.get("state") if isinstance(data, dict) else None
     return state if state in ("accepted", "rejected") else "invalid"
@@ -389,13 +392,13 @@ def deliver(repo_id, limit):
             recover(repo_id, timezone.now())
         _ready()
         sent = checked = 0
-        served = set()
+        served_environments = set()
         while sent < limit and _due(deadline):
-            heads = _heads(repo_id, served)
+            heads = _heads(repo_id, served_environments)
             if not heads:
                 break
             row = heads[0]
-            served.add(row.pk)
+            served_environments.add(row.environment_key)
             if row.state == "pending":
                 admitted = admit(repo_id, (), deadline, pk=row.pk)
                 if admitted:
