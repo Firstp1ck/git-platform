@@ -72,7 +72,8 @@ export function deploymentPage(before: string | null, environment: string | null
 const status = z
   .strictObject({
     state,
-    description: text,
+    // Job reports preserve control characters. Escape them at the display boundary.
+    description: z.string().refine(wellFormed),
     environment_url: text,
     log_url: text,
     created_at: instant,
@@ -80,6 +81,7 @@ const status = z
   })
   .refine((s) => {
     if (s.source === "job") return s.state !== "waiting" && !s.environment_url;
+    if (s.description.includes("\0")) return false;
     if (s.source === "receiver")
       return (
         ["pending", "success", "failure", "error"].includes(s.state) &&
@@ -170,7 +172,8 @@ const request = z
       .strictObject({
         state: z.enum(["accepted", "rejected"]),
         actor: user,
-        comment: comment.refine((s) => !!s.trim()),
+        // Match Python str.strip(), including its treatment of U+FEFF and U+0085.
+        comment: comment.refine((s) => /[^\p{White_Space}\u001c-\u001f]/u.test(s)),
         created_at: instant,
       })
       .nullable(),

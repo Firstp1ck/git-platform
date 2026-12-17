@@ -172,6 +172,13 @@ test("delivery must agree with attempts, checks, outcome and administrator resol
     request: { ...exhausted, state: "rejected", resolved_at: now, resolvable: false, resolution },
   };
   expect(valid(rejected)).toBe(true);
+  const resolutionWith = (comment: string) =>
+    valid({
+      ...rejected,
+      request: { ...rejected.request, resolution: { ...resolution, comment } },
+    });
+  expect(resolutionWith("\ufeff")).toBe(true);
+  expect(resolutionWith("\u0085")).toBe(false);
   for (const change of [
     { resolution: null },
     { resolution: { ...resolution, state: "accepted" } },

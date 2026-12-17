@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { Access, useRead, type Failure, type Repo } from "./api";
 import { deploymentPage, deploymentDetail, jobResult, type Deployment } from "./action-deployments";
@@ -38,7 +38,7 @@ export function ActionDeployments({ repo, allowed }: { repo: Repo; allowed: bool
   return (
     <div
       className="automation action-policies deployments stack"
-      key={JSON.stringify([user, id, deploymentId, location.search])}
+      key={JSON.stringify([user, id, deploymentId])}
     >
       <div className="heading">
         <h1>{deploymentId ? "Deployment #" + deploymentId : "Deployments"}</h1>
@@ -91,6 +91,11 @@ function List({
   const { search } = useLocation();
   const [, setParams] = useSearchParams();
   const [filter, setFilter] = useState(environment ?? "");
+  const [filtering, setFiltering] = useState(false);
+  useEffect(() => {
+    setFilter(environment ?? "");
+    setFiltering(false);
+  }, [search, environment]);
   const schema = useMemo(() => deploymentPage(before, environment), [before, environment]);
   const { data, error } = useRead(checking ? null : path + search, schema, false, null, {
     version: generation,
@@ -102,7 +107,10 @@ function List({
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!invalid) setParams(filter ? { environment: filter } : {});
+          if (invalid) return;
+          // Retire old links while the router is still committing the new query.
+          if (before || filter !== (environment ?? "")) setFiltering(true);
+          setParams(filter ? { environment: filter } : {});
         }}
       >
         <label>
@@ -123,7 +131,9 @@ function List({
           than a dot.
         </p>
       )}
-      {error ? (
+      {filtering ? (
+        <Loading>Loading deployments</Loading>
+      ) : error ? (
         <ReadError error={error} />
       ) : !data ? (
         <Loading>Loading deployments</Loading>
@@ -169,6 +179,13 @@ function List({
         </section>
       )}
     </>
+  );
+}
+
+function visibleText(value: string) {
+  return value.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (c) => "\\u" + c.codePointAt(0)!.toString(16).padStart(4, "0"),
   );
 }
 
@@ -226,7 +243,7 @@ function RecordView({ path, id, repo }: { path: string; id: string; repo: number
           {d.comment && (
             <>
               <dt>Review comment</dt>
-              <dd>{d.comment}</dd>
+              <dd>{visibleText(d.comment)}</dd>
             </>
           )}
           <dt>Environment URL</dt>
@@ -244,7 +261,7 @@ function RecordView({ path, id, repo }: { path: string; id: string; repo: number
                 </strong>
                 <time dateTime={s.created_at}>{s.created_at}</time>
               </div>
-              {s.description && <span>{s.description}</span>}
+              {s.description && <span>{visibleText(s.description)}</span>}
               {s.environment_url && <span>Environment URL · {s.environment_url}</span>}
               {s.log_url && <span>Log URL · {s.log_url}</span>}
             </li>
@@ -304,7 +321,7 @@ function Delivery({ request: r }: { request: NonNullable<Deployment["request"]> 
           <span>
             {resolution.state} · {resolution.actor} · {resolution.created_at}
           </span>
-          <span>{resolution.comment}</span>
+          <span>{visibleText(resolution.comment)}</span>
         </div>
       )}
     </section>

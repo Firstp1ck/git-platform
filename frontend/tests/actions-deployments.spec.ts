@@ -125,6 +125,7 @@ test("filter, page, open, refresh and return to the same deployment page by keyb
   await filter.press("Enter");
   await expect(page).toHaveURL(list + "?environment=PROD");
   await expect(page.getByRole("link", { name: "Older" })).toHaveAttribute("href", list + scope);
+  await expect(filter).toBeFocused({ timeout: 1500 });
   await page.getByRole("link", { name: "Older" }).press("Enter");
   await expect(page).toHaveURL(list + scope);
   await page.getByRole("link", { name: "Deployment #15" }).press("Enter");
@@ -147,6 +148,35 @@ test("filter, page, open, refresh and return to the same deployment page by keyb
   await expect(page).toHaveURL(list + "?environment=PROD");
   await expect(page.getByText("Deployment #20")).toBeVisible();
   expect(reads).toContain(scope.slice(1));
+});
+
+test("submitting a new filter removes the previous links before navigation", async ({ page }) => {
+  await open(page, list, {
+    [list]: (r, q) => r.fulfill({ json: { items: q.has("environment") ? [] : [row], next: null } }),
+  });
+  const result = page.getByRole("link", { name: "Deployment #15" });
+  await expect(result).toBeVisible();
+  const filter = page.getByLabel("Environment", { exact: true });
+  await filter.fill("staging");
+  const stale = await result.evaluate(async (link) => {
+    document.querySelector<HTMLFormElement>(".deployments form")!.requestSubmit();
+    await Promise.resolve();
+    return link.isConnected;
+  });
+  expect(stale).toBe(false);
+  await expect(page.getByText("No deployments for this environment.")).toBeVisible();
+  await page.goBack();
+  await expect(filter).toHaveValue("");
+  await expect(result).toBeVisible();
+});
+
+test("job status controls stay visible as text beside the receiver history", async ({ page }) => {
+  const statuses = detail.statuses.map((s) =>
+    s.source === "job" ? { ...s, description: "left\0right\u202e" } : s,
+  );
+  await open(page, record, { [record]: (r) => r.fulfill({ json: { ...detail, statuses } }) });
+  await expect(page.getByText("left\\u0000right\\u202e")).toBeVisible({ timeout: 1500 });
+  await expect(page.getByText(comment)).toBeVisible();
 });
 
 test("the full history stays readable, inert and read-only at 320px in both themes", async ({
