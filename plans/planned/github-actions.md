@@ -1748,6 +1748,16 @@ On the integrated build, headless Chromium showed the same warning, notice and m
 
 Serial checks through `t3-build` passed for `bun run typecheck`, `bun run build`, Prettier at width 100 and `bun test tests/unit` (126 tests). In `bun run playwright test --workers=1`, 368 of 369 passed. The unrelated Appearance outline assertion from M9n failed again. The unchanged test passed all six repetitions with `bun run playwright test tests/appearance.spec.ts:497 --workers=1 --repeat-each=6`. The other 368 results were reused. Bun 1.4.5 and Playwright 1.65.0. No backend or CLI changes. Full Django, CLI and installation checks were outside this web unit.
 
+### M9r design for item 48, explaining required Actions jobs on a pull request
+
+When a branch requires a YAML workflow job, the Merge tab can report a blocker without showing which job is missing or failed. Give repository members a read-only **Required Actions jobs** section beside the existing runner checks. Use the pull request's `GET /required_jobs` response. Leave the public blocker, native runner controls and every merge decision unchanged.
+
+Show each workflow path, job key, server verdict, reason when present and the status and conclusion of each reported matrix cell. A required job passes only on `success`. Where available, link the run ID to the Actions run page and identify the observed attempt number. The linked run may since have advanced. Show queue candidate checks separately with their merge attempt ID, commit and ref. A pending event may have no run yet. A null queue alone says nothing about the branch's queue policy.
+
+Wait for confirmed membership. Discard private details on denial, scope change or a stale review. Match the review generation and nullable comparison, including base, head and merge base. Before presenting candidate results as current, match the waiting queued attempt to the same pull request, generation and tips. A stale or malformed response must never look like passing checks or an empty rule. Keep service failures, older servers and empty requirements distinct. Refresh with the review. Preserve native checks, manual checks and review controls independently.
+
+Test real response shapes, including missing jobs, policy changes, matrix failures, pending events, different PR and candidate outcomes, mismatched snapshots, late replies, refresh, denial and visitor access. Check keyboard navigation, long labels and 320px light and dark layouts. Compare the rendered results with a disposable repository's API before and during queue testing. Verify inspection causes no writes. The dependency graph remains separate.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
