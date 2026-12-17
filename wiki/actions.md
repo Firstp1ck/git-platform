@@ -220,6 +220,16 @@ Actions artifacts use the same private store as [native workflow artifacts](runs
 - Entries not restored for 7 days expire. The reconciler closes uploads whose job stopped or that are older than six hours, and deletes files that no entry owns.
 - A request to cache service v1 (`_apis/artifactcache`) is refused with `actions_cache_legacy_protocol` and fails the job.
 
+#### Check usage and remove an entry
+
+Repository members can read `GET /api/v1/repos/{id}/actions/caches`. Use `?before=ID` for the next page. The newest entries come first. Each entry shows its scope, key, version, size, last use and the times when protection ends and the entry expires. An expired entry still counts against the budget until collection. Reading this page leaves the protection deadline unchanged.
+
+`GET /api/v1/repos/{id}/actions/caches/usage` covers all pages in this repository. It separates stored bytes and entries from reservations for uploads in progress. Each reservation holds the full entry limit. The response includes the installation limit. Other repositories’ usage and archive contents stay private.
+
+Administrators can remove an entry by sending `POST /api/v1/repos/{id}/actions/caches/{cache_id}/delete` with only `request_id`. Use the numeric ID from the list. A save or restore protects the entry for ten minutes. If a job restored it since you checked, the server returns 409 `actions_cache_in_use`. Check the new deadline before trying again. Removing an entry can slow the next build.
+
+If the reply is lost, repeat the same request with the same account, entry ID and request ID. The server returns the original deletion receipt even after collection. A newer entry under the same key stays intact.
+
 ### Variables
 
 Repository variables fill the `vars` context in job `if`, `strategy`, `concurrency` and `env` (including workflow-level `env`), step `if`, `with`, `env` and `run`, and reusable workflow inputs. `runs-on` still needs a literal runner label, because the server picks the pool when it approves the workflow, before any variables are read. Variables are configuration, not secrets: their values appear unmasked in logs, and members of the repository can read them.
