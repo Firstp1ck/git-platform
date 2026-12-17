@@ -258,6 +258,8 @@ From the [CLI](../cli/README.md#manage-yaml-actions-variables), use `gp actions 
 
 Administrators store repository and environment secrets, and jobs read them through the `secrets` context. No route ever returns a stored value.
 
+From the [CLI](../cli/README.md#manage-yaml-actions-secrets), use `gp actions secret list 7` for repository metadata. Add `--environment Staging` for environment metadata. Administrators use an unrestricted account token and confirm their username with `--confirm-account`. The CLI checks that identity before reading the new value from non-terminal standard input. Supply the original bytes again on a retry.
+
 Open **Actions → Secrets** to list names, versions, authors and dates. The page starts with repository secrets. To work in a different scope, enter the environment name and choose **Open environment**. The same name can exist in both places. An environment secret takes precedence for jobs using that environment.
 
 An administrator can create, replace or delete a secret. Before confirming, check the account, repository, scope, name and expected version. A change to an environment secret invalidates jobs waiting for that environment’s approval. The page checks the current account and administrator access before each submission. Use HTTPS or a loopback address for local development.

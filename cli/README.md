@@ -1620,6 +1620,55 @@ A changed file fails locally. To retry a deletion, repeat the confirmed
 command with `--request-id "$REQUEST_ID"`. A replay can return an earlier
 receipt even if someone has since recreated the variable.
 
+## Manage YAML Actions secrets
+
+Members can list metadata for one scope. The environment list shows
+both the current environment version and the version of each secret.
+No command reads back a stored value.
+
+```bash
+gp actions secret list 7
+gp actions secret list 7 --environment Staging
+```
+
+To change a secret, use an administrator’s unrestricted account token.
+Use HTTPS except on a local loopback server. Supply the exact username
+with `--confirm-account`. The CLI checks the account with the server before
+reading input. A repository writer without administrator access cannot
+change a secret.
+
+For `set`, redirect non-terminal standard input from a protected source.
+The following examples assume the input already exists in a private
+file. The CLI reads up to 49,152 UTF-8 bytes, including any final newline,
+and rejects empty input, NUL and oversized values. Input must finish
+within 15 seconds. Keep the value out of command arguments.
+
+```bash
+gp actions secret set 7 DEPLOY --version 0 --confirm-account lab \
+  --value-stdin < "$PRIVATE_INPUT"
+gp actions secret set 7 DEPLOY --environment Staging --version 12 \
+  --confirm-account lab --value-stdin < "$PRIVATE_INPUT"
+gp actions secret delete 7 DEPLOY --version 15 --confirm-account lab --confirm
+```
+
+Use zero to create a repository secret or the secret’s current version
+to replace or delete it. For every environment change, use the current
+environment version. These changes invalidate jobs waiting for approval.
+
+Before sending a write, the CLI prints the target and request ID on
+stderr. If the outcome is unknown, keep the same account, repository,
+scope, name spelling and version. Supply the original input again for
+a save. For example, to retry the first command above, run
+
+```bash
+gp actions secret set 7 DEPLOY --version 0 --confirm-account lab \
+  --value-stdin --request-id "$REQUEST_ID" < "$PRIVATE_INPUT"
+```
+
+A changed input cannot recover the original receipt. A refused retry
+leaves the original outcome unresolved. A successful retry can describe
+an earlier version, so check the list before making another change.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
