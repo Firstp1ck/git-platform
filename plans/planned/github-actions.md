@@ -2036,6 +2036,34 @@ Use CSRF and the existing receipt contract. Never silently update a draft’s ve
 
 **M9af baseline, 17 December 2026.** The web build at `5b89426` had no Environments link for a confirmed owner. The API returned the configured environment. Opening Actions issued no environment requests and left the settings, audit records and receipts unchanged.
 
+### M9ag design for item 49, inspecting deployment history in gp
+
+Members use `gp actions deployment list ID [--environment NAME] [--before CURSOR]` for one page and `gp actions deployment show ID DEPLOYMENT` for one record. The first ID is the repository. Keep deployment IDs distinct from job rows, run numbers and pending approval IDs. Check the exact requested identity, environment filter, page order and cursor. Validate the complete response before rendering, including chronological status history, the final state, receiver attempts, ledger checks and any administrator resolution. Preserve the complete valid document in JSON mode.
+
+Show the run and attempt, job key, job row, matrix key, actor, reviewer, environment version, commit and approval digest. Label the job’s own reported statuses separately from the server’s decisions and the receiver’s status. Preserve absent URLs, reviewers, requests and timestamps. Render descriptions, comments and URLs as escaped text. Bound terminal output with an explicit pointer to the complete JSON. Never fetch a displayed URL or send a delivery. Cover successful, waiting, rejected, inactive and unresolved records, filters, paging, malformed data, old servers and membership changes. Compare with real Django responses and check that reads leave stored records unchanged.
+
+### M9ah design for item 49, inspecting deployment history on the web
+
+Link members from Actions to a paged list at `/repos/:id/actions/deployments`. Support an environment filter, links to `/repos/:id/actions/deployments/:deploymentId`, sign-in return, refresh and Back. Keep the filter and cursor when navigating. A detail link names a deployment ID. Label the original attempt beside the run link because a rerun may have advanced the detail page.
+
+Show the same identity and history as M9ag, with every status, receiver attempt, ledger check and resolution accessible by keyboard. Distinguish the job outcome from delivery status. Render supplied URLs and descriptions as inert text. Never contact a receiver. Do not offer approval or administrative resolution on a history record. Enforce fresh membership, clear private data on access loss and reject late responses for another record or filter. Verify empty pages, stale reads, malformed or older servers, history navigation, long fields and both themes at 320px against shared examples and a disposable Django installation.
+
+### M9ai design for item 49, reviewing pending jobs in gp
+
+Members use `gp actions deployment pending ID RUN` to see the latest attempt’s pending gates, job names and keys, matrix cells, timers, expiry and eligibility. A gate ID identifies one wait for review. A job can require approval without creating a deployment record. Only the pending list supplies IDs for a decision.
+
+Use `gp actions deployment approve ID RUN --environment NAME --gate GATE --confirm` or `reject` with the same arguments. Repeat the environment and gate options as needed. Require the full set of pending gate IDs for the selected environments. Accept an optional `--comment` under the server limit. Reject missing selections, duplicates, invalid names and IDs locally. Preserve argument spelling and order in the exact string fields. Use one POST with the explicit selection, decision, comment and UUID. Never substitute a newer set of gates, read pending state implicitly or repeat a write automatically.
+
+Check the run ID and exact gate set in the receipt. Report each actual result, including expiry, invalidation and already-ended jobs. A recorded approval can leave a job waiting on a timer. A successful replay can describe an earlier attempt. Verify independent reviewers, forbidden self-review, changed gates after rerun, expired waits, refusal after lost authority, and explicit replay after a lost response. Preserve the same request ID and payload without printing the comment in retry guidance. Never assume approval sends a deployment.
+
+### M9aj design for item 49, reviewing pending jobs on the run page
+
+Extend the existing pending review section of the latest run attempt. Let an eligible reviewer approve or reject one environment at a time. Show all affected jobs and matrix keys, gate IDs, attempt, timers and expiry before confirmation. Require a matching complete pending list and server eligibility for every selected gate. Keep pending reviews independent of deployment history and writer-only run controls. A listed reviewer with read access can decide a run started by someone else. A repository owner cannot bypass the rule.
+
+Confirm each action explicitly. Send the same fields as M9ai with current CSRF protection and preserve the original IDs, state, comment and request ID after an uncertain outcome. Never target new gates during a retry. Keep fresh changes separate from historical receipts. Explain actual per-gate outcomes, refresh the run independently and prevent overlapping submissions. Discard private state on account, repository or access changes. Verify reviewer access, denial, timer and expiry behavior, changed attempts, recovery after lost replies, keyboard navigation and phone layouts. Exercise the real Django scheduler with disposable data and no external delivery.
+
+**M9ag through M9aj baseline, 17 December 2026.** The integration owner used Django with a temporary database, the web build at `4d92e27` and gp at `8b3197a`. A real dispatch and completed build job left a deployment waiting for a different member’s review. The API returned the waiting record, its status history and a pending gate the signed-in reviewer could decide. The five CLI commands exited with usage status 2 before contacting the server. Headless Chromium found no deployment history link. The run page reported that the account could decide the review, but offered no decision controls. It requested the pending list once and made no writes. The deployment, jobs, gates, receiver requests, audit entries and receipts stayed unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
