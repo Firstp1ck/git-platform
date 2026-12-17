@@ -2273,5 +2273,58 @@
         }
       ]
     }
+  },
+  "review_cli_pending": {
+    "run_id": 42,
+    "attempt": 2,
+    "items": [
+      {
+        "id": 81,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "000:{\"target\":\"one\"}",
+        "job_name": "deploy (one)",
+        "wait_timer_ends_at": "2026-12-17T08:05:00Z",
+        "expires_at": "2027-01-16T08:00:00Z",
+        "current_user_can_approve": true
+      },
+      {
+        "id": 82,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "001:{\"target\":\"two\"}",
+        "job_name": "deploy (two)",
+        "wait_timer_ends_at": "2026-12-17T08:05:00Z",
+        "expires_at": "2027-01-16T08:00:00Z",
+        "current_user_can_approve": true
+      }
+    ]
+  },
+  "review_cli_reject_request": {
+    "environments": "Production",
+    "gates": "82,81",
+    "state": "rejected",
+    "comment": "Hold for QA",
+    "request_id": "ccb2b0ea-4166-4b79-8d3a-c819ec40a162"
+  },
+  "review_cli_rejected": {
+    "run_id": 42,
+    "attempt": 2,
+    "items": [
+      {
+        "id": 81,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "000:{\"target\":\"one\"}",
+        "status": "rejected"
+      },
+      {
+        "id": 82,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "001:{\"target\":\"two\"}",
+        "status": "cancelled"
+      }
+    ]
   }
 }

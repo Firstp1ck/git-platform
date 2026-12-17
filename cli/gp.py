@@ -920,6 +920,29 @@ def actions_commands(commands):
     paged(listing)
     show = command(deployments, "show", "actions_deployment_show")
     show.add_argument("deployment", type=positive, metavar="DEPLOYMENT", help="deployment ID")
+    for verb in ("pending", "approve", "reject"):
+        parser = command(deployments, verb, "actions_review_" + verb)
+        parser.add_argument("run", type=positive, metavar="RUN", help="Actions run ID")
+        if verb == "pending":
+            parser.description = "List the latest attempt's pending gates and review eligibility."
+            continue
+        parser.add_argument(
+            "--environment",
+            action="append",
+            required=True,
+            metavar="NAME",
+            help="repeat for each environment to review",
+        )
+        parser.add_argument(
+            "--gate",
+            action="append",
+            required=True,
+            metavar="GATE",
+            help="repeat for every gate listed by pending in the selected environments",
+        )
+        parser.option("--comment", default="", help="review comment of up to 1000 characters")
+        parser.option("--confirm", nargs=0, required=True, help=f"{verb} the selected gates")
+        retryable(parser, canonical=True)
     environments = actions.add_parser("environment").add_subparsers(required=True)
     for verb in ("list", "show", "set", "delete"):
         parser = command(environments, verb, "actions_environment_" + verb)
@@ -1550,6 +1573,16 @@ def arguments(argv):
     try:
         args = root.parse_args(argv)
     except UsageError:
+        if (
+            selected == "actions"
+            and "deployment" in argv
+            and any(value.partition("=")[0] == "--comment" for value in argv)
+        ):
+            # argparse can quote a misplaced comment in the error.
+            raise UsageError(
+                "Use --comment once with approve or reject. Include ID RUN,"
+                " --environment NAME, --gate GATE and --confirm."
+            ) from None
         if selected == "actions" and any(
             tuple(argv[i : i + 2]) == ("actions", "secret") for i in range(len(argv))
         ):
@@ -2173,6 +2206,8 @@ def report(
             )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
+    if uncertain and action in ("actions_review_approve", "actions_review_reject"):
+        detail += gp_actions.reviews.RETRY
     if uncertain and action in ("actions_environment_set", "actions_environment_delete"):
         detail += gp_actions.environments.RETRY
     if uncertain and action in ("actions_variable_set", "actions_variable_delete"):
@@ -2291,6 +2326,9 @@ def request(
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if args.action.startswith("actions_review_"):
+            code, detail = gp_actions.reviews.problem(status, code)
+            structured = structured and code != "http_error"
         if args.action.startswith("actions_environment_"):
             code, detail = gp_actions.environments.problem(status, code)
             structured = structured and code != "http_error"
@@ -2385,7 +2423,7 @@ def request(
             uncertain = True
         if (
             write
-            and args.action.startswith(("actions_secret_", "actions_environment_"))
+            and args.action.startswith(("actions_secret_", "actions_environment_", "actions_review_"))
             and (args.request_id or code == "request_id_conflict")
         ):
             # Refusal of a retry cannot settle the original submission.
@@ -2694,8 +2732,8 @@ def main(argv):
         args = arguments(argv)
         machine = args.json or args.action in ("api", "schema")
         # Failure before a retry reaches the server cannot settle the original write.
-        if args.action.startswith(("actions_secret_", "actions_environment_")) and getattr(
-            args, "request_id", None
+        if getattr(args, "request_id", None) and args.action.startswith(
+            ("actions_secret_", "actions_environment_", "actions_review_")
         ):
             pending_retry = dict(
                 request_id=args.request_id, uncertain=True, action=args.action, account=args.account
@@ -2765,6 +2803,7 @@ def main(argv):
             "actions_secret_list",
             "actions_deployment_list",
             "actions_deployment_show",
+            "actions_review_pending",
             "actions_environment_list",
             "actions_environment_show",
             "actions_variable_list",
