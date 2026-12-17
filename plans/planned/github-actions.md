@@ -1964,6 +1964,30 @@ Verify empty and malformed replies, both scopes, refused writes, duplicate names
 
 **M9ab baseline, 17 December 2026.** With the web build from `ece3323` and API from `f00d27b`, a disposable administrator had access to Actions and Required jobs. Chromium showed no Variables link and sent no variable or environment requests. The stored values, audit and receipts were unchanged.
 
+### M9ac design for item 49, protected secret entry in gp
+
+Repository members use `gp actions secret list ID [--environment ENV]` for names, versions, authors and timestamps. Verify the complete document before display, including the requested environment and version when applicable. No client reads a stored secret. Reject unexpected fields even in JSON mode.
+
+Administrators use `gp actions secret set ID NAME --version V --confirm-account USER --value-stdin` or `gp actions secret delete ID NAME --version V --confirm-account USER --confirm`. Both accept `--environment ENV` and an explicit `--request-id UUID` for recovery. Before each write, including replay, require an unrestricted account credential, verify the identity with the server and check the exact expected username. Validate the destination, scope, version, account and confirmations before reading standard input. Only HTTPS and the existing loopback development exception are suitable. Keep server authorization and the keyed receipt check on the existing routes.
+
+Like mirror credentials, take the value only through bounded non-terminal standard input. Read up to 49,153 bytes under a deadline. Require 1 to 49,152 bytes of UTF-8 without NUL and preserve whitespace and line endings. Accept no value, filename or digest arguments. Never echo the input or print a digest. Use fixed write errors, including for malformed responses and unexpected codes. Announce the target and UUID on stderr. Write receipts contain only the reviewed names and new version or deletion result. Preserve case-sensitive replay paths and exact body fields. A lost reply requires an explicit retry with the original request ID and input. Never issue a replacement request automatically.
+
+Use the repository secret’s version for replacement or deletion and zero for creation. Environment writes use the current positive environment version, invalidate jobs waiting on it and return a new environment version. Revisions may skip numbers. Test both scopes with disposable values and keys. Verify listing, explicit account checks, denied access, no input on identity mismatch, malformed replies, expiry of authority, multiline values, changed input on replay and preservation of a later update. Check terminal and JSON output, receipts, audit and stored ciphertext without including the values in failure messages.
+
+**M9ac baseline, 17 December 2026.** With the CLI at `9571849`, list, set and delete in both scopes exited with usage status 2 and made no HTTP requests. In the same disposable installation, the API listed metadata for both stored secrets. The database contained ciphertext. The generated value was absent from the database dump, including audit and receipt rows. The attempted commands left those rows unchanged.
+
+### M9ad design for item 49, protected secret entry on the web
+
+Link confirmed members to **Secrets** from Actions and support sign-in return to `/repos/:id/actions/secrets`. Separate repository and environment scopes. List only names, versions, authors and dates. Never populate a field with a stored secret. Keep the page and API responses private to members. Only administrators can create, replace or delete.
+
+Use a protected, empty input for a new value, disable suggestions and persistence, and clear the field on submission, cancellation, access loss or departure. Keep the value out of review text, status, errors, URLs, browser storage, logging and receipts. For multiline values offer a way to supply the exact UTF-8 bytes without showing them. Enforce the same size, NUL and version rules as M9ac. Clearly identify repository, scope, name, expected version and the signed-in account. Explain how an environment change affects jobs waiting for approval.
+
+Confirm each mutation deliberately, including deletion. Recheck the live session and administrator access before sending or replaying, bind the user to the reviewed account and use current CSRF protection. Require HTTPS or local development on loopback. Never send after a failed check or a change of account, permission or target. No automatic writes. Keep recovery tied to the original ID, endpoint and version. Clear the submitted secret and require fresh input on retry. The server compares the keyed digest. A rejected retry with different bytes does not resolve an earlier uncertain outcome. Preserve the leave warning and clear private state when the account, repository or access changes.
+
+Verify both scopes, visibility and clearing, malformed responses, stale edits, identity checks, explicit retries and changed inputs, cancellation, keyboard behavior and 320px layouts. Use only disposable fixture values, accounts and keys. Verify saved ciphertext, audit and replay through Django. Keep secret data out of screenshots and test diagnostics.
+
+**M9ad baseline, 17 December 2026.** The web build at `b5e91de` showed a confirmed administrator the Actions list and Required jobs. It had no Secrets link. Chromium requested no secret or environment information. Both stored records, audit entries and receipts stayed unchanged. The disposable test used generated values and a temporary key file.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
