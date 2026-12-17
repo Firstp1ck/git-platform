@@ -69,6 +69,7 @@ class _Lazy:
         return getattr(module, attr)
 
 
+gp_actions = _Lazy("gp_actions")
 gp_advice = _Lazy("gp_advice")
 gp_api = _Lazy("gp_api")
 gp_community = _Lazy("gp_community")
@@ -110,10 +111,15 @@ def is_automation(action):
     )
 
 
+def is_actions(action):
+    return action.startswith("actions_")
+
+
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 SHORTCUTS = {"doctor", "browse", "clone", "checkout", "push", "status"}
 PUBLIC_READS = {
+    "actions_manifest",
     "space_mode",
     "community_show",
     "discussion_list",
@@ -852,6 +858,20 @@ def automation_commands(commands):
             parser.option("--context", choices=tuple(map(str, range(11))), help="default 2")
 
 
+def actions_commands(commands):
+    actions = commands.add_parser("actions").add_subparsers(required=True)
+    actions.add_parser("manifest", allow_abbrev=False).set_defaults(action="actions_manifest")
+    workflows = actions.add_parser("workflow").add_subparsers(required=True)
+    command(workflows, "list", "actions_list")
+    for name in ("show", "history"):
+        parser = command(workflows, name, "actions_" + name)
+        parser.add_argument("policy", type=positive, metavar="POLICY", help="policy version ID")
+        if name == "history":
+            paged(parser)
+    requirements = command(workflows, "requirements", "actions_requirements")
+    requirements.option("--branch", type=branch, required=True)
+
+
 def mirror_commands(commands):
     mirrors = commands.add_parser(
         "mirror", help="Preview and manage repository mirrors as owner"
@@ -1098,6 +1118,7 @@ TOP_LEVEL_COMMANDS = (
     ("tag", "distribution", None),
     ("release", "distribution", None),
     ("package", "distribution", None),
+    ("actions", "actions", "Read approved Actions workflow policies and the installation manifest"),
     ("workflow", "automation", None),
     ("run", "automation", None),
     ("mirror", "mirror", "Preview and manage repository mirrors as owner"),
@@ -1232,6 +1253,8 @@ def _build_command(commands, selected):
         distribution_commands(commands)
     elif group == "automation":
         automation_commands(commands)
+    elif group == "actions":
+        actions_commands(commands)
     elif group == "integration":
         integration_commands(commands)
     elif group == "mirror":
@@ -1444,6 +1467,8 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if is_actions(args.action):
+        return gp_actions.endpoint(args)
     if args.action.startswith("mirror_"):
         return gp_mirrors.endpoint(args)
     if args.action.startswith("space_"):
@@ -2004,6 +2029,8 @@ def request(
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
             detail += f" Refresh with gp workflow requirements {args.id} --branch={shell_argument(args.branch)}."
+        if is_actions(args.action) and not args.json:
+            detail += gp_actions.problem_hint(args, status, code)
         if advice:
             detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
@@ -2090,6 +2117,8 @@ def request(
         valid = status == 200 and gp_integrations.validate(args, data)
     elif automation:
         valid = status == 200 and gp_runs.validate(args, data)
+    elif is_actions(args.action):
+        valid = status == 200 and gp_actions.validate(args, data)
     else:
         created = (
             write
@@ -2477,6 +2506,8 @@ def main(argv):
             output = gp_integrations.human(args, data)
         elif is_automation(args.action):
             output = gp_runs.human(args, data, origin)
+        elif is_actions(args.action):
+            output = gp_actions.human(args, data)
         else:
             output = human(args, data)
         print(output, end="" if output.endswith("\n") else "\n")
