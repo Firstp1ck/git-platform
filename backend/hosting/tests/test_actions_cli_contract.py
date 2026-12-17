@@ -112,7 +112,14 @@ class PolicyWriteCliTests(m1.ActionsM1Case):
         response = self.send("validate", path=path, ref=ref)
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()
-        args = Namespace(action="actions_validate", id=self.repo_row.pk, path=path, ref=ref)
+        args = Namespace(
+            action="actions_validate",
+            id=self.repo_row.pk,
+            path=path,
+            ref=ref,
+            account=None,
+            anonymous=False,
+        )
         self.assertTrue(self.cli.validate(args, data), data)
         self.assertIn(data["source_commit"], self.cli.human(args, data))
         expected = EXAMPLES[example]
@@ -131,6 +138,18 @@ class PolicyWriteCliTests(m1.ActionsM1Case):
 
     def refused(self, response, status, example):
         self.assertEqual((response.status_code, response.json()), (status, EXAMPLES[example]))
+
+    def test_unsupported_runner_selection_preserves_repeated_labels(self):
+        workflow = m1.CALLEE_WORKFLOW.replace("ubuntu-latest", "[self-hosted, self-hosted]")
+        commit = self.commit_files({self.path: workflow})
+        response = self.send("validate", path=self.path, ref=commit)
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["status"], "unsupported")
+        self.assertEqual(data["jobs"][0]["runs_on"], ["self-hosted", "self-hosted"])
+        args = Namespace(action="actions_validate", id=self.repo_row.pk, path=self.path, ref=commit)
+        self.assertTrue(self.cli.validate(args, data), data)
+        self.assertIn("runs-on self-hosted, self-hosted", self.cli.human(args, data))
 
     def test_validate_approve_and_disable_responses_match_examples(self):
         files = {

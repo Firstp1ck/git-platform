@@ -1,5 +1,6 @@
 import copy
 import json
+import tempfile
 import uuid
 
 from test_gp import FIXTURES, REPOS, TOKEN, LoopbackCase
@@ -313,6 +314,23 @@ def preview_args(key, ref=None):
 
 
 class ActionsPolicyValidation(LoopbackCase):
+    def test_approval_hint_keeps_the_account_that_requested_validation(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        env = {"HOME": home, "GIT_PLATFORM_TOKEN_WORK": TOKEN}
+        identity = json.loads((FIXTURES / "tooling.json").read_text())["identity"]
+        self.invoke(
+            ["account", "add", "WORK", "--user", identity["user"], "--origin", self.origin],
+            identity,
+            **env,
+        )
+        args, reply = preview_args("preview")
+        result = self.invoke(
+            ["--account", "WORK", *args], identity, followups=[(200, reply)], calls=2, **env
+        )
+        self.assertIn(
+            f"gp --account WORK actions workflow approve 7 {CI} --oid {NEW}", result.stdout
+        )
+
     def test_validate_is_a_receiptless_post_of_path_and_ref(self):
         for key, ref, label in (
             ("preview", None, "Status VALID  .github/workflows/ci.yml"),
@@ -445,6 +463,9 @@ class ActionsPolicyValidation(LoopbackCase):
             (args, changed("preview", pins=[dict(preview["pins"][0], commit="v4")])),
             (args, changed("preview", jobs=[dict(preview["jobs"][0], runs_on=7)])),
             (args, changed("preview", jobs=[dict(preview["jobs"][0], steps=[])])),
+            (args, changed("preview", local_dependencies=[None])),
+            (args, changed("preview", local_dependencies=["action"])),
+            (args, changed("preview", local_dependencies=[[]])),
             (
                 args,
                 changed(
@@ -475,6 +496,16 @@ class ActionsPolicyValidation(LoopbackCase):
                     result = self.invoke(argv, reply, machine=machine, exit_code=3)
                     self.assertIn("invalid_response", result.stderr)
                     self.assertNotIn("Outcome unknown", result.stderr)
+
+    def test_unsupported_preview_keeps_duplicate_runner_labels(self):
+        args, example = preview_args("preview_unsupported")
+        data = copy.deepcopy(example)
+        data["jobs"][0]["runs_on"] = ["self-hosted", "self-hosted"]
+        data["runner_pools"] = ["self-hosted"]
+        human = self.invoke(args, data)
+        self.assertIn("Status UNSUPPORTED", human.stdout)
+        self.assertIn("runs-on self-hosted, self-hosted", human.stdout)
+        self.assertEqual(json.loads(self.invoke(args, data, machine=True).stdout), data)
 
     def test_invalid_reports_may_omit_data_the_validator_could_not_produce(self):
         args = preview_args("preview_invalid")[0]
@@ -612,6 +643,7 @@ class ActionsPolicyWrites(LoopbackCase):
             ),
             (DISABLE, EXAMPLES["policy_changed"], 409, ["gp actions workflow list 7"]),
             (DISABLE, EXAMPLES["policy_disabled"], 409, ["gp actions workflow history 7 12"]),
+            (APPROVE, EXAMPLES["policy_disabled"], 409, ["actions_policy_disabled"]),
             (
                 APPROVE,
                 EXAMPLES["approve_unsupported"],

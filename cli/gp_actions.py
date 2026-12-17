@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from gp_response import (
     branch_name,
+    command,
     page,
     page_lines,
     positive,
@@ -368,11 +369,12 @@ def tree_fields(row):
 
 
 def dependency(row):
+    if not isinstance(row, dict):
+        return False
     base = {"file", "sha256", "bytes", "kind"}
     extra = {"using"} if row.get("kind") == "local_action" else set()
     return (
-        isinstance(row, dict)
-        and base <= row.keys() <= base | extra | FILE_DIGESTS | {"tree_oid"}
+        base <= row.keys() <= base | extra | FILE_DIGESTS | {"tree_oid"}
         and row["kind"] in DEPENDENCY_KINDS
         and text(row["file"], 255)
         and sha256(row["sha256"])
@@ -402,7 +404,11 @@ def job(row):
         and (
             runs_on is None
             or text(runs_on, 255)
-            or (isinstance(runs_on, list) and 1 <= len(runs_on) <= 64 and strings(runs_on, 64))
+            or (
+                isinstance(runs_on, list)
+                and 1 <= len(runs_on) <= 64
+                and all(text(label, 255) for label in runs_on)
+            )
         )
         and nullable(row["uses"], lambda value: text(value, 1000))
     )
@@ -557,11 +563,12 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
+    workflow = command(args, "actions workflow")
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
     if status == 404 and code == "not_found":
         if args.action in (*unsupported, "actions_validate", "actions_approve"):
             return " This server may not support Actions policies."
-        return f" Check the policy ID with gp actions workflow list {args.id}."
+        return f" Check the policy ID with {workflow} list {args.id}."
     if status == 403 and args.action == "actions_requirements":
         return " Reading required jobs needs repository administration."
     if status == 403 and args.action == "actions_validate":
@@ -576,15 +583,15 @@ def problem_hint(args, status, code):
     if code == "actions_policy_changed":
         if args.action == "actions_approve":
             return (
-                f" Validate again with gp actions workflow validate {args.id}"
+                f" Validate again with {workflow} validate {args.id}"
                 f" {shell_argument(args.path)} --ref {args.oid} and pass its current version."
             )
-        return f" Check the current policy with gp actions workflow list {args.id}."
-    if code == "actions_policy_disabled":
-        return f" Check gp actions workflow history {args.id} {args.policy}."
+        return f" Check the current policy with {workflow} list {args.id}."
+    if code == "actions_policy_disabled" and args.action == "actions_disable":
+        return f" Check {workflow} history {args.id} {args.policy}."
     if args.action == "actions_approve" and code in ("actions_invalid", "actions_unsupported"):
         return (
-            f" Review the diagnostics with gp actions workflow validate {args.id}"
+            f" Review the diagnostics with {workflow} validate {args.id}"
             f" {shell_argument(args.path)} --ref {args.oid}."
         )
     return ""
@@ -755,7 +762,7 @@ def next_step(args, data):
         return "The enabled policy already approves this fingerprint."
     version = row["version"] if row is not None else 0
     return (
-        f"To approve: gp actions workflow approve {args.id} {shell_argument(args.path)}"
+        f"To approve: {command(args, 'actions workflow approve')} {args.id} {shell_argument(args.path)}"
         f" --oid {data['source_commit']} --version {version}"
     )
 
