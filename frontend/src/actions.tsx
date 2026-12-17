@@ -35,7 +35,8 @@ function State({ item }: { item: PolicySummary }) {
 function Triggers({ values }: { values: string[] }) {
   return <>{values.length ? values.join(", ") : "No triggers"}</>;
 }
-function Refresh({ label, className }: { label: string; className?: string }) {
+/** Starts a permission check, which re-reads the page once access is confirmed. */
+export function Refresh({ label, className }: { label: string; className?: string }) {
   const { checking, checkPermissions } = useContext(Access);
   return (
     <button
@@ -134,6 +135,7 @@ export function ActionsList({ repo }: { repo: Repo }) {
       <div className="heading">
         <h1>Actions</h1>
         <div className="row">
+          <Link to={root + "/actions/runs"}>Actions runs</Link>
           <Link to={root + "/runs"}>Runs</Link>
           {admin && <Link to={root + "/actions/requirements"}>Required jobs</Link>}
           {repo.can_administer && (

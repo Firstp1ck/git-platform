@@ -44,7 +44,7 @@ export function returnTarget(search: string) {
   )
     return path;
   const match =
-    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|actions(?:\/(?:requirements|([0-9]+)(?:\/dispatch)?))?|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
+    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|actions(?:\/(?:requirements|runs(?:\/([0-9]+))?|([0-9]+)(?:\/dispatch)?))?|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,
     );
   return match &&

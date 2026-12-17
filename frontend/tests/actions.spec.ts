@@ -327,7 +327,8 @@ test("an older server without Actions keeps Runs usable", async ({ page }) => {
   await expect(page.getByText("No runs yet.")).toBeVisible();
   await link(page, "Actions policies").click();
   await expect(page.getByText(/unavailable on this server/)).toBeVisible();
-  await page.locator(".action-policies").getByRole("link", { name: "Runs" }).click();
+  // "Actions runs" sits beside it; the native Runs link keeps its exact name.
+  await page.locator(".action-policies").getByRole("link", { name: "Runs", exact: true }).click();
   await expect(page.getByText("No runs yet.")).toBeVisible();
 });
 
