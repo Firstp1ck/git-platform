@@ -72,7 +72,8 @@ export function ReviewDecisions({
   const sending = useRef<AbortController | null>(null);
   useEffect(() => () => sending.current?.abort(), []);
   async function send(submission: Submission, retry: boolean) {
-    if (checking || !run || sending.current || !write.start(retry)) return;
+    // A failed refresh cannot resolve an earlier decision. Replay its saved gates.
+    if (checking || (!retry && !run) || sending.current || !write.start(retry)) return;
     const controller = new AbortController();
     sending.current = controller;
     setResult({ phase: "sending", submission });
@@ -158,11 +159,7 @@ export function ReviewDecisions({
                         gates.
                       </p>
                       <div className="row">
-                        <button
-                          type="button"
-                          disabled={!run}
-                          onClick={() => send(result.submission, true)}
-                        >
+                        <button type="button" onClick={() => send(result.submission, true)}>
                           Retry original review
                         </button>
                       </div>

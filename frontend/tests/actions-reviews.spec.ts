@@ -138,6 +138,36 @@ test("lost rejection replays only the original gates across pending failure and 
   await expect(page.locator("body")).not.toContainText("keep this private");
 });
 
+test("a reader can retry the original review while the run is unavailable", async ({ page }) => {
+  const writes: string[] = [];
+  await open(page, path, {
+    [repo]: mock(reader),
+    [path]: (r) => (writes.length === 1 ? failure(r, 503, "offline") : mock(run)(r)),
+    [pending]: (r) => {
+      if (r.request().method() === "GET") return mock(list)(r);
+      writes.push(r.request().postData()!);
+      if (writes.length === 1) return r.abort();
+      return mock({
+        ...list,
+        items: gates.map((g) => ({ ...g, status: "approved" })),
+      })(r);
+    },
+  });
+  await button(page, "Approve Production").click();
+  await page.getByLabel("Review comment").fill("Original review");
+  await button(page, "Confirm approval").click();
+  const retry = button(page, "Retry original review");
+  await expect(retry).toBeEnabled();
+  await button(page, "Refresh run").click();
+  await expect(page.getByText("Could not load the run.")).toBeVisible();
+  await expect(button(page, "Approve Production")).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  await expect(retry).toBeEnabled({ timeout: 1500 });
+  await retry.click();
+  await expect(page.getByText(/Review receipt/)).toBeVisible();
+  expect(writes).toEqual([writes[0]!, writes[0]!]);
+});
+
 test("a pending cancellation excludes reviews until resolved", async ({ page }) => {
   let release!: () => void;
   const hold = new Promise<void>((resolve) => (release = resolve));
