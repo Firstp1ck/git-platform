@@ -1669,6 +1669,46 @@ A changed input cannot recover the original receipt. A refused retry
 leaves the original outcome unresolved. A successful retry can describe
 an earlier version, so check the list before making another change.
 
+## Manage YAML Actions environments
+
+Repository members can inspect the rules and version for an environment.
+Names compare case-insensitively. Use the spelling from the list when
+you review a change.
+
+```bash
+gp actions environment list 7
+gp actions environment show 7 Production
+```
+
+Administrators can create an environment with version `0`. To replace one,
+use the version from `show`. Saving replaces all rules and fails jobs still
+waiting for approval. Specify up to six reviewers with repeated `--reviewer`
+options, or use `--no-reviewers`. The timer accepts 0 to 43,200 minutes.
+The branch policy can be `all`, `protected` or `selected`. Only `selected`
+takes patterns. Quote globs so the shell passes them unchanged.
+
+```bash
+gp actions environment set 7 Production --version 12 --wait-timer 15 \
+  --reviewer sam --branch-policy selected --pattern 'branch:release/*' \
+  --pattern 'tag:v*' --confirm
+```
+
+Omitting the receiver preserves its saved revision. Add `--receiver builds`
+to select the current operator settings for that destination, even if the
+name is unchanged. Use `--clear-receiver` to remove it.
+
+Deleting an environment removes its variables and secrets. Check the current
+version before confirming deletion.
+
+```bash
+gp actions environment delete 7 Production --version 18 --confirm
+```
+
+If you lose the reply, repeat the exact command with
+`--request-id "$REQUEST_ID"`. Keep the account, server, name spelling,
+version and the order of reviewers and patterns unchanged. The receipt
+can describe an earlier change. Check the current rules separately.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.

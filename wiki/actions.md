@@ -355,6 +355,8 @@ Open **Actions → Environments** to inspect an environment’s version, reviewe
 
 For a timer or reviewer change, leave **Keep saved revision** selected. If the operator has changed the destination, check the new settings with them before choosing **Use current settings** and entering the destination name again. **Remove receiver** clears the binding.
 
+With [gp](../cli/README.md#manage-yaml-actions-environments), members can run `gp actions environment list ID` and `gp actions environment show ID NAME`. Administrators can use `set` to replace the rules or `delete` to remove the environment. Both commands require the reviewed version and `--confirm`. For a save, omit the receiver to keep the existing binding, use `--receiver NAME` to select the current operator revision or `--clear-receiver` to remove it.
+
 If the reply is lost, stay on the page and choose **Retry original request**. A retry can return the receipt for an earlier version even after another administrator has edited the rules. Check the refreshed list for the current version.
 
 - Names use letters, digits, `.`, `_` and `-`, hold at most 255 characters and are not made of dots alone. They compare case-insensitively. A repository holds at most 100 environments.
