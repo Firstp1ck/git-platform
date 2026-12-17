@@ -25,7 +25,7 @@ function Jobs({ items, repository }: { items: ActionCheck[]; repository: string 
       </div>
       {run_id && (
         <div className="row">
-          <Link to={repository + "/actions/runs/" + run_id}>Run #{run_id}</Link>
+          <Link to={repository + "/actions/runs/" + run_id}>Run ID {run_id}</Link>
           <span>Observed attempt {attempt_number}</span>
         </div>
       )}
@@ -86,7 +86,7 @@ export function ActionsChecks({
         <span>No Actions jobs required.</span>
       ) : (
         <>
-          <p>Only success passes. Linked runs may now show a later attempt.</p>
+          <p>Every required job must succeed. A linked run may show a newer attempt.</p>
           <h3>Pull request</h3>
           <Jobs items={data.items} repository={repository} />
           {data.queue && (

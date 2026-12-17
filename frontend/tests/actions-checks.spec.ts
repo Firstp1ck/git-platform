@@ -61,11 +61,11 @@ test("separates pull and queue verdicts and inspects cells by keyboard without w
   await expect(section).toContainText(queue.ref);
   await expect(section).toContainText(queue.commit);
   await expect(section).toContainText("Observed attempt 2");
-  await expect(section.getByRole("link", { name: "Run #76" })).toHaveAttribute(
+  await expect(section.getByRole("link", { name: "Run ID 76", exact: true })).toHaveAttribute(
     "href",
     repo + "/actions/runs/76",
   );
-  await section.getByRole("link", { name: "Run #81" }).focus();
+  await section.getByRole("link", { name: "Run ID 81", exact: true }).focus();
   await page.keyboard.press("Tab");
   const disclosure = section.getByText("2 cells");
   await expect(disclosure).toBeFocused();
