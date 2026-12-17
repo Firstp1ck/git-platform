@@ -250,6 +250,7 @@ function Dispatch({ id, repo }: { id: string; repo: Repo }) {
           {slot && (
             <DispatchStatus
               slot={slot}
+              root={root}
               retry={() => {
                 if (slot.phase === "uncertain") void send(slot.attempt, slot.requestId, true);
               }}
@@ -658,10 +659,12 @@ function DispatchConfirm({
 /** The state of a submitted run request, kept until the writer dismisses it. */
 function DispatchStatus({
   slot,
+  root,
   retry,
   clear,
 }: {
   slot: Slot;
+  root: string;
   retry: () => void;
   clear: () => void;
 }) {
@@ -735,12 +738,20 @@ function DispatchStatus({
           </div>
         </>
       )}
-      {slot.phase === "done" && <Receipt receipt={slot.receipt} clear={clear} />}
+      {slot.phase === "done" && <Receipt receipt={slot.receipt} clear={clear} root={root} />}
     </section>
   );
 }
 
-function Receipt({ receipt, clear }: { receipt: Dispatched; clear: () => void }) {
+function Receipt({
+  receipt,
+  clear,
+  root,
+}: {
+  receipt: Dispatched;
+  clear: () => void;
+  root: string;
+}) {
   const first = receipt.latest_attempt;
   const inputs = Object.keys(first.inputs as object).length;
   return (
@@ -783,6 +794,7 @@ function Receipt({ receipt, clear }: { receipt: Dispatched; clear: () => void })
         does not show that a job has run.
       </p>
       <div className="row">
+        <Link to={root + "/actions/runs/" + receipt.id}>View Actions run #{receipt.number}</Link>
         <button type="button" onClick={clear}>
           Done
         </button>

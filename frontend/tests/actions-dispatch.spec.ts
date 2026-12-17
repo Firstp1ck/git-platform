@@ -193,8 +193,14 @@ test("a writer follows the list link by keyboard, reviews typed inputs and start
   await expect(done).toContainText("None recorded");
   await expect(done).toContainText("may have changed since");
   await expect(done).toContainText("does not show that a job has run");
-  // No link to the native Runs page, and no request ID once the run is confirmed.
-  await expect(done.getByRole("link")).toHaveCount(0);
+  // The only link opens the recorded Actions run, never the native Runs page, and no request
+  // ID once the run is confirmed.
+  await expect(done.getByRole("link")).toHaveCount(1);
+  await expect(done.getByRole("link", { name: "View Actions run #3" })).toHaveAttribute(
+    "href",
+    repo + "/actions/runs/51",
+  );
+  await expect(done.locator(`a[href^="${repo}/runs"]`)).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(sent[0]!.request_id);
   await capture(page, "actions-dispatch-done");
   // Nothing supplied leaves the page through the URL or browser storage.

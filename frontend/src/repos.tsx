@@ -44,6 +44,7 @@ import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { ActionsList, ActionPolicyPage } from "./actions";
+import { ActionRunPage, ActionRunsList, ActionRunsUnavailable } from "./actions-runs";
 import { ActionDispatchPage, DispatchUnavailable } from "./actions-dispatch";
 import { ActionRequirementsPage, RequirementsUnavailable } from "./actions-requirements";
 import { Contributions, ContributionPage } from "./contributions";
@@ -544,6 +545,26 @@ function Workspace({
               <ActionRequirementsPage repo={current} />
             ) : (
               <RequirementsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs"
+          element={
+            privateAccess ? (
+              <ActionRunsList repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs/:runId"
+          element={
+            privateAccess ? (
+              <ActionRunPage repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
             )
           }
         />
