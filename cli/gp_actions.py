@@ -16,6 +16,7 @@ import gp_actions_control
 import gp_actions_inspect
 import gp_actions_logs
 import gp_actions_runs
+import gp_actions_secrets as secrets
 import gp_actions_variables as variables
 from gp_actions_runs import sha256, workflow_path
 from gp_http import strict_json
@@ -139,6 +140,8 @@ def endpoint(args):
     if args.action == "actions_manifest":
         return "/api/v1/actions/manifest", None
     root = f"/api/v1/repos/{args.id}/actions"
+    if args.action.startswith("actions_secret_"):
+        return secrets.endpoint(args, root)
     if args.action.startswith("actions_variable_"):
         return variables.endpoint(args, root)
     match args.action:
@@ -687,6 +690,8 @@ def validate(args, data):
     if not isinstance(data, dict):
         return False
     try:
+        if args.action.startswith("actions_secret_"):
+            return secrets.validate(args, data)
         if args.action.startswith("actions_variable_"):
             return variables.validate(args, data)
         match args.action:
@@ -751,7 +756,7 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
-    if args.action.startswith("actions_variable_"):
+    if args.action.startswith(("actions_variable_", "actions_secret_")):
         return ""
     if args.action.startswith("actions_cache_"):
         return gp_actions_caches.hint(args, status, code)
@@ -931,6 +936,8 @@ def dispatch_hint(args, status, code, workflow):
 
 def warning(args):
     """The pre-send notice for a receipt-protected write, printed with its request ID."""
+    if args.action.startswith("actions_secret_"):
+        return secrets.warning(args)
     if args.action.startswith("actions_variable_"):
         return variables.warning(args)
     if args.action == "actions_approve":
@@ -1253,6 +1260,8 @@ def written_block(args, data):
 
 
 def human(args, data):
+    if args.action.startswith("actions_secret_"):
+        return secrets.human(args, data)
     if args.action.startswith("actions_variable_"):
         return variables.human(args, data)
     match args.action:
