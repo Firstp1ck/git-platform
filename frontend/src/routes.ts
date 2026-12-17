@@ -43,7 +43,7 @@ export function returnTarget(search: string) {
     )
   )
     return path;
-  const settings = /^\/repos\/(\d+)\/actions\/(?:variables|secrets)$/.exec(path);
+  const settings = /^\/repos\/(\d+)\/actions\/(?:variables|secrets|environments)$/.exec(path);
   if (settings) return validLogId(settings[1]!) ? path : "/";
   const caches = /^\/repos\/(\d+)\/actions\/caches$/.exec(path);
   if (caches) {

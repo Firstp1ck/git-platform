@@ -140,6 +140,7 @@ export function ActionsList({ repo }: { repo: Repo }) {
           {!checking && user && repo.role !== "visitor" && (
             <>
               <Link to={root + "/actions/caches"}>Caches</Link>
+              <Link to={root + "/actions/environments"}>Environments</Link>
               <Link to={root + "/actions/variables"}>Variables</Link>
               <Link to={root + "/actions/secrets"}>Secrets</Link>
             </>
