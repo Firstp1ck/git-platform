@@ -17,8 +17,7 @@ guard = automation.guard
 DEPENDENCY = "hosting_actionartifactdependency"
 # The consumer is an executing job that ran itself, not a reused copy. The artifact is a
 # finalized Actions upload, not purged, of a different job that ran in the same repository and
-# run, in the same or an earlier attempt and with the consumer's audience generations, as the
-# runtime reading rule requires.
+# run. An earlier producer is eligible only through its copy in this attempt.
 DEPENDENCY_INSERT = f"""
     EXISTS(SELECT 1 FROM {DEPENDENCY}
         WHERE id=NEW.id OR (consumer_id=NEW.consumer_id AND artifact_id=NEW.artifact_id))
@@ -36,6 +35,9 @@ DEPENDENCY_INSERT = f"""
         AND rs.repo_id=c.repo_id AND p.repo_id=c.repo_id AND ca.repo_id=c.repo_id
         AND p.id!=c.id AND p.reused_from_id IS NULL
         AND pa.run_id=ca.run_id AND pa.attempt_number<=ca.attempt_number
+        AND (pa.id=ca.id OR EXISTS(
+            SELECT 1 FROM hosting_actionjob kept
+            WHERE kept.attempt_id=ca.id AND kept.reused_from_id=p.id))
         AND pa.visibility_version=ca.visibility_version AND pa.mode_version=ca.mode_version)
 """
 

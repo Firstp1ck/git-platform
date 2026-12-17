@@ -27,6 +27,7 @@ from ..models import (
     ActionPool,
     ActionRun,
     Repository,
+    RunArtifact,
 )
 from ..models import ActionAttemptGraph as graph_model
 from . import admission, bundles, definitions, expressions, grants, graph, manifest, variables
@@ -677,16 +678,19 @@ def _require_kept_inputs(repo, prev_jobs, rerun_keys, kept_rows):
     producers = {r.reused_from_id or r.pk for r in kept_rows}
     if not consumers or not producers:
         return
-    dependencies = (
-        ActionArtifactDependency.objects.filter(
-            consumer_id__in=consumers, artifact__reservation__job_id__in=producers
+    # Matrix cells often download the same archive. Check it once and keep large job plans
+    # and attempt contexts out of the admission transaction.
+    downloaded = ActionArtifactDependency.objects.filter(consumer_id__in=consumers).values("artifact_id")
+    artifacts = (
+        RunArtifact.objects.filter(pk__in=downloaded, reservation__job_id__in=producers)
+        .select_related("reservation__job__attempt")
+        .only(
+            "purged", "expires_at", "size", "run_id", "reservation__token", "reservation__repo_id",
+            "reservation__job__attempt__visibility_version", "reservation__job__attempt__mode_version",
         )
-        .select_related("artifact__reservation__job__attempt")
-        .order_by("artifact_id")
     )
     now = timezone.now()
-    for dependency in dependencies:
-        row = dependency.artifact
+    for row in artifacts:
         made_for = row.reservation.job.attempt
         if (
             row.purged
@@ -698,8 +702,7 @@ def _require_kept_inputs(repo, prev_jobs, rerun_keys, kept_rows):
             raise Problem(
                 409,
                 "actions_rerun_requires_full",
-                f"Job {row.reservation.job.job_id!r} is kept but its artifact {row.filename!r}, read by a job "
-                "that reruns, is no longer available; rerun the whole run.",
+                "An artifact required from a reused job is unavailable. Rerun the whole run.",
             )
 
 

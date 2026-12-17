@@ -694,6 +694,11 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
                 consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"}
             )["signed_url"]
             self.assertEqual(self.blob("get", signed).content, ZIP)
+            self.assertTrue(
+                ActionArtifactDependency.objects.filter(
+                    consumer=consumer.job, artifact_id=finalized["artifact_id"]
+                ).exists()
+            )
             # The rerun attempt may reuse the name; its upload shadows the earlier one.
             new_body = archive(("color.txt", b"red\n"))
             _url, newer = self.upload(consumer, body=new_body)
@@ -947,6 +952,34 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         self.assertNotEqual(other_run.run_id, first.run_id)
         refused(insert, stranger.job.pk, dist.pk, now)
         self.assertEqual(self.dependencies(), [(consumer.job.pk, dist.pk)])
+
+    def test_new_execution_cannot_record_an_artifact_from_a_producer_it_did_not_reuse(self):
+        first, _producer, _consumer, original = self.produce_and_read()
+        self.assertEqual(self.rerun(first).status_code, 200)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            fresh = self.next_running("produce")
+            _url, replacement = self.upload(fresh)
+            fresh.finish()
+            reader = self.next_running("consume")
+            self.assertEqual(self.read_dist(reader, fresh), ([replacement["artifact_id"]], 200, ZIP))
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                ActionArtifactDependency.objects.create(consumer=reader.job, artifact=original)
+
+    def test_shared_input_is_checked_once_for_multiple_rerunning_consumers(self):
+        first = self.started({".github/workflows/art.yml": WORKFLOW}, "art.yml")
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            producer = self.next_running("produce")
+            _url, dist = self.upload(producer)
+            producer.finish()
+            for job_id in ("consume", "later"):
+                reader = self.next_running(job_id)
+                self.assertEqual(self.read_dist(reader, producer), ([dist["artifact_id"]], 200, ZIP))
+                reader.finish()
+        self.drain()
+        self.assertEqual(len(self.dependencies()), 2)
+        with patch.object(artifact_store, "available", wraps=artifact_store.available) as checked:
+            self.assertEqual(self.rerun(first, jobs=["consume"]).status_code, 200)
+        checked.assert_called_once()
 
     def test_selected_rerun_refuses_when_a_kept_input_expired_before_purge_or_lost_its_file(self):
         first, producer, consumer, dist = self.produce_and_read(extra=("notes",))
