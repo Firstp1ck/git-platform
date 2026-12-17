@@ -1,0 +1,29 @@
+.action-variables {
+  overflow-wrap: anywhere;
+}
+.action-variables :is(h2, h3, p) {
+  margin: 0;
+}
+.action-variables h2 {
+  font-size: 1.1rem;
+}
+.action-variables .variable-scope {
+  align-items: end;
+}
+.action-variables :is(label, input, textarea, .row > div) {
+  min-width: 0;
+  max-width: 100%;
+}
+.action-variables textarea {
+  font-family: var(--mono);
+  width: 100%;
+  resize: vertical;
+}
+.action-variables .variable-value {
+  display: block;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  white-space: break-spaces;
+  unicode-bidi: isolate;
+}
