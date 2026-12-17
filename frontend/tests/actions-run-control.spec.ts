@@ -66,6 +66,23 @@ test("readers can inspect jobs without controls", async ({ page }) => {
   await expect(button(page, "Review rerun")).toHaveCount(0);
 });
 
+test("a writer without a request ID generator can still inspect the run", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
+  let writes = 0;
+  await open(page, path, {
+    [path]: mock(a.run),
+    [path + "/cancel"]: (r) => {
+      writes++;
+      return r.abort();
+    },
+  });
+  await expect(page.locator(".action-job")).toHaveCount(4);
+  await expect(page.getByText(/HTTPS or on loopback/)).toBeVisible();
+  await expect(button(page, "Cancel run")).toHaveCount(0);
+  await expect(button(page, "Review rerun")).toHaveCount(0);
+  expect(writes).toBe(0);
+});
+
 test("ordered partial rerun survives malformed receipt, transient read and throttled replay", async ({
   page,
 }) => {

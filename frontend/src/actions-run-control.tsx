@@ -31,14 +31,14 @@ function Scope({ selection }: { selection: Selection }) {
     case "cancel":
       return <>Request cancellation of the entire run. {cancellation}</>;
     case "full":
-      return <>Rerun the whole workflow.</>;
+      return <>Scope · Whole workflow</>;
     case "failed":
-      return <>Rerun failed and cancelled jobs, all their matrix cells and dependent jobs.</>;
+      return <>Scope · Failed and cancelled jobs, all their matrix cells and dependent jobs</>;
     case "jobs":
       return (
         <>
-          Rerun <code>{selection.jobs.join(", ")}</code>, including all matrix cells, jobs inside
-          selected calls and dependent jobs.
+          Scope · <code>{selection.jobs.join(", ")}</code>, including all matrix cells, jobs inside
+          selected calls and dependent jobs
         </>
       );
   }
@@ -128,8 +128,9 @@ export function RunControl({ item, api, user }: { item?: Run; api: string; user:
                   cancellation
                 ) : (
                   <>
-                    The scheduler creates fresh jobs after admission.{" "}
                     <Scope selection={outcome.target.selection} />
+                    <br />
+                    The scheduler creates new jobs after admission.
                   </>
                 )}
               </p>
@@ -206,6 +207,13 @@ function Editor({
   useEffect(() => {
     if (target) cancel.current?.focus();
   }, [target]);
+  if (!crypto.randomUUID)
+    return (
+      <p className="notice">
+        This browser cannot create request IDs here. Open the site over HTTPS or on loopback to
+        cancel or rerun workflows.
+      </p>
+    );
   function close() {
     setTarget(undefined);
     review.current?.focus();
@@ -278,9 +286,8 @@ function Editor({
       {editingKeys && (
         <>
           <p className="hint" id="run-key-help">
-            Separate keys with commas, for example <code>test, call/build</code>. Copy the Job key
-            before the row ID below or check the workflow YAML for calls without rows. Include
-            parent calls with a slash.
+            Separate keys with commas, for example <code>test, call/build</code>. Copy the key
+            before the ID in each Job row below. For calls without rows, check the workflow YAML.
           </p>
           {problem && (
             <p id="run-key-error" role="alert">
