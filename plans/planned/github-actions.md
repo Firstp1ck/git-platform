@@ -1583,6 +1583,16 @@ The integration owner ran `uv run --locked --offline python -B manage.py test --
 
 GPT Sol approved the fixes at `2ba1751` in round two (96/100) by inspection and review of the test results. The final serial frontend checks through `t3-build` used Bun 1.4.5, React 19.3.1, Zod 4.6.7 and Playwright 1.65.0. `bun run typecheck`, `bun test tests/unit` (98 passed), `bun run build` and `bun run playwright test --workers=1` (330 passed) succeeded. This change left backend application code untouched. The full Django suite and `scripts/check.sh` were outside this frontend check.
 
+### M9j design for item 47, managing required Actions jobs on the web
+
+Repository administrators need to see and change the Actions checks a branch requires for merging. Link from Actions to a dedicated Required jobs page. Select a branch explicitly and load its rule, including the shared branch version and queue choice. Keep native automation settings separate. Use the existing Actions endpoint so both gp and the web edit the same set of requirements.
+
+Review the complete replacement before saving. Show additions, removals and changes to queue checks. A job ID can include a reusable workflow call path. Explain that a missing job blocks merges and that the server checks the workflow triggers when saving. Require an explicit queue choice. Clearing all requirements is a separate confirmation that removes the jobs and their queue checks together.
+
+Keep the original branch, version, sorted jobs, queue choice and request ID through an uncertain result. Require an explicit identical retry. Distinguish a replayed receipt from a fresh read. A no-op preserves the version. Never reapply a stale edit automatically, including when another branch setting advanced the shared version. Preserve unsaved work across routine permission checks and discard private data when access is lost.
+
+Check direct navigation, branch encoding, named and nested jobs, Unicode ordering, version conflicts, loss of access, keyboard use and phone widths. In a disposable repository, replace and clear jobs on a protected queue-only branch. Lose a committed response, change the rule from another session and verify replay leaves that later change intact.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
