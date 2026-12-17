@@ -1930,6 +1930,26 @@ Verify member, visitor and administrator behavior, malformed pages and totals, o
 
 **M9z3 baseline, 17 December 2026.** At `939a7d8` Chromium showed a confirmed owner the Actions list and Required jobs link. There was no Caches link. No cache requests went out and the stored records stayed unchanged.
 
+### M9aa design for item 49, managing repository and environment variables with gp
+
+Members use `gp actions variable list ID` for metadata and `gp actions variable show ID NAME` to read one value. Add `--environment ENV` to any variable command to use that environment’s variables. The two scopes stay separate, even for identical variable names. Check the requested name, scope, byte size and shape of the entire reply before printing. Use an escaped terminal representation that makes leading spaces, control characters and trailing newlines visible. Preserve complete valid responses with `--json`. Values are ordinary configuration. Never suggest storing a secret here.
+
+Administrators use `gp actions variable set ID NAME --file PATH --version V` and `gp actions variable delete ID NAME --version V --confirm`. Accept a regular UTF-8 file of 1 to 49,152 bytes without NUL. Preserve its exact value, including line endings. Use version zero only when creating a repository variable. Repository replacement and deletion use the variable’s own version. Environment writes always require the environment’s current positive version. Warn that environment changes invalidate jobs waiting for approval. Versions may skip numbers. A write receipt identifies the variable and a newer version. Deletion confirms the name and deletion, and includes a new environment version for that scope.
+
+Use the existing access checks and one request per command after any account check. Print the request UUID and, for set, the SHA-256 before sending. Require the original `--sha256` for a file retry with `--request-id`. Reject changed files locally. No automatic retries, fallback, or read before replay. Keep values out of arguments, notices, write output, receipts and errors. Test the real serializers, changed versions, removed and recreated variables, response loss, malformed replies, stale environment settings and both scopes with the same name.
+
+**M9aa baseline, 17 December 2026.** With the CLI and API from `f00d27b`, the four variable commands in each scope exited with usage status 2. The server saw no requests from the CLI. An API read returned the same UTF-8 bytes, spaces and CRLF that the administrator wrote.
+
+### M9ab design for item 49, managing variables on the web
+
+Add a member link to **Variables** on the Actions list. Support direct access and sign-in return to `/repos/:id/actions/variables`. Start with the repository. Offer a separate environment scope using the existing environment list or an explicit environment name. Never merge the two lists. Check membership before fetching. Show names, sizes, authors and versions without reading values. Fetch one value only on explicit selection and check the returned identity and byte count. Keep values as inert text. Clearly warn that members can read variables and jobs may log them.
+
+Only administrators can create, replace and delete. Show the reviewed name, scope, version and byte count before writing. Explicitly confirm deletion and warn that editing an environment invalidates jobs awaiting its approval. Never silently normalize stored carriage returns on edit. Enforce the same limits and versions as M9aa. Keep a stale draft separate from current state. Never use a new version without fresh review. Lock editing and scope changes while a request is pending or unresolved. Recover only by explicit, identical replay of the original request, including its UUID. Respect CSRF, access changes, leave warnings and page disposal. Keep values out of URLs, storage, notifications, errors and receipts. Hide private state while permissions are being checked. Drop it on access loss or change of account or repository.
+
+Verify empty and malformed replies, both scopes, refused writes, duplicate names, stale versions, intentional confirmation, lost replies after newer changes, keyboard navigation and 320px layouts in both themes. Compare persisted bytes, receipts and audit entries against a disposable server.
+
+**M9ab baseline, 17 December 2026.** With the web build from `ece3323` and API from `f00d27b`, a disposable administrator had access to Actions and Required jobs. Chromium showed no Variables link and sent no variable or environment requests. The stored values, audit and receipts were unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
