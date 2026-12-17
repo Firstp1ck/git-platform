@@ -1240,7 +1240,7 @@ names of at most 255 UTF-8 bytes.
 ## Inspect YAML Actions workflows
 
 Use `gp actions` for [GitHub Actions workflows](../wiki/actions.md) in
-`.github/workflows/`. These commands only read the server. The public
+`.github/workflows/`. The commands below only read the server. The public
 manifest shows whether execution is enabled and which features and action
 versions the installation supports. Use `--json` for the full conditions
 and evidence.
@@ -1265,6 +1265,44 @@ runner pool and execution enabled on the installation.
 printed `--before` command for the next page. Repository administrators
 can use `requirements` to check the branch rule version, required jobs
 and whether those jobs must also pass in the merge queue.
+
+## Review and approve a YAML Actions workflow
+
+Use the repository owner's unrestricted account token. Start with a
+preview of the branch, full ref or commit you want to review.
+
+```bash
+gp actions workflow validate 7 .github/workflows/ci.yml --ref main
+```
+
+Validation saves nothing. A successful request can report `valid`,
+`invalid` or `unsupported`. In scripts, use `gp --json` and check
+`status` before proceeding. The report includes diagnostics, permissions,
+runner pools and changes to workflow files and dependency pins.
+
+For a valid workflow, review the suggested approval command. It uses the
+full commit from `source_commit`, so a branch update cannot change which
+commit you approve. Use `--version 0` for the first approval. For later
+approvals, use `current_policy.version` from the preview.
+
+```bash
+# Set COMMIT to the full 40-character commit you reviewed.
+gp actions workflow approve 7 .github/workflows/ci.yml --oid "$COMMIT" --version 0
+```
+
+The server resolves the pins again. Compare the returned fingerprint
+and pins with the preview. If someone changed the policy in the meantime,
+validate again and review the new version. Approval does not start a run.
+
+To disable the workflow, use its current policy ID from `list`.
+For example, if the ID is 12, run `gp actions workflow disable 7 12`.
+This creates a disabled revision and invalidates pending and waiting
+admissions for that workflow.
+
+If the response to either write is lost, repeat the same command with
+the same account and server, adding `--request-id UUID` with the ID
+printed before the write. The server returns the original receipt even
+if the policy has changed since then. Use `list` to check its current state.
 
 ## Publish a workflow
 

@@ -32,6 +32,8 @@ Use [`gp actions workflow`](../cli/README.md#inspect-yaml-actions-workflows) to 
 
 Only an unrestricted, active repository owner can validate, approve, or disable an Actions policy. Scoped repository tokens, collaborators, and visitors are refused.
 
+The [CLI approval guide](../cli/README.md#review-and-approve-a-yaml-actions-workflow) shows how to preview a branch, approve the exact commit and recover a lost response. Check the report's `status` even when validation exits successfully. The server resolves pins again when you approve, so compare the recorded pins and fingerprint with the preview.
+
 - `POST /api/v1/repos/{id}/actions/validate` takes `path` and `ref` (branch name, full ref, or 40-character commit OID). It reads the commit snapshot outside SQL under the repository lock and returns the validation status, diagnostics, triggers, runner pools, limits, approval fingerprint, and changed pins compared with the current policy. It writes nothing.
 - `POST /api/v1/repos/{id}/actions/approve` takes `path`, `ref`, `version` (expected current version, `0` for the first approval), and a UUID `request_id`. It refuses invalid or unsupported workflows and appends an immutable `ActionPolicy` version when the version matches. Repeating the same `request_id` with identical inputs returns the saved response; reusing it with different inputs returns `409 request_id_conflict`.
 - `GET /api/v1/repos/{id}/actions` lists the latest policy per workflow path for repository members.
