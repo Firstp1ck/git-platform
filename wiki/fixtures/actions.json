@@ -2145,5 +2145,133 @@
     "version": 5,
     "name": "TARGET",
     "deleted": true
+  },
+  "deployment_cli_page": {
+    "items": [
+      {
+        "id": 42,
+        "environment": "Production",
+        "revision": 3,
+        "run_id": 51,
+        "attempt_number": 2,
+        "job_id": 93,
+        "job": "deploy",
+        "matrix_key": "region=west",
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ref": "refs/heads/main",
+        "actor": "alex",
+        "reviewer": "lab",
+        "decided_at": "2026-12-17T08:00:01Z",
+        "url": "https://example.test/app",
+        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "created_at": "2026-12-17T08:00:00Z",
+        "state": "failure",
+        "receiver_state": "rejected"
+      }
+    ],
+    "next": null
+  },
+  "deployment_cli_detail": {
+    "id": 42,
+    "environment": "Production",
+    "revision": 3,
+    "run_id": 51,
+    "attempt_number": 2,
+    "job_id": 93,
+    "job": "deploy",
+    "matrix_key": "region=west",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "ref": "refs/heads/main",
+    "actor": "alex",
+    "reviewer": "lab",
+    "decided_at": "2026-12-17T08:00:01Z",
+    "url": "https://example.test/app",
+    "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "created_at": "2026-12-17T08:00:00Z",
+    "state": "failure",
+    "receiver_state": "rejected",
+    "comment": "Ship it.",
+    "statuses": [
+      {
+        "state": "waiting",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:00Z",
+        "source": "server"
+      },
+      {
+        "state": "queued",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:01Z",
+        "source": "server"
+      },
+      {
+        "state": "in_progress",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:02Z",
+        "source": "server"
+      },
+      {
+        "state": "pending",
+        "description": "Publishing",
+        "environment_url": "",
+        "log_url": "https://ci.example.test/93",
+        "created_at": "2026-12-17T08:00:03Z",
+        "source": "job"
+      },
+      {
+        "state": "success",
+        "description": "",
+        "environment_url": "https://example.test/app",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:04Z",
+        "source": "server"
+      },
+      {
+        "state": "pending",
+        "description": "Waiting for the receiver to confirm the deployment.",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:04Z",
+        "source": "receiver"
+      },
+      {
+        "state": "failure",
+        "description": "The receiver rejected the deployment.",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:07Z",
+        "source": "receiver"
+      }
+    ],
+    "request": {
+      "receiver": "builds",
+      "state": "rejected",
+      "reason": "",
+      "attempt_count": 1,
+      "attempt_limit": 4,
+      "created_at": "2026-12-17T08:00:04Z",
+      "resolved_at": "2026-12-17T08:00:07Z",
+      "resolvable": false,
+      "resolution": null,
+      "attempts": [
+        {
+          "number": 1,
+          "started_at": "2026-12-17T08:00:05Z",
+          "finished_at": "2026-12-17T08:00:06Z",
+          "outcome": "timeout",
+          "http_status": null,
+          "checks": 1,
+          "checked_at": "2026-12-17T08:00:07Z",
+          "check_outcome": "rejected",
+          "check_status": 200
+        }
+      ]
+    }
   }
 }

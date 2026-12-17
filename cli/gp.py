@@ -914,6 +914,12 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    deployments = actions.add_parser("deployment").add_subparsers(required=True)
+    listing = command(deployments, "list", "actions_deployment_list")
+    listing.option("--environment", metavar="NAME", help="filter by environment name")
+    paged(listing)
+    show = command(deployments, "show", "actions_deployment_show")
+    show.add_argument("deployment", type=positive, metavar="DEPLOYMENT", help="deployment ID")
     environments = actions.add_parser("environment").add_subparsers(required=True)
     for verb in ("list", "show", "set", "delete"):
         parser = command(environments, verb, "actions_environment_" + verb)
@@ -2757,6 +2763,8 @@ def main(argv):
             "actions_cache_list",
             "actions_cache_usage",
             "actions_secret_list",
+            "actions_deployment_list",
+            "actions_deployment_show",
             "actions_environment_list",
             "actions_environment_show",
             "actions_variable_list",
