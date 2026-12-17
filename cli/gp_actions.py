@@ -1,8 +1,8 @@
 """YAML Actions manifest, workflow policies and required jobs, owner validation and writes, and
 manual dispatch.
 
-Reads, `validate`, the receipt-protected writes (`approve`, `disable`) and `dispatch` never fall
-back to native `gp workflow` automation or its dispatch tokens. Response checks follow
+Reads, `validate`, the receipt-protected writes (`approve`, `disable`, `require`) and `dispatch`
+never fall back to native `gp workflow` automation or its dispatch tokens. Response checks follow
 backend/hosting/actions/{manifest,definitions,validator,views,requirements}.py and the Node
 helper tests/actions/validation/preview.mjs exactly.
 """
@@ -57,6 +57,8 @@ FILE_DIGESTS = {"tree_sha256", "content_tree_sha256"}
 # Mirrors requirements.WORKFLOW_PATH and JOB_KEY on the server.
 WORKFLOW_PATH = re.compile(r"\.github/workflows/[^/\\$@\0]+\.(?:yml|yaml)")
 JOB_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:/[A-Za-z_][A-Za-z0-9_-]*)*")
+# requirements.MAX_REQUIREMENTS on the server.
+MAX_REQUIRED_JOBS = 16
 CONDITIONS_SHOWN = 240
 STATUSES = ("valid", "invalid", "unsupported")
 DEPENDENCY_KINDS = ("local_action", "local_workflow")
@@ -139,6 +141,14 @@ def endpoint(args):
             return f"{root}/approve", {"path": args.path, "ref": args.oid, "version": args.version}
         case "actions_disable":
             return f"{root}/{args.policy}/disable", {}
+        case "actions_require":
+            # The server parses the same lines (requirements.parse) and compares queue as text.
+            return f"{root}/required_jobs", {
+                "branch": args.branch,
+                "version": args.version,
+                "jobs": "\n".join(f"{row['path']}:{row['job']}" for row in selected_jobs(args)),
+                "queue": args.queue_choice,
+            }
         case "actions_dispatch":
             # The pinned commit, never a branch, so a moved ref cannot change what runs.
             return f"{root}/{args.policy}/dispatch", {
@@ -175,6 +185,54 @@ def dispatch_inputs(args):
     except gp_actions_runs.InputError as error:
         raise UsageError(str(error)) from None
     return args.inputs
+
+
+def selected_jobs(args):
+    """Check the replacement or --clear selection locally. Sets args.selected and args.queue_choice.
+
+    Every refusal happens before anything is sent. Entries split at the last colon, as
+    requirements.parse does, so nested reusable-workflow job keys keep their slashes.
+    """
+    jobs, queue = args.jobs, args.queue
+    if args.clear:
+        if jobs or queue is not None:
+            raise UsageError(
+                "--clear replaces every --job and --queue argument. Use either --clear alone or"
+                " --job PATH:JOB with --queue true|false."
+            )
+        args.selected, args.queue_choice = [], "false"
+        return args.selected
+    if not jobs:
+        raise UsageError(
+            "Select the complete new list with --job PATH:JOB and --queue true|false,"
+            " or remove every required job and queue check with --clear."
+        )
+    if queue is None:
+        raise UsageError(
+            "Replacing the required jobs needs an explicit --queue true or --queue false,"
+            " so queue checks are never dropped by accident."
+        )
+    rows = []
+    for entry in jobs:
+        # requirements.parse splits the body at LF; CR would survive inside a path.
+        if "\n" in entry or "\r" in entry:
+            raise UsageError("Each --job must be one line without CR or LF.")
+        path, separator, key = entry.rpartition(":")
+        row = {"path": path, "job": key}
+        if not separator or not requirement(row):
+            raise UsageError(
+                f"Invalid --job {safe(entry)}. Use .github/workflows/NAME.yml:JOB with a job ID"
+                " such as build or call/build."
+            )
+        rows.append(row)
+    keys = [(row["path"], row["job"]) for row in rows]
+    if len(set(keys)) != len(keys):
+        raise UsageError("Each --job must name a distinct workflow path and job.")
+    if len(rows) > MAX_REQUIRED_JOBS:
+        raise UsageError(f"List at most {MAX_REQUIRED_JOBS} required jobs.")
+    args.selected = sorted(rows, key=lambda row: (row["path"], row["job"]))
+    args.queue_choice = queue
+    return args.selected
 
 
 def validation_ref(value):
@@ -396,6 +454,21 @@ def requirements(args, data):
     return keys == sorted(set(keys)) and (bool(jobs) or not data["queue"])
 
 
+def required_receipt(args, data):
+    """The replacement as recorded: exactly the requested list at the given or the next version.
+
+    The same version means the server found nothing to change. A replay returns the recorded
+    state, which can be older than the current rule.
+    """
+    expected = int(args.version)
+    return (
+        requirements(args, data)
+        and data["jobs"] == args.selected
+        and data["queue"] is (args.queue_choice == "true")
+        and data["version"] in (expected, expected + 1)
+    )
+
+
 def nullable(value, check):
     return value is None or check(value)
 
@@ -591,6 +664,8 @@ def validate(args, data):
                 )
             case "actions_requirements":
                 return requirements(args, data)
+            case "actions_require":
+                return required_receipt(args, data)
             case "actions_validate":
                 return preview(args, data)
             case "actions_approve" | "actions_disable":
@@ -608,6 +683,8 @@ def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
     workflow = command(args, "actions workflow")
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
+    if args.action == "actions_require":
+        return require_hint(args, status, code, workflow)
     if status == 404 and code == "not_found":
         if args.action in (*unsupported, "actions_validate", "actions_approve"):
             return " This server may not support Actions policies."
@@ -644,6 +721,36 @@ def problem_hint(args, status, code):
             f" Review the diagnostics with {workflow} validate {args.id}"
             f" {shell_argument(args.path)} --ref {args.oid}."
         )
+    return ""
+
+
+def require_hint(args, status, code, workflow):
+    show = f"{workflow} requirements {args.id} --branch={shell_argument(args.branch)}"
+    match code:
+        case "not_found" if status == 404:
+            return (
+                f" Check the repository ID with {command(args, 'repo show')} {args.id}."
+                " An older server may not support changing required Actions jobs."
+            )
+        case "forbidden" if status == 403:
+            return " Changing required Actions jobs needs repository administration."
+        case "policy_changed":
+            return (
+                f" Review the current rule with {show} and submit a new change with its version"
+                " only if it still applies."
+            )
+        case "request_id_conflict":
+            return (
+                " That request ID was used for a different branch, version, job list or queue"
+                " choice. Repeat the original command exactly, or omit --request-id for a new"
+                " request."
+            )
+        case "invalid_input" if status == 400:
+            return (
+                f" Compare with {show} and {workflow} list {args.id}. Required jobs need a"
+                " protected branch and enabled policies that run on pull_request. Queue checks"
+                " also need merge_group and a rule that merges only through the queue."
+            )
     return ""
 
 
@@ -693,6 +800,18 @@ def warning(args):
         return (
             f"Disable Actions policy {args.policy} in repository {args.id}"
             " by appending a disabled revision."
+        )
+    if args.action == "actions_require":
+        selected = args.selected
+        target = f"branch {safe(args.branch)} in repository {args.id}"
+        expected = f"Expected rule version {args.version}."
+        if not selected:
+            return f"Clear every required Actions job and queue checks for {target}. {expected}"
+        queue = "on" if args.queue_choice == "true" else "off"
+        count = f"{len(selected)} job" + ("" if len(selected) == 1 else "s")
+        return (
+            f"Replace the required Actions jobs for {target} with {count}, queue checks {queue}."
+            f" {expected}"
         )
     if args.action == "actions_dispatch":
         source = "a reviewed inputs file" if args.file is not None else "no inputs"
@@ -805,6 +924,29 @@ def requirements_block(args, data):
         return head + "\nNo required Actions jobs."
     rows = [f"  {safe(row['path'])}  {safe(row['job'])}" for row in data["jobs"]]
     return "\n".join([head, "Required jobs", *rows])
+
+
+def required_block(args, data):
+    expected = int(args.version)
+    branch = safe(data["branch"])
+    if data["version"] == expected:
+        lead = f"No change: branch {branch} already had this selection at rule version {expected}."
+    elif data["jobs"]:
+        lead = f"Replaced the required Actions jobs for branch {branch}; rule version {data['version']}."
+    else:
+        lead = f"Cleared the required Actions jobs for branch {branch}; rule version {data['version']}."
+    queue = "queue checks required" if data["queue"] else "no queue checks"
+    count = len(data["jobs"])
+    jobs = {0: "no required jobs", 1: "1 required job"}.get(count, f"{count} required jobs")
+    lines = [lead, f"Recorded {jobs}, {queue}."]
+    lines.extend(f"  {safe(row['path'])}  {safe(row['job'])}" for row in data["jobs"])
+    lines.append(
+        "This receipt records the rule when the request was applied; a replay can describe an"
+        " older rule. Current rule: "
+        f"{command(args, 'actions workflow requirements')} {args.id}"
+        f" --branch={shell_argument(args.branch)}"
+    )
+    return "\n".join(lines)
 
 
 def diagnostic_line(row):
@@ -961,6 +1103,8 @@ def human(args, data):
             )
         case "actions_requirements":
             return requirements_block(args, data)
+        case "actions_require":
+            return required_block(args, data)
         case "actions_validate":
             return preview_block(args, data)
         case "actions_approve" | "actions_disable":

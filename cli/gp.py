@@ -883,6 +883,21 @@ def actions_commands(commands):
             parser.option("--oid", type=pinned_oid, required=True, help="commit from validate")
             parser.option("--version", type=version, required=True, help="current version or 0")
             retryable(parser, canonical=True)
+    require = command(workflows, "require", "actions_require")
+    require.option("--branch", type=branch, required=True)
+    require.option("--version", type=version, required=True, help="rule version from requirements")
+    require.add_argument(
+        "--job",
+        dest="jobs",
+        action="append",
+        metavar="PATH:JOB",
+        help="repeat once per job; the list replaces every required job",
+    )
+    require.option("--queue", choices=("true", "false"), help="required with --job")
+    require.option(
+        "--clear", nargs=0, default=False, help="remove every required job and queue check"
+    )
+    retryable(require, canonical=True)
     disable = command(workflows, "disable", "actions_disable")
     disable.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
     retryable(disable, canonical=True)
@@ -1939,6 +1954,11 @@ def report(
         if action in ("actions_approve", "actions_disable"):
             detail += (
                 " Do not start a new request until gp actions workflow history shows the result."
+            )
+        if action == "actions_require":
+            detail += (
+                " Keep the same branch, version, jobs and queue choice. Once the change applies,"
+                " a new request with this version is refused as stale."
             )
         if action == "actions_dispatch":
             detail += DISPATCH_RETRY
