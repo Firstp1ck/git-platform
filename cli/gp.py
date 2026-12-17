@@ -915,12 +915,23 @@ def actions_commands(commands):
     )
     retryable(dispatch, canonical=True)
     artifacts = actions.add_parser("artifact").add_subparsers(required=True)
-    for name in ("list", "download"):
+    for name in ("list", "download", "promote"):
         parser = command(artifacts, name, "actions_artifact_" + name)
         parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
-        if name == "download":
+        if name in ("download", "promote"):
             parser.add_argument("file_id", type=positive, metavar="ARTIFACT")
+        if name == "download":
             parser.option("--output", required=True, metavar="PATH")
+        if name == "promote":
+            parser.option(
+                "--release", type=positive, required=True, help="release ID at the tested commit"
+            )
+            parser.option("--filename", required=True, metavar="NAME", help="exact artifact name")
+            parser.option(
+                "--sha256", required=True, metavar="HEX", help="reviewed lowercase digest"
+            )
+            parser.option("--visibility", required=True, choices=("private", "public"))
+            retryable(parser, canonical=True)
     runs = actions.add_parser("run").add_subparsers(required=True)
     listing = command(runs, "list", "actions_run_list")
     paged(listing)
@@ -1986,6 +1997,11 @@ def report(
         if share:
             detail += (
                 f" Keep --origin {share.origin} --actor {share.actor} and the same reviewed bytes."
+            )
+        elif action == "actions_artifact_promote":
+            detail += (
+                " Keep the same server, account, credentials, repository, run, artifact,"
+                " release, filename and visibility. Reuse this request ID even after expiry."
             )
         elif action == "workflow_publish":
             detail += " Keep the original definition bytes, name and version."
