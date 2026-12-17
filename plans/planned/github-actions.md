@@ -1470,6 +1470,14 @@ Through `t3-build`, `backend/.venv/bin/python -B -m unittest discover -s cli/tes
 
 The integration owner ran `backend/.venv/bin/python -B -m unittest discover -s cli/tests` through `t3-build`. All 270 tests passed in 132 seconds. The real CLI dispatched to a disposable loopback server and discarded the first response. Repeating the UUID and digest returned one run with `false`, `1.25` and Unicode text intact. Changing only the file's whitespace failed locally. The API check separately confirmed a conflicting request returned 409. No runner claimed a job. This unit changed no backend application code. The full Django suite, external services and browser checks were outside this test.
 
+### M9d design for item 47, replacing required Actions jobs
+
+An administrator can read a branch's required jobs in `gp` but must call the API directly to change them. Add `gp actions workflow require ID --branch BRANCH --version VERSION --job PATH:JOB [--job PATH:JOB ...] --queue true|false`. The job list replaces the whole set. Require an explicit queue choice so that editing one job cannot silently drop queue checks. To clear the list and queue checks together, use `--clear` in place of all job and queue arguments. A missing selection must fail without sending anything.
+
+Use the version from `gp actions workflow requirements`, shared with the protected branch rule. Send up to 16 distinct jobs in sorted order and a canonical request ID to the existing `required_jobs` route. The server checks administrator access, protection, trigger eligibility and the current rule version. A change advances the version by one. An identical replacement returns the same version. Check the exact branch, jobs, queue flag and returned version before displaying the receipt. A replay can describe an older rule. On a stale version, read the latest rule and review it before submitting a new change.
+
+Test an ordinary replacement, queue-only branches, a no-op, clearing, stale edits, denied access, explicit replay after a lost response and malformed replies. Exercise the real branch rule and the CLI with shared examples. Keep native JSON workflow requirements independent.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
