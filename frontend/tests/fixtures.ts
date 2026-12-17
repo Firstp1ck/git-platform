@@ -25,6 +25,12 @@ const replies: Record<string, unknown> = {
   [pull]: fixtures.detail,
   [pull + "/automation"]: { tool: null },
   [repo + "/issues/1/automation"]: { tool: null },
+  [pull + "/required_jobs"]: {
+    generation: landing.review.generation,
+    revision: landing.review.revision,
+    items: [],
+    queue: null,
+  },
   [pull + "/runner-checks"]: {
     generation: landing.review.generation,
     revision: landing.review.revision,
