@@ -1040,7 +1040,7 @@ def commit_files(files, msg, branch="main"):
 base_oid = commit_files({{
     "base_only.txt": "base-content\\n",
     ".github/workflows/m4h.yml": "name: M4 Helper\\non:\\n  workflow_dispatch:\\njobs:\\n  run:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: echo ok\\n",
-    ".github/actions/nested/action.yml": "name: Nested\\ndescription: Nested uses\\nruns:\\n  using: composite\\n  steps:\\n    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\\n",
+    ".github/actions/nested/action.yml": "name: Nested\\ndescription: Nested uses\\nruns:\\n  using: composite\\n  steps:\\n    - uses: example/lifecycle@7777777777777777777777777777777777777777\\n",
     ".github/actions/greet/action.yml": "name: Greet\\ndescription: Greet locally\\ninputs:\\n  who:\\n    default: world\\noutputs:\\n  msg:\\n    value: ${{{{ steps.say.outputs.msg }}}}\\nruns:\\n  using: composite\\n  steps:\\n    - id: say\\n      shell: bash\\n      run: echo \\"msg=hello-${{{{ inputs.who }}}}\\" >> \\"$GITHUB_OUTPUT\\"\\n",
 }}, "base")
 subprocess.check_call(["git", "checkout", "-q", "-b", "feature-m4"], cwd=work)
@@ -1314,7 +1314,7 @@ print(json.dumps({{
                 )
                 self.assertEqual(res2["job_status"], "failed", res2)
 
-                # D. A composite action with a nested `uses:` fails explicitly instead of running unreviewed code
+                # Only the local composite references the reviewed lifecycle bundle in this job.
                 poll3 = wclient.poll(
                     machine_id="machine-m4-01", scope_id="scope-m4-e2e-3",
                     image_digest="a" * 64, protocol_version=1, enforcement=enf,
@@ -1328,7 +1328,7 @@ print(json.dumps({{
                     scratch_root=scratch,
                     workspace_factory=IsolatedJobWorkspace,
                 )
-                self.assertEqual(res3["job_status"], "failed", res3)
+                self.assertEqual(res3["job_status"], "succeeded", res3)
             finally:
                 server_proc.terminate()
                 try:
@@ -1351,7 +1351,7 @@ fp_job = ActionRun.objects.get(pk={seeded['run_fp_id']}).attempts.first().jobs.f
 nested_logs = "\\n".join(c["content"] for c in scheduler.read_run_logs(repo, {seeded['run_nested_id']})["chunks"])
 nested_job = ActionRun.objects.get(pk={seeded['run_nested_id']}).attempts.first().jobs.first()
 fp_logs = "\\n".join(c["content"] for c in scheduler.read_run_logs(repo, {seeded['run_fp_id']})["chunks"])
-print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_logs": nested_logs, "nested_reason": nested_job.reason, "fp_logs": fp_logs}}))
+print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_logs": nested_logs, "nested_status": nested_job.status, "fp_logs": fp_logs}}))
 """
             ver = json.loads(
                 subprocess.check_output(
@@ -1388,5 +1388,15 @@ print(json.dumps({{"combined": combined, "fp_reason": fp_job.reason, "nested_log
             # Each line of a multiline mask is masked on its own.
             self.assertNotIn("mline-second", combined_logs)
             self.assertIn("second-line=***", combined_logs)
-            self.assertEqual(ver["nested_reason"], "step_failed")
-            self.assertIn("actions_nested_uses_unsupported", ver["nested_logs"])
+            self.assertEqual(ver["nested_status"], "succeeded")
+            nested_logs = ver["nested_logs"]
+            for phase in (
+                "PHASE=pre",
+                "PHASE=main state=ready_42",
+                "PHASE=post state=done_99 stdout_state=via_stdout",
+                "POST_CLEANED_CREDENTIALS=true",
+            ):
+                self.assertEqual(nested_logs.count(phase), 1, phase)
+            self.assertLess(nested_logs.index("PHASE=post"), nested_logs.index("POST_CLEANED_CREDENTIALS"))
+            self.assertNotIn("super-secret-inline-99", nested_logs)
+            self.assertNotIn("gpact_api_git_", nested_logs)
