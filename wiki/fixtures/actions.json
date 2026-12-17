@@ -1582,5 +1582,395 @@
   "logs_expired": {
     "code": "actions_logs_expired",
     "detail": "Retained logs for this job have expired."
+  },
+  "run_cancel_request": {
+    "request_id": "3c1f6a52-8d0e-4b7a-9f21-6e5d4c3b2a10"
+  },
+  "run_cancelling": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "cancelling",
+    "reason": "cancel_requested",
+    "attempt_count": 1,
+    "latest_attempt": {
+      "id": 61,
+      "attempt_number": 1,
+      "admission_id": 9,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "cancelling",
+      "reason": "cancel_requested",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 101,
+          "call_path": ".",
+          "job_id": "build",
+          "name": "build",
+          "matrix_key": "",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "cancelling",
+          "conclusion": "",
+          "reason": "cancel_requested",
+          "cancel_requested": true,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": "2026-12-17T11:00:00.125Z",
+          "finished_at": null,
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 1,
+          "cleanup_verified": false,
+          "steps": [
+            {
+              "ordinal": 1,
+              "phase": "main",
+              "step_id": "greet",
+              "name": "Greet",
+              "status": "running",
+              "outcome": "",
+              "conclusion": "",
+              "exit_code": null,
+              "signal_num": null,
+              "outputs": {},
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": null
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelling",
+        "reason": "cancel_requested",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "run_finished": {
+    "code": "actions_run_finished",
+    "detail": "Run attempt has already finished."
+  },
+  "rerun_failed_request": {
+    "request_id": "5e2d7b14-0c9f-4a63-8b1e-2f4a6c8d0e13",
+    "failed": true
+  },
+  "run_reran_failed": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 2,
+    "latest_attempt": {
+      "id": 62,
+      "attempt_number": 2,
+      "admission_id": 10,
+      "actor": "alex",
+      "triggering_actor": "lab",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 103,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": 102,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "rerun_jobs_request": {
+    "request_id": "7a4c9e36-2b1d-4f85-a0c3-4e6b8d1f2a35",
+    "jobs": [
+      "test"
+    ]
+  },
+  "run_reran_jobs": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 3,
+    "latest_attempt": {
+      "id": 63,
+      "attempt_number": 3,
+      "admission_id": 11,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 105,
+          "call_path": ".",
+          "job_id": "build",
+          "name": "build",
+          "matrix_key": "",
+          "reused_from": 104,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "succeeded",
+          "conclusion": "success",
+          "reason": "completed",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": "2026-12-17T11:00:00.125Z",
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": "2026-12-17T11:00:00.125Z",
+          "log_expires_at": "2026-12-17T11:00:00.125Z",
+          "logs_available": true,
+          "logs_expired": false,
+          "claim_generation": 1,
+          "cleanup_verified": true,
+          "steps": [
+            {
+              "ordinal": 1,
+              "phase": "main",
+              "step_id": "greet",
+              "name": "Greet",
+              "status": "completed",
+              "outcome": "success",
+              "conclusion": "success",
+              "exit_code": 0,
+              "signal_num": null,
+              "outputs": {
+                "greeting": "step-output-value-3b9e"
+              },
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            },
+            {
+              "ordinal": 2,
+              "phase": "main",
+              "step_id": "",
+              "name": "Never",
+              "status": "skipped",
+              "outcome": "skipped",
+              "conclusion": "skipped",
+              "exit_code": null,
+              "signal_num": null,
+              "outputs": {},
+              "started_at": null,
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            }
+          ]
+        },
+        {
+          "id": 106,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": 102,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 63,
+        "attempt_number": 3,
+        "admission_id": 11,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "failed",
+        "reason": "step_failed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "run_reran_full": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 4,
+    "latest_attempt": {
+      "id": 64,
+      "attempt_number": 4,
+      "admission_id": 12,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": []
+    },
+    "attempts": [
+      {
+        "id": 64,
+        "attempt_number": 4,
+        "admission_id": 12,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 63,
+        "attempt_number": 3,
+        "admission_id": 11,
+        "status": "succeeded",
+        "reason": "completed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "failed",
+        "reason": "step_failed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "rerun_unknown_job": {
+    "code": "actions_rerun_unknown_job",
+    "detail": "Run has no job 'nope'."
   }
 }
