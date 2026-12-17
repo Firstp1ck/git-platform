@@ -1,7 +1,8 @@
-"""YAML Actions manifest, workflow policies and required jobs, plus owner validation and writes.
+"""YAML Actions manifest, workflow policies and required jobs, owner validation and writes, and
+manual dispatch.
 
-Reads, `validate` and the two receipt-protected writes (`approve`, `disable`) never fall back to
-native `gp workflow` automation. Response checks follow
+Reads, `validate`, the receipt-protected writes (`approve`, `disable`) and `dispatch` never fall
+back to native `gp workflow` automation or its dispatch tokens. Response checks follow
 backend/hosting/actions/{manifest,definitions,validator,views,requirements}.py and the Node
 helper tests/actions/validation/preview.mjs exactly.
 """
@@ -9,6 +10,8 @@ helper tests/actions/validation/preview.mjs exactly.
 import re
 from urllib.parse import urlencode
 
+import gp_actions_runs
+from gp_http import strict_json
 from gp_response import (
     branch_name,
     command,
@@ -22,6 +25,7 @@ from gp_response import (
     text,
     timestamp,
 )
+from gp_transfer import UsageError, checked_bytes
 
 SCHEMA = "git-platform/actions-compatibility"
 PIN_KINDS = {
@@ -135,7 +139,42 @@ def endpoint(args):
             return f"{root}/approve", {"path": args.path, "ref": args.oid, "version": args.version}
         case "actions_disable":
             return f"{root}/{args.policy}/disable", {}
+        case "actions_dispatch":
+            # The pinned commit, never a branch, so a moved ref cannot change what runs.
+            return f"{root}/{args.policy}/dispatch", {
+                "ref": args.oid,
+                "inputs": dispatch_inputs(args),
+            }
     raise ValueError(args.action)
+
+
+def dispatch_inputs(args):
+    """Read the typed inputs object, or {} without a file. Sets args.inputs and args.sha256.
+
+    The digest only identifies the local bytes for a retry; it is never sent to the server.
+    """
+    if args.file is None:
+        if args.sha256 is not None:
+            raise UsageError("--sha256 identifies an inputs file. Add --inputs-file or remove it.")
+        args.inputs = {}
+        return args.inputs
+    if args.request_id and not args.sha256:
+        raise UsageError(
+            "A dispatch retry with --inputs-file and --request-id requires the original --sha256 HEX."
+        )
+    raw = checked_bytes(args, gp_actions_runs.INPUTS_LIMIT)
+    try:
+        values = strict_json(raw.decode("utf-8"), general=True)
+    except (ValueError, RecursionError):
+        # The parser's message can quote the file, so it is not shown.
+        raise UsageError(
+            "Invalid inputs file. Use strict UTF-8 JSON: one object with unique names."
+        ) from None
+    try:
+        args.inputs = gp_actions_runs.check_inputs(values)
+    except gp_actions_runs.InputError as error:
+        raise UsageError(str(error)) from None
+    return args.inputs
 
 
 def validation_ref(value):
@@ -556,6 +595,8 @@ def validate(args, data):
                 return preview(args, data)
             case "actions_approve" | "actions_disable":
                 return written(args, data)
+            case "actions_dispatch":
+                return gp_actions_runs.dispatched(args, data, getattr(args, "identity", None))
     except (KeyError, TypeError, ValueError):
         return False
     return False
@@ -568,7 +609,14 @@ def problem_hint(args, status, code):
     if status == 404 and code == "not_found":
         if args.action in (*unsupported, "actions_validate", "actions_approve"):
             return " This server may not support Actions policies."
+        if args.action == "actions_dispatch":
+            return (
+                f" Check the policy ID with {workflow} list {args.id}."
+                " An older server may not support Actions dispatch."
+            )
         return f" Check the policy ID with {workflow} list {args.id}."
+    if args.action == "actions_dispatch":
+        return dispatch_hint(args, status, code, workflow)
     if status == 403 and args.action == "actions_requirements":
         return " Reading required jobs needs repository administration."
     if status == 403 and args.action == "actions_validate":
@@ -597,6 +645,40 @@ def problem_hint(args, status, code):
     return ""
 
 
+def dispatch_hint(args, status, code, workflow):
+    show = f"{workflow} show {args.id} {args.policy}"
+    match code:
+        case "forbidden" if status == 403:
+            return " Dispatch needs write access to the repository."
+        case "request_id_conflict":
+            return (
+                " That request ID was used for a different policy, commit or inputs. Repeat the"
+                " original command exactly, or omit --request-id for a new run."
+            )
+        case "actions_policy_changed":
+            return f" A newer revision replaced policy {args.policy}. Find it with {workflow} list {args.id}."
+        case "actions_policy_disabled":
+            return f" The owner disabled this policy. Check {workflow} history {args.id} {args.policy}."
+        case "actions_approval_mismatch":
+            return (
+                f" Commit {args.oid} differs from the approved revision. Compare {show} with"
+                f" {workflow} validate {args.id} PATH --ref {args.oid}."
+            )
+        case "actions_trigger_not_approved":
+            return f" The approved revision has no workflow_dispatch trigger. Check {show}."
+        case "actions_execution_disabled":
+            return f" The operator has not enabled execution. Check {command(args, 'actions manifest')}."
+        case "actions_pool_unavailable" | "actions_pool_policy_changed":
+            return " No eligible runner pool accepts this workflow. Ask the operator."
+        case "actions_queue_full":
+            return " Wait for queued runs to finish before dispatching again."
+    if code.startswith("actions_input_"):
+        return f" Check the inputs file against the workflow_dispatch inputs in {show}."
+    if code in ("actions_invalid", "actions_unsupported"):
+        return f" Review the diagnostics with {workflow} validate {args.id} PATH --ref {args.oid}."
+    return ""
+
+
 def warning(args):
     """The pre-send notice for a receipt-protected write, printed with its request ID."""
     if args.action == "actions_approve":
@@ -609,6 +691,12 @@ def warning(args):
         return (
             f"Disable Actions policy {args.policy} in repository {args.id}"
             " by appending a disabled revision."
+        )
+    if args.action == "actions_dispatch":
+        source = "a reviewed inputs file" if args.file is not None else "no inputs"
+        return (
+            f"Dispatch Actions policy {args.policy} at commit {args.oid} in repository {args.id}"
+            f" with {source}. Each new request ID can start a separate run."
         )
     return None
 
@@ -875,4 +963,6 @@ def human(args, data):
             return preview_block(args, data)
         case "actions_approve" | "actions_disable":
             return written_block(args, data)
+        case "actions_dispatch":
+            return gp_actions_runs.receipt_block(data)
     raise ValueError(args.action)

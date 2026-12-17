@@ -886,6 +886,19 @@ def actions_commands(commands):
     disable = command(workflows, "disable", "actions_disable")
     disable.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
     retryable(disable, canonical=True)
+    dispatch = command(workflows, "dispatch", "actions_dispatch")
+    dispatch.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
+    dispatch.option("--oid", type=pinned_oid, required=True, help="full commit to run")
+    dispatch.option(
+        "--inputs-file",
+        dest="file",
+        metavar="FILE",
+        help="JSON object of typed inputs, up to 1 MiB; no secrets",
+    )
+    dispatch.option(
+        "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
+    )
+    retryable(dispatch, canonical=True)
 
 
 def actions_path(value):
@@ -1148,7 +1161,11 @@ TOP_LEVEL_COMMANDS = (
     ("tag", "distribution", None),
     ("release", "distribution", None),
     ("package", "distribution", None),
-    ("actions", "actions", "Validate, approve, disable and read YAML Actions workflow policies"),
+    (
+        "actions",
+        "actions",
+        "Validate, approve, disable, dispatch and read YAML Actions workflow policies",
+    ),
     ("workflow", "automation", None),
     ("run", "automation", None),
     ("mirror", "mirror", "Preview and manage repository mirrors as owner"),
@@ -1872,6 +1889,11 @@ def pull_endpoint(pulls, args):
     raise UsageError("Unknown pull request command.")
 
 
+DISPATCH_RETRY = (
+    " Use the same server, account, policy and commit. A new request ID can start a second run."
+)
+
+
 def report(
     as_json,
     code,
@@ -1902,6 +1924,8 @@ def report(
             detail += " Keep the original definition bytes, name and version."
         elif action == "space_upload":
             detail += " Keep the original bytes, filename, space and version."
+        elif action == "actions_dispatch":
+            detail += " Keep the original inputs file bytes." + DISPATCH_RETRY
         else:
             detail += " Keep the original bytes, filename, target, visibility and source."
     elif uncertain and request_id:
@@ -1916,6 +1940,8 @@ def report(
             detail += (
                 " Do not start a new request until gp actions workflow history shows the result."
             )
+        if action == "actions_dispatch":
+            detail += DISPATCH_RETRY
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
@@ -2304,7 +2330,9 @@ def announce_write(args, request_id):
     notice = {"request_id": request_id}
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
-    elif args.action in ("workflow_publish", "advice_share", "space_upload"):
+    elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
+        args.action == "actions_dispatch" and args.sha256
+    ):
         notice["sha256"] = args.sha256
     if warning:
         notice["warning"] = warning
@@ -2315,7 +2343,9 @@ def announce_write(args, request_id):
             print(warning, file=sys.stderr)
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
-        elif args.action in ("workflow_publish", "advice_share", "space_upload"):
+        elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
+            args.action == "actions_dispatch" and args.sha256
+        ):
             print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
@@ -2456,7 +2486,11 @@ def main(argv):
             gp_spaces.authorize(args, client)
         elif args.account and token and args.action not in DOWNLOADS and client.identity is None:
             client.verify()
-        if args.action in PERSONAL_ACTIONS or is_community(args.action) or args.action == "detail":
+        if (
+            args.action in PERSONAL_ACTIONS
+            or is_community(args.action)
+            or args.action in ("detail", "actions_dispatch")
+        ):
             args.identity = client.identity
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)

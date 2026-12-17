@@ -882,5 +882,79 @@
   "workflow_not_found": {
     "code": "workflow_not_found",
     "detail": ".github/workflows/none.yml does not exist at 6666666666666666666666666666666666666666."
+  },
+  "dispatch_request": {
+    "ref": "5555555555555555555555555555555555555555",
+    "inputs": {
+      "greeting": "",
+      "verbose": false,
+      "ratio": 0.5,
+      "level": "high"
+    },
+    "request_id": "0b5b3a5e-7f3c-4c39-9d43-5a1f3b0b9e21"
+  },
+  "dispatched": {
+    "id": 51,
+    "number": 3,
+    "path": ".github/workflows/dispatch.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "queued",
+    "attempt_count": 1,
+    "latest_attempt": {
+      "id": 61,
+      "attempt_number": 1,
+      "admission_id": 9,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {
+        "greeting": "",
+        "level": "high",
+        "note": "",
+        "ratio": 0.5,
+        "verbose": false
+      },
+      "status": "waiting",
+      "reason": "queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": []
+    },
+    "attempts": [
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "waiting",
+        "reason": "queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "execution_disabled": {
+    "code": "actions_execution_disabled",
+    "detail": "Actions execution is disabled on this installation."
+  },
+  "pool_unavailable": {
+    "code": "actions_pool_unavailable",
+    "detail": "No enabled eligible Linux runner pool is enrolled for label 'ubuntu-latest'."
+  },
+  "input_type": {
+    "code": "actions_input_type",
+    "detail": "Input 'verbose' requires a boolean value."
+  },
+  "input_unknown": {
+    "code": "actions_input_unknown",
+    "detail": "Unknown workflow_dispatch input: extra."
+  },
+  "approval_mismatch": {
+    "code": "actions_approval_mismatch",
+    "detail": "Workflow or local dependency content does not match the approved policy revision."
   }
 }
