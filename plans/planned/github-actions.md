@@ -1780,6 +1780,16 @@ Construct the response from these fields alone. Omit plans, commands, names, exp
 
 **M9s baseline, 17 December 2026.** Two disposable Django tests compared the existing run detail and stored graph. A nested workflow had six nodes and three direct dependencies while the detail initially showed only `prep`. A dynamic matrix had four nodes and three dependencies. The detail showed `build` alone, then two `test` rows alongside it. Neither response carried edges. Both graph routes returned 404.
 
+### M9t design for item 48, exploring run dependencies on the web
+
+On a member's run detail, offer **Dependency graph** for the latest attempt. Load the M9s graph only on request. Keep job inspection, run controls, log navigation and pending reviews usable independently. Use the existing access and refresh handling. A denied graph read must clear private data. Discard stale responses, including after changing accounts, repositories, runs or attempts. An unavailable route, no recorded graph, a failed read and a mismatched graph must each give an accurate explanation. Never present a stale graph with a newer attempt.
+
+Offer a visual graph and an accessible list. Show how the selected job or reusable call connects to its immediate prerequisites and dependents, with direction visible and named in text. Allow keyboard traversal in both directions. Distinguish membership in a reusable call from a dependency. Make every node discoverable, including disconnected jobs, and make each direct edge available through the list. Keep the presentation usable at 320px and in both themes. Bound the number of elements shown at once in a dense graph without losing access to other nodes or edges.
+
+Match all three run and attempt identifiers to the current detail. Check keys, parents, kinds and direct dependencies before rendering. Each materialized job must match a job node and its enclosing call. Use the existing job rows for status and matrix cells. Show which jobs have no rows yet without guessing a result. Keep matrix cells and reused rows associated with their current job IDs. Never infer a call verdict or show control-plane contexts. Opening and exploring the graph makes no writes.
+
+**M9t baseline, 17 December 2026.** On `81af417`, headless Chromium showed one job and later three jobs for a nested workflow with six declared nodes. A full rerun initially showed one job again. The matrix workflow went from one job to three rows for two job keys. The page made no graph request and showed no dependency view. Both disposable Django checks left run data unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
