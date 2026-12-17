@@ -1638,6 +1638,16 @@ On a disposable Linux supervisor run, the logs endpoint returned 409 before publ
 
 The full CLI suite passed with `backend/.venv/bin/python -B -m unittest discover -s cli/tests` (305). `manage.py test --parallel 1` passed 24 tests across the Actions CLI logs, runs, contract, dispatch and require modules, including reuse and expiry. Ruff lint and format checks passed. The shared examples passed `bun run typecheck`, `bun test tests/unit/action*.test.ts` (51) and `bun run playwright test tests/actions*.spec.ts --workers=1` (73). The first wrapper exited 143 after Playwright reported success. A fresh run exited cleanly. Versions were Python 3.13.12, Django 5.2.20, Node v26.15.0, Ruff 0.17.7, Bun 1.4.5 and Playwright 1.65.0. The full Django and frontend suites and `scripts/check.sh` were outside this CLI change.
 
+### M9m design for item 48, cancelling and rerunning Actions runs with gp
+
+A writer who has inspected a run can request cancellation or start a new attempt. Use the numeric run ID with `gp actions run cancel ID RUN` or `gp actions run rerun ID RUN`. By default rerun the whole graph. Offer either `--failed` for failed and cancelled jobs or repeated `--job KEY` options for workflow job or call keys. A selection includes dependent jobs and every cell of a selected matrix job. Show how to find the key in `gp actions run jobs`. Log row IDs select a different object.
+
+Send a single POST to the run's existing Actions endpoint. Print the request UUID before sending, including with `--json`. Accept an explicit `--request-id` to replay the same request. Reject invalid combinations and malformed keys locally. Keep the original selection on retry. Never retry automatically, change a partial request to a full one, or fall back to native runs.
+
+Check the response against the run serializer and the requested operation. Cancellation can leave cleanup or dependent jobs unfinished. A rerun receipt records admission before the scheduler creates fresh jobs and can already include reused rows. A replay may describe an earlier attempt. Show the recorded attempt and status, explain how to check current progress and keep input and step output values out of terminal summaries. Return the complete validated receipt in JSON. Keep lost or malformed replies distinct from definitive refusals.
+
+Check the actual POST bodies, actor and receipt semantics, refusals and replay through loopback CLI and Django tests. On a disposable server, compare the saved receipts with CLI output, verify the number of attempts after replay and check which jobs were reused. Leave production backend, native run commands, workers and web views unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
