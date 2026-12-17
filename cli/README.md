@@ -1420,6 +1420,34 @@ The terminal summaries omit input and step output values. With `--json`,
 The JSON list contains the full documents for the page. Check the contents
 before sharing them.
 
+## Read and search YAML Actions logs
+
+```bash
+gp actions run logs 7 51
+gp actions run logs 7 51 --job 103 --find 'test failed' --context 4
+gp --json actions run logs 7 51 --job 103
+```
+
+Without `--job`, the server picks the first job of the latest attempt.
+To choose another, use the numeric row ID from `gp actions run jobs 7 51`.
+For a reused job, select its row in the latest attempt to read the original
+output. If that row is missing, the command stops.
+
+Each line shows its number, step phase and step ordinal. Search matches
+literal text (1–200 characters) with the same case, before the CLI escapes
+control characters for display. A `>` marks a matching line. You get two
+lines of context on each side by default, adjustable from 0 to 10. Context
+stays within each log chunk. Overlapping ranges appear once.
+
+The terminal shows up to 2,000 log lines, 200 matching lines and 1,000
+characters per line. Use `--json` without search options for the full
+published log. If the runner pool's byte limit cut the log short, the
+missing text is unavailable in either format.
+
+The server returns 409 if the attempt has no job yet or cleanup and final
+checks haven't released the log. A published log can be empty. After the
+log expires (410), you can still inspect job and step results.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
