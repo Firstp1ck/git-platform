@@ -27,6 +27,7 @@ from . import (
     promotion,
     requirements,
     results,
+    run_graph,
     scheduler,
     secret_store,
     validator,
@@ -157,6 +158,12 @@ def runs(request, repo):
 def run_detail(request, repo, run_id):
     fields(request)
     return scheduler.serialize_run(scheduler.lookup_run(repo, run_id))
+
+
+@endpoint("GET", member=True, atomic_read=True)
+def run_dependencies(request, repo, run_id):
+    fields(request)
+    return run_graph.serialize(scheduler.lookup_run(repo, run_id))
 
 
 @endpoint("GET", member=True, atomic_read=True)

@@ -161,6 +161,7 @@ urlpatterns = [
     re_path(ACTIONS + r"/dispatches\Z", actions.repo_dispatch),
     re_path(ACTIONS + r"/runs\Z", actions.runs),
     re_path(ACTION_RUN + r"\Z", actions.run_detail),
+    re_path(ACTION_RUN + r"/graph\Z", actions.run_dependencies),
     re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),
     re_path(ACTION_RUN + r"/cancel\Z", actions.run_cancel),
     re_path(ACTION_RUN + r"/rerun\Z", actions.run_rerun),
