@@ -68,9 +68,17 @@ The latest attempt shows jobs and matrix cells. Expand **Steps** to see the reco
 
 For a job waiting on an environment, check the review status, wait timer and expiry. If the review list is unavailable or belongs to a different attempt, refresh the run. A missing review alone does not establish approval.
 
-After cleanup and final checks, members can [read and search published logs](../cli/README.md#read-and-search-yaml-actions-logs). Use `gp actions run logs ID RUN --job ROW_ID --find TEXT` with the job row ID from the latest attempt. Omit `--job` to read its first job.
-
 Writers can [cancel or rerun a workflow with gp](../cli/README.md#cancel-or-rerun-a-yaml-actions-run). For a partial rerun, use workflow job keys such as `build` or `call/test`. If a reply is lost, retry with the original request ID and the same selection in the same order.
+
+### Read and search a job log
+
+After cleanup and final checks, open **View log** beside a job in the latest attempt. If a rerun has replaced the job ID in an old link, go **Back to run**, refresh the run and open the job again. A reused job has a new ID and shows the original output.
+
+Enter 1–200 characters in **Find text** and press Enter. Search is case-sensitive and treats characters such as `*` literally. Shift+Enter adds a line break. Choose 0–10 **Context lines** on each side of a match. The default is two. Context stops at the edge of each log chunk. Search runs in your browser and checks the entire published log, including lines on other pages. **Refresh log** clears the search.
+
+Each page shows up to 100 lines. On a long line, use **Previous part** and **Next part** to read the rest. If the server truncated the log, the page says so. Search can only find text the server kept.
+
+From the [CLI](../cli/README.md#read-and-search-yaml-actions-logs), use `gp actions run logs ID RUN --job ROW_ID --find TEXT` with the job row ID from the latest attempt. Omitting `--job` selects the first job, which may have no published log.
 
 ### Workflow and run API
 
