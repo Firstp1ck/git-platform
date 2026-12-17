@@ -29,7 +29,7 @@ from . import (
     transport,
 )
 from .access import SLUG
-from .actions import artifact_rpc, cache_rpc, oidc, source_transport
+from .actions import artifact_rpc, cache_rpc, oidc, source_lfs_transport, source_transport
 from .actions import compat_api as actions_compat
 from .actions import environments as actions_environments
 from .actions import git_compat as actions_git
@@ -300,6 +300,11 @@ urlpatterns = [
         r"^_actions/sources/(?P<approval_id>[1-9][0-9]{0,18})/"
         r"(?P<endpoint>archive|snapshot\.git/info/refs|snapshot\.git/git-upload-pack)\Z",
         source_transport.transfer,
+    ),
+    re_path(
+        r"^_actions/sources/(?P<approval_id>[1-9][0-9]{0,18})/"
+        r"snapshot\.git/info/lfs/objects/(?P<target>batch|[0-9a-f]{64})\Z",
+        source_lfs_transport.transfer,
     ),
     re_path(
         rf"^_actions/git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
