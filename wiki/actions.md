@@ -149,6 +149,16 @@ The grant lasts at most five minutes and ends no later than the parent credentia
 
 The snapshot allows 4,096 file entries, 8 MiB per blob and 32 MiB in total. Repeated paths count separately. The commit is limited to 1 MiB and the 4,096 trees together to 8 MiB. The gateway stops a response above 64 MiB. Workers mask complete raw source tokens in logs and annotations and exclude them from published outputs and environment URLs. Avoid printing even part of a token or an encoded form.
 
+#### Download a large file from an approved source
+
+Git stores a small text pointer for a Git LFS file. The ZIP endpoint returns that pointer. To get the file, use the source remote’s LFS service with the same source grant. The job gateway keeps transfers on the local server.
+
+This integration only downloads objects. The operator supplies the object under the source repository’s own `repos/ID.git/lfs/objects/aa/bb/SHA256` in the data directory. Here `aa` and `bb` are the first two and next two hexadecimal characters of the digest. Use a regular file with a single hard link and keep each object within 32 MiB. Include this directory in offline backups. No part of this read contacts an external LFS service.
+
+The approved commit must contain a regular file with a [canonical v1 pointer](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md) naming the SHA-256 and byte count. Pointers in parent commits, symlinks and other repositories do not qualify. The server recognizes the standard three-line form without extensions. It checks the stored length and SHA-256 before releasing any bytes.
+
+For a [download batch](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md), POST up to 100 objects under `snapshot.git/info/lfs/objects/batch`. Use `application/vnd.git-lfs+json` for the request and response. Fetch each authorized object with a fresh authenticated GET at the returned gateway address. Match the address to the expected agreement and object, reject redirects and verify each object’s length and digest. A batch reply alone does not establish that the file is present. A missing or corrupt file stops the download.
+
 ### Authority and failed admissions
 
 Failed admissions (parse errors, unsupported keys, unapproved policies, or mismatched fingerprints) are persisted as `rejected` `ActionAttempt` rows with their diagnostics before any scheduling occurs. Changing repository grants, visibility, or disabling an active policy invalidates pending `ActionAttempt` rows immediately. Manual admissions bind the requesting token or session credential; revoking that credential invalidates the pending attempt on recheck.
