@@ -138,7 +138,10 @@ export function ActionsList({ repo }: { repo: Repo }) {
           <Link to={root + "/actions/runs"}>Actions runs</Link>
           <Link to={root + "/runs"}>Runs</Link>
           {!checking && user && repo.role !== "visitor" && (
-            <Link to={root + "/actions/caches"}>Caches</Link>
+            <>
+              <Link to={root + "/actions/caches"}>Caches</Link>
+              <Link to={root + "/actions/variables"}>Variables</Link>
+            </>
           )}
           {admin && <Link to={root + "/actions/requirements"}>Required jobs</Link>}
           {repo.can_administer && (
