@@ -1448,6 +1448,46 @@ The server returns 409 if the attempt has no job yet or cleanup and final
 checks haven't released the log. A published log can be empty. After the
 log expires (410), you can still inspect job and step results.
 
+## Cancel or rerun a YAML Actions run
+
+Writers can request cancellation of the latest attempt. Use the numeric
+run ID from `gp actions run list`.
+
+```bash
+gp actions run cancel 7 51
+gp actions run show 7 51
+```
+
+Check progress after cancelling. Launched jobs still need to stop and
+clean up. Jobs with `always()` or `cancelled()` conditions can still start.
+
+Once the attempt finishes, choose one of these rerun commands.
+
+```bash
+gp actions run rerun 7 51
+gp actions run rerun 7 51 --failed
+gp actions run rerun 7 51 --job build --job call/test
+```
+
+The first command reruns the whole workflow. `--failed` selects failed and
+cancelled jobs. For a specific selection, pass workflow job or call keys
+to `--job`. Look up the job key in `gp actions run jobs 7 51`. The numeric
+row ID in that output is for reading logs.
+
+Both partial modes rerun all cells of each selected job and its dependents.
+Other jobs can reuse their earlier results. If a required artifact has
+expired, the server can require a full rerun. You decide whether to run it.
+
+The CLI prints a request ID to stderr before each write. If the reply is
+lost, repeat the same command with `--request-id "$REQUEST_ID"`, keeping
+the original ID, account and order of all `--job` options. A new ID can
+cancel a newer attempt or start another rerun.
+
+Replaying a request returns its saved receipt. A rerun receipt shows
+reused jobs before the scheduler adds fresh ones. Use `show` or `jobs`
+for current progress. With `--json`, stdout contains the complete receipt,
+including input and step output values.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
