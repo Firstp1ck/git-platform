@@ -36,6 +36,10 @@ Use [`gp actions workflow`](../cli/README.md#inspect-yaml-actions-workflows) to 
 
 Only an unrestricted, active repository owner can validate, approve, or disable an Actions policy. Scoped repository tokens, collaborators, and visitors are refused.
 
+To review a workflow on the web, open **Actions → Preview workflow**. Enter the path, such as `.github/workflows/ci.yml`, and a branch, full ref or commit. Select **Validate**. You can enter a new path even when the list of policies is empty.
+
+Check the resolved commit and the changes to files and action pins. The report compares the approval fingerprint with the current policy. Before the first approval, the current version is 0. For an invalid or unsupported workflow, use the locations in **Diagnostics** to find what needs to change. Editing either field clears the report. You can validate again without creating a policy or starting a run.
+
 The [CLI approval guide](../cli/README.md#review-and-approve-a-yaml-actions-workflow) shows how to preview a branch, approve the exact commit and recover a lost response. Check the report's `status` even when validation exits successfully. The server resolves pins again when you approve, so compare the recorded pins and fingerprint with the preview.
 
 Writers can [dispatch an approved workflow with gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow). The receipt records admission. Use the run ID to read the latest state. Inputs appear in run data, so pass secrets through the secrets service instead.
