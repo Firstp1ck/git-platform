@@ -1731,6 +1731,14 @@ The headless comparison with the disposable Django server dropped a non-owner wr
 
 At `4ff4e5f`, `bun run typecheck`, `bun run build`, Prettier at width 100, `bun test tests/unit` (124) and `bun run playwright test --workers=1` (368) passed. The integration owner rechecked the review finding with the stronger test at `406ea2c`. Without a UUID generator both active and finished runs stayed readable, with no POST or uncaught exception. Typecheck, formatting and all seven `actions-run-control.spec.ts` tests passed again. The other frontend checks were reused. Versions were Bun 1.4.5 and Playwright 1.65.0. The full Django and CLI suites and `scripts/check.sh` were outside this frontend unit.
 
+### M9q design for item 48, inspecting step annotations on the web
+
+A member inspecting a job can expand **Steps** to see errors, warnings and notices reported by workflow commands or problem matchers. Use the current run detail response. The worker reserves `_annotations` inside the step outputs for these records. Display severity, message, optional title and the reported file, line and column as text. Keep masked text as received. A matcher owner is configuration metadata and does not go through the worker's masking function. Omit it. Never expose ordinary output names or values, input values, raw invalid records or server error details.
+
+Show annotations only for a published job whose logs are available, including reused jobs under their current row. Keep them off the run list and write receipts. Distinguish the number of ordinary outputs from annotations. If annotation data is malformed, omit the affected collection and give a local notice without losing the rest of the run. Empty or absent annotations need no notice. Treat all fields as untrusted text, including paths. Keep rendering bounded and provide access to later entries and long messages. Do not infer annotations by parsing logs or create links from reported paths.
+
+Exercise commands and matchers, mixed phases, masked and missing fields, malformed records, oversized lists, access transitions, keyboard navigation and 320px light and dark views. On a disposable supervisor run compare published and reused step annotations against the API and confirm that browsing makes no changes. Leave graph and PR details for separate units.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
