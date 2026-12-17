@@ -1498,6 +1498,14 @@ In `frontend/` through `t3-build`, the integration owner ran `bun run typecheck`
 
 A separate loopback check in `backend/` ran `uv run --locked --offline python -B manage.py test --noinput parent_probe.Rendered.test_policies` with a temporary test module. It approved and disabled workflows through Django, changed a local action and opened both versions from the browser. The check confirmed all five paths, two approval fingerprints, local and remote references, keyboard navigation and Back. The tabs fit on one row at the five tested desktop widths from 1211 to 1440 px. The list and revision fit at 320 px in dark mode.
 
+### M9f design for item 47, previewing a YAML workflow on the web
+
+An owner needs to see what would change before approving a workflow. On the Actions list, offer **Preview workflow** even when the repository has no policies. Let the owner enter a workflow path or choose an existing one, then supply a branch, full ref or commit. Submit only `path` and `ref` to the existing validation endpoint on explicit request. Preview creates no policy, receipt or run. Keep approval and disablement for a separate step.
+
+Show the resolved commit, fingerprint, current policy and version (zero for a first approval), whether the active approval matches, and which files and action pins changed. Include the jobs, triggers, permissions, runner pools, limits, dependency digests and resolved references. Show diagnostics with their source locations even for invalid and unsupported workflows. Treat a malformed or mismatched reply as a failed preview. Keep the fields editable after an error and allow a fresh request without warning about an uncertain write.
+
+Use the existing session and repository permission checks. Keep the preview private to the owner and discard stale results on edits, navigation or access changes. Test the shared validation examples, an empty policy list, permission loss, delayed replies, retry, keyboard use and narrow layouts. Verify the rendered results against a disposable repository with real validation and confirm its policies and runs stay unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
