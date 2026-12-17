@@ -1,0 +1,10 @@
+name: Call post probe
+description: Local test fixture for M5 item 29, not upstream code. Main saves state and fails; post records what it saw.
+inputs:
+  token:
+    description: Value main saves and post must see.
+    required: true
+runs:
+  using: node20
+  main: main.js
+  post: post.js
