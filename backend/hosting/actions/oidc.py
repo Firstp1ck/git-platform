@@ -40,6 +40,9 @@ CLAIMS_SUPPORTED = (
     "ref", "ref_type", "sha", "workflow", "workflow_ref", "job_workflow_ref",
     "run_id", "run_number", "run_attempt", "actor", "actor_id", "event_name",
     "environment", "runner_environment",
+    # Installation-specific: the job row's ID and the workflow job identifier, so a verifier can
+    # tell apart jobs that share a workflow, ref, environment and attempt.
+    "job_id", "job",
 )
 
 
@@ -252,6 +255,8 @@ def job_claims(job, audience, now):
         "run_id": ctx["run_id"],
         "run_number": ctx["run_number"],
         "run_attempt": ctx["run_attempt"],
+        "job_id": str(job.pk),
+        "job": job.job_id,
         "actor": actor.username,
         "actor_id": str(actor.pk),
         "event_name": ctx["event_name"],
