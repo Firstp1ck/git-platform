@@ -1712,6 +1712,16 @@ On the integrated build, headless Chromium opened the reused job from the dispos
 
 On Bun 1.4.5 and Playwright 1.65.0, `bun run typecheck`, `bun run build`, Prettier at width 100 on the eight changed frontend files, `bun test tests/unit` (121) and `bun run playwright test --workers=1` (361) passed. The production build kept its existing warnings. This frontend unit reused the existing server contract. The full Django and CLI suites and `scripts/check.sh` were outside this run.
 
+### M9p design for item 48, cancelling and rerunning Actions runs on the web
+
+A repository writer can request cancellation from an active run or start another attempt of a finished run. Put the controls on the Actions run detail page. Show the run number, ID, workflow, commit, observed attempt and scope before an explicit confirmation. The API applies a new request to the latest attempt when the server handles it. Explain that in the confirmation and close an unsubmitted confirmation if the observed attempt changes. Cancellation leaves cleanup and jobs selected by `always()` or `cancelled()` possible.
+
+Offer the whole run, failed and cancelled jobs, or a selection of workflow job and call keys. A selected job includes all its matrix cells and dependent jobs. Show how to find valid keys. Keep the submitted order and refuse empty, duplicate or malformed selections. Never expand a refused partial rerun to the whole workflow.
+
+Use the existing Actions POST endpoints and one request UUID per confirmed operation. Check receipts against the run, the requested operation and the M9m rules. Show what the server recorded separately from current progress. Recover a lost or malformed response by explicit identical retry, even after a refresh reveals a later attempt. Preserve the retry during transient read failures and routine access checks. Prevent overlapping writes, warn before leaving with an unresolved request and clear private state on access loss, account or repository change, or departure. Keep input and output values out of the page, errors, URLs and browser storage.
+
+Test writer and reader access, exact bodies, refusals, recovery, late replies, keyboard use and narrow layouts. Verify with a disposable server that replaying a cancellation after a rerun leaves the new attempt active and retrying a rerun creates no duplicate attempt. Keep the existing API, CLI and native run controls unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
