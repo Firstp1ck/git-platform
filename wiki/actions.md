@@ -128,7 +128,7 @@ The approval fingerprint hashes the workflow path, every validated file's exact 
 
 The ordinary job token stays in its own repository. To share a private source commit, both repository owners must approve the same pair of commits. The consuming workflow must run at the commit in its approved definition. A matching fingerprint at a later commit is insufficient for this read.
 
-Both repositories must be ready, private and in private mode. The source owner needs membership in the consuming repository to inspect the workflow. The consuming owner needs no membership in the source. Even when one account owns both, it must make two decisions. Use an unrestricted owner account for each decision.
+Both repositories must be ready, private and in private mode. The source owner needs membership in the consuming repository to inspect the workflow. The consuming owner needs no membership in the source. Even when one account owns both, it must make two decisions. Use an unrestricted owner account for each decision. Review every step that can read the checked-out files. Revoking access stops further transfers. It cannot recall bytes the job has already received.
 
 1. The source owner checks the consuming policy’s path, enabled revision, definition commit and approval fingerprint. Choose a source commit reachable from a source branch or tag.
 2. Under `/api/v1/repos/SOURCE/actions/source-approvals`, POST `consumer_repo`, `policy`, `source_commit`, `workflow_commit`, `fingerprint` and `request_id`. Send all fields as strings. Use full lowercase Git commit IDs and the 64-character fingerprint. The reply identifies the pending offer.
@@ -158,6 +158,34 @@ This integration only downloads objects. The operator supplies the object under 
 The approved commit must contain a regular file with a [canonical v1 pointer](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md) naming the SHA-256 and byte count. Pointers in parent commits, symlinks and other repositories do not qualify. The server recognizes the standard three-line form without extensions. It checks the stored length and SHA-256 before releasing any bytes.
 
 For a [download batch](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md), POST up to 100 objects under `snapshot.git/info/lfs/objects/batch`. Use `application/vnd.git-lfs+json` for the request and response. Fetch each authorized object with a fresh authenticated GET at the returned gateway address. Match the address to the expected agreement and object, reject redirects and verify each object’s length and digest. A batch reply alone does not establish that the file is present. A missing or corrupt file stops the download.
+
+#### Check out private submodules in a Linux job
+
+Copy all three files from [the local checkout action](../scripts/actions/checkout-source/) into `.github/actions/checkout-source` in the consuming repository. Review those files with the workflow. After checking out the consuming repository, add a step like this one. Replace the names, numeric repository IDs and commit with your own.
+
+```yaml
+- uses: ./.github/actions/checkout-source
+  with:
+    repository: supplier/source
+    commit: '0123456789abcdef0123456789abcdef01234567'
+    sources: |
+      [
+        {"repository": "supplier/source", "id": 21},
+        {"repository": "supplier/library", "id": 22},
+        {"repository": "supplier/leaf", "id": 23}
+      ]
+    path: vendored
+    submodules: recursive
+    lfs: 'true'
+```
+
+In this example, the top source points to `../library.git`. Its library points to `/git/supplier/leaf.git`. Both owners must approve the exact commit for each of the three sources against the consuming workflow. The job requests a short-lived grant for each checkout. The action resolves local names through the workflow’s explicit map. It never contacts a URL from `.gitmodules`.
+
+The action writes regular files into a new top-level directory under the workspace. It removes its temporary Git repositories. Leave `submodules` off to skip gitlinks and `lfs` off to keep pointers. With LFS on, a missing, corrupt or unsupported object fails checkout. A failed checkout removes the directory it created.
+
+Recursive checkout accepts simple `.gitmodules` sections containing only `path` and `url`. Use a sibling URL such as `../library.git` or a local path such as `/git/supplier/leaf.git`. Include one mapping per repository. External addresses, comments, extra settings, symlinks and cycles are refused. Two paths can use the same approved commit. Each counts toward the checkout limit.
+
+The action allows three levels below the top source and 16 checkouts including the top source. Together they have 90 seconds, 4,096 file and gitlink entries and 64 MiB of file data. The byte limit counts both pointers and downloaded content. Per-source and per-object limits still apply. This local action uses the Linux job gateway. It does not install or run the upstream checkout action.
 
 ### Authority and failed admissions
 
