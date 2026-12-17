@@ -156,6 +156,16 @@ class ActionsLogs(LoopbackCase):
             ["> L3  main 1  hit 3", "  --", "> L5  main 1  hit 5", "  --", "> L12  main 1  hit 12"],
         )
 
+    def test_search_limit_counts_log_lines_without_gap_separators(self):
+        group = "before\n" * 10 + "hit\n" + "after\n" * 10 + "gap\n"
+        result = self.invoke(
+            [*READ, "--find", "hit", "--context", "10"], document(("main", 1, group * 96))
+        )
+        body = result.stdout.split("ordinal>.\n", 1)[1].split("Display limit:", 1)[0]
+        self.assertEqual(body.count("  --\n"), 95)
+        self.assertEqual(body.count("  main 1  "), 2000)
+        self.assertIn("gp showed 2000 lines including 95 matching and stopped.", result.stdout)
+
     def test_terminal_text_and_errors_are_inert(self):
         evil = document(("main", 1, f"before {EVIL}after\n"))
         for args in (READ, [*READ, "--find", "after"]):

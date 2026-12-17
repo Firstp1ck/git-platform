@@ -105,14 +105,14 @@ class Display:
         """Show one line, or report False once a display bound is reached."""
         if not self.room():
             return False
-        if self.find and self.last is not None and number != self.last + 1:
-            self.lines.append("  --")
+        gap = self.find and self.last is not None and number != self.last + 1
         shown = safe(content[start : min(end, start + LINE_SHOWN)])
         if end - start > LINE_SHOWN:
             shown += "…"
             self.long = True
         mark = ("> " if match else "  ") if self.find else ""
-        self.lines.append(f"{mark}L{number}  {row['phase']} {row['step_ordinal']}  {shown}")
+        prefix = "  --\n" if gap else ""
+        self.lines.append(f"{prefix}{mark}L{number}  {row['phase']} {row['step_ordinal']}  {shown}")
         self.last = number
         self.matched += match
         return True
