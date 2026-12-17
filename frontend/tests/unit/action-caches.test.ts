@@ -1,6 +1,17 @@
 import { expect, test } from "bun:test";
 import { cachePage, cacheUsage, deletionReceipt } from "../../src/action-caches";
 import { returnTarget } from "../../src/routes";
+import examples from "../../../wiki/fixtures/actions.json" with { type: "json" };
+
+test("Django cache examples match the web and CLI contracts", () => {
+  const page = cachePage(null).parse(examples.cache_list);
+  expect(page).toEqual(examples.cache_list);
+  expect(cacheUsage.parse(examples.cache_usage)).toEqual(examples.cache_usage);
+  const entry = page.items[0]!;
+  expect(entry.protected).toBe(true);
+  expect(deletionReceipt(entry.id).parse(examples.cache_deleted)).toEqual(examples.cache_deleted);
+  expect(deletionReceipt(entry.id + 1).safeParse(examples.cache_deleted).success).toBe(false);
+});
 
 const item = {
   id: 5,
