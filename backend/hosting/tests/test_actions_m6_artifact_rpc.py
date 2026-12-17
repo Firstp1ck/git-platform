@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
@@ -50,6 +51,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo other
+"""
+
+# M5 item 29: a partial rerun whose kept producer left an artifact the selected job reads.
+PRODUCE_CONSUME = """name: Produce and consume
+on:
+  workflow_dispatch:
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.s.outputs.v }}
+    steps:
+      - id: s
+        run: echo v=7 >> "$GITHUB_OUTPUT"
+  consume:
+    needs: produce
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.produce.outputs.v }}"
 """
 
 # The results clients resolve this absolute path against ACTIONS_RESULTS_URL.
@@ -704,3 +724,94 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
             self.assertEqual(self.ok(consumer.runtime_token, "ListArtifacts", consumer.ids)["artifacts"], [])
             refused = self.rpc(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
             self.assertEqual(refused.status_code, 404)
+
+    def read_dist(self, consumer, producer):
+        """What `consumer` gets for the producer's `dist`: the listed IDs, the signed URL status
+        and the downloaded bytes (None when no URL was issued)."""
+        listed = self.ok(consumer.runtime_token, "ListArtifacts", consumer.ids)["artifacts"]
+        resp = self.rpc(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
+        body = None
+        if resp.status_code == 200:
+            body = self.blob("get", resp.json()["signed_url"]).content
+        return [a["database_id"] for a in listed], resp.status_code, body
+
+    def test_a_partial_rerun_after_its_upstream_artifact_expired(self):
+        """Characterizes item 29's expired dependency: the M5 scope asks for a full rerun when a kept
+        dependency expired. Data expiry is separated from URL and grant expiry by giving the artifact
+        service its own clock; the grant and the reused outputs keep the real one. Admission is
+        recorded either way and expired bytes must never be served."""
+        first = self.started({".github/workflows/pc.yml": PRODUCE_CONSUME}, "pc.yml")
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            producer = Running(self, next(self.scopes))
+            self.assertEqual(producer.job.job_id, "produce")
+            _url, finalized = self.upload(producer)
+            for step in producer.claimed["plan"]["steps"]:
+                producer.observe("step_start", {"ordinal": step["ordinal"], "phase": "main"})
+                producer.observe("step_end", {"ordinal": step["ordinal"], "phase": "main", "exit_code": 0})
+            producer.observe("cleanup_proof", {"workspace_removed": True, "scope_stopped": True, "residual_processes": 0})
+            producer.observe("complete", {"job_outputs": {"v": "7"}})
+            # The job selected later read the artifact as its input in the original attempt.
+            original = Running(self, next(self.scopes))
+            self.assertEqual(original.job.job_id, "consume")
+            self.assertEqual(self.read_dist(original, producer), ([finalized["artifact_id"]], 200, ZIP))
+            original.finish()
+        first.refresh_from_db()
+        self.assertEqual(first.status, "succeeded")
+        row = RunArtifact.objects.get(pk=int(finalized["artifact_id"]))
+        expired_clock = SimpleNamespace(now=lambda: row.expires_at + timedelta(seconds=1))
+
+        # While the artifact is live, the rerun keeps `produce` and its copy is readable.
+        self.assertEqual(self.rerun(first, jobs=["consume"]).status_code, 200)
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.assertEqual(self.rows(second, "produce")[0].reused_from_id, producer.job.pk)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            consumer = Running(self, next(self.scopes))
+            self.assertEqual((consumer.job.job_id, consumer.job.attempt_id), ("consume", second.pk))
+            self.assertEqual(self.read_dist(consumer, producer), ([finalized["artifact_id"]], 200, ZIP))
+            signed = self.ok(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})["signed_url"]
+
+            # URL expiry: the artifact is still live, only this URL's ten minutes have passed.
+            url_clock = SimpleNamespace(now=lambda: timezone.now() + artifact_rpc.DOWNLOAD_TTL + timedelta(seconds=5))
+            with patch.object(artifact_rpc, "timezone", url_clock):
+                stale_url = self.blob("get", signed)
+            self.assertEqual((stale_url.status_code, stale_url["x-ms-error-code"]), (403, "AuthenticationFailed"))
+            self.assertLess(url_clock.now(), row.expires_at)
+
+            # Data expiry: the same live grant authenticates, but the expired copy is neither listed,
+            # nor signed, nor downloadable through a URL issued before it expired.
+            with patch.object(artifact_rpc, "timezone", expired_clock):
+                self.assertEqual(self.read_dist(consumer, producer), ([], 404, None))
+                late = self.rpc(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
+                self.assertEqual(self.twirp_error(late), (404, "not_found"))
+            consumer.job.refresh_from_db()
+            self.assertEqual(consumer.job.status, "running")
+            # Unrelated outputs: the reused producer's outputs reach the rerun regardless.
+            self.assertEqual(consumer.claimed["plan"]["needs"]["produce"]["outputs"], {"v": "7"})
+            consumer.finish()
+
+        # The retention sweep then removes the expired bytes for good.
+        stored = artifact_store.installed_path(row.reservation)
+        self.assertTrue(stored.exists())
+        with patch.object(artifact_store, "timezone", expired_clock):
+            self.assertFalse(artifact_store.purge(self.repo_row))
+        row.refresh_from_db()
+        self.assertTrue(row.purged)
+        self.assertFalse(stored.exists())
+
+        # Admission after the required artifact is gone. The scope asks for a full rerun; the
+        # scheduler records no artifact dependencies, so this documents whichever answer it gives.
+        third = self.rerun(first, jobs=["consume"])
+        if third.status_code == 409:
+            self.assertEqual(third.json()["code"], "actions_rerun_requires_full")
+            return
+        self.assertEqual(third.status_code, 200, third.content)
+        latest = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.assertEqual(latest.attempt_number, 3)
+        self.assertEqual(self.rows(latest, "produce")[0].reused_from_id, producer.job.pk)
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            admitted = Running(self, next(self.scopes))
+            self.assertEqual((admitted.job.job_id, admitted.job.attempt_id), ("consume", latest.pk))
+            # At access the real clock now agrees: nothing to read, and the grant still works.
+            self.assertEqual(self.read_dist(admitted, producer), ([], 404, None))
+            self.assertEqual(admitted.claimed["plan"]["needs"]["produce"]["outputs"], {"v": "7"})
+            admitted.finish()
