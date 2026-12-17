@@ -124,6 +124,19 @@ From the [CLI](../cli/README.md#read-and-search-yaml-actions-logs), use `gp acti
 
 The approval fingerprint hashes the workflow path, every validated file's exact bytes, every reviewed remote pin, the triggers, the runner pools, and the permission ceiling. It does not include the Git commit OID. A later commit that touches unrelated source files matches the active approval. Any change to the workflow file, a local composite action, a local reusable workflow, or a remote action pin changes the fingerprint and requires a new owner approval.
 
+### Approve a second private repository
+
+The ordinary job token stays in its own repository. To share a private source commit, both repository owners must approve the same pair of commits. The consuming workflow must run at the commit in its approved definition. A matching fingerprint at a later commit is insufficient for this read.
+
+Both repositories must be ready, private and in private mode. The source owner needs membership in the consuming repository to inspect the workflow. The consuming owner needs no membership in the source. Even when one account owns both, it must make two decisions. Use an unrestricted owner account for each decision.
+
+1. The source owner checks the consuming policy’s path, enabled revision, definition commit and approval fingerprint. Choose a source commit reachable from a source branch or tag.
+2. Under `/api/v1/repos/SOURCE/actions/source-approvals`, POST `consumer_repo`, `policy`, `source_commit`, `workflow_commit`, `fingerprint` and `request_id`. Send all fields as strings. Use full lowercase Git commit IDs and the 64-character fingerprint. The reply identifies the pending offer.
+3. The consuming owner checks the offer with GET `/api/v1/repos/CONSUMER/actions/source-approvals`. Check both repositories, owners, commits, workflow path, policy and fingerprint. POST to `/api/v1/repos/CONSUMER/actions/source-approvals/ID/accept` with the same pins, `source_repo` in place of `consumer_repo`, and a fresh `request_id`.
+4. Either owner can withdraw a pending or accepted agreement. POST only `request_id` to `/api/v1/repos/REPO/actions/source-approvals/ID/revoke` under that owner’s repository. Revocation is final. Sharing again requires a new offer and acceptance.
+
+Use a new UUID for each decision. If the reply is lost, repeat the exact request with the same UUID. This returns the recorded decision even if an owner later revoked it. Read the list again for current status. An owner can page through either repository’s list with `?before=ID`. An agreement can become stale when the policy, repository audience or owner access changes. Approval history survives revocation. Once it contains decisions, migration 0051 refuses to roll back over them.
+
 ### Authority and failed admissions
 
 Failed admissions (parse errors, unsupported keys, unapproved policies, or mismatched fingerprints) are persisted as `rejected` `ActionAttempt` rows with their diagnostics before any scheduling occurs. Changing repository grants, visibility, or disabling an active policy invalidates pending `ActionAttempt` rows immediately. Manual admissions bind the requesting token or session credential; revoking that credential invalidates the pending attempt on recheck.
