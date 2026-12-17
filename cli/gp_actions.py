@@ -1,9 +1,9 @@
 """YAML Actions manifest, workflow policies and required jobs, owner validation and writes,
-manual dispatch, run inspection and control, and artifact promotion.
+manual dispatch, run inspection and control, artifact promotion and cache management.
 
 Actions commands never fall back to native `gp workflow` automation or its dispatch tokens.
 Response checks follow backend/hosting/actions/{manifest,definitions,validator,views,
-requirements,promotion}.py and the Node helper tests/actions/validation/preview.mjs.
+requirements,promotion,cache_management}.py and the Node helper tests/actions/validation/preview.mjs.
 """
 
 import json
@@ -11,6 +11,7 @@ import re
 from urllib.parse import urlencode
 
 import gp_actions_artifacts
+import gp_actions_caches
 import gp_actions_control
 import gp_actions_inspect
 import gp_actions_logs
@@ -138,6 +139,13 @@ def endpoint(args):
         return "/api/v1/actions/manifest", None
     root = f"/api/v1/repos/{args.id}/actions"
     match args.action:
+        case "actions_cache_list":
+            path = f"{root}/caches"
+            return (f"{path}?before={args.before}" if args.before else path), None
+        case "actions_cache_usage":
+            return f"{root}/caches/usage", None
+        case "actions_cache_delete":
+            return f"{root}/caches/{args.cache}/delete", {}
         case "actions_artifact_list" | "actions_artifact_download":
             return f"{root}/runs/{args.run}/artifacts", None
         case "actions_artifact_promote":
@@ -677,6 +685,12 @@ def validate(args, data):
         return False
     try:
         match args.action:
+            case "actions_cache_list":
+                return page(data, args.before, gp_actions_caches.entry)
+            case "actions_cache_usage":
+                return gp_actions_caches.usage(data)
+            case "actions_cache_delete":
+                return data.keys() == {"id"} and positive(data["id"]) and data["id"] == args.cache
             case "actions_artifact_list" | "actions_artifact_download":
                 return gp_actions_artifacts.listing(data)
             case "actions_artifact_promote":
@@ -732,6 +746,8 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
+    if args.action.startswith("actions_cache_"):
+        return gp_actions_caches.hint(args, status, code)
     workflow = command(args, "actions workflow")
     if args.action == "actions_artifact_promote":
         return gp_actions_artifacts.promotion_hint(args, status, code)
@@ -931,6 +947,8 @@ def warning(args):
             f"Replace the required Actions jobs for {target} with {count}, queue checks {queue}."
             f" {expected}"
         )
+    if args.action == "actions_cache_delete":
+        return f"Deleting cache {args.cache} in repository {args.id} can slow future jobs."
     if args.action == "actions_artifact_promote":
         return gp_actions_artifacts.promotion_warning(args)
     if args.action in CONTROL:
@@ -1227,6 +1245,12 @@ def written_block(args, data):
 
 def human(args, data):
     match args.action:
+        case "actions_cache_list":
+            return gp_actions_caches.list_block(args, data)
+        case "actions_cache_usage":
+            return gp_actions_caches.usage_block(data)
+        case "actions_cache_delete":
+            return f"Deletion receipt for cache {args.cache} in repository {args.id}."
         case "actions_artifact_promote":
             return (
                 f"Promotion receipt for artifact {args.file_id} in run {args.run},"

@@ -914,6 +914,13 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    caches = actions.add_parser("cache").add_subparsers(required=True)
+    paged(command(caches, "list", "actions_cache_list"))
+    command(caches, "usage", "actions_cache_usage")
+    delete = command(caches, "delete", "actions_cache_delete")
+    delete.add_argument("cache", type=positive, metavar="CACHE", help="cache entry ID")
+    delete.option("--confirm", nargs=0, required=True, help="deletion can slow future jobs")
+    retryable(delete, canonical=True)
     artifacts = actions.add_parser("artifact").add_subparsers(required=True)
     for name in ("list", "download", "promote"):
         parser = command(artifacts, name, "actions_artifact_" + name)
@@ -2032,6 +2039,11 @@ def report(
             detail += DISPATCH_RETRY
         if action in ("actions_run_cancel", "actions_run_rerun"):
             detail += CONTROL_RETRY
+        if action == "actions_cache_delete":
+            detail += (
+                " Keep the same server, account, credentials, repository and cache ID."
+                " A new entry with the same key has a different ID."
+            )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
@@ -2586,6 +2598,9 @@ def main(argv):
             gp_spaces.authorize(args, client)
         elif args.account and token and args.action not in DOWNLOADS and client.identity is None:
             client.verify()
+        if args.action in ("actions_cache_list", "actions_cache_usage"):
+            # A disconnected GET on the identity socket would be retried automatically.
+            client.close()
         if (
             args.action in PERSONAL_ACTIONS
             or is_community(args.action)
