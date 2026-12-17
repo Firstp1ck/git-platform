@@ -234,6 +234,16 @@ def content(row):
     return data
 
 
+def available(row):
+    """Whether the stored file of a live `row` is still in place at its recorded size, from its
+    metadata alone; `content` still checks the bytes when they are read."""
+    try:
+        info = os.lstat(_row_path(row))
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size == row.size and info.st_nlink == 1
+
+
 def read(row):
     return files.attachment(row, content(row))
 

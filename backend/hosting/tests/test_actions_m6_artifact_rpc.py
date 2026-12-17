@@ -15,13 +15,21 @@ from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
 from hosting import artifact_store
-from hosting.actions import artifact_rpc
-from hosting.models import ActionAttempt, ActionJob, JobAttempt, RunArtifact
+from hosting.actions import artifact_rpc, scheduler
+from hosting.models import (
+    ActionArtifactDependency,
+    ActionAttempt,
+    ActionAttemptGraph,
+    ActionJob,
+    JobAttempt,
+    Receipt,
+    RunArtifact,
+)
 
 from . import test_actions_m5 as m5
 from . import test_actions_m5_reruns as reruns
@@ -725,6 +733,17 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
             refused = self.rpc(consumer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
             self.assertEqual(refused.status_code, 404)
 
+    def assertRefusedAsFull(self, attempt, **body):
+        """A partial rerun refused with `actions_rerun_requires_full` that leaves no attempt,
+        graph, job row, claim or receipt behind."""
+        counts = [m.objects.count() for m in (ActionAttempt, ActionAttemptGraph, ActionJob, JobAttempt, Receipt)]
+        resp = self.rerun(attempt, **body)
+        self.assertEqual(resp.status_code, 409, resp.content)
+        self.assertEqual(resp.json()["code"], "actions_rerun_requires_full")
+        self.assertEqual(
+            [m.objects.count() for m in (ActionAttempt, ActionAttemptGraph, ActionJob, JobAttempt, Receipt)], counts
+        )
+
     def read_dist(self, consumer, producer):
         """What `consumer` gets for the producer's `dist`: the listed IDs, the signed URL status
         and the downloaded bytes (None when no URL was issued)."""
@@ -736,10 +755,10 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         return [a["database_id"] for a in listed], resp.status_code, body
 
     def test_a_partial_rerun_after_its_upstream_artifact_expired(self):
-        """Characterizes item 29's expired dependency: the M5 scope asks for a full rerun when a kept
-        dependency expired. Data expiry is separated from URL and grant expiry by giving the artifact
-        service its own clock; the grant and the reused outputs keep the real one. Admission is
-        recorded either way and expired bytes must never be served."""
+        """Item 29's expired dependency: a partial rerun that keeps the producer of an artifact the
+        selected job read refuses once that artifact is gone. Data expiry is separated from URL and
+        grant expiry by giving the artifact service its own clock; the grant and the reused outputs
+        keep the real one. Expired bytes are never served."""
         first = self.started({".github/workflows/pc.yml": PRODUCE_CONSUME}, "pc.yml")
         with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
             producer = Running(self, next(self.scopes))
@@ -798,20 +817,217 @@ class ArtifactRerunTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         self.assertTrue(row.purged)
         self.assertFalse(stored.exists())
 
-        # Admission after the required artifact is gone. The scope asks for a full rerun; the
-        # scheduler records no artifact dependencies, so this documents whichever answer it gives.
-        third = self.rerun(first, jobs=["consume"])
-        if third.status_code == 409:
-            self.assertEqual(third.json()["code"], "actions_rerun_requires_full")
-            return
-        self.assertEqual(third.status_code, 200, third.content)
+        # Admission after the required artifact is gone: the second attempt's `consume` read `dist`
+        # from the kept `produce`, so only a full rerun or one that reruns `produce` may follow.
+        self.assertEqual(
+            list(ActionArtifactDependency.objects.order_by("id").values_list("consumer_id", "artifact_id")),
+            [(original.job.pk, row.pk), (consumer.job.pk, row.pk)],
+        )
+        self.assertRefusedAsFull(first, jobs=["consume"])
+        # Positive control: rerunning the producer lets it make a fresh artifact.
+        self.assertEqual(self.rerun(first, jobs=["produce"]).status_code, 200)
         latest = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
         self.assertEqual(latest.attempt_number, 3)
-        self.assertEqual(self.rows(latest, "produce")[0].reused_from_id, producer.job.pk)
+        # Nothing is copied: `produce` runs again and `consume` waits for it.
+        self.assertEqual([(r.job_id, r.reused_from_id) for r in self.rows(latest)], [("produce", None)])
+
+    def next_running(self, job_id):
+        """Claim jobs, finishing any other that comes first, until `job_id` runs."""
+        running = Running(self, next(self.scopes))
+        while running.job.job_id != job_id:
+            running.finish()
+            running = Running(self, next(self.scopes))
+        return running
+
+    def produce_and_read(self, *, read=True, fail=False, extra=()):
+        """First attempt of WORKFLOW: `produce` uploads `dist` and the `extra` names, `consume`
+        downloads `dist` when `read` and fails when `fail`, everything else finishes. Returns the
+        attempt, both Running jobs and the `dist` row."""
+        first = self.started({".github/workflows/art.yml": WORKFLOW}, "art.yml")
         with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
-            admitted = Running(self, next(self.scopes))
-            self.assertEqual((admitted.job.job_id, admitted.job.attempt_id), ("consume", latest.pk))
-            # At access the real clock now agrees: nothing to read, and the grant still works.
-            self.assertEqual(self.read_dist(admitted, producer), ([], 404, None))
-            self.assertEqual(admitted.claimed["plan"]["needs"]["produce"]["outputs"], {"v": "7"})
-            admitted.finish()
+            producer = self.next_running("produce")
+            _url, finalized = self.upload(producer)
+            for name in extra:
+                self.upload(producer, name, archive((f"{name}.txt", name.encode())))
+            producer.finish()
+            consumer = self.next_running("consume")
+            if read:
+                self.assertEqual(self.read_dist(consumer, producer)[1:], (200, ZIP))
+            consumer.finish(exit_code=1 if fail else 0)
+        self.drain()
+        first.refresh_from_db()
+        self.assertEqual(first.status, "failed" if fail else "succeeded")
+        return first, producer, consumer, RunArtifact.objects.get(pk=int(finalized["artifact_id"]))
+
+    def dependencies(self):
+        return list(ActionArtifactDependency.objects.order_by("id").values_list("consumer_id", "artifact_id"))
+
+    def test_only_a_successful_download_of_another_jobs_artifact_is_recorded(self):
+        first = self.started({".github/workflows/art.yml": WORKFLOW}, "art.yml")
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            producer = self.next_running("produce")
+            _url, dist = self.upload(producer)
+            self.upload(producer, "notes", archive(("notes.txt", b"n")))
+            self.upload(producer, "gone", archive(("gone.txt", b"g")))
+            # The producer reading its own artifact is no dependency.
+            own = self.ok(producer.runtime_token, "GetSignedArtifactURL", {**producer.ids, "name": "dist"})
+            self.assertEqual(self.blob("get", own["signed_url"]).status_code, 200)
+            producer.finish()
+            consumer = self.next_running("consume")
+
+            def signed(name):
+                body = {**producer.ids, "name": name}
+                return self.ok(consumer.runtime_token, "GetSignedArtifactURL", body)["signed_url"]
+
+            # Listing, signing, HEAD, a malformed range and an unsatisfiable one read nothing.
+            self.ok(consumer.runtime_token, "ListArtifacts", consumer.ids)
+            url = signed("dist")
+            self.assertEqual(self.blob("head", url).status_code, 200)
+            self.assertEqual(self.blob("get", url, HTTP_RANGE="bytes=a-b").status_code, 400)
+            self.assertEqual(self.blob("get", url, HTTP_RANGE=f"bytes={len(ZIP)}-").status_code, 416)
+            # A refused transfer: the producer deleted the artifact after the URL was issued.
+            gone = signed("gone")
+            artifact_store.delete(producer.job, "gone")
+            self.assertEqual(self.blob("get", gone).status_code, 404)
+            self.assertEqual(self.dependencies(), [])
+
+            # A failed record sends no bytes.
+            failing = patch.object(ActionArtifactDependency.objects, "create", side_effect=IntegrityError("refused"))
+            with failing:
+                refused = self.blob("get", url)
+            self.assertEqual((refused.status_code, refused["x-ms-error-code"]), (503, "service_unavailable"))
+            self.assertNotIn(ZIP[:16], refused.content)
+            self.assertEqual(self.dependencies(), [])
+
+            # A range records the exact artifact once; repeated reads change nothing.
+            ranged = self.blob("get", url, HTTP_RANGE="bytes=0-9")
+            self.assertEqual((ranged.status_code, ranged.content), (206, ZIP[:10]))
+            dist_pk = int(dist["artifact_id"])
+            self.assertEqual(self.dependencies(), [(consumer.job.pk, dist_pk)])
+            self.assertEqual(self.blob("get", url).content, ZIP)
+            self.assertEqual(self.blob("get", signed("dist"), HTTP_RANGE="bytes=-5").status_code, 206)
+            self.assertEqual(self.dependencies(), [(consumer.job.pk, dist_pk)])
+
+            # The grant is revoked once the job is cancelled; the URL then reads and records nothing.
+            notes = signed("notes")
+            ActionJob.objects.filter(pk=consumer.job.pk).update(cancel_requested=True)
+            self.assertEqual(self.blob("get", notes).status_code, 403)
+            self.assertEqual(self.dependencies(), [(consumer.job.pk, dist_pk)])
+        self.assertEqual(first.run_id, consumer.job.attempt.run_id)
+
+    def test_dependency_rows_are_append_only_and_bound_to_a_real_reader(self):
+        first, producer, consumer, dist = self.produce_and_read()
+        later = ActionJob.objects.get(attempt=first, job_id="later")
+        dependency = ActionArtifactDependency.objects.get()
+        self.assertEqual((dependency.consumer_id, dependency.artifact_id), (consumer.job.pk, dist.pk))
+
+        def refused(sql, *params):
+            with self.assertRaises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(sql, params)
+
+        insert = "INSERT INTO hosting_actionartifactdependency(consumer_id, artifact_id, created_at) VALUES(%s, %s, %s)"
+        now = timezone.now()
+        refused(insert, consumer.job.pk, dist.pk, now)  # duplicate
+        refused(insert, later.pk, dist.pk, now)  # finished job, no execution in progress
+        refused(insert, producer.job.pk, dist.pk, now)  # producer's own artifact
+        refused("UPDATE hosting_actionartifactdependency SET created_at=%s", now)
+        refused("DELETE FROM hosting_actionartifactdependency")
+        self.assertEqual(self.dependencies(), [(consumer.job.pk, dist.pk)])
+
+        # A reused row in a rerun never executes, so it cannot read.
+        self.assertEqual(self.rerun(first, jobs=["later"]).status_code, 200)
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        copy = self.rows(second, "consume")[0]
+        self.assertEqual(copy.reused_from_id, consumer.job.pk)
+        refused(insert, copy.pk, dist.pk, now)
+        # Another run's job is no reader of this run's artifact either.
+        with override_settings(ACTIONS_ENABLED=True), self.captureOnCommitCallbacks(execute=True):
+            other_run = self.started({".github/workflows/art2.yml": WORKFLOW}, "art2.yml")
+            stranger = self.next_running("produce")
+        self.assertNotEqual(other_run.run_id, first.run_id)
+        refused(insert, stranger.job.pk, dist.pk, now)
+        self.assertEqual(self.dependencies(), [(consumer.job.pk, dist.pk)])
+
+    def test_selected_rerun_refuses_when_a_kept_input_expired_before_purge_or_lost_its_file(self):
+        first, producer, consumer, dist = self.produce_and_read(extra=("notes",))
+        expired = SimpleNamespace(now=lambda: dist.expires_at + timedelta(seconds=1))
+        # Expired but not yet swept: the row still says live, the clock says otherwise.
+        with patch.object(scheduler, "timezone", expired):
+            self.assertRefusedAsFull(first, jobs=["consume"])
+            self.assertRefusedAsFull(first, jobs=["later", "consume"])
+        # Live row, file gone.
+        stored = artifact_store.installed_path(dist.reservation)
+        aside = stored.with_name(stored.name + ".aside")
+        os.rename(stored, aside)
+        try:
+            self.assertRefusedAsFull(first, jobs=["consume"])
+        finally:
+            os.rename(aside, stored)
+        # Jobs that read nothing from a kept producer keep their partial reruns.
+        self.assertEqual(self.rerun(first, jobs=["consume"]).status_code, 200)
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.assertEqual(self.rows(second, "produce")[0].reused_from_id, producer.job.pk)
+
+    def test_an_unused_or_unrelated_lost_artifact_does_not_force_a_full_rerun(self):
+        first, producer, consumer, dist = self.produce_and_read(extra=("notes",))
+        # `notes` was uploaded by the kept producer but never read.
+        artifact_store.delete(producer.job, "notes")
+        # `later` and `other` read nothing; `consume` read `dist`, which is still there.
+        self.assertEqual(self.rerun(first, jobs=["later"]).status_code, 200)
+        self.drain()
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        second.refresh_from_db()
+        self.assertEqual(second.status, "succeeded")
+        self.assertEqual(self.rerun(second, jobs=["other"]).status_code, 200)
+        self.drain()
+        third = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.assertEqual(third.attempt_number, 3)
+        # Losing the artifact `consume` did read refuses, through two generations of copies.
+        artifact_store.delete(producer.job, "dist")
+        self.assertRefusedAsFull(first, jobs=["consume"])
+
+    def test_a_run_without_recorded_reads_keeps_its_partial_rerun(self):
+        first, producer, _consumer, dist = self.produce_and_read(read=False)
+        artifact_store.delete(producer.job, "dist")
+        self.assertEqual(self.dependencies(), [])
+        self.assertEqual(self.rerun(first, jobs=["consume"]).status_code, 200)
+
+    def test_failed_rerun_refuses_and_full_rerun_proceeds(self):
+        first, producer, consumer, dist = self.produce_and_read(fail=True)
+        artifact_store.delete(producer.job, "dist")
+        self.assertRefusedAsFull(first, failed=True)
+        # Duplicate requests get the same answer and still leave nothing behind.
+        self.assertRefusedAsFull(first, failed=True)
+        self.assertEqual(self.rerun(first).status_code, 200)
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        # Nothing is copied: only the jobs without needs are ready, both fresh.
+        self.assertEqual(sorted((r.job_id, r.reused_from_id) for r in self.rows(second)), [("other", None), ("produce", None)])
+
+    def test_a_reused_consumer_answers_for_the_read_of_the_row_that_ran(self):
+        first, producer, consumer, dist = self.produce_and_read()
+        # Attempt 2 reruns `later` only, so `consume` and `produce` are copies of attempt 1's rows.
+        self.assertEqual(self.rerun(first, jobs=["later"]).status_code, 200)
+        self.drain()
+        second = ActionAttempt.objects.filter(run_id=first.run_id).order_by("-attempt_number").first()
+        self.assertEqual(self.rows(second, "consume")[0].reused_from_id, consumer.job.pk)
+        artifact_store.delete(producer.job, "dist")
+        # Selecting the copy reruns `consume` and `later`; the copy stands for attempt 1's read.
+        self.assertRefusedAsFull(second, jobs=["consume"])
+        self.assertEqual(self.rerun(second, jobs=["produce"]).status_code, 200)
+
+    def test_a_kept_input_made_for_an_earlier_audience_refuses(self):
+        first, _producer, _consumer, _dist = self.produce_and_read()
+        resp = self.owner.post(
+            f"/api/v1/repos/{self.repo_row.pk}/visibility",
+            json.dumps(
+                {
+                    "visibility": "public",
+                    "confirm": f"{self.repo_row.owner.username}/{self.repo_row.name}",
+                    "request_id": key(),
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertRefusedAsFull(first, jobs=["consume"])
+        self.assertEqual(self.rerun(first, jobs=["later"]).status_code, 200)

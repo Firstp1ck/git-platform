@@ -12,13 +12,13 @@ import re
 from django.conf import settings
 from django.utils import timezone
 
-from .. import merges
+from .. import artifact_store, merges
 from ..access import authorized, forbidden
 from ..errors import Problem, invalid, missing
 from ..membership import log
-from ..models import ActionAttemptGraph as graph_model
 from ..models import (
     ACTION_SECRETS_PER_SCOPE,
+    ActionArtifactDependency,
     ActionAttempt,
     ActionCallInstance,
     ActionJob,
@@ -28,6 +28,7 @@ from ..models import (
     ActionRun,
     Repository,
 )
+from ..models import ActionAttemptGraph as graph_model
 from . import admission, bundles, definitions, expressions, grants, graph, manifest, variables
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
@@ -663,6 +664,45 @@ def cancel_run(repo, actor, run_id):
     return serialize_run(run)
 
 
+def _require_kept_inputs(repo, prev_jobs, rerun_keys, kept_rows):
+    """Refuse a partial rerun with `actions_rerun_requires_full` when a job that runs again read
+    an artifact, in its previous execution, from a producer the rerun keeps, and that artifact is
+    no longer available to the new attempt: expired, purged, its file gone, or made for an
+    earlier audience. A producer that runs again makes a fresh artifact, so its reads do not count.
+
+    Reused rows stand for the rows that ran (`reused_from`), on both sides. Only metadata and one
+    `lstat` per recorded artifact are read; the bytes are checked again when they are downloaded.
+    """
+    consumers = {r.reused_from_id or r.pk for r in prev_jobs if r.job_id in rerun_keys}
+    producers = {r.reused_from_id or r.pk for r in kept_rows}
+    if not consumers or not producers:
+        return
+    dependencies = (
+        ActionArtifactDependency.objects.filter(
+            consumer_id__in=consumers, artifact__reservation__job_id__in=producers
+        )
+        .select_related("artifact__reservation__job__attempt")
+        .order_by("artifact_id")
+    )
+    now = timezone.now()
+    for dependency in dependencies:
+        row = dependency.artifact
+        made_for = row.reservation.job.attempt
+        if (
+            row.purged
+            or row.expires_at <= now
+            or made_for.visibility_version != repo.visibility_version
+            or made_for.mode_version != repo.mode_record.version
+            or not artifact_store.available(row)
+        ):
+            raise Problem(
+                409,
+                "actions_rerun_requires_full",
+                f"Job {row.reservation.job.job_id!r} is kept but its artifact {row.filename!r}, read by a job "
+                "that reruns, is no longer available; rerun the whole run.",
+            )
+
+
 def rerun(repo, actor, run_id, *, jobs=None, failed=False):
     """Append a rerun attempt on a terminal ActionRun: full, of selected `jobs`, or of `failed` ones.
 
@@ -784,6 +824,8 @@ def rerun(repo, actor, run_id, *, jobs=None, failed=False):
     ).count()
     if waiting_count >= queue_limit(templates):
         raise Problem(409, "actions_queue_full", "Repository has reached its waiting Actions run limit.")
+    if partial:
+        _require_kept_inputs(repo, prev_jobs, rerun_keys, kept_rows)
 
     cred = merges.credential(actor)
     attempt = ActionAttempt.objects.create(

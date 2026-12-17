@@ -833,6 +833,26 @@ class ArtifactReservation(models.Model):
         indexes = [models.Index(fields=["state", "expires_at"])]
 
 
+class ActionArtifactDependency(models.Model):
+    """One Actions job's successful download of another job's artifact from its own run.
+
+    Written once per consumer and artifact, after the final access check of a runtime GET and
+    before the bytes are released. A selected or failed rerun that keeps the producer refuses with
+    `actions_rerun_requires_full` when a recorded input is no longer available. Rows hold
+    identities only, never bytes, URLs or credentials, and outlive retention purges; SQL triggers
+    (migration 0050) keep them append-only and bound to a real execution of the same run.
+    """
+
+    consumer = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    artifact = models.ForeignKey(RunArtifact, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["consumer", "artifact"], name="one_action_artifact_dependency"),
+        ]
+
+
 CACHE_ENTRY_STATES = ("open", "finalized", "abandoned", "evicted")
 
 

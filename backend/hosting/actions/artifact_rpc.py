@@ -17,6 +17,8 @@ Blob URLs carry `sp` (direction), `se` (expiry), `rg` (the grant that obtained t
 HMAC over them and the upload token, so a download URL cannot upload, an expired URL is refused
 and a URL cannot be moved to another grant. Each transfer repeats the grant's live checks
 (cancellation, revocation, authority) and rechecks the upload or artifact against the read rule.
+A successful GET of another job's artifact records the read once (`ActionArtifactDependency`), so
+a partial rerun that keeps the producer can refuse when that input is gone.
 """
 
 import re
@@ -24,14 +26,21 @@ from datetime import timedelta
 from urllib.parse import quote
 from xml.sax.saxutils import escape
 
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.csrf import csrf_exempt
 
 from .. import artifact_store
-from ..errors import JSON_LIMIT, Problem, invalid
-from ..models import ActionAttemptGraph, ActionJob, ArtifactReservation, RunArtifact
+from ..errors import JSON_LIMIT, Problem, Unavailable, invalid
+from ..models import (
+    ActionArtifactDependency,
+    ActionAttemptGraph,
+    ActionJob,
+    ArtifactReservation,
+    RunArtifact,
+)
 from . import artifact_access, grants
 from . import twirp as rpc
 from .graph import graph_calls
@@ -317,18 +326,42 @@ def _download(request, reservation, grant_id):
         )
         if row is None or not _may_read(grant, row):
             raise Problem(404, "BlobNotFound", "The artifact no longer exists or is no longer readable.")
-        return row
+        return grant, row
 
-    data = artifact_store.content(current())
+    data = artifact_store.content(current()[1])
     # Cancellation, revocation, deletion or expiry while the bytes were read refuses the transfer.
-    row = current()
+    grant, row = current()
     span = byte_range(request, len(data))
     if span is None:
         return unsatisfiable(len(data))
+    if request.method == "GET":
+        record_dependency(grant, row)
     response = HttpResponse(data[span[0] : span[1]] if request.method == "GET" else b"")
     content_type = row.reservation.content_type
     filename = row.filename + ".zip" if content_type in artifact_store.ZIP_TYPES else row.filename
     return describe(response, span, len(data), content_type, row.sha256, filename=filename)
+
+
+def record_dependency(grant, row):
+    """Record that the runtime job of `grant` read `row`, another job's artifact of its own run,
+    so a partial rerun that keeps the producer can check the input is still there. Idempotent.
+    Raises 503 when the record cannot be written, and the bytes are then not sent."""
+    if grant.kind != "runtime" or row.reservation is None:
+        return
+    producer = row.reservation.job
+    if producer.pk == grant.job_id or producer.attempt.run_id != grant.job.attempt.run_id:
+        return
+    existing = ActionArtifactDependency.objects.filter(consumer_id=grant.job_id, artifact_id=row.pk)
+    if existing.exists():
+        return
+    try:
+        with transaction.atomic():
+            ActionArtifactDependency.objects.create(consumer_id=grant.job_id, artifact_id=row.pk)
+    except IntegrityError:
+        # A concurrent read of the same artifact may have recorded it first; anything else (the
+        # job stopped or the artifact was purged since the check) refuses the transfer.
+        if not existing.exists():
+            raise Unavailable("Recording the artifact read") from None
 
 
 def byte_range(request, size):

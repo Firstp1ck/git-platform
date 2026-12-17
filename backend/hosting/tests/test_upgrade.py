@@ -1618,3 +1618,70 @@ class UpgradeTests(unittest.TestCase):
             )
             self.migrate("hosting", "0049")
             self.assertEqual(len(list(db.execute(columns))), 4)
+
+    def test_actions_artifact_dependencies_keep_earlier_triggers_and_reverse_only_while_empty(self):
+        triggers = "SELECT name, sql FROM sqlite_master WHERE type='trigger' ORDER BY name"
+        table = "SELECT name FROM sqlite_master WHERE type='table' AND name='hosting_actionartifactdependency'"
+        self.migrate("hosting", "0049")
+        with closing(sqlite3.connect(self.database)) as db:
+            before = dict(db.execute(triggers))
+            self.migrate("hosting", "0050")
+            after = dict(db.execute(triggers))
+            # A new table only: every earlier trigger is unchanged, and no dependency is guessed.
+            self.assertEqual({k: v for k, v in after.items() if k in before}, before)
+            self.assertEqual(
+                set(after) - set(before),
+                {
+                    "action_artifact_dependency_insert",
+                    "action_artifact_dependency_keep",
+                    "action_artifact_dependency_delete",
+                },
+            )
+            self.assertEqual(list(db.execute("SELECT count(*) FROM hosting_actionartifactdependency")), [(0,)])
+
+            # A recorded read is history 0049 cannot hold.
+            db.executescript(
+                """
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                """
+            )
+            store_unguarded(db, {
+                "hosting_actionpool": {"trust_class": "standard", "egress_policy": "deny", "swap_mib": 0},
+                "hosting_actionrun": {},
+                "hosting_actionattempt": {"status": "running", "trigger_kind": "manual"},
+                "hosting_actionjob": {"status": "running"},
+                "hosting_artifactreservation": {"token": "a" * 32, "state": "open"},
+            })
+            artifact_triggers = list(db.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='hosting_runartifact'"
+            ))
+            for name, _ in artifact_triggers:
+                db.execute(f"DROP TRIGGER {name}")
+            db.execute(
+                "INSERT INTO hosting_runartifact(id,reservation_id,step,filename,sha256,size,expires_at,purged)"
+                " VALUES(1,1,'','dist',?,1,'2040-01-01 00:00:00',1)",
+                ("0" * 64,),
+            )
+            for _, sql in artifact_triggers:
+                db.execute(sql)
+            store_unguarded(db, {"hosting_actionartifactdependency": {}})
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0049", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0050_actions_m5_artifact_dependencies", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DROP TRIGGER action_artifact_dependency_delete")
+            db.execute("DELETE FROM hosting_actionartifactdependency")
+            db.execute(after["action_artifact_dependency_delete"])
+            db.commit()
+            self.migrate("hosting", "0049")
+            self.assertEqual(list(db.execute(table)), [])
+            self.assertEqual(dict(db.execute(triggers)), before)
+            self.migrate("hosting", "0050")
+            self.assertEqual(dict(db.execute(triggers)), after)
