@@ -596,7 +596,9 @@ def validate(args, data):
             case "actions_approve" | "actions_disable":
                 return written(args, data)
             case "actions_dispatch":
-                return gp_actions_runs.dispatched(args, data, getattr(args, "identity", None))
+                return workflow_path(data["path"]) and gp_actions_runs.dispatched(
+                    args, data, getattr(args, "identity", None)
+                )
     except (KeyError, TypeError, ValueError):
         return False
     return False

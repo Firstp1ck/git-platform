@@ -278,6 +278,7 @@ def attempt(args, row, identity):
         and row["triggering_actor"] == row["actor"]
         and (identity is None or row["triggering_actor"] == identity["user"])
         and row["trigger_kind"] == "manual"
+        and positive(row["policy_id"])
         and row["policy_id"] == args.policy
         and positive(row["policy_version"])
         and text(row["engine_revision"], 64)
@@ -305,6 +306,7 @@ def dispatched(args, data, identity=None):
         positive(data["id"])
         and positive(data["number"])
         and text(data["path"], 255)
+        and len(data["path"].encode("utf-8")) <= 255
         and data["event_name"] == "workflow_dispatch"
         and sha1(data["source_commit"])
         and data["source_commit"] == args.oid
@@ -318,8 +320,10 @@ def dispatched(args, data, identity=None):
         and len(summaries) == 1
         and isinstance(summaries[0], dict)
         and summaries[0].keys() == set(SUMMARY_FIELDS)
-        and all(summaries[0][key] == latest[key] for key in SUMMARY_FIELDS)
-        and type(summaries[0]["attempt_number"]) is int
+        and all(
+            type(summaries[0][key]) is type(latest[key]) and summaries[0][key] == latest[key]
+            for key in SUMMARY_FIELDS
+        )
     )
 
 
