@@ -1760,6 +1760,18 @@ Test real response shapes, including missing jobs, policy changes, matrix failur
 
 **M9r baseline, 17 December 2026.** Headless Chromium opened the Merge tab as a writer on a disposable Django repository. The required job was initially missing. After both pull request matrix cells passed, the queue candidate waited for its event, then failed its second cell. The member API reported each state. The previous page displayed native runner checks and made no request for the required Actions jobs. Browsing left the review, rule results, runs, attempts, jobs, receipts, queue candidate and target branch unchanged.
 
+### M9s design for item 48, reading the declared dependencies of an Actions run
+
+A job can depend on a workflow call or a matrix that has no rows yet. The run detail lists existing rows, so it cannot describe the graph by itself. Give the web graph and its accessible list a separate member read at `GET /api/v1/repos/{id}/actions/runs/{run_id}/graph`. Preserve the existing list, detail, log and receipt shapes.
+
+Return `run_id`, `attempt_id`, `attempt_number` and `nodes` for the latest attempt in one consistent read. Both attempt fields are null if there is no attempt. Use null for `nodes` when this attempt has no recorded graph, including older or rejected admissions. Never fall back to an earlier graph or infer edges from row order. Unknown runs use the same repository-scoped refusal as run detail. Accept no query parameters.
+
+Read the immutable attempt templates and reusable calls. Return one node per job template or call in ascending key order, with exactly `key`, `kind` (`job` or `call`), `parent` (the direct enclosing call key or null) and `needs` (distinct fully qualified direct dependencies in declaration order). Containment and dependencies mean different things. Matrix cells share a template. A later web unit will match the run and attempt IDs and number before relating these keys to its existing job rows.
+
+Construct the response from these fields alone. Omit plans, commands, names, expressions, inputs, variables, secret mappings, event contexts, outputs and all other metadata. Keep the read bounded by the scheduler's graph limits. Do not reread source, expand a matrix, invoke the evaluator or update run state. Exercise private access, cross-repository isolation, missing graphs, nested calls, dynamic matrices and reruns. Check exact documents and unchanged state against independently specified expectations.
+
+**M9s baseline, 17 December 2026.** Two disposable Django tests compared the existing run detail and stored graph. A nested workflow had six nodes and three direct dependencies while the detail initially showed only `prep`. A dynamic matrix had four nodes and three dependencies. The detail showed `build` alone, then two `test` rows alongside it. Neither response carried edges. Both graph routes returned 404.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
