@@ -7,6 +7,55 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 MAX_TRANSPORT_RETRIES = 2
 RETRY_BACKOFF_SECONDS = 0.25
+MAX_OBSERVATION_BYTES = 1024 * 1024
+
+
+def _encode_request(message):
+    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    if len(body) <= MAX_OBSERVATION_BYTES or message.get("kind") != "step_end":
+        return body
+
+    # The API accepts UTF-8. Avoid dropping evidence just because JSON escaped non-ASCII text.
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    body = encode(message)
+    if len(body) <= MAX_OBSERVATION_BYTES:
+        return body
+
+    # Keep step results and file outputs. Annotations duplicate log evidence and can
+    # themselves fill the request, even with the already-masked log removed.
+    payload = dict(message["payload"])
+    message = {**message, "payload": payload}
+    log = payload.get("log", "")
+    marker = "\n[step output truncated]\n"
+    payload["log"] = marker
+    room = MAX_OBSERVATION_BYTES - len(encode(message))
+    if room < 0 and "_annotations" in payload.get("outputs", {}):
+        payload["outputs"] = dict(payload["outputs"])
+        del payload["outputs"]["_annotations"]
+        marker = "\n[step annotations omitted: observation size limit]\n"
+        payload["log"] = log + marker
+        body = encode(message)
+        if len(body) <= MAX_OBSERVATION_BYTES:
+            return body
+        marker += "[step output truncated]\n"
+        payload["log"] = marker
+        room = MAX_OBSERVATION_BYTES - len(encode(message))
+    if room < 0:
+        raise ControlPlaneError(413, "observation_too_large", "Step metadata and outputs exceed 1 MiB.")
+
+    # Quotes, backslashes and control characters still expand in UTF-8 JSON. Search only
+    # character boundaries, measuring the prefix without its surrounding JSON quotes.
+    low, high = 0, min(len(log), room)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(encode(log[:mid])) - 2 <= room:
+            low = mid
+        else:
+            high = mid - 1
+    payload["log"] = log[:low] + marker
+    return encode(message)
 
 
 class ControlPlaneError(Exception):
@@ -28,7 +77,7 @@ class SupervisorClient:
 
     def post(self, path, payload, *, retries=MAX_TRANSPORT_RETRIES, lease_deadline=None):
         url = self.base_url + path
-        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        body = _encode_request(payload)
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.token}",

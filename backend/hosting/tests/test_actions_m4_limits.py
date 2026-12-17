@@ -46,6 +46,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from workers.actions import actions_runtime, executor  # noqa: E402
+from workers.actions.client import SupervisorClient  # noqa: E402
 from workers.actions.confinement import IsolatedJobWorkspace  # noqa: E402
 
 KIB = 1024
@@ -152,6 +153,55 @@ class EncodedOutputBudgetTests(SimpleTestCase):
             separators=(",", ":"),
         )
         self.assertLess(len(body.encode()), TRANSPORT_LIMIT)
+
+    def send_observation(self, outputs, log, *, expected_outputs=None):
+        client = SupervisorClient("https://example.invalid", "test")
+        payload = {"ordinal": 1, "outputs": outputs, "log": log, "exit_code": 0}
+        with patch.object(client.opener, "open") as send:
+            send.return_value.__enter__.return_value.read.return_value = b"{}"
+            client.observe(
+                "claim",
+                sequence=1,
+                message_id="test",
+                kind="step_end",
+                job_digest="d" * 64,
+                machine_id="machine",
+                scope_id="scope",
+                payload=payload,
+            )
+        body = send.call_args.args[0].data
+        self.assertLessEqual(len(body), TRANSPORT_LIMIT)
+        self.assertEqual(payload["log"], log)
+        decoded = json.loads(body)["payload"]
+        self.assertEqual(
+            decoded["outputs"], outputs if expected_outputs is None else expected_outputs
+        )
+        self.assertEqual(decoded["exit_code"], 0)
+        return decoded["log"]
+
+    def test_utf8_log_and_file_outputs_fit_together_on_the_wire(self):
+        value = E_ACUTE * 30000
+        outputs, overflowed = executor.bounded_file_outputs(f"a={value}\nb={value}\n")
+        self.assertFalse(overflowed)
+        log = E_ACUTE * (128 * KIB)
+        self.assertEqual(self.send_observation(outputs, log), log)
+
+    def test_escaped_log_is_shortened_only_when_the_complete_message_needs_it(self):
+        outputs = {"a": "v" * VALUE_LIMIT, "b": "w" * (VALUE_LIMIT - 10)}
+        outputs["_annotations"] = [{"message": "x" * 4096}]
+        log = '"' * (490 * KIB) + GRIN
+        self.assertEqual(self.send_observation({}, log), log)
+        sent = self.send_observation(outputs, log)
+        self.assertTrue(sent.endswith(STDOUT_MARKER + "\n"))
+        self.assertTrue(sent.startswith('"' * (440 * KIB)))
+        self.assertLess(len(sent), len(log))
+
+    def test_oversized_annotations_leave_a_diagnostic_and_preserve_file_outputs(self):
+        values = {"a": "v" * VALUE_LIMIT, "b": "w" * (VALUE_LIMIT - 10)}
+        outputs = {**values, "_annotations": [{"message": "x" * 96}] * 8500}
+        sent = self.send_observation(outputs, "log", expected_outputs=values)
+        self.assertEqual(sent, "log\n[step annotations omitted: observation size limit]\n")
+        self.assertIn("_annotations", outputs)
 
     def test_a_file_the_earlier_64_kib_read_admitted_stays_within_the_budget(self):
         # Six encoded bytes per raw byte is the worst case, here with a control-character key.
