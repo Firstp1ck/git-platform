@@ -1575,6 +1575,51 @@ gp actions cache delete 7 81 --confirm --request-id "$REQUEST_ID"
 A replay returns the recorded deletion. With `--json`, the receipt
 on stdout is `{"id": 81}`. The replacement remains available.
 
+## Manage YAML Actions variables
+
+Members can list names, sizes, versions and authors. Use `show` to read
+one value. Members can see these values and jobs may log them. Keep
+sensitive data in [secrets](../wiki/actions.md#secrets).
+
+```bash
+gp actions variable list 7
+gp actions variable show 7 REGION
+gp actions variable list 7 --environment Staging
+gp --json actions variable show 7 REGION --environment Staging
+```
+
+The terminal quotes values so that line endings and spaces are visible.
+JSON includes the complete value on `show`. Each command reads one scope.
+An environment can have a different value under the same name.
+
+Administrators supply a regular UTF-8 file with 1 to 49,152 bytes and
+no NUL character. The CLI preserves the final newline, if present.
+To create a repository variable use version zero. To replace or delete
+it, use its current version. For all environment changes use the
+environment version from the scoped list. Changing an environment
+invalidates jobs waiting for its approval.
+
+```bash
+gp actions variable set 7 REGION --file ./region.txt --version 0
+gp actions variable set 7 REGION --file ./region.txt --environment Staging --version 12
+gp actions variable delete 7 REGION --version 15 --confirm
+```
+
+Versions can skip numbers. Check the list before making another change.
+The CLI prints the request ID and, for `set`, the file’s SHA-256 on stderr
+before sending. If the reply is lost, keep the same server, account,
+name spelling, scope and version. For example, to retry the creation above,
+use the original file, request ID and digest.
+
+```bash
+gp actions variable set 7 REGION --file ./region.txt --version 0 \
+  --request-id "$REQUEST_ID" --sha256 "$SHA256"
+```
+
+A changed file fails locally. To retry a deletion, repeat the confirmed
+command with `--request-id "$REQUEST_ID"`. A replay can return an earlier
+receipt even if someone has since recreated the variable.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
