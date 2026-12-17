@@ -1709,6 +1709,28 @@ If you lose the reply, repeat the exact command with
 version and the order of reviewers and patterns unchanged. The receipt
 can describe an earlier change. Check the current rules separately.
 
+## Inspect YAML Actions deployments
+
+Repository members can list deployments and inspect one by its deployment
+ID. The first number identifies the repository. Use the cursor from the
+previous page with `--before` and repeat the same environment filter.
+
+```bash
+gp actions deployment list 7 --environment Production
+gp actions deployment list 7 --environment Production --before 93
+gp actions deployment show 7 42
+gp --json actions deployment show 7 42
+```
+
+Check **Job outcome (server)** separately from the receiver result. A job
+can succeed and the deployment can still fail if the receiver rejects it.
+A job report is progress supplied by the workflow. The receiver history
+shows delivery attempts, ledger checks and any administrator resolution.
+These commands read saved records without contacting the receiver.
+
+Terminal output shows the last 40 statuses in chronological order and
+shortens long descriptions and URLs. Use `--json` for the complete record.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
