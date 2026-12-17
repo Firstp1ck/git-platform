@@ -58,7 +58,8 @@ class CompositePlanTests(ActionsM1Case):
             requested_ref="v1",
             ref_kind="tag",
             resolved_commit=commit * 40,
-            archive_bytes=archive or bundles.pack_files_tar_gz(
+            archive_bytes=archive
+            or bundles.pack_files_tar_gz(
                 {"action.yml": LEAF, "main.js": "console.log('original')"}
             ),
             reviewed_by=self.owner_user,
@@ -117,9 +118,14 @@ class CompositePlanTests(ActionsM1Case):
         other = attempt.jobs.get(job_id="other").plan["composite_actions"]
         self.assertEqual(set(other), {"other"})
         self.assertEqual(set(other["other"]), {"./leaf"})
-        for operation in ("cancel", "rerun"):
-            response = self.action_post(f"runs/{run.pk}/{operation}")
-            self.assertEqual(response.status_code, 200, response.content)
+        response = self.action_post(f"runs/{run.pk}/cancel")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.register("2", bundles.pack_files_tar_gz({"action.yml": LEAF, "main.js": "throw 1"}))
+        current = bundles.resolve_remote_action(REMOTE)
+        self.assertNotEqual(current["resolved_commit"], resolved["resolved_commit"])
+        self.assertNotEqual(current["content_sha256"], resolved["content_sha256"])
+        response = self.action_post(f"runs/{run.pk}/rerun")
+        self.assertEqual(response.status_code, 200, response.content)
         rerun = run.attempts.exclude(pk=attempt.pk).get()
         self.assertEqual(rerun.jobs.get(job_id="call/build").plan["composite_actions"], expected)
 

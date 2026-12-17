@@ -12,9 +12,7 @@ class ActionResolver:
             if dep.get("kind") == "local_action":
                 path = dep["file"].rpartition("/")[0]
                 self.local[path] = (dep.get("content_tree_sha256"), references.get(dep["file"], []))
-        self.pins = {
-            pin["ref"]: pin for pin in validated.get("pins") or [] if pin.get("commit")
-        }
+        self.pins = {pin["ref"]: pin for pin in validated.get("pins") or [] if pin.get("commit")}
         self.descriptors = {}
 
     def resolve(self, uses):
