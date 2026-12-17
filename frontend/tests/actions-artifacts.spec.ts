@@ -154,6 +154,37 @@ test("corrupt, missing, ineligible and expired downloads never offer a file", as
   await expect(verify(page)).toHaveCount(0);
 });
 
+test("a redirect cannot substitute the bytes of another artifact", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/content")) requests.push(new URL(r.url()).pathname);
+  });
+  await open(page, detail, {
+    ...routes,
+    [content]: (r) =>
+      r.fulfill({ status: 302, headers: { Location: "/api/v1" + path + "/7/content" } }),
+    [path + "/7/content"]: routes[content]!,
+  });
+  await button(page, "Artifacts").click();
+  await verify(page).click();
+  await expect(panel(page)).toContainText("Could not verify");
+  await expect(link(page)).toHaveCount(0);
+  expect(requests).toEqual(["/api/v1" + content]);
+});
+
+test("a transfer deadline unlocks verification without offering a download", async ({ page }) => {
+  await open(page, detail, routes);
+  await button(page, "Artifacts").click();
+  await expect(verify(page)).toBeEnabled();
+  await page.evaluate(() => {
+    AbortSignal.timeout = () => AbortSignal.abort(new DOMException("Deadline", "TimeoutError"));
+  });
+  await verify(page).click();
+  await expect(panel(page)).toContainText("Verification timed out");
+  await expect(link(page)).toHaveCount(0);
+  await expect(verify(page)).toBeEnabled();
+});
+
 test("changed metadata or lost membership during verification blocks saving", async ({ page }) => {
   let reads = 0;
   await open(page, detail, {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { runArtifacts } from "../../src/action-artifacts";
+import actions from "../../../wiki/fixtures/actions.json" with { type: "json" };
 
 const row = {
   id: 3,
@@ -14,6 +15,14 @@ const row = {
   promotable: false,
 };
 const older = { ...row, id: 4, attempt_number: 1 };
+
+test("promotion requires a release filename even for a successful upload", () => {
+  const { items } = runArtifacts.parse(actions.artifacts);
+  expect(actions.artifacts.items).toEqual(items);
+  const upload = items.find((item) => item.name === "dist+linux")!;
+  expect(upload.promotable).toBe(false);
+  expect(runArtifacts.safeParse({ items: [{ ...upload, promotable: true }] }).success).toBe(false);
+});
 
 test("the run list accepts reused outputs, Unicode names and the full size range", () => {
   const items = [

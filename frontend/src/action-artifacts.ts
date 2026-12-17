@@ -2,6 +2,7 @@ import { z } from "zod";
 import { id } from "./api";
 import { validJob, wellFormed } from "./action-requirements";
 import { jobStatuses } from "./action-runs";
+import { filename } from "./distribution";
 
 // Actions names follow artifact_store._check_name, including Python's Unicode
 // whitespace and code point rules. Release filenames have a narrower alphabet.
@@ -33,7 +34,11 @@ const artifact = z
     expired: z.boolean(),
     promotable: z.boolean(),
   })
-  .refine((row) => !row.promotable || (!row.expired && row.job_status === "succeeded"));
+  .refine(
+    (row) =>
+      !row.promotable ||
+      (!row.expired && row.job_status === "succeeded" && filename.test(row.name)),
+  );
 export type Artifact = z.infer<typeof artifact>;
 
 export const runArtifacts = z.strictObject({ items: z.array(artifact) }).refine(({ items }) => {
