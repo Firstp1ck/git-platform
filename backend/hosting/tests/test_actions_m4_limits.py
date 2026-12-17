@@ -1,10 +1,12 @@
 """M4 item 27: file-command and log truncation, and local reads refused after cancellation.
 
-Three separate limits bound what a step leaves behind. The expectations below restate each one
-as a test-owned literal instead of importing the production constant, so a changed limit fails
-here rather than moving the expectation with it:
+Separate limits bound what a step leaves behind. The expectations below restate each one as a
+test-owned literal instead of importing the production constant, so a changed limit fails here
+rather than moving the expectation with it:
 
-- a file command (`GITHUB_OUTPUT`, `GITHUB_ENV`, ...) is read from the sandbox up to 64 KiB;
+- `GITHUB_OUTPUT` is read whole up to 128 KiB; a larger file fails the step and leaves no outputs;
+- its parsed outputs must encode to at most 385 KiB of JSON in the step observation, or they are
+  discarded the same way, so they cannot crowd the 512 KiB log out of the 1 MiB request;
 - the parser cuts one value at 64 KiB on a character boundary and appends `...[truncated]`;
 - a step's stdout is kept up to 512 KiB, then `[step output truncated]` is appended;
 - the control plane stores at most the pool's `log_bytes_max` per claim, then one
@@ -48,7 +50,9 @@ from workers.actions.confinement import IsolatedJobWorkspace  # noqa: E402
 
 KIB = 1024
 VALUE_LIMIT = 64 * KIB
-FILE_LIMIT = 64 * KIB
+OUTPUT_FILE_LIMIT = 128 * KIB
+OUTPUT_JSON_LIMIT = 384 * KIB + KIB
+TRANSPORT_LIMIT = 1024 * KIB
 STDOUT_LIMIT = 512 * KIB
 VALUE_MARKER = "...[truncated]"
 STDOUT_MARKER = "[step output truncated]"
@@ -121,6 +125,56 @@ class FileCommandParserTests(SimpleTestCase):
         self.assertEqual(values["big"].count("\n"), expected.count("\n"))
 
 
+class EncodedOutputBudgetTests(SimpleTestCase):
+    """`executor.bounded_file_outputs`: the encoded size of a step's file outputs in its observation."""
+
+    def test_supported_utf8_filling_the_file_fits_beside_a_full_log(self):
+        value = E_ACUTE * ((OUTPUT_FILE_LIMIT - 2 * len("uX<<EOF\n\nEOF\n")) // 4)
+        text = f"u1<<EOF\n{value}\nEOF\nu2<<EOF\n{value}\nEOF\n"
+        self.assertLessEqual(len(text.encode()), OUTPUT_FILE_LIMIT)
+        outputs, overflowed = executor.bounded_file_outputs(text)
+        self.assertFalse(overflowed)
+        self.assertEqual(outputs, {"u1": value, "u2": value})
+        body = json.dumps(
+            {
+                "sequence": 1,
+                "message_id": "m" * 64,
+                "kind": "step_end",
+                "job_digest": "d" * 64,
+                "machine_id": "machine",
+                "scope_id": "scope",
+                "payload": {
+                    "ordinal": 1,
+                    "outputs": outputs,
+                    "log": "l" * (STDOUT_LIMIT - 1) + "\n" + STDOUT_MARKER + "\n",
+                },
+            },
+            separators=(",", ":"),
+        )
+        self.assertLess(len(body.encode()), TRANSPORT_LIMIT)
+
+    def test_a_file_the_earlier_64_kib_read_admitted_stays_within_the_budget(self):
+        # Six encoded bytes per raw byte is the worst case, here with a control-character key.
+        text = "\x01=" + "\x01" * (64 * KIB - 2)
+        outputs, overflowed = executor.bounded_file_outputs(text)
+        self.assertFalse(overflowed)
+        self.assertEqual(len(outputs["\x01"]), 64 * KIB - 2)
+
+    def test_outputs_past_the_budget_are_discarded_whole(self):
+        # Each control byte encodes as six; ASCII padding brings the JSON to the exact limit.
+        room = OUTPUT_JSON_LIMIT - len('{"c1":"","c2":""}')
+        controls, pad = divmod(room, 6)
+        first = chr(1) * (controls // 2)
+        second = chr(1) * (controls - controls // 2) + "a" * pad
+        at_limit = {"c1": first, "c2": second}
+        self.assertEqual(len(json.dumps(at_limit, separators=(",", ":"))), OUTPUT_JSON_LIMIT)
+        self.assertEqual(
+            executor.bounded_file_outputs(f"c1={first}\nc2={second}\n"), (at_limit, False)
+        )
+        over = f"c1={first}\nc2={second}a\n"
+        self.assertEqual(executor.bounded_file_outputs(over), ({}, True))
+
+
 # The confined executor.
 
 
@@ -142,29 +196,76 @@ class _FakeClient:
 
 
 # The sandbox has no Python, `yes` or `od`, so the scripts use bash, `head`, `tr`, `wc` and `sha256sum`.
-FIT_STEP = (
-    "{ printf 'fit<<EOF\\n'; head -c 65522 /dev/zero | tr '\\0' a; printf '\\nEOF\\n'; }"
-    ' >> "$GITHUB_OUTPUT"\n'
-)
 # Repeats a character by binary doubling, so the count does not depend on the sandbox locale.
 REPEAT = (
     "repeat() { s=; p=$1; n=$2; while [ $n -gt 0 ]; do "
     "[ $((n & 1)) = 1 ] && s=$s$p; p=$p$p; n=$((n >> 1)); done; }\n"
 )
-UTF8_FIT_STEP = (
-    # 32761 two-byte characters fill the file exactly with the heredoc framing.
-    REPEAT + "repeat é 32761\n"
-    "{ printf 'utf<<EOF\\n'; printf '%s' \"$s\"; printf '\\nEOF\\n'; } >> \"$GITHUB_OUTPUT\"\n"
+
+
+def fill(char, count):
+    """A shell snippet that writes `count` copies of the one-byte `char`."""
+    return f"head -c {count} /dev/zero | tr '\\0' '{char}'"
+
+
+def report_file_bytes():
+    return 'echo "file-bytes=$(wc -c < "$GITHUB_OUTPUT")"\n'
+
+
+EXACT_STEP = (
+    "{ echo first=a; printf 'fit<<EOF\\n'; " + fill("a", VALUE_LIMIT) + "; printf '\\nEOF\\n'; "
+    'echo after=z; } >> "$GITHUB_OUTPUT"\n'
+)
+UTF8_EXACT_STEP = (
+    REPEAT + f"repeat é {VALUE_LIMIT // 2}\n"
+    "{ printf 'utf<<EOF\\n'; printf '%s' \"$s\"; printf '\\nEOF\\n'; echo tail=y; }"
+    ' >> "$GITHUB_OUTPUT"\n'
 )
 MULTI_STEP = (
     "{ echo first=a; printf 'lines<<GP_EOF\\nlíne one\\n  indented ü\\n\\nlast\\nGP_EOF\\n'; "
     'echo last=z; } >> "$GITHUB_OUTPUT"\n'
 )
+# One byte over the value limit; the last two-byte character starts one byte before it.
 OVER_STEP = (
-    REPEAT + "repeat é 32768\n"
-    "{ echo first=a; printf 'big<<EOF\\n'; printf '%s' \"$s\"; printf '\\nEOF\\n'; echo after=z; }"
+    REPEAT + f"repeat é {VALUE_LIMIT // 2}\n"
+    "{ echo first=a; printf 'big<<EOF\\na'; printf '%s' \"$s\"; printf '\\nEOF\\n'; echo after=z; }"
     ' >> "$GITHUB_OUTPUT"\n'
     "echo over-done\n"
+)
+# Two bytes over; the last four-byte character starts two bytes before the limit.
+OVER4_STEP = (
+    REPEAT + f"repeat {GRIN} {VALUE_LIMIT // 4}\n"
+    "{ printf 'big4=ab%s\\n' \"$s\"; echo after4=w; }"
+    ' >> "$GITHUB_OUTPUT"\n'
+)
+# Two heredoc keys whose framing (`eX<<EOF\n` and `\nEOF\n`) is 13 bytes each.
+EDGE_FRAMING = 2 * len("ea<<EOF\n\nEOF\n")
+EDGE_B = OUTPUT_FILE_LIMIT - EDGE_FRAMING - VALUE_LIMIT
+
+
+def edge_step(prefix, b_count, tail=""):
+    return (
+        "{ printf '" + prefix + "a<<EOF\\n'; " + fill("a", VALUE_LIMIT) + "; "
+        "printf '\\nEOF\\n"
+        + prefix
+        + "b<<EOF\\n'; "
+        + fill("b", b_count)
+        + "; printf '\\nEOF\\n'; }"
+        ' >> "$GITHUB_OUTPUT"\n' + report_file_bytes() + tail
+    )
+
+
+EDGE_STEP = edge_step("e", EDGE_B)
+BEYOND_STEP = edge_step("x", EDGE_B + 1, "echo beyond-done\n")
+BEYOND_FAILING_STEP = edge_step("f", EDGE_B + 1, "exit 7\n")
+# Within the file budget, but each control byte encodes as six (`\u0001`) in the observation.
+ESCAPED_STEP = (
+    "{ printf 'c1='; "
+    + fill("\\1", 60000)
+    + "; printf '\\nc2='; "
+    + fill("\\1", 60000)
+    + "; echo; }"
+    ' >> "$GITHUB_OUTPUT"\n' + report_file_bytes()
 )
 LOUD_STEP = (
     'echo small=ok >> "$GITHUB_OUTPUT"\n'
@@ -172,19 +273,36 @@ LOUD_STEP = (
     "echo\n"
     "echo loud-tail-line\n"
 )
+SEEN_NAMES = ("FIT", "UTF", "LINES", "BIG", "BIG4", "EA", "EB", "XA", "XB", "FA", "C1")
 READ_STEP = (
-    'for name in FIT UTF LINES BIG; do eval "v=\\$$name"; '
+    f'for name in {" ".join(SEEN_NAMES)}; do eval "v=\\$$name"; '
     "n=$(printf '%s' \"$v\" | wc -c); h=$(printf '%s' \"$v\" | sha256sum); "
-    'echo "seen $name bytes=$((n)) sha=${h%% *}"; done\n'
-    'echo "seen first=$FIRST last=$LAST after=[$AFTER] small=$SMALL"\n'
+    "e=$(printf '%s' \"$v\" | tail -c 14 | tr '\\n' '|'); "
+    'echo "seen $name bytes=$((n)) sha=${h%% *} end=[$e]"; done\n'
+    'echo "seen first=$FIRST after=$AFTER tail=$TAIL last=$LAST over-after=$OAFTER'
+    ' after4=$AFTER4 small=$SMALL"\n'
 )
 
-FIT_VALUE = "a" * (FILE_LIMIT - len("fit<<EOF\n") - len("\nEOF\n"))
-UTF8_FIT_VALUE = E_ACUTE * ((FILE_LIMIT - len("utf<<EOF\n") - len("\nEOF\n")) // 2)
+EXACT_VALUE = "a" * VALUE_LIMIT
+UTF8_EXACT_VALUE = E_ACUTE * (VALUE_LIMIT // 2)
 LINES_VALUE = f"l{chr(0xED)}ne one\n  indented {chr(0xFC)}\n\nlast"
-# The file is cut at the read limit, 17 bytes of framing in. That lands inside a character.
-OVER_RAW = (E_ACUTE * 32768).encode()[: FILE_LIMIT - len(b"first=a\nbig<<EOF\n")]
-OVER_SEEN = OVER_RAW.decode("utf-8", errors="replace")
+OVER_VALUE = "a" + E_ACUTE * (VALUE_LIMIT // 2 - 1) + VALUE_MARKER
+OVER4_VALUE = "ab" + GRIN * (VALUE_LIMIT // 4 - 1) + VALUE_MARKER
+EDGE_A = "a" * VALUE_LIMIT
+EDGE_B_VALUE = "b" * EDGE_B
+FILE_OVERFLOW = (
+    f"[GITHUB_OUTPUT exceeded {OUTPUT_FILE_LIMIT} bytes; this step's file outputs were discarded]"
+)
+ENCODED_OVERFLOW = (
+    f"[GITHUB_OUTPUT outputs exceeded {OUTPUT_JSON_LIMIT} encoded bytes;"
+    " this step's file outputs were discarded]"
+)
+
+
+def seen_line(name, value):
+    data = value.encode()
+    end = data[-14:].replace(b"\n", b"|").decode("utf-8", errors="replace")
+    return f"seen {name} bytes={len(data)} sha={digest_of(data)} end=[{end}]"
 
 
 class ConfinedFileCommandTests(SimpleTestCase):
@@ -194,24 +312,57 @@ class ConfinedFileCommandTests(SimpleTestCase):
     def setUpClass(cls):
         super().setUpClass()
         steps = [
-            {"ordinal": 1, "id": "fit", "name": "fit", "run": FIT_STEP},
-            {"ordinal": 2, "id": "utf", "name": "utf", "run": UTF8_FIT_STEP},
+            {"ordinal": 1, "id": "exact", "name": "exact", "run": EXACT_STEP},
+            {"ordinal": 2, "id": "utf", "name": "utf", "run": UTF8_EXACT_STEP},
             {"ordinal": 3, "id": "multi", "name": "multi", "run": MULTI_STEP},
             {"ordinal": 4, "id": "over", "name": "over", "run": OVER_STEP},
-            {"ordinal": 5, "id": "loud", "name": "loud", "run": LOUD_STEP},
+            {"ordinal": 5, "id": "over4", "name": "over4", "run": OVER4_STEP},
+            {"ordinal": 6, "id": "edge", "name": "edge", "run": EDGE_STEP},
             {
-                "ordinal": 6,
+                "ordinal": 7,
+                "id": "beyond",
+                "name": "beyond",
+                "run": BEYOND_STEP,
+                "continue_on_error": True,
+            },
+            {
+                "ordinal": 8,
+                "id": "failing",
+                "name": "failing",
+                "run": BEYOND_FAILING_STEP,
+                "continue_on_error": True,
+            },
+            {
+                "ordinal": 9,
+                "id": "escaped",
+                "name": "escaped",
+                "run": ESCAPED_STEP,
+                "continue_on_error": True,
+            },
+            {"ordinal": 10, "id": "loud", "name": "loud", "run": LOUD_STEP},
+            {
+                "ordinal": 11,
                 "id": "read",
                 "name": "read",
                 "run": READ_STEP,
                 "env": {
-                    "FIT": "${{ steps.fit.outputs.fit }}",
+                    "FIT": "${{ steps.exact.outputs.fit }}",
+                    "FIRST": "${{ steps.exact.outputs.first }}",
+                    "AFTER": "${{ steps.exact.outputs.after }}",
                     "UTF": "${{ steps.utf.outputs.utf }}",
+                    "TAIL": "${{ steps.utf.outputs.tail }}",
                     "LINES": "${{ steps.multi.outputs.lines }}",
-                    "BIG": "${{ steps.over.outputs.big }}",
-                    "FIRST": "${{ steps.over.outputs.first }}",
                     "LAST": "${{ steps.multi.outputs.last }}",
-                    "AFTER": "${{ steps.over.outputs.after }}",
+                    "BIG": "${{ steps.over.outputs.big }}",
+                    "OAFTER": "${{ steps.over.outputs.after }}",
+                    "BIG4": "${{ steps.over4.outputs.big4 }}",
+                    "AFTER4": "${{ steps.over4.outputs.after4 }}",
+                    "EA": "${{ steps.edge.outputs.ea }}",
+                    "EB": "${{ steps.edge.outputs.eb }}",
+                    "XA": "${{ steps.beyond.outputs.xa }}",
+                    "XB": "${{ steps.beyond.outputs.xb }}",
+                    "FA": "${{ steps.failing.outputs.fa }}",
+                    "C1": "${{ steps.escaped.outputs.c1 }}",
                     "SMALL": "${{ steps.loud.outputs.small }}",
                 },
             },
@@ -248,57 +399,95 @@ class ConfinedFileCommandTests(SimpleTestCase):
         }
 
     def seen(self):
-        log = self.ends[6]["log"]
+        log = self.ends[11]["log"]
         return {line.split()[1]: line for line in log.splitlines() if line.startswith("seen ")}
 
-    def test_every_step_ran_and_succeeded(self):
+    def test_every_step_ran_and_only_the_overflowing_ones_failed(self):
         self.assertEqual(
-            {n: e["exit_code"] for n, e in self.ends.items()}, dict.fromkeys(range(1, 7), 0)
+            {n: e["exit_code"] for n, e in self.ends.items()},
+            {**dict.fromkeys(range(1, 12), 0), 7: 1, 8: 7, 9: 1},
         )
+        for n in (7, 8, 9):
+            self.assertIs(self.ends[n]["cancelled"], False)
+            self.assertIs(self.ends[n]["continue_on_error"], True)
 
-    def test_values_that_fill_the_file_exactly_reach_the_next_step_whole(self):
+    def test_an_exact_limit_value_and_its_siblings_reach_the_next_step_whole(self):
         seen = self.seen()
-        self.assertEqual(seen["FIT"], f"seen FIT bytes={FILE_LIMIT - 14} sha={sha(FIT_VALUE)}")
-        self.assertEqual(seen["UTF"], f"seen UTF bytes={FILE_LIMIT - 14} sha={sha(UTF8_FIT_VALUE)}")
-        self.assertEqual(sha(self.ends[1]["outputs"]["fit"]), sha(FIT_VALUE))
-        self.assertEqual(sha(self.ends[2]["outputs"]["utf"]), sha(UTF8_FIT_VALUE))
+        self.assertEqual(seen["FIT"], seen_line("FIT", EXACT_VALUE))
+        self.assertEqual(seen["UTF"], seen_line("UTF", UTF8_EXACT_VALUE))
+        self.assertIn("first=a after=z tail=y ", seen["first=a"])
+        self.assertEqual(self.ends[1]["outputs"], {"first": "a", "fit": EXACT_VALUE, "after": "z"})
+        self.assertEqual(self.ends[2]["outputs"], {"utf": UTF8_EXACT_VALUE, "tail": "y"})
+        self.assertNotIn(FILE_OVERFLOW, self.ends[1]["log"])
 
     def test_multiline_values_and_their_siblings_pass_unchanged(self):
         seen = self.seen()
-        self.assertEqual(
-            seen["LINES"], f"seen LINES bytes={len(LINES_VALUE.encode())} sha={sha(LINES_VALUE)}"
-        )
+        self.assertEqual(seen["LINES"], seen_line("LINES", LINES_VALUE))
+        self.assertIn(" last=z ", seen["first=a"])
         self.assertEqual(self.ends[3]["outputs"], {"first": "a", "lines": LINES_VALUE, "last": "z"})
 
-    def test_an_over_limit_file_command_is_cut_by_the_file_read_limit_without_a_marker(self):
-        """Observed at bc914f8 and reported for scoping: the 64 KiB command-file read stops before
-        the parser's value limit can apply. The value loses its tail without `...[truncated]`,
-        the character crossing the cut becomes U+FFFD, and the sibling written after it is lost.
-        The value stays bounded and the sibling written before it survives."""
+    def test_an_over_limit_value_is_cut_on_a_character_with_a_marker_and_keeps_later_keys(self):
         seen = self.seen()
-        self.assertEqual(
-            seen["BIG"], f"seen BIG bytes={len(OVER_SEEN.encode())} sha={sha(OVER_SEEN)}"
-        )
-        self.assertEqual(seen["first=a"], "seen first=a last=z after=[] small=ok")
-        big = self.ends[4]["outputs"]["big"]
-        self.assertEqual(sha(big), sha(OVER_SEEN))
-        self.assertTrue(big.endswith("�"))
-        self.assertNotIn(VALUE_MARKER, big)
-        self.assertLessEqual(len(big.encode()), FILE_LIMIT)
-        self.assertEqual(sorted(self.ends[4]["outputs"]), ["big", "first"])
+        self.assertEqual(seen["BIG"], seen_line("BIG", OVER_VALUE))
+        self.assertEqual(seen["BIG4"], seen_line("BIG4", OVER4_VALUE))
+        self.assertTrue(seen["BIG"].endswith(f"end=[{VALUE_MARKER}]"))
+        self.assertIn(" over-after=z after4=w ", seen["first=a"])
+        self.assertEqual(self.ends[4]["outputs"], {"first": "a", "big": OVER_VALUE, "after": "z"})
+        self.assertEqual(self.ends[5]["outputs"], {"big4": OVER4_VALUE, "after4": "w"})
+        for n in (4, 5):
+            for value in self.ends[n]["outputs"].values():
+                self.assertNotIn("�", value)
         # The output limit leaves the step's log alone.
         self.assertIn("over-done", self.ends[4]["log"])
         self.assertNotIn(STDOUT_MARKER, self.ends[4]["log"])
 
+    def test_a_file_at_the_whole_file_limit_is_kept(self):
+        self.assertIn(f"file-bytes={OUTPUT_FILE_LIMIT}\n", self.ends[6]["log"])
+        self.assertEqual(self.ends[6]["outputs"], {"ea": EDGE_A, "eb": EDGE_B_VALUE})
+        seen = self.seen()
+        self.assertEqual(seen["EA"], seen_line("EA", EDGE_A))
+        self.assertEqual(seen["EB"], seen_line("EB", EDGE_B_VALUE))
+        self.assertNotIn(FILE_OVERFLOW, self.ends[6]["log"])
+
+    def test_a_file_one_byte_over_fails_the_step_and_leaves_no_outputs(self):
+        log = self.ends[7]["log"]
+        self.assertIn(f"file-bytes={OUTPUT_FILE_LIMIT + 1}\n", log)
+        self.assertIn("beyond-done", log)
+        self.assertEqual(log.count(FILE_OVERFLOW), 1)
+        self.assertEqual(self.ends[7]["outputs"], {})
+        self.assertNotIn("aaaa", log)
+        seen = self.seen()
+        self.assertEqual(seen["XA"], seen_line("XA", ""))
+        self.assertEqual(seen["XB"], seen_line("XB", ""))
+
+    def test_an_overflow_keeps_an_earlier_nonzero_exit(self):
+        self.assertEqual(self.ends[8]["exit_code"], 7)
+        self.assertEqual(self.ends[8]["outputs"], {})
+        self.assertEqual(self.ends[8]["log"].count(FILE_OVERFLOW), 1)
+        self.assertEqual(self.seen()["FA"], seen_line("FA", ""))
+
+    def test_outputs_past_the_encoded_budget_fail_the_step_and_leave_no_outputs(self):
+        log = self.ends[9]["log"]
+        self.assertIn("file-bytes=120008\n", log)
+        self.assertNotIn(FILE_OVERFLOW, log)
+        self.assertEqual(log.count(ENCODED_OVERFLOW), 1)
+        self.assertEqual(self.ends[9]["outputs"], {})
+        self.assertEqual(self.seen()["C1"], seen_line("C1", ""))
+
     def test_stdout_past_the_step_limit_is_cut_with_a_marker_and_leaves_outputs_alone(self):
-        log = self.ends[5]["log"]
+        log = self.ends[10]["log"]
         self.assertEqual(log.count("b"), STDOUT_LIMIT)
         self.assertNotIn("loud-tail-line", log)
         self.assertTrue(log.rstrip("\n").endswith(STDOUT_MARKER))
-        self.assertEqual(self.ends[5]["outputs"], {"small": "ok"})
+        self.assertEqual(self.ends[10]["outputs"], {"small": "ok"})
         # The next step's own log is not affected by the earlier truncation.
-        self.assertNotIn(STDOUT_MARKER, self.ends[6]["log"])
-        self.assertIn("small=ok", self.ends[6]["log"])
+        self.assertNotIn(STDOUT_MARKER, self.ends[11]["log"])
+        self.assertIn("small=ok", self.ends[11]["log"])
+
+    def test_every_observation_fits_the_transport_body_limit(self):
+        for kind, payload in self.client_double.observed:
+            body = json.dumps({"payload": payload, "envelope": "x" * 512}, separators=(",", ":"))
+            self.assertLess(len(body.encode()), TRANSPORT_LIMIT, kind)
 
 
 # The control plane's job log limit.

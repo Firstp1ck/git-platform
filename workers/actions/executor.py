@@ -118,6 +118,27 @@ def continue_on_error(value, ctx):
 MAX_JOB_OUTPUTS_JSON_BYTES = 1024 * 1024 - 64 * 1024
 
 
+# The step_end observation carries the step's file outputs and its log (up to 512 KiB of stdout)
+# under the same 1 MiB body limit. Supported UTF-8 in a 128 KiB GITHUB_OUTPUT file encodes to at
+# most three times its size. One raw byte encodes to at most six (`\u0001`), so no file of up to
+# 64 KiB, which the earlier read limit admitted, exceeds this budget either. It rejects only
+# control-character-heavy outputs that would crowd out the log.
+MAX_STEP_OUTPUTS_JSON_BYTES = 384 * 1024 + 1024
+STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC = (
+    f"\n[GITHUB_OUTPUT outputs exceeded {MAX_STEP_OUTPUTS_JSON_BYTES} encoded bytes;"
+    " this step's file outputs were discarded]\n"
+)
+
+
+def bounded_file_outputs(text):
+    """Parse a step's GITHUB_OUTPUT text. Returns `(outputs, overflowed)`: when the outputs would
+    encode to more than MAX_STEP_OUTPUTS_JSON_BYTES in the observation they are all discarded."""
+    outputs, _ = actions_runtime.parse_kv_file_bounded(text)
+    if len(json.dumps(outputs, separators=(",", ":"))) > MAX_STEP_OUTPUTS_JSON_BYTES:
+        return {}, True
+    return outputs, False
+
+
 def _reveals(value, masks):
     return any(mask and mask in value for mask in masks)
 
@@ -759,7 +780,11 @@ def execute_claimed_job(
                 if not k.startswith(RESERVED_ENV_PREFIXES):
                     ctx["env"][k] = v
 
-            step_outputs, _ = actions_runtime.parse_kv_file_bounded(cmd_files.get("GITHUB_OUTPUT") or "")
+            step_outputs, outputs_overflowed = bounded_file_outputs(cmd_files.get("GITHUB_OUTPUT") or "")
+            if outputs_overflowed:
+                raw_out += STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC
+                if exit_code == 0 and signal_num is None and not was_cancelled:
+                    exit_code = 1
             for p_line in (cmd_files.get("GITHUB_PATH") or "").splitlines():
                 p_line = p_line.strip()
                 if p_line and "\0" not in p_line:

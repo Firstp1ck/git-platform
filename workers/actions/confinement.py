@@ -25,6 +25,13 @@ LDD_BIN = "/usr/bin/ldd"
 
 MAX_STEP_OUTPUT_BYTES = 512 * 1024
 MAX_CMD_FILE_BYTES = 64 * 1024
+# GITHUB_OUTPUT gets its own whole-file budget so a value can reach the parser's 64 KiB value limit
+# with its framing and siblings intact. A larger file is discarded whole rather than cut, because a
+# cut would clip a key or value without the parser's marker.
+MAX_OUTPUT_FILE_BYTES = 128 * 1024
+OUTPUT_FILE_OVERFLOW_DIAGNOSTIC = (
+    f"\n[GITHUB_OUTPUT exceeded {MAX_OUTPUT_FILE_BYTES} bytes; this step's file outputs were discarded]\n"
+)
 MAX_TMPFS_BYTES = 256 * 1024 * 1024
 CMD_TMPFS_BYTES = 1024 * 1024
 
@@ -396,8 +403,10 @@ _NS_READ_CMD_FILES_PY = """
 import json, os, stat, sys
 cmd_dir = sys.argv[1]
 max_bytes = int(sys.argv[2])
+output_max_bytes = int(sys.argv[3])
 names = (("GITHUB_ENV", "env"), ("GITHUB_OUTPUT", "output"), ("GITHUB_PATH", "path"), ("GITHUB_STEP_SUMMARY", "summary"), ("GITHUB_STATE", "state"))
 out = {}
+overflow = []
 try:
     dir_fd = os.open(cmd_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
 except OSError:
@@ -415,20 +424,27 @@ try:
         try:
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == euid:
+                whole = key == "GITHUB_OUTPUT"
+                limit = output_max_bytes if whole else max_bytes
                 chunks = []
-                rem = max_bytes
+                rem = limit + 1 if whole else limit
                 while rem > 0:
                     ch = os.read(fd, min(8192, rem))
                     if not ch:
                         break
                     chunks.append(ch)
                     rem -= len(ch)
-                val = b"".join(chunks).decode("utf-8", errors="replace")
+                data = b"".join(chunks)
+                if whole and len(data) > limit:
+                    overflow.append(key)
+                    data = b""
+                val = data.decode("utf-8", errors="replace")
         finally:
             os.close(fd)
         out[key] = val
 finally:
     os.close(dir_fd)
+out["_overflow"] = overflow
 print(json.dumps(out))
 """
 
@@ -1190,6 +1206,7 @@ class IsolatedJobWorkspace:
             "GITHUB_STEP_SUMMARY": "",
             "GITHUB_STATE": "",
         }
+        output_overflow = False
         if self._holder_proc.poll() is None:
             read_res = subprocess.run(
                 [
@@ -1204,6 +1221,7 @@ class IsolatedJobWorkspace:
                     _NS_READ_CMD_FILES_PY,
                     str(step_cmd_dir),
                     str(MAX_CMD_FILE_BYTES),
+                    str(MAX_OUTPUT_FILE_BYTES),
                 ],
                 capture_output=True,
                 text=True,
@@ -1217,8 +1235,15 @@ class IsolatedJobWorkspace:
                         for k in parsed_files:
                             if isinstance(loaded.get(k), str):
                                 parsed_files[k] = loaded[k]
+                        output_overflow = loaded.get("_overflow") == ["GITHUB_OUTPUT"]
                 except json.JSONDecodeError:
                     pass
+        if output_overflow:
+            parsed_files["GITHUB_OUTPUT"] = ""
+            out_text += OUTPUT_FILE_OVERFLOW_DIAGNOSTIC
+            # An earlier failure, a timeout or a cancellation keeps its own result.
+            if exit_code == 0 and signal_num is None and not self._cancelled.is_set():
+                exit_code = 1
 
         return exit_code, signal_num, out_text, parsed_files, self._cancelled.is_set()
 
