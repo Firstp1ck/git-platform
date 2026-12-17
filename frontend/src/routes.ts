@@ -43,6 +43,12 @@ export function returnTarget(search: string) {
     )
   )
     return path;
+  const caches = /^\/repos\/(\d+)\/actions\/caches$/.exec(path);
+  if (caches) {
+    const before = cacheCursor(next.slice(raw.length));
+    if (!validLogId(caches[1]!) || before === undefined) return "/";
+    return path + (before ? "?before=" + before : "");
+  }
   const promotion = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/artifacts\/(\d+)\/promote$/.exec(path);
   if (promotion) return promotion.slice(1).every(validLogId) ? target : "/";
   const log = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/jobs\/(\d+)\/logs$/.exec(path);
@@ -94,6 +100,14 @@ export function pageLink(
   if (value) next.set(field, String(value));
   else next.delete(field);
   return path + (next.size ? "?" + next : "");
+}
+
+/** null is the newest page. An invalid query must never silently open it. */
+export function cacheCursor(search: string) {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  const value = params.get("before");
+  return params.size === 1 && value && validLogId(value) ? value : undefined;
 }
 
 export function validLogId(value: string) {
