@@ -89,9 +89,10 @@ def double_bundle(kind):
 def zip_entries(data):
     """{name: bytes} of a ZIP archive read with Python's own reader, never the doubles' code."""
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        return {
-            info.filename: archive.read(info) for info in archive.infolist() if not info.is_dir()
-        }
+        assert archive.namelist() == ["color"], (
+            "sent archive entries must be exactly one color file"
+        )
+        return {"color": archive.read("color")}
 
 
 def load_expected():
@@ -219,12 +220,13 @@ def check_graph(evidence, expected):
     for k in consumers:
         assert jobs[k]["started_at"] >= last_producer, f"{k} started before every producer finished"
     # What the server showed each time a consumer was claimed: every producer already succeeded.
-    for k, seen in evidence["seen_at_claim"].items():
-        if k in consumers:
-            states = {p: seen.get(p) for p in producers}
-            assert all(s == "succeeded" for s in states.values()), (
-                f"{k} was claimed while producers were {states}"
-            )
+    for k in consumers:
+        assert k in evidence["seen_at_claim"], f"missing producer states at {k} claim"
+        seen = evidence["seen_at_claim"][k]
+        states = {p: seen.get(p) for p in producers}
+        assert all(s == "succeeded" for s in states.values()), (
+            f"{k} was claimed while producers were {states}"
+        )
 
 
 def check_transfers(evidence, expected):
@@ -300,8 +302,8 @@ def check_transfers(evidence, expected):
         )
 
 
-def evidence_summary(evidence):
-    """Digests, sizes, order and times only: no file bodies, tokens or log text."""
+def evidence_summary(evidence, double_digests):
+    """Record which local fixtures ran, without file bodies, tokens or log text."""
 
     def files(snapshot):
         if "error" in snapshot:
@@ -312,6 +314,11 @@ def evidence_summary(evidence):
         }
 
     return {
+        "workflow_sha256": WORKFLOW_SHA256,
+        "upstream_actions_executed": False,
+        "local_test_double_sha256": {
+            ref: double_digests[kind] for kind, ref in DOUBLE_REFS.items()
+        },
         "claim_order": evidence["claim_order"],
         "later_poll": evidence["later_poll"] is not None,
         "runs_in_repository": evidence["runs_in_repository"],
@@ -619,7 +626,10 @@ class SharedMatrixSchedulerArtifactTests(m2.ActionsM2EndToEndLinuxSupervisorTest
                 "bundles": {k: base64.b64encode(v).decode() for k, v in self.bundles.items()},
             },
         )
-        self.bundle_digests = {kind: seeded[kind]["content_sha256"] for kind in DOUBLE_REFS}
+        self.bundle_digests = {kind: sha256(data) for kind, data in self.bundles.items()}
+        self.assertEqual(
+            {kind: row["content_sha256"] for kind, row in seeded.items()}, self.bundle_digests
+        )
 
         work_parent = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git(work_parent, "clone", str(self.root / "repos" / f"{self.repo_id}.git"), "work")
@@ -833,11 +843,6 @@ class SharedMatrixSchedulerArtifactTests(m2.ActionsM2EndToEndLinuxSupervisorTest
             self.assertEqual(used, {self.bundle_digests[kind]}, f"{ref} ran other bytes")
 
         evidence = self.build_evidence(run_id, claimed, order, seen_at_claim, later)
-        summary_path = os.environ.get("GP_SHARED_MATRIX_EVIDENCE")
-        if summary_path:
-            Path(summary_path).write_text(
-                json.dumps(evidence_summary(evidence), indent=2, sort_keys=True) + "\n"
-            )
         check_evidence(evidence, self.expected)
 
         code, detail = self._get(f"{self.actions_url}/runs/{run_id}")
@@ -865,8 +870,14 @@ class SharedMatrixSchedulerArtifactTests(m2.ActionsM2EndToEndLinuxSupervisorTest
             text = "".join(c["content"] for c in logs["chunks"])
             self.assertIn(self.expected["cells"][cell]["workspace"]["color"].decode(), text)
 
-
-# --- Negative controls for the evidence checks -----------------------------------------------------
+        summary_path = os.environ.get("GP_SHARED_MATRIX_EVIDENCE")
+        if summary_path:
+            Path(summary_path).write_text(
+                json.dumps(
+                    evidence_summary(evidence, self.bundle_digests), indent=2, sort_keys=True
+                )
+                + "\n"
+            )
 
 
 class SharedMatrixEvidenceControls(unittest.TestCase):
@@ -1043,6 +1054,9 @@ class SharedMatrixEvidenceControls(unittest.TestCase):
         def claimed_while_running(r):
             r["seen_at_claim"][blue_in][red_out] = "running"
 
+        def missing_states(r):
+            del r["seen_at_claim"][blue_in]
+
         def producer_before_definition(r):
             self.job(r, red_out)["started_at"] = self.job(r, "define-matrix")["finished_at"] - 1
 
@@ -1051,6 +1065,7 @@ class SharedMatrixEvidenceControls(unittest.TestCase):
             (early_claim, "claims"),
             (claimed_while_running, "claimed while producers"),
             (producer_before_definition, "before define-matrix finished"),
+            (missing_states, "missing producer states"),
         ):
             with self.subTest(change=change.__name__):
                 self.assertRefused(change, fragment)
@@ -1088,6 +1103,21 @@ class SharedMatrixEvidenceControls(unittest.TestCase):
                 zf.writestr("extra", b"x")
             r["workspaces"][red_out]["before-removal"][f"{COPY_DIR}/upload.zip"] = buf.getvalue()
 
+        def extra_directory(r):
+            # Keep all transfer evidence consistent so only the archive member check can fail.
+            row = artifact(r, "red")
+            buf = io.BytesIO(row["stored"])
+            with zipfile.ZipFile(buf, "a") as zf:
+                zf.writestr("extra/", b"")
+            data = buf.getvalue()
+            digest = sha256(data)
+            row.update(
+                stored=data, size=len(data), sha256=digest, reported_digest=f"sha256:{digest}"
+            )
+            r["workspaces"][red_out]["before-removal"][f"{COPY_DIR}/upload.zip"] = data
+            for snapshot in r["workspaces"][red_in].values():
+                snapshot[f"{COPY_DIR}/download.zip"] = data
+
         def producer_wrote_other_color(r):
             r["workspaces"][red_out]["after-step-1"]["color"] = b"blue\n"
 
@@ -1102,6 +1132,7 @@ class SharedMatrixEvidenceControls(unittest.TestCase):
             (wrong_owner, "belongs to"),
             (repeated_digest, "digests repeat"),
             (extra_entry, "sent archive entries"),
+            (extra_directory, "sent archive entries"),
             (producer_wrote_other_color, "after step 1"),
             (upload_after_job, "outside its producer's permit"),
         ):
