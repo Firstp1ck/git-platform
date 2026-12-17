@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import gp_actions_artifacts
 import gp_actions_caches
 import gp_actions_control
+import gp_actions_deployments as deployments
 import gp_actions_environments as environments
 import gp_actions_inspect
 import gp_actions_logs
@@ -143,6 +144,8 @@ def endpoint(args):
     root = f"/api/v1/repos/{args.id}/actions"
     if args.action.startswith("actions_secret_"):
         return secrets.endpoint(args, root)
+    if args.action.startswith("actions_deployment_"):
+        return deployments.endpoint(args, root)
     if args.action.startswith("actions_environment_"):
         return environments.endpoint(args, root)
     if args.action.startswith("actions_variable_"):
@@ -695,6 +698,8 @@ def validate(args, data):
     try:
         if args.action.startswith("actions_secret_"):
             return secrets.validate(args, data)
+        if args.action.startswith("actions_deployment_"):
+            return deployments.validate(args, data)
         if args.action.startswith("actions_environment_"):
             return environments.validate(args, data)
         if args.action.startswith("actions_variable_"):
@@ -765,6 +770,13 @@ def problem_hint(args, status, code):
         return ""
     if args.action.startswith("actions_cache_"):
         return gp_actions_caches.hint(args, status, code)
+    if args.action.startswith("actions_deployment_"):
+        if status == 404:
+            return (
+                " Check repository access and deployment ID."
+                " Older servers may not support deployment history."
+            )
+        return " Deployment history requires repository membership." if status == 403 else ""
     workflow = command(args, "actions workflow")
     if args.action == "actions_artifact_promote":
         return gp_actions_artifacts.promotion_hint(args, status, code)
@@ -1269,6 +1281,8 @@ def written_block(args, data):
 def human(args, data):
     if args.action.startswith("actions_secret_"):
         return secrets.human(args, data)
+    if args.action.startswith("actions_deployment_"):
+        return deployments.human(args, data)
     if args.action.startswith("actions_environment_"):
         return environments.human(args, data)
     if args.action.startswith("actions_variable_"):
