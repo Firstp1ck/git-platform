@@ -168,6 +168,18 @@ class SourceGrantTests(SourceApprovalCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_absent_wsgi_content_length_on_bodyless_requests(self):
+        self.ready()
+        for path in (self.archive, self.discovery):
+            with self.subTest(path=path):
+                response = self.client.get(path, CONTENT_LENGTH="", **self.headers)
+                self.assertEqual(response.status_code, 200)
+                self.refused(self.client.get(path, CONTENT_LENGTH="", **self.auth), 401)
+                self.refused(self.client.get(path, CONTENT_LENGTH="1", **self.headers), 400)
+                self.refused(
+                    self.client.get(path, HTTP_TRANSFER_ENCODING="chunked", **self.headers), 400
+                )
+
     def test_exact_routes_and_credential_separation(self):
         self.ready()
         for header in (

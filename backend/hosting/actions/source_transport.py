@@ -27,7 +27,8 @@ def _validate(request, number, method, query="", *, allow_body=False):
     ):
         raise missing()
     if not allow_body and (
-        request.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in request.headers
+        request.headers.get("Content-Length", "") not in ("", "0")
+        or "Transfer-Encoding" in request.headers
     ):
         raise invalid()
 
