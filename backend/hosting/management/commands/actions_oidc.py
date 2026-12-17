@@ -17,17 +17,40 @@ from hosting.actions import keyfile, oidc
 from hosting.errors import Problem
 
 
-class Command(BaseCommand):
-    help = "Report (status) or rotate (add, activate, remove) Actions OIDC signing keys."
+class KeyRingCommand(BaseCommand):
+    """Report on and rotate one operator signing key file. Subclasses name the file's setting,
+    environment variable and label, and how the server loads it."""
+
+    setting = "ACTIONS_OIDC_KEYS"
+    variable = "GIT_PLATFORM_ACTIONS_OIDC_KEYS"
+    label = "OIDC key file"
+    actions = ("status", "add", "activate", "remove")
+
+    def problem(self, detail):
+        return oidc.key_file_problem(detail)
+
+    def load(self):
+        """The keys after every check the server applies; CommandError otherwise."""
+        try:
+            return oidc.load_keys()
+        except Problem as problem:
+            raise CommandError(problem.detail) from None
+
+    def check_file(self):
+        """The checks a change needs before it rewrites the file."""
+        self.load()
+
+    def configured(self):
+        return getattr(settings, self.setting)
 
     def add_arguments(self, parser):
-        parser.add_argument("action", choices=("status", "add", "activate", "remove"))
+        parser.add_argument("action", choices=self.actions)
         parser.add_argument("kid", nargs="?", help="Key ID: 1 to 32 of a-z, 0-9 and -.")
 
     def handle(self, *args, **options):
         action, kid = options["action"], options["kid"]
         if action == "status":
-            keys = self._load()
+            keys = self.load()
             summary = {
                 "active": keys.active,
                 "keys": [{"kid": k, "thumbprint": oidc.thumbprint(keys.keys[k])} for k in sorted(keys.keys)],
@@ -36,10 +59,10 @@ class Command(BaseCommand):
             return
         if not kid or not keyfile.KEY_ID.match(kid):
             raise CommandError("Give a key ID of 1 to 32 of a-z, 0-9 and -.")
-        if not settings.ACTIONS_OIDC_KEYS:
-            raise CommandError("Set GIT_PLATFORM_ACTIONS_OIDC_KEYS to the key file path first.")
+        if not self.configured():
+            raise CommandError(f"Set {self.variable} to the key file path first.")
         try:
-            path = keyfile.checked_path(settings.ACTIONS_OIDC_KEYS, "OIDC key file", oidc.key_file_problem)
+            path = keyfile.checked_path(self.configured(), self.label, self.problem)
         except Problem as problem:
             raise CommandError(problem.detail) from None
         try:
@@ -47,7 +70,7 @@ class Command(BaseCommand):
                 result = self._change(path, action, kid)
         except TimeoutError:
             raise CommandError(
-                f"Another actions_oidc command held the key file lock for {keyfile.LOCK_SECONDS:g} "
+                f"Another {self.command_name} command held the key file lock for {keyfile.LOCK_SECONDS:g} "
                 "seconds; try again once it has finished."
             ) from None
         except keyfile.WriteError as error:
@@ -84,18 +107,18 @@ class Command(BaseCommand):
         keyfile.write(path, active, entries)
         return {action if action != "add" else "added": kid, "active": active}
 
-    def _load(self):
+    def _entries(self):
+        """The current file's PEM entries, after the same checks the server applies."""
+        self.check_file()
         try:
-            return oidc.load_keys()
+            return keyfile.read(self.configured(), self.label, self.problem, max_keys=oidc.MAX_KEYS)
         except Problem as problem:
             raise CommandError(problem.detail) from None
 
-    def _entries(self):
-        """The current file's PEM entries, after the same checks the server applies."""
-        self._load()
-        try:
-            return keyfile.read(
-                settings.ACTIONS_OIDC_KEYS, "OIDC key file", oidc.key_file_problem, max_keys=oidc.MAX_KEYS
-            )
-        except Problem as problem:
-            raise CommandError(problem.detail) from None
+    @property
+    def command_name(self):
+        return self.__module__.rsplit(".", 1)[-1]
+
+
+class Command(KeyRingCommand):
+    help = "Report (status) or rotate (add, activate, remove) Actions OIDC signing keys."

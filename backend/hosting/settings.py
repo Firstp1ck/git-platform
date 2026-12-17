@@ -114,6 +114,9 @@ ACTIONS_SECRET_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_SECRET_KEYS", "")
 # The OIDC signing key file follows the same rules: outside DATA, read on each use, and a missing
 # or bad file disables job identity tokens instead of the server.
 ACTIONS_OIDC_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_OIDC_KEYS", "")
+# Deployment proofs (M7f3) use their own key file under the same rules, never the OIDC keys, so a
+# receiver can never take a job's identity token for a proof the platform signed.
+ACTIONS_DEPLOYMENT_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_DEPLOYMENT_KEYS", "")
 # Audiences a job may request besides its owner's default, as a comma-separated list such as
 # "sts.amazonaws.com,https://deploy.example". Anything else is refused.
 ACTIONS_OIDC_AUDIENCES = frozenset(

@@ -1,6 +1,8 @@
 """One pinned HTTPS exchange. No resolver, redirects, proxies or response storage.
 
-`send` POSTs a signed body and reads only the status. `query` GETs a signed ledger entry
+`send` POSTs a signed body and reads only the status. A deployment request to a destination that
+opted in to deployment proofs (M7f3) carries its proof in one `X-GP-Deployment-Proof` header
+beside the HMAC; webhook deliveries and ledger queries never do. `query` GETs a signed ledger entry
 (deployment receivers, M7f2) and reads at most QUERY_BODY_LIMIT bytes of a 200 response body,
 which the caller parses and discards.
 """
@@ -14,6 +16,8 @@ import time
 ATTEMPT_SECONDS = 10
 HEADER_LIMIT = 32 * 1024
 QUERY_BODY_LIMIT = 1024
+PROOF_HEADER = "X-GP-Deployment-Proof"
+COMPACT_JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\Z")
 
 
 def signed_headers(key, delivery, body, timestamp):
@@ -25,13 +29,17 @@ def signed_headers(key, delivery, body, timestamp):
     }
 
 
-def _message(method, target, path, delivery, body):
+def _message(method, target, path, delivery, body, proof=None):
+    if proof is not None and not COMPACT_JWT.match(proof):
+        # Never let a malformed value split or add a header line.
+        raise ValueError("malformed deployment proof")
     headers = {
         "Host": target.host,
         **({"Content-Type": "application/json"} if method == "POST" else {}),
         "Content-Length": str(len(body)),
         "Connection": "close",
         **signed_headers(target.key, delivery, body, int(time.time())),
+        **({PROOF_HEADER: proof} if proof is not None else {}),
     }
     lines = [
         f"{method} {path} HTTP/1.1",
@@ -43,7 +51,9 @@ def _message(method, target, path, delivery, body):
 
 
 def request(target, row):
-    return _message("POST", target, target.path, row.delivery, row.body.encode())
+    # Webhook delivery rows have no proof; a deployment `Outgoing` holds one only when opted in.
+    proof = getattr(row, "proof", None)
+    return _message("POST", target, target.path, row.delivery, row.body.encode(), proof)
 
 
 def query_request(target, delivery):

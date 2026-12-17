@@ -29,6 +29,13 @@ class Destination:
     path: str = field(repr=False)
     key: bytes = field(repr=False)
     manifest: dict | None = None
+    # Only an explicit `"deployment_proof": true` opts in; the field is part of the revision.
+    deployment_proof: bool = False
+
+    @property
+    def url(self):
+        """The exact HTTPS URL of deployment POSTs, the audience of their proofs."""
+        return f"https://{self.host}{self.path}"
 
     @property
     def approval(self):
@@ -106,7 +113,7 @@ def validate_manifest(data, delivery_path):
 
 def parse(row):
     required = {"name", "generation", "host", "port", "address", "path", "key"}
-    if not isinstance(row, dict) or row.keys() - {"manifest"} != required:
+    if not isinstance(row, dict) or row.keys() - {"manifest", "deployment_proof"} != required:
         raise ValueError
     name, generation, host, port, address, path, key = (
         row[k] for k in ("name", "generation", "host", "port", "address", "path", "key")
@@ -128,12 +135,22 @@ def parse(row):
         raise ValueError
     if "manifest" in row:
         validate_manifest(row["manifest"], path)
+    if "deployment_proof" in row and type(row["deployment_proof"]) is not bool:
+        raise ValueError
     encoded = json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
     revision = hmac.new(
         settings.SECRET_KEY.encode(), b"gp-destination-v1." + encoded, "sha256"
     ).hexdigest()
     return Destination(
-        name, generation, host, revision, address, path, bytes.fromhex(key), row.get("manifest")
+        name,
+        generation,
+        host,
+        revision,
+        address,
+        path,
+        bytes.fromhex(key),
+        row.get("manifest"),
+        row.get("deployment_proof") is True,
     )
 
 
