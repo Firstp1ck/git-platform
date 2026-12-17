@@ -109,6 +109,7 @@ class Running:
         self.runtime_token = permit.json()["grants"]["runtime_token"]
         self.github_token = permit.json()["grants"]["github_token"]
         self.transfer_token = permit.json()["grants"]["transfer_token"]
+        self.oidc_token = permit.json()["grants"].get("oidc_token")
         self.observe("launch_ack", {"permit_id": permit.json()["permit_id"]})
         self.job.refresh_from_db()
         case.assertEqual(self.job.status, "running")
