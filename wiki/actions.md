@@ -58,11 +58,21 @@ Use **Add input** for each value you want to supply. Copy the input names from t
 
 Select **Review run**, check the policy, commit and inputs, then select **Start run**. If the reply is lost, keep the page open and select **Retry run request**. The page resends the same request ID, commit and inputs. Starting a fresh request could create another run.
 
-The receipt shows the run ID and status at admission. The server records it before creating jobs. For current progress, [inspect the run and jobs with gp](../cli/README.md#inspect-yaml-actions-runs) or use `GET /api/v1/repos/{id}/actions/runs/{run_id}`. You can also [dispatch from gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow).
+The receipt shows the run ID and status at admission, before the server creates jobs. Select **View Actions run** for current progress. You can also [dispatch from gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow).
+
+### Inspect a workflow run
+
+Repository members can open **Actions runs** from **Actions** or **Runs**. Choose a run number to see its commit, policy revision and attempt history. Use **Refresh run** to check for changes. For the CLI or API, use the ID beside the run number with [gp actions run show](../cli/README.md#inspect-yaml-actions-runs) or `GET /api/v1/repos/{id}/actions/runs/{run_id}`.
+
+The latest attempt shows jobs and matrix cells. Expand **Steps** to see the recorded results and durations. The page shows counts for inputs and step outputs and hides their values. **Reused** identifies a job kept from an earlier attempt. Its steps and logs belong to the original job.
+
+For a job waiting on an environment, check the review status, wait timer and expiry. If the review list is unavailable or belongs to a different attempt, refresh the run. A missing review alone does not establish approval.
 
 After cleanup and final checks, members can [read and search published logs](../cli/README.md#read-and-search-yaml-actions-logs). Use `gp actions run logs ID RUN --job ROW_ID --find TEXT` with the job row ID from the latest attempt. Omit `--job` to read its first job.
 
 Writers can [cancel or rerun a workflow with gp](../cli/README.md#cancel-or-rerun-a-yaml-actions-run). For a partial rerun, use workflow job keys such as `build` or `call/test`. If a reply is lost, retry with the original request ID and the same selection in the same order.
+
+### Workflow and run API
 
 - `POST /api/v1/repos/{id}/actions/validate` takes `path` and `ref` (branch name, full ref, or 40-character commit OID). It reads the commit snapshot outside SQL under the repository lock and returns the validation status, diagnostics, triggers, runner pools, limits, approval fingerprint, and changed pins compared with the current policy. It writes nothing.
 - `POST /api/v1/repos/{id}/actions/approve` takes `path`, `ref`, `version` (expected current version, `0` for the first approval), and a UUID `request_id`. It refuses invalid or unsupported workflows and appends an immutable `ActionPolicy` version when the version matches. Repeating the same `request_id` with identical inputs returns the saved response; reusing it with different inputs returns `409 request_id_conflict`.
