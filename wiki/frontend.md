@@ -91,6 +91,16 @@ it against new code. If the comparison becomes unavailable, keep Discussion
 readable and disable posting until the comparison can be loaded. If the
 repository itself becomes inaccessible, clear the private view and draft.
 
+## Reviewing Actions policies
+
+Repository members can open [Actions](actions.md#policy-and-approval-contract)
+from the repository navigation or **Runs**. Owners can also follow **View
+Actions policies** in **Automation settings**. The list at `/repos/{id}/actions`
+shows the latest policy for each workflow path. Share the revision link at
+`/repos/{id}/actions/{policyId}` to show someone exactly what was approved
+or disabled. After following a link in **Version history**, use Back to
+return to the same page of revisions.
+
 ## Visual direction
 
 Carry the two line-number columns into the patch heading as fine tracks

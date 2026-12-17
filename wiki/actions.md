@@ -28,6 +28,10 @@ Redistribution of third-party actions, Node runtimes, and guest images remains d
 
 ## Policy and approval contract
 
+Repository members can open **Actions** in the repository navigation or under **More** on smaller screens. The list shows the latest policy for each YAML workflow, including disabled policies. Choose a workflow path to inspect the recorded commit, approval fingerprint, permissions and dependencies. **Version history** opens earlier revisions. An earlier approval stays in the history even if the owner later disabled the workflow.
+
+Approval records what the owner reviewed. A run still needs an eligible runner and execution enabled on the server. If the server lacks the Actions routes, you can still use **Runs** for native workflows.
+
 Use [`gp actions workflow`](../cli/README.md#inspect-yaml-actions-workflows) to inspect policies, their history and the jobs a branch requires. A policy ID selects one revision. The [shared examples](fixtures/actions.json) show the response fields.
 
 Only an unrestricted, active repository owner can validate, approve, or disable an Actions policy. Scoped repository tokens, collaborators, and visitors are refused.
