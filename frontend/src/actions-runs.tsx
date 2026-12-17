@@ -25,6 +25,7 @@ import {
 import { StepAnnotations } from "./actions-annotations";
 import { RunControl } from "./actions-run-control";
 import { DependencyGraph } from "./actions-graph";
+import { RunArtifacts } from "./actions-artifacts";
 import { Refresh } from "./actions";
 import { cursor, signIn } from "./routes";
 import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
@@ -232,7 +233,7 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
       {item && <Summary item={item} root={root} />}
       {user && repo.role !== "visitor" && repo.can_push && (
         <RunControl
-          key={user}
+          key={"control:" + user}
           user={user}
           api={api}
           item={result.error || result.refreshing ? undefined : item}
@@ -245,6 +246,12 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
           item={result.error || result.refreshing ? undefined : item}
         />
       )}
+      {user &&
+        repo.role !== "visitor" &&
+        !checking &&
+        item &&
+        !result.error &&
+        !result.refreshing && <RunArtifacts key={"artifacts:" + user} api={api} run={item} />}
       {!item ? (
         result.data ? (
           <p role="alert">The server returned a different run. Nothing is shown.</p>

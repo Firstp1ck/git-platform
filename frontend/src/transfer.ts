@@ -79,7 +79,11 @@ async function bounded(response: Response, limit: number) {
   }
 }
 
-export async function verify(response: Response, file: FileInfo, verifying: () => void) {
+export async function verify(
+  response: Response,
+  file: Pick<FileInfo, "size" | "sha256">,
+  verifying: () => void,
+) {
   if (
     !response.ok ||
     response.status !== 200 ||
@@ -131,7 +135,7 @@ export async function sendFile(path: string, upload: Upload, csrf: string, signa
 
 export async function receive(
   path: string,
-  file: FileInfo,
+  file: Pick<FileInfo, "size" | "sha256">,
   signal: AbortSignal,
   verifying: () => void,
 ) {
