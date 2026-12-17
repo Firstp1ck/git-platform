@@ -1,0 +1,48 @@
+{
+  "environment_set": { "name": "production", "version": 4 },
+  "environment_show": {
+    "name": "production",
+    "version": 4,
+    "reviewers": ["alex", "lab"],
+    "wait_timer": 17,
+    "branch_policy": "selected",
+    "patterns": ["branch:main", "tag:v*"],
+    "receiver": "builds",
+    "updated_by": "lab",
+    "updated_at": "2026-12-17T08:02:00Z"
+  },
+  "environment_deleted": { "name": "production", "deleted": true },
+  "secret_set": { "name": "DEPLOY", "version": 2 },
+  "secret_list": {
+    "items": [
+      {
+        "name": "DEPLOY",
+        "version": 2,
+        "created_at": "2026-12-17T08:00:00Z",
+        "updated_at": "2026-12-17T08:00:00Z",
+        "updated_by": "lab"
+      }
+    ]
+  },
+  "secret_deleted": { "name": "DEPLOY", "deleted": true },
+  "environment_secret_set": { "environment": "production", "name": "DEPLOY", "version": 3 },
+  "environment_secret_list": {
+    "environment": "production",
+    "version": 4,
+    "items": [
+      {
+        "name": "DEPLOY",
+        "version": 3,
+        "created_at": "2026-12-17T08:01:00Z",
+        "updated_at": "2026-12-17T08:01:00Z",
+        "updated_by": "lab"
+      }
+    ]
+  },
+  "environment_secret_deleted": {
+    "environment": "production",
+    "name": "DEPLOY",
+    "version": 6,
+    "deleted": true
+  }
+}
