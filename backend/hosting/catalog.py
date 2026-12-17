@@ -362,6 +362,12 @@ def operations():
     yield get(ACTIONS, "member", response="items")
     yield post(ACTIONS + "/validate", "owner", "path", "ref", replay="none")
     yield post(ACTIONS + "/approve", "owner", "path", "ref", "version")
+    sources = ACTIONS + "/source-approvals"
+    pins = ("policy", "source_commit", "workflow_commit", "fingerprint")
+    yield page(sources, "owner")
+    yield post(sources, "owner", "consumer_repo", *pins)
+    yield post(sources + "/{approval_id}/accept", "owner", "source_repo", *pins)
+    yield post(sources + "/{approval_id}/revoke", "owner")
     yield page(ACTIONS + "/events", "member")
     yield page(ACTIONS + "/caches", "member")
     yield get(ACTIONS + "/caches/usage", "member")

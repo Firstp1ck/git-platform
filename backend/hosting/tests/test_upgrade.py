@@ -1685,3 +1685,50 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(dict(db.execute(triggers)), before)
             self.migrate("hosting", "0050")
             self.assertEqual(dict(db.execute(triggers)), after)
+
+    def test_actions_source_approvals_preserve_triggers_and_refuse_history_loss(self):
+        triggers = "SELECT name, sql FROM sqlite_master WHERE type='trigger' ORDER BY name"
+        self.migrate("hosting", "0050")
+        with closing(sqlite3.connect(self.database)) as db:
+            before = dict(db.execute(triggers))
+            self.migrate("hosting", "0051")
+            after = dict(db.execute(triggers))
+            self.assertEqual({k: v for k, v in after.items() if k in before}, before)
+            self.assertEqual(
+                set(after) - set(before),
+                {"action_source_insert", "action_source_update", "action_source_delete"},
+            )
+            self.migrate("hosting", "0050")
+            self.assertEqual(dict(db.execute(triggers)), before)
+            self.assertIsNone(db.execute(
+                "SELECT name FROM sqlite_master WHERE name='hosting_actionsourceapproval'"
+            ).fetchone())
+            self.migrate("hosting", "0051")
+            self.assertEqual(dict(db.execute(triggers)), after)
+            db.executescript(
+                """
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1),(2,1,'two',1,'private',1);
+                """
+            )
+            store_unguarded(db, {
+                "hosting_actiondefinition": {},
+                "hosting_actionpolicy": {"enabled": 1},
+            })
+            db.execute(
+                """INSERT INTO hosting_actionsourceapproval
+                   (source_repo_id,consumer_repo_id,source_owner_id,consumer_owner_id,
+                    source_visibility_version,consumer_visibility_version,source_mode_version,
+                    consumer_mode_version,policy_id,source_commit,offered_at)
+                   VALUES(2,1,1,1,1,1,1,1,1,?,CURRENT_TIMESTAMP)""",
+                ("a" * 40,),
+            )
+            db.commit()
+            saved = list(db.iterdump())
+            result = self.migrate("hosting", "0050", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0051_actions_source_approvals", result.stderr)
+            self.assertEqual(list(db.iterdump()), saved)

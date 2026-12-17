@@ -65,6 +65,7 @@ AUTO = REPO + "/automation"
 FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
 ACTIONS = REPO + "/actions"
+ACTION_SOURCE = ACTIONS + rf"/source-approvals/(?P<approval_id>{ID})"
 ACTION_POLICY = ACTIONS + rf"/(?P<policy_id>{ID})"
 ACTION_RUN = ACTIONS + rf"/runs/(?P<run_id>{ID})"
 ACTION_VARIABLE = ACTIONS + rf"/variables/(?P<name>{actions_variables.ROUTE_NAME})"
@@ -155,6 +156,9 @@ urlpatterns = [
     path("api/v1/actions/supervisor/claims/<str:claim_id>/heartbeat", actions.supervisor_heartbeat),
     path("api/v1/actions/supervisor/claims/<str:claim_id>/observe", actions.supervisor_observe),
     re_path(ACTIONS + r"\Z", actions.collection),
+    re_path(ACTIONS + r"/source-approvals\Z", actions.sources),
+    re_path(ACTION_SOURCE + r"/accept\Z", actions.source_accept),
+    re_path(ACTION_SOURCE + r"/revoke\Z", actions.source_revoke),
     re_path(ACTIONS + r"/validate\Z", actions.validate),
     re_path(ACTIONS + r"/approve\Z", actions.approve),
     re_path(ACTIONS + r"/events\Z", actions.repo_events),

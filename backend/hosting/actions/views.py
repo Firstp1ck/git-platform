@@ -30,6 +30,7 @@ from . import (
     run_graph,
     scheduler,
     secret_store,
+    source_approvals,
     validator,
     variables,
     workers,
@@ -51,6 +52,26 @@ def collection(request, repo):
             for row in definitions.latest(repo).order_by("path")
         ]
     }
+
+
+@endpoint("GET", "POST", admin=True, atomic_read=True)
+def sources(request, repo):
+    if request.method == "GET":
+        return newest(source_approvals.history(repo), cursor(request), source_approvals.serialize)
+    attempt, data = submission(request, "consumer_repo", *source_approvals.PINS)
+    return source_approvals.offer(repo, request.principal, attempt, data)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def source_accept(request, repo, approval_id):
+    attempt, data = submission(request, "source_repo", *source_approvals.PINS)
+    return record(attempt, source_approvals.accept, repo, request.principal, approval_id, data)
+
+
+@endpoint("POST", admin=True, atomic_post=True)
+def source_revoke(request, repo, approval_id):
+    attempt, _ = submission(request)
+    return record(attempt, source_approvals.revoke, repo, request.principal, approval_id)
 
 
 @endpoint("POST", admin=True)
