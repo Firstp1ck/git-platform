@@ -61,15 +61,32 @@ def _current():
     )
 
 
+def matching_agreement(consumer_id, policy_id, source_id, commit):
+    return (
+        _accepted()
+        .filter(
+            consumer_repo_id=consumer_id,
+            policy_id=policy_id,
+            source_repo_id=source_id,
+            source_commit=commit,
+        )
+        .order_by("-pk")
+        .first()
+    )
+
+
 def current_agreement(approval_id):
     """Return fresh accepted consent or None. Call within the job authority snapshot."""
+    return _accepted().filter(pk=approval_id).first()
+
+
+def _accepted():
     return (
         _current()
-        .filter(pk=approval_id, accepted_at__isnull=False)
+        .filter(accepted_at__isnull=False)
         .select_related(
             "source_repo__mode_record", "consumer_repo__mode_record", "policy__definition"
         )
-        .first()
     )
 
 

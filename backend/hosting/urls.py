@@ -29,7 +29,7 @@ from . import (
     transport,
 )
 from .access import SLUG
-from .actions import artifact_rpc, cache_rpc, oidc
+from .actions import artifact_rpc, cache_rpc, oidc, source_transport
 from .actions import compat_api as actions_compat
 from .actions import environments as actions_environments
 from .actions import git_compat as actions_git
@@ -291,6 +291,15 @@ urlpatterns = [
     re_path(
         rf"^git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
         transport.remote,
+    ),
+    re_path(
+        r"^_actions/sources/(?P<source_repo>[1-9][0-9]{0,18})/(?P<source_commit>[0-9a-f]{40})/grant\Z",
+        source_transport.issue,
+    ),
+    re_path(
+        r"^_actions/sources/(?P<approval_id>[1-9][0-9]{0,18})/"
+        r"(?P<endpoint>archive|snapshot\.git/info/refs|snapshot\.git/git-upload-pack)\Z",
+        source_transport.transfer,
     ),
     re_path(
         rf"^_actions/git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
