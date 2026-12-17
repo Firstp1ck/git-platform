@@ -46,6 +46,10 @@ Approval records a policy without starting a run. The server resolves action pin
 
 If the result is unknown, keep the page open and select **Retry approval**. The browser sends the same request ID so the server can return the original receipt without creating another revision. Leaving the page discards the retry. Check the policy list and version history before submitting again, since someone may have changed the policy after the server issued the receipt.
 
+To disable a workflow, find its latest approved version in **Actions** and select **Disable workflow**. Check the path, version, policy ID and commit, then select **Confirm disable**. The server adds a disabled revision and invalidates pending and waiting attempts for that path. To stop a run that already started, use the Actions API to cancel it separately. To enable the workflow again, preview and approve a commit.
+
+If you lose the reply, keep the page open and select **Retry disable**. The retry uses the original policy ID and request ID. For example, if disabling version 1 created version 2 and you approved version 3 in another session before retrying, the receipt still links to version 2. Version 3 stays enabled. Check the policy list for the current version.
+
 The [CLI approval guide](../cli/README.md#review-and-approve-a-yaml-actions-workflow) shows how to preview a branch, approve the exact commit and recover a lost response. Check the report's `status` even when validation exits successfully. The server resolves pins again when you approve, so compare the recorded pins and fingerprint with the preview.
 
 Writers can [dispatch an approved workflow with gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow). The receipt records admission. Use the run ID to read the latest state. Inputs appear in run data, so pass secrets through the secrets service instead.
