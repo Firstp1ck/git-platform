@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { Access, Failure, request } from "./api";
-import { LeaveGuard } from "./ui";
+import type { RunWrite } from "./actions-reviews";
 import { keepsAttempt } from "./action-approval";
 import { words, type Run } from "./action-runs";
 import {
@@ -62,16 +62,26 @@ function Review({ target }: { target: Target }) {
 }
 
 /** The route and writer own recovery. A run refresh may temporarily remove the read document. */
-export function RunControl({ item, api, user }: { item?: Run; api: string; user: string }) {
+export function RunControl({
+  item,
+  api,
+  user,
+  write,
+}: {
+  item?: Run;
+  api: string;
+  user: string;
+  write: RunWrite;
+}) {
   const { checking, csrf, fail, checkPermissions } = useContext(Access);
   const [outcome, setOutcome] = useState<Outcome>();
   const [mode, setMode] = useState<Mode>("full");
   const [keys, setKeys] = useState("");
   const sending = useRef<AbortController | null>(null);
   useEffect(() => () => sending.current?.abort(), []);
-  const locked = outcome?.phase === "pending" || outcome?.phase === "uncertain";
+
   async function send(submission: Submission, retry: boolean) {
-    if (checking || sending.current) return;
+    if (checking || sending.current || !write.start(retry)) return;
     const { target, requestId } = submission;
     const controller = new AbortController();
     sending.current = controller;
@@ -88,12 +98,15 @@ export function RunControl({ item, api, user }: { item?: Run; api: string; user:
       );
       if (controller.signal.aborted) return;
       setOutcome({ ...submission, phase: "done", receipt });
+      write.release();
       checkPermissions?.();
     } catch (error) {
       if (controller.signal.aborted) return;
       if (!(error instanceof Failure)) throw error;
+      const uncertain = keepsAttempt(error, retry);
+      if (!uncertain) write.release();
       setOutcome(
-        keepsAttempt(error, retry)
+        uncertain
           ? { ...submission, phase: "uncertain" }
           : { ...submission, phase: "failed", message: refusal(error) },
       );
@@ -104,10 +117,6 @@ export function RunControl({ item, api, user }: { item?: Run; api: string; user:
   }
   return (
     <>
-      <LeaveGuard
-        active={locked}
-        message="Leaving discards the original request ID. The operation may still finish."
-      />
       {!checking && outcome && (
         <section className="panel pad stack tight" aria-label="Run request">
           {outcome.phase === "failed" ? (
@@ -167,7 +176,7 @@ export function RunControl({ item, api, user }: { item?: Run; api: string; user:
           </span>
         </section>
       )}
-      {!checking && !locked && item?.latest_attempt && (
+      {!checking && !write.locked && item?.latest_attempt && (
         <Editor
           key={item.latest_attempt.id}
           item={item}

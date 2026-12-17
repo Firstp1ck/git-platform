@@ -23,12 +23,13 @@ import {
   type Step,
 } from "./action-runs";
 import { StepAnnotations } from "./actions-annotations";
+import { ReviewDecisions, useRunWrite } from "./actions-reviews";
 import { RunControl } from "./actions-run-control";
 import { DependencyGraph } from "./actions-graph";
 import { RunArtifacts } from "./actions-artifacts";
 import { Refresh } from "./actions";
 import { cursor, signIn } from "./routes";
-import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
+import { LeaveGuard, CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
 import "./actions.css";
 import "./actions-runs.css";
 
@@ -195,10 +196,17 @@ function RunRow({ item, href }: { item: Run; href: string }) {
 }
 
 export function ActionRunPage({ repo }: { repo: Repo }) {
+  const { user } = useContext(Access);
   const { runId } = useParams();
   // Larger IDs would round in JavaScript and could name another run.
   if (!runId || !positiveId.test(runId) || String(Number(runId)) !== runId) return <Missing />;
-  return <RunDetail key={runId} id={runId} repo={repo} />;
+  return (
+    <RunDetail
+      key={JSON.stringify([repo.id, runId, user, repo.role, repo.can_push])}
+      id={runId}
+      repo={repo}
+    />
+  );
 }
 
 function RunDetail({ id, repo }: { id: string; repo: Repo }) {
@@ -209,6 +217,25 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
   const before = cursor(params);
   const result = useRead(checking ? null : api, runDetail, true, null, { version: generation });
   const item = result.data?.id === Number(id) ? result.data : undefined;
+  const write = useRunWrite();
+  const current = checking || result.error || result.refreshing ? undefined : item;
+  const waiting = waitingForReview(current?.latest_attempt ?? null).length > 0;
+  // A review list is read only for a job that waits on one, and is keyed to this attempt.
+  const reviews = useRead(
+    waiting && !checking ? api + "/pending_deployments" : null,
+    pendingReviews,
+    false,
+    String(current?.latest_attempt?.id),
+    { version: generation },
+  );
+  const matched = reviews.data && current ? matchReviews(current, reviews.data) : undefined;
+  const lookup: ReviewLookup = reviews.error
+    ? { kind: "error", error: reviews.error, retry: reviews.retry }
+    : matched === null
+      ? { kind: "stale" }
+      : matched
+        ? { kind: "listed", items: matched }
+        : { kind: "loading" };
   return (
     <div className="automation action-policies action-runs stack">
       <div className="row">
@@ -230,21 +257,19 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
             "This run could not be found. Check the run ID or server support."}
         </Problem>
       )}
+      <LeaveGuard
+        active={write.locked}
+        message="Leaving discards the original request ID. The operation may still finish."
+      />
       {item && <Summary item={item} root={root} />}
       {user && repo.role !== "visitor" && repo.can_push && (
-        <RunControl
-          key={"control:" + user}
-          user={user}
-          api={api}
-          item={result.error || result.refreshing ? undefined : item}
-        />
+        <RunControl write={write} user={user} api={api} item={current} />
       )}
       {user && repo.role !== "visitor" && (
-        <DependencyGraph
-          key={"graph:" + user}
-          api={api}
-          item={result.error || result.refreshing ? undefined : item}
-        />
+        <ReviewDecisions api={api} write={write} run={current} list={reviews.data} />
+      )}
+      {user && repo.role !== "visitor" && (
+        <DependencyGraph key={"graph:" + user} api={api} item={current} />
       )}
       {user &&
         repo.role !== "visitor" &&
@@ -262,7 +287,7 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
         )
       ) : (
         <>
-          {item.latest_attempt && <Jobs item={item} latest={item.latest_attempt} api={api} />}
+          {item.latest_attempt && <Jobs lookup={lookup} latest={item.latest_attempt} api={api} />}
           <History attempts={item.attempts} />
         </>
       )}
@@ -359,26 +384,8 @@ function Summary({ item, root }: { item: Run; root: string }) {
   );
 }
 
-function Jobs({ item, latest, api }: { item: Run; latest: Attempt; api: string }) {
-  const { generation, checking } = useContext(Access);
+function Jobs({ lookup, latest, api }: { lookup: ReviewLookup; latest: Attempt; api: string }) {
   const [params] = useSearchParams();
-  const waiting = waitingForReview(latest).length > 0;
-  // A review list is read only for a job that waits on one, and is keyed to this attempt.
-  const reviews = useRead(
-    waiting && !checking ? api + "/pending_deployments" : null,
-    pendingReviews,
-    false,
-    String(latest.id),
-    { version: generation },
-  );
-  const matched = reviews.data ? matchReviews(item, reviews.data) : undefined;
-  const lookup: ReviewLookup = reviews.error
-    ? { kind: "error", error: reviews.error, retry: reviews.retry }
-    : matched === null
-      ? { kind: "stale" }
-      : matched
-        ? { kind: "listed", items: matched }
-        : { kind: "loading" };
   return (
     <section className="panel pad stack" aria-labelledby="action-run-jobs">
       <h2 id="action-run-jobs">Jobs · attempt {latest.attempt_number}</h2>

@@ -1,0 +1,8 @@
+.review-decision {
+  overflow-wrap: anywhere;
+}
+.review-decision :is(button, textarea, code) {
+  max-width: 100%;
+  min-width: 0;
+  white-space: pre-wrap;
+}
