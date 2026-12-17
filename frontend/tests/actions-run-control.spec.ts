@@ -68,19 +68,26 @@ test("readers can inspect jobs without controls", async ({ page }) => {
 
 test("a writer without a request ID generator can still inspect the run", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
-  let writes = 0;
-  await open(page, path, {
-    [path]: mock(a.run),
-    [path + "/cancel"]: (r) => {
-      writes++;
-      return r.abort();
-    },
+  const errors: Error[] = [];
+  const writes: string[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(request.url());
   });
-  await expect(page.locator(".action-job")).toHaveCount(4);
-  await expect(page.getByText(/HTTPS or on loopback/)).toBeVisible();
-  await expect(button(page, "Cancel run")).toHaveCount(0);
-  await expect(button(page, "Review rerun")).toHaveCount(0);
-  expect(writes).toBe(0);
+  async function expectReadOnly() {
+    await expect(page.locator(".action-job")).toHaveCount(4);
+    await expect(page.getByText(/HTTPS or on loopback/)).toBeVisible();
+    await expect(button(page, "Cancel run")).toHaveCount(0);
+    await expect(button(page, "Review rerun")).toHaveCount(0);
+  }
+  let current: unknown = a.run;
+  await open(page, path, { [path]: (route) => route.fulfill({ json: current }) });
+  await expectReadOnly();
+  current = finished(a.run);
+  await page.reload();
+  await expectReadOnly();
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });
 
 test("ordered partial rerun survives malformed receipt, transient read and throttled replay", async ({
