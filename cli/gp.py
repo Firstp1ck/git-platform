@@ -914,6 +914,13 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    artifacts = actions.add_parser("artifact").add_subparsers(required=True)
+    for name in ("list", "download"):
+        parser = command(artifacts, name, "actions_artifact_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name == "download":
+            parser.add_argument("file_id", type=positive, metavar="ARTIFACT")
+            parser.option("--output", required=True, metavar="PATH")
     runs = actions.add_parser("run").add_subparsers(required=True)
     listing = command(runs, "list", "actions_run_list")
     paged(listing)
@@ -2290,9 +2297,18 @@ def download(args, client, path):
         result, metadata = request(args, origin, token, path)
         if result:
             return result, None
-        file = metadata["file"] if args.action == "package_download" else metadata
-        if file["removed_at"]:
-            if args.action == "run_download":
+        if args.action == "actions_artifact_download":
+            file = next((row for row in metadata["items"] if row["id"] == args.file_id), None)
+            if file is None:
+                report(args.json, "not_found", f"Run {args.run} has no artifact {args.file_id}.")
+                return 1, None
+            path += f"/{args.file_id}"
+            removed = file["expired"]
+        else:
+            file = metadata["file"] if args.action == "package_download" else metadata
+            removed = file["removed_at"]
+        if removed:
+            if args.action in ("run_download", "actions_artifact_download"):
                 report(args.json, "artifact_expired", "This workflow artifact has expired.")
                 return 1, None
             report(

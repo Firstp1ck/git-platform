@@ -11,6 +11,7 @@ import json
 import re
 from urllib.parse import urlencode
 
+import gp_actions_artifacts
 import gp_actions_control
 import gp_actions_inspect
 import gp_actions_logs
@@ -138,6 +139,8 @@ def endpoint(args):
         return "/api/v1/actions/manifest", None
     root = f"/api/v1/repos/{args.id}/actions"
     match args.action:
+        case "actions_artifact_list" | "actions_artifact_download":
+            return f"{root}/runs/{args.run}/artifacts", None
         case "actions_list":
             return root, None
         case "actions_show":
@@ -672,6 +675,8 @@ def validate(args, data):
         return False
     try:
         match args.action:
+            case "actions_artifact_list" | "actions_artifact_download":
+                return gp_actions_artifacts.listing(data)
             case "actions_manifest":
                 return manifest(data)
             case "actions_list":
@@ -724,6 +729,8 @@ def validate(args, data):
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
     workflow = command(args, "actions workflow")
+    if args.action.startswith("actions_artifact_"):
+        return gp_actions_artifacts.hint(args, status)
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
     if args.action == "actions_require":
         return require_hint(args, status, code, workflow)
@@ -1212,6 +1219,10 @@ def written_block(args, data):
 
 def human(args, data):
     match args.action:
+        case "actions_artifact_list":
+            return "\n".join(map(gp_actions_artifacts.summary, data["items"])) or "No artifacts."
+        case "actions_artifact_download":
+            return f"Saved {safe(args.output)}\n" + gp_actions_artifacts.summary(data)
         case "actions_manifest":
             return manifest_block(data)
         case "actions_list":

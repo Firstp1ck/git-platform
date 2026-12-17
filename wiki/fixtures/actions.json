@@ -1972,5 +1972,57 @@
   "rerun_unknown_job": {
     "code": "actions_rerun_unknown_job",
     "detail": "Run has no job 'nope'."
+  },
+  "artifacts": {
+    "items": [
+      {
+        "id": 84,
+        "name": "log",
+        "size": 6,
+        "sha256": "284d1e8c4918248233df17642bbb940c001e1fa856c18aab86ba6dbe7813eb13",
+        "attempt_number": 2,
+        "job": "probe",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": true
+      },
+      {
+        "id": 83,
+        "name": "log",
+        "size": 6,
+        "sha256": "5d28a90f4498a81461efbaf6f628a19d9778390bb5c81a393dd936181cc3d826",
+        "attempt_number": 1,
+        "job": "probe",
+        "job_status": "failed",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": false
+      },
+      {
+        "id": 82,
+        "name": "dist+linux",
+        "size": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "attempt_number": 1,
+        "job": "build",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": false
+      },
+      {
+        "id": 81,
+        "name": "dist",
+        "size": 5,
+        "sha256": "44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66",
+        "attempt_number": 1,
+        "job": "build",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": true
+      }
+    ]
   }
 }
