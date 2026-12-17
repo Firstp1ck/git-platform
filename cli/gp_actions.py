@@ -16,6 +16,7 @@ import gp_actions_control
 import gp_actions_inspect
 import gp_actions_logs
 import gp_actions_runs
+import gp_actions_variables as variables
 from gp_actions_runs import sha256, workflow_path
 from gp_http import strict_json
 from gp_response import (
@@ -138,6 +139,8 @@ def endpoint(args):
     if args.action == "actions_manifest":
         return "/api/v1/actions/manifest", None
     root = f"/api/v1/repos/{args.id}/actions"
+    if args.action.startswith("actions_variable_"):
+        return variables.endpoint(args, root)
     match args.action:
         case "actions_cache_list":
             path = f"{root}/caches"
@@ -684,6 +687,8 @@ def validate(args, data):
     if not isinstance(data, dict):
         return False
     try:
+        if args.action.startswith("actions_variable_"):
+            return variables.validate(args, data)
         match args.action:
             case "actions_cache_list":
                 return page(data, args.before, gp_actions_caches.entry)
@@ -746,6 +751,8 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
+    if args.action.startswith("actions_variable_"):
+        return ""
     if args.action.startswith("actions_cache_"):
         return gp_actions_caches.hint(args, status, code)
     workflow = command(args, "actions workflow")
@@ -924,6 +931,8 @@ def dispatch_hint(args, status, code, workflow):
 
 def warning(args):
     """The pre-send notice for a receipt-protected write, printed with its request ID."""
+    if args.action.startswith("actions_variable_"):
+        return variables.warning(args)
     if args.action == "actions_approve":
         target = "the first version" if args.version == "0" else f"version {int(args.version) + 1}"
         return (
@@ -1244,6 +1253,8 @@ def written_block(args, data):
 
 
 def human(args, data):
+    if args.action.startswith("actions_variable_"):
+        return variables.human(args, data)
     match args.action:
         case "actions_cache_list":
             return gp_actions_caches.list_block(args, data)
