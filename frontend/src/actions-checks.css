@@ -1,0 +1,13 @@
+.actions-checks {
+  overflow-wrap: anywhere;
+}
+.actions-checks .merge-row.stack {
+  gap: 6px;
+}
+.actions-checks summary {
+  cursor: pointer;
+  color: var(--violet);
+}
+.actions-checks details .row {
+  margin-top: 6px;
+}
