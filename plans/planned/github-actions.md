@@ -1739,6 +1739,8 @@ Show annotations only for a published job whose logs are available, including re
 
 Exercise commands and matchers, mixed phases, masked and missing fields, malformed records, oversized lists, access transitions, keyboard navigation and 320px light and dark views. On a disposable supervisor run compare published and reused step annotations against the API and confirm that browsing makes no changes. Leave graph and PR details for separate units.
 
+**M9q baseline, 17 December 2026.** A confined Linux job wrote two ordinary outputs and generated a warning, a notice and a problem matcher error. The published API records matched the expected messages, file positions and masked text. A partial rerun kept the same step data under a new job ID. Headless Chromium on the previous build showed three outputs because it counted the annotation collection as an output. It showed no warning. Expanding the steps made no log request or write. The run, log and empty supervisor workspace were unchanged after browsing.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
