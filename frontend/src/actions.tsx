@@ -104,11 +104,12 @@ export function ActionsList({ repo }: { repo: Repo }) {
         list.error && <Problem error={list.error} retry={list.retry} />
       )}
       {!list.data && !list.error && <Loading>Loading Actions policies</Loading>}
-      {owner && list.data && (
+      {/* A list outage must not hide a confirmed owner's retry or receipt. */}
+      {owner && (list.data || approval.slot) && (
         <PreviewWorkflow
           key={generation + "\0" + user}
           root={root}
-          paths={list.data.items.map((item) => item.path)}
+          paths={list.data?.items.map((item) => item.path) ?? []}
           draft={draft}
           setDraft={setDraft}
           approval={approval}

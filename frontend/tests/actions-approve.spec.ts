@@ -143,6 +143,8 @@ test("a first approval opens and cancels by keyboard without writing, then sends
     api + "/1",
   );
   await expect(status(page)).toContainText("No run was started");
+  await expect(page.locator(".preview-report")).toContainText("Policy at preview");
+  await expect(page.locator(".preview-report")).not.toContainText("The current version is 0");
   await expect(status(page)).not.toContainText("differs from the preview");
   await expect(page.getByRole("article")).toContainText("Version 1 · Policy #1");
   expect(state.reads).toBeGreaterThan(reads);
@@ -181,6 +183,10 @@ test("a replacement approves the reviewed commit, not the branch, and refreshes 
   state.list = { items: [summary13] };
   await confirm(page).click();
   await expect(status(page)).toContainText("Version 3 · Policy #13");
+  await expect(page.locator(".preview-report")).not.toContainText(
+    "The active approval does not match",
+  );
+  await expect(page.locator(".preview-report")).toContainText("Changes at preview");
   expect(approvals).toHaveLength(1);
   expectBody(approvals[0]!, "2");
   await expect(page.getByRole("article")).toContainText("Version 3 · Policy #13");
@@ -299,6 +305,37 @@ test("a lost reply locks the draft and retries only on request with the identica
   for (const body of approvals) expect(JSON.stringify(body)).toBe(JSON.stringify(approvals[0]));
   await expect(page.locator("body")).not.toContainText(id);
   await expect(pathField(page)).not.toHaveAttribute("readonly", "");
+});
+
+test("a failed list refresh cannot hide the owner's retry or the recorded receipt", async ({
+  page,
+}) => {
+  const approvals: Body[] = [];
+  let unavailable = false;
+  await open(page, api, {
+    [api]: (r) =>
+      unavailable
+        ? r.fulfill({ status: 503, json: { code: "service_unavailable", detail: "List offline" } })
+        : mock(a.policies)(r),
+    [validate]: mock(a.preview),
+    [approve]: recorder(approvals, () =>
+      approvals.length === 1 ? (r) => r.abort("failed") : mock(a.approved),
+    ),
+  });
+  await preview(page);
+  await offer(page).click();
+  await confirm(page).click();
+  await expect(button(page, "Retry approval")).toBeVisible();
+  unavailable = true;
+  await button(page, "Refresh policies").click();
+  await expect(page.getByText("List offline")).toBeVisible();
+  await expect(status(page)).toContainText(approvals[0]!.request_id);
+  await button(page, "Retry approval").click();
+  await expect(status(page).getByRole("heading")).toHaveText("Approval recorded");
+  await expect(page.getByText("List offline")).toBeVisible();
+  await expect(status(page)).toContainText("Version 3 · Policy #13");
+  await expect(status(page)).not.toContainText("list was refreshed");
+  expect(approvals).toEqual([approvals[0], approvals[0]]);
 });
 
 test("mismatched receipts never count as success", async ({ page }) => {

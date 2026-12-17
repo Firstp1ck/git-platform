@@ -353,8 +353,8 @@ function Receipt({
           <Link to={revision}>
             Version {receipt.version} · Policy #{receipt.id}
           </Link>{" "}
-          for this commit. The policy list was refreshed and shows the current version, which a
-          later change may already have replaced. No run was started.
+          for this commit. A later change may have replaced this version. Check the policy list for
+          the current version. No run was started.
         </span>
       </p>
       {changed && (

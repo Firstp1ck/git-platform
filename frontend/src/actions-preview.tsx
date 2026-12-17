@@ -218,7 +218,12 @@ export function PreviewWorkflow({
             <p className="hint">The fields stay locked until the approval result is known.</p>
           )}
           {slot ? (
-            <Report report={slot.target.report} requested={slot.target.requested} root={root}>
+            <Report
+              report={slot.target.report}
+              requested={slot.target.requested}
+              root={root}
+              submitted
+            >
               <ApprovalStatus
                 approval={{ ...approval, slot }}
                 root={root}
@@ -248,11 +253,13 @@ function Report({
   report,
   requested,
   root,
+  submitted = false,
   children,
 }: {
   report: PreviewReport;
   requested: string;
   root: string;
+  submitted?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -294,7 +301,22 @@ function Report({
         </dd>
         <dt>Triggers</dt>
         <dd>{report.triggers.length ? report.triggers.join(", ") : "No triggers"}</dd>
-        <Current report={report} root={root} />
+        {submitted ? (
+          <>
+            <dt>Policy at preview</dt>
+            <dd>
+              {report.current_policy ? (
+                <Link to={root + "/actions/" + report.current_policy.id}>
+                  Version {report.current_policy.version} · Policy #{report.current_policy.id}
+                </Link>
+              ) : (
+                "None (version 0)"
+              )}
+            </dd>
+          </>
+        ) : (
+          <Current report={report} root={root} />
+        )}
       </dl>
       {report.status !== "valid" && (
         <p className="notice">
@@ -304,7 +326,7 @@ function Report({
       )}
       {children}
       <Diagnostics rows={report.diagnostics} />
-      <Changes report={report} />
+      <Changes report={report} submitted={submitted} />
       <Jobs rows={report.jobs} />
       <div className="policy-columns">
         <Pins report={report} />
@@ -415,12 +437,16 @@ const changeLabels: Record<(typeof changeFields)[number], string> = {
   pins_modified: "Action pins changed",
 };
 
-function Changes({ report }: { report: PreviewReport }) {
+function Changes({ report, submitted }: { report: PreviewReport; submitted: boolean }) {
   const shown = changeFields.filter((key) => report.changed_pins[key].length);
   return (
     <section className="stack" aria-labelledby="preview-changes">
       <h3 id="preview-changes">
-        {report.current_policy ? "Changes from the current policy" : "Changes from no policy"}
+        {submitted
+          ? "Changes at preview"
+          : report.current_policy
+            ? "Changes from the current policy"
+            : "Changes from no policy"}
       </h3>
       {!shown.length ? (
         <span>No file or action pin changes.</span>
