@@ -372,6 +372,10 @@ When signing fails, `deliver_deployments` continues serving other environments a
 
 A protected branch rule can require jobs from Actions workflows, in addition to manual checks and native required workflows. A pull request into that branch is blocked with `checks_required` until every required job has succeeded for its current base and head.
 
+To see what is blocking a pull request, open **Review and merge** and find **Required Actions jobs**. Repository members can see the workflow path, job key, result and any reason the server reported. Expand the cell count to check each matrix result. Choose **Run ID** to [inspect the run](#inspect-a-workflow-run). Compare the observed attempt with the latest one on the run page, since someone may have rerun it.
+
+While the queue tests a merge candidate, **Queue candidate** shows its commit, ref and results separately. A job can pass on the pull request and fail on the candidate. If the candidate event is still pending, there may be no run to open yet. Choose **Refresh review** to check again.
+
 As a repository administrator, open **Actions → Required jobs**, enter the branch name and choose **Load rule**. Check the version, job list and queue setting before editing.
 
 1. Choose **Add required jobs** or **Edit required jobs**. Enter each workflow path and job ID separately. For example, if `.github/workflows/ci.yml` calls a workflow from job `call` and the called workflow defines job `build`, enter `.github/workflows/ci.yml` and `call/build`.
