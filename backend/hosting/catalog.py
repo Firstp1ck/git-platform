@@ -394,6 +394,7 @@ def operations():
     yield get(ACTION_RUN + "/pending_deployments", "member")
     yield post(ACTION_RUN + "/pending_deployments", "collaborate", "environments", "gates", "state", "comment")
     yield get(ACTION_RUN + "/artifacts", "member", response="items")
+    yield get(ACTION_RUN + "/artifacts/{artifact_id}/content", "member", response="bytes", client=False)
     yield page(ACTIONS + "/deployments", "member", "environment")
     yield get(ACTIONS + "/deployments/{deployment_id}", "member")
     yield post(ACTIONS + "/deployments/{deployment_id}/resolve", "owner", "state", "comment", "attempts")

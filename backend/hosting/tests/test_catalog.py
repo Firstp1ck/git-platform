@@ -120,6 +120,7 @@ def expected_access(view, method, params):
                 "actions.views.run_dependencies",
                 "actions.views.run_logs",
                 "actions.views.run_artifacts",
+                "actions.views.run_artifact_content",
                 "actions.views.deployments_list",
                 "actions.views.deployment_detail",
                 "actions.views.pull_required_jobs",
@@ -302,6 +303,13 @@ class CatalogTests(SimpleTestCase):
         for (a, method), (b, other) in combinations(keys, 2):
             if method == other:
                 self.assertFalse(overlap(a, b), (method, a, b))
+
+    def test_actions_artifact_download(self):
+        path = "/repos/{id}/actions/runs/{run_id}/artifacts/{artifact_id}/content"
+        (row,) = [row for row in self.rows if row["path"] == path]
+        self.assertEqual((row["method"], row["access"], row["response"]), ("GET", "member", "bytes"))
+        self.assertEqual(row["query"], [])
+        self.assertFalse(row["client"])
 
     def test_session_methods(self):
         for action, statuses in (
