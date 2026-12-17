@@ -2000,6 +2000,26 @@ Verify both scopes, visibility and clearing, malformed responses, stale edits, i
 
 **M9ad baseline, 17 December 2026.** The web build at `b5e91de` showed a confirmed administrator the Actions list and Required jobs. It had no Secrets link. Chromium requested no secret or environment information. Both stored records, audit entries and receipts stayed unchanged. The disposable test used generated values and a temporary key file.
 
+### M9ae design for item 49, reviewing and managing environments with gp
+
+Members use `gp actions environment list ID` and `gp actions environment show ID NAME`. Validate the entire document, including the requested name, stored spelling, version, reviewers, timer, branch and tag rules, receiver name, author and time. Keep lists distinct and ordered by the server’s case-insensitive key. Preserve valid JSON and escape terminal text. Label any missing reviewer clearly. Never fetch variable values, secrets or operator destination files.
+
+Administrators create or replace the complete rule set with `gp actions environment set ID NAME --version V --wait-timer MINUTES --branch-policy all|protected|selected --confirm`. Require a choice between repeated `--reviewer USER` and `--no-reviewers`. Only selected rules take repeated `--pattern branch:GLOB` or `--pattern tag:GLOB`. Match the server’s limits and reject ambiguous entries. Omit the receiver field by default to preserve the existing binding. Only an explicit `--receiver NAME` selects the current operator revision of a destination, even if its name is unchanged. Only `--clear-receiver` removes it. Require version zero for creation and a current positive version for replacement. Warn about replacing all rules and invalidating jobs waiting for approval.
+
+Use `gp actions environment delete ID NAME --version V --confirm` for deletion. Warn that this also removes that environment’s variables and secrets. Send one POST with the exact endpoint spelling, version, request UUID and reviewed string fields. Verify the receipt against the name, a newer revision for a save or explicit deletion. Preserve the exact original request for manual retry after an uncertain response. Test genuine Django responses, version jumps, stale edits, preservation and removal of receiver bindings, failure of waiting jobs, deletion and replay after recreation, membership, credential restrictions and terminal rendering.
+
+**M9ae baseline, 17 December 2026.** At `ad93b27` a member could read the same rules in the API list and detail. The test environment had one reviewer, a 17-minute timer and separate tag and branch patterns. All four CLI commands exited with usage status 2. They sent no requests and changed no environment, audit or receipt rows.
+
+### M9af design for item 49, environment rules on the web
+
+Add a member link from Actions and a sign-in return route at `/repos/:id/actions/environments`. Show all configured environments and let a member inspect one by name. Present the current version, reviewers, wait time in minutes, branch or tag rules, receiver name, author and date. Keep private information hidden during access checks. Handle empty lists, older servers, invalid data, stale detail reads and missing reviewers. Fetch no stored values.
+
+Administrators can create, replace or delete an environment. Use the reviewed version and the same bounds as M9ae. Keep the current receiver binding by default. Distinguish selecting the current destination revision from keeping the saved revision and removing the receiver. Confirm full rule changes, including removal of protection, before sending. Warn that changes invalidate jobs waiting for approval. Require separate deletion confirmation that names the environment and warns about losing its variables and secrets.
+
+Use CSRF and the existing receipt contract. Never silently update a draft’s version. Lock unresolved changes and keep the original target, body and UUID for explicit recovery, including after recreation, a failed refresh or lost reply. Clear private state on loss of access or change of account or repository. Test both themes at 320px, keyboard confirmation and cancellation, real saved rules and recovery against a disposable Django server. No external delivery.
+
+**M9af baseline, 17 December 2026.** The web build at `5b89426` had no Environments link for a confirmed owner. The API returned the configured environment. Opening Actions issued no environment requests and left the settings, audit records and receipts unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
