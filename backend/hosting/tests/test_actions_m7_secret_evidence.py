@@ -20,6 +20,7 @@ import sqlite3
 import sys
 import tempfile
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +29,15 @@ from django.test import SimpleTestCase, TestCase
 
 from hosting import artifact_store
 from hosting.actions import secret_store
-from hosting.models import ActionAttempt, ActionJob, ActionLogChunk, ActionStep, Audit, Receipt, RunArtifact
+from hosting.models import (
+    ActionAttempt,
+    ActionJob,
+    ActionLogChunk,
+    ActionStep,
+    Audit,
+    Receipt,
+    RunArtifact,
+)
 
 from .test_actions_m6_artifact_rpc import ArtifactRpcHelpers
 from .test_actions_m6_artifacts import archive
@@ -63,6 +72,7 @@ jobs:
           MULTI_SECRET: ${{ secrets.MULTI }}
         run: |
           test "$JOB_SECRET" = "${{ secrets.SINGLE }}"
+          printf '%8184s%s\\n' '' "$JOB_SECRET"
           echo "val=${{ secrets.SINGLE }}"
           printf 'multi=%s\\n' "$MULTI_SECRET"
           echo "out=$JOB_SECRET" >> "$GITHUB_OUTPUT"
@@ -148,16 +158,22 @@ def scan_tree(root, values):
             continue
         counts["files"] += 1
         rel = str(path.relative_to(root))
+        if found := hits(rel, values):
+            rel = f"file #{counts['files']}"
+            findings.append((rel, found))
         data = path.read_bytes()
         if found := hits(data, values):
             findings.append((rel, found))
         for name, body in (zip_entries(data) or {}).items():
             counts["zip_entries"] += 1
+            if found := hits(name, values):
+                name = f"entry #{counts['zip_entries']}"
+                findings.append((f"{rel}!{name}", found))
             if found := hits(body, values):
                 findings.append((f"{rel}!{name}", found))
         if data.startswith(b"SQLite format 3\x00"):
             counts["databases"] += 1
-            with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
                 dump = "\n".join(db.iterdump())
             if found := hits(dump, values):
                 findings.append((f"{rel}:dump", found))
@@ -335,9 +351,8 @@ class SecretRetentionEvidenceTests(AbsenceAssertions, SecretCase):
         build, probe, consume = (self.job(attempt, name) for name in ("build", "probe", "consume"))
 
         # Positive controls: both jobs received the real values, ran, and produced their evidence.
-        self.assertEqual(sorted(bridges["build"].grants["secrets"]), ["MULTI", "SINGLE"])
-        self.assertTrue(bridges["build"].grants["secrets"] == SECRETS, "build did not receive the stored values")
-        self.assertEqual(sorted(bridges["probe"].grants["secrets"]), ["MULTI", "SINGLE"])
+        for job_id, bridge in bridges.items():
+            self.assertTrue(bridge.grants["secrets"] == SECRETS, f"{job_id} did not receive the stored values")
         self.assertEqual((attempt.status, build.status, probe.status, consume.status),
                          ("succeeded", "succeeded", "failed", "succeeded"))
         ends = {job: [p for k, p in b.sent if k == "step_end"] for job, b in bridges.items()}
@@ -354,6 +369,9 @@ class SecretRetentionEvidenceTests(AbsenceAssertions, SecretCase):
             self.assertEqual(resp.status_code, 200, resp.status_code)
             self.assertAbsent(f"{job.job_id} log response", resp.content)
             logs[job.job_id] = "".join(c["content"] for c in resp.json()["chunks"])
+            self.assertAbsent(f"{job.job_id} joined log", logs[job.job_id])
+        # The first value begins eight bytes before the executor's 8192-byte stdout read boundary.
+        self.assertTrue(logs["build"].startswith(" " * 8184 + "***\n"), "split value was not masked")
         for job_id, line in (
             ("build", "val=***\n"),
             ("build", "multi=***\n***\n"),
@@ -399,7 +417,9 @@ class SecretRetentionEvidenceTests(AbsenceAssertions, SecretCase):
             entries = zip_entries(stored)
             self.assertIsNotNone(entries, f"{job_id} artifact is not a zip archive")
             for name, entry in entries.items():
+                self.assertAbsent(f"{job_id} artifact entry name", name)
                 self.assertAbsent(f"{job_id} artifact entry {name}", entry)
+            self.assertAbsent(f"{job_id} artifact name", row.filename)
             self.assertEqual((row.filename, row.sha256, row.purged), (ARTIFACT_NAMES[job_id], hashlib.sha256(body).hexdigest(), False))
             self.assertTrue(stored == body, f"{job_id} stored artifact differs from the upload")
             self.assertEqual(entries, expected[job_id])
@@ -437,13 +457,13 @@ class SecretRetentionEvidenceTests(AbsenceAssertions, SecretCase):
         copy_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "copy"
         shutil.copytree(self.root, copy_root, symlinks=True)
         database = copy_root / "platform-copy.sqlite3"
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.executescript("\n".join(connection.connection.iterdump()))
         os.chmod(database, 0o600)
         self.assertFalse(any(p.name == self.key_file.name for p in copy_root.rglob("*")),
                          "the secret key file lives outside the data directory")
 
-        with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
             artifacts = db.execute(
                 "SELECT a.filename, a.sha256, a.size, r.repo_id, r.token FROM hosting_runartifact a"
                 " JOIN hosting_artifactreservation r ON r.id = a.reservation_id ORDER BY a.filename"
@@ -494,6 +514,15 @@ class AbsenceCheckControls(AbsenceAssertions, SimpleTestCase):
         self.assertFalse("planted-tail-6Lm1" in message or "planted-Sentinel-0Zx4" in message,
                          "the failure message echoes the planted value")
 
+    def test_a_path_or_archive_name_cannot_put_a_value_in_the_report(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = "planted-tail-6Lm1"
+            Path(root, name).write_bytes(archive((name, b"report")))
+            findings, _ = scan_tree(root, self.SENTINEL)
+        self.assertTrue(len(findings) >= 2)
+        self.assertIn("PLANTED[line 2]", str(findings))
+        self.assertFalse(name in str(findings), "the report echoed a planted filename")
+
     def test_deflated_archive_entries_and_databases_are_decoded(self):
         with tempfile.TemporaryDirectory() as root:
             body = archive(("deep/entry.txt", b"pad " * 64 + b"planted-Sentinel-0Zx4" + b" pad" * 64),
@@ -501,7 +530,7 @@ class AbsenceCheckControls(AbsenceAssertions, SimpleTestCase):
             self.assertEqual(hits(body, self.SENTINEL), [], "compressed bytes alone would hide the value")
             Path(root, "artifact").write_bytes(body)
             Path(root, "clean.txt").write_text("nothing here\n")
-            with sqlite3.connect(Path(root, "db.sqlite3")) as db:
+            with closing(sqlite3.connect(Path(root, "db.sqlite3"))) as db, db:
                 db.execute("CREATE TABLE t (v TEXT)")
                 db.execute("INSERT INTO t VALUES (?)", ("prefix planted-tail-6Lm1",))
             findings, counts = scan_tree(root, self.SENTINEL)
