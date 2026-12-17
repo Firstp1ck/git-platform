@@ -393,7 +393,7 @@ class ActionsRuns(LoopbackCase):
             [*LIST, "--before", "0"],
             [*LIST, "--before", "abc"],
             [*LIST, "51"],
-            ["actions", "run", "logs", "7", "51"],
+            ["actions", "run", "logs", "7", "51", "--find", ""],
             ["actions", "run", "rerun", "7", "51"],
             ["actions", "run", "cancel", "7", "51"],
         ):

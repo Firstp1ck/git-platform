@@ -12,6 +12,7 @@ import re
 from urllib.parse import urlencode
 
 import gp_actions_inspect
+import gp_actions_logs
 import gp_actions_runs
 from gp_actions_runs import sha256, workflow_path
 from gp_http import strict_json
@@ -165,6 +166,10 @@ def endpoint(args):
         case "actions_run_show" | "actions_run_jobs":
             # Both read the same detail document, so --json is identical for the two.
             return f"{root}/runs/{args.run}", None
+        case "actions_run_logs":
+            # One job only; a refused selection is reported, never replaced by another job.
+            path = f"{root}/runs/{args.run}/logs"
+            return (path + "?" + urlencode({"job": args.job}) if args.job else path), None
         case "actions_dispatch":
             # The pinned commit, never a branch, so a moved ref cannot change what runs.
             return f"{root}/{args.policy}/dispatch", {
@@ -695,6 +700,8 @@ def validate(args, data):
                 return gp_actions_inspect.runs_page(args, data)
             case "actions_run_show" | "actions_run_jobs":
                 return gp_actions_inspect.detail(args, data)
+            case "actions_run_logs":
+                return gp_actions_logs.document(args, data)
             case "actions_dispatch":
                 return workflow_path(data["path"]) and gp_actions_runs.dispatched(
                     args, data, getattr(args, "identity", None)
@@ -752,6 +759,10 @@ def problem_hint(args, status, code):
 
 
 def run_hint(args, status, code):
+    if args.action == "actions_run_logs":
+        hint = logs_hint(args, status, code)
+        if hint is not None:
+            return hint
     if status == 404 and code == "not_found":
         if args.action == "actions_run_list":
             return (
@@ -768,6 +779,25 @@ def run_hint(args, status, code):
     if status == 403:
         return " Reading Actions runs needs repository membership."
     return ""
+
+
+def logs_hint(args, status, code):
+    jobs = f"{command(args, 'actions run jobs')} {args.id} {args.run}"
+    if status == 404 and code == "not_found" and args.job is not None:
+        return (
+            f" Use a job row ID from the latest attempt in {jobs}; gp never reads another job"
+            " instead. An older server may not support reading Actions logs."
+        )
+    if status == 409 and code == "actions_logs_unavailable":
+        return (
+            " Logs appear once the job has finished and its cleanup is verified. Check the job"
+            f" with {jobs}."
+        )
+    if status == 410 and code == "actions_logs_expired":
+        return f" The retention period has ended. Job and step results remain in {jobs}."
+    if status == 403:
+        return " Reading Actions logs needs repository membership."
+    return None
 
 
 def invalid_hint(args):
@@ -1193,4 +1223,6 @@ def human(args, data):
             return gp_actions_inspect.show_block(args, data)
         case "actions_run_jobs":
             return gp_actions_inspect.jobs_block(args, data)
+        case "actions_run_logs":
+            return gp_actions_logs.block(args, data)
     raise ValueError(args.action)

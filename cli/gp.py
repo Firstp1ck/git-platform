@@ -917,9 +917,15 @@ def actions_commands(commands):
     runs = actions.add_parser("run").add_subparsers(required=True)
     listing = command(runs, "list", "actions_run_list")
     paged(listing)
-    for name in ("show", "jobs"):
+    for name in ("show", "jobs", "logs"):
         parser = command(runs, name, "actions_run_" + name)
         parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name == "logs":
+            parser.option("--job", type=positive, metavar="JOB", help="job row ID from run jobs")
+            parser.option("--find", help="literal, case-sensitive text, 1–200 characters")
+            parser.option(
+                "--context", choices=tuple(map(str, range(11))), help="default 2; needs --find"
+            )
 
 
 def actions_path(value):
@@ -1409,6 +1415,16 @@ def arguments(argv):
     if args.action == "run_logs":
         if args.json and any(v is not None for v in (args.step, args.find, args.context)):
             raise UsageError("--json returns the entire log. Remove --step, --find and --context.")
+        if args.find is not None and not 1 <= len(args.find) <= 200:
+            raise UsageError("--find must contain 1–200 characters.")
+        args.context = int(args.context or "2")
+    if args.action == "actions_run_logs":
+        if args.json and (args.find is not None or args.context is not None):
+            raise UsageError(
+                "--json returns the complete log of the job. Remove --find and --context."
+            )
+        if args.context is not None and args.find is None:
+            raise UsageError("--context needs --find.")
         if args.find is not None and not 1 <= len(args.find) <= 200:
             raise UsageError("--find must contain 1–200 characters.")
         args.context = int(args.context or "2")
