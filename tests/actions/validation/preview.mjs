@@ -958,6 +958,7 @@ async function buildPreview(repoDir, rootPath, report, checkedWorkflows, checked
         Object.keys(rootMeta.calledWorkflows).sort().map((f) => [f, rootMeta.calledWorkflows[f]]),
       ),
       local_dependencies: localDeps,
+      action_references: Object.fromEntries(checkedActions),
       local_references: localReferences,
       limits: {
         depth: LIMITS.depth,
@@ -986,13 +987,16 @@ async function run(argv) {
     const repoDir = await resolveRepository(repository);
     const baseChecker = await loadChecker();
     const checkedWorkflows = new Set();
-    const checkedActions = new Set();
+    const checkedActions = new Map();
     const localRefMap = new Map();
 
     const recordingChecker = async (file, bytes, kind) => {
       if (kind === "workflow") checkedWorkflows.add(file);
-      else if (kind === "action") checkedActions.add(file);
       const checked = await baseChecker(file, bytes, kind);
+      if (kind === "action") {
+        const uses = (checked.references || []).filter((ref) => ref.kind === "action").map((ref) => ref.ref);
+        checkedActions.set(file, [...new Set(uses)]);
+      }
       for (const ref of checked?.references || []) {
         if (typeof ref.ref === "string" && ref.ref.startsWith("./")) {
           const dedupeKey = `${ref.kind}\0${ref.ref}`;
