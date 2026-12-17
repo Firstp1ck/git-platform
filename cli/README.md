@@ -1266,6 +1266,42 @@ printed `--before` command for the next page. Repository administrators
 can use `requirements` to check the branch rule version, required jobs
 and whether those jobs must also pass in the merge queue.
 
+## Change required Actions jobs
+
+As a repository administrator, read the current rule before editing it.
+The version belongs to the branch rule and is shared with merge settings.
+The following example assumes the command returns version 3 for `main`.
+
+```bash
+gp actions workflow requirements 7 --branch main
+gp actions workflow require 7 --branch main --version 3 \
+  --job .github/workflows/ci.yml:build \
+  --job .github/workflows/ci.yml:lint --queue false
+```
+
+**This replaces the entire list.** Include every job you want to keep,
+up to 16 distinct entries. Use the job ID from the YAML, such as
+`build` or `call/build` for a called workflow. Each path needs an
+enabled policy that runs on `pull_request`, and the branch must be
+protected.
+
+Choose `--queue true` to require these jobs again on the merge candidate.
+That requires a queue-only branch rule, a repository outside Hybrid mode
+and a `merge_group` trigger on each workflow. Choose `--queue false`
+to require the jobs only on the pull request.
+
+To remove all required Actions jobs and their queue checks, use
+`--clear` alone in place of the jobs and queue choice. For example,
+if the current rule is at version 4, run
+`gp actions workflow require 7 --branch main --version 4 --clear`.
+
+A change advances the version by one. Repeating the same selection at
+the current version leaves it unchanged. If the server rejects a stale
+version, read the rule again and review the intervening changes. If the
+response was lost, repeat the original command with the same account,
+server and `--request-id UUID` printed before the write. The receipt can
+describe an older rule. Use `requirements` to check the current one.
+
 ## Review and approve a YAML Actions workflow
 
 Use the repository owner's unrestricted account token. Start with a
