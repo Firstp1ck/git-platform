@@ -71,7 +71,7 @@ export const jobStatuses = [
   "skipped",
 ] as const;
 // scheduler.rerun copies only finished rows into a later attempt.
-const terminalJob = new Set<string>(["succeeded", "failed", "cancelled", "skipped"]);
+export const terminalJob = new Set<string>(["succeeded", "failed", "cancelled", "skipped"]);
 export const stepPhases = ["setup", "main", "post", "cleanup"] as const;
 const stepStatuses = ["pending", "running", "completed", "skipped", "failed", "cancelled"] as const;
 

@@ -1,7 +1,14 @@
-/* Read-only Actions runs. Builds on the policy list, run rows and facts layout. */
+/* Actions runs. Builds on the policy list, run rows and facts layout. */
 .action-runs .run-item {
   grid-template-columns: 10rem minmax(0, 1fr) minmax(0, 13rem);
   align-items: start;
+}
+.run-control-fields {
+  align-items: end;
+}
+.run-control-fields label {
+  min-width: 0;
+  max-width: 100%;
 }
 .action-run-rows,
 .action-jobs,

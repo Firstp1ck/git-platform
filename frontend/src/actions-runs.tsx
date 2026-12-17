@@ -22,6 +22,7 @@ import {
   type Run,
   type Step,
 } from "./action-runs";
+import { RunControl } from "./actions-run-control";
 import { Refresh } from "./actions";
 import { cursor, signIn } from "./routes";
 import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
@@ -200,7 +201,7 @@ export function ActionRunPage({ repo }: { repo: Repo }) {
 function RunDetail({ id, repo }: { id: string; repo: Repo }) {
   const root = "/repos/" + repo.id;
   const api = root + "/actions/runs/" + id;
-  const { generation, checking } = useContext(Access);
+  const { generation, checking, user } = useContext(Access);
   const [params] = useSearchParams();
   const before = cursor(params);
   const result = useRead(checking ? null : api, run, true, null, { version: generation });
@@ -212,10 +213,28 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
         <Refresh className="push" label="Refresh run" />
       </div>
       {result.error && (
-        <Problem error={result.error} retry={result.retry}>
+        <Problem
+          error={{
+            ...result.error,
+            message:
+              result.error.code === "bad_response"
+                ? "The server returned an unexpected response."
+                : "Could not load the run.",
+          }}
+          retry={result.retry}
+        >
           {unsupported(result.error) &&
             "This run could not be found. Check the run ID or server support."}
         </Problem>
+      )}
+      {item && <Summary item={item} root={root} />}
+      {user && repo.role !== "visitor" && repo.can_push && (
+        <RunControl
+          key={user}
+          user={user}
+          api={api}
+          item={result.error || result.refreshing ? undefined : item}
+        />
       )}
       {!item ? (
         result.data ? (
@@ -225,7 +244,6 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
         )
       ) : (
         <>
-          <Summary item={item} root={root} />
           {item.latest_attempt && <Jobs item={item} latest={item.latest_attempt} api={api} />}
           <History attempts={item.attempts} />
         </>
@@ -543,7 +561,10 @@ function ReviewState({ lookup, job }: { lookup: ReviewLookup; job: Job }) {
   if (lookup.kind === "loading") return <Loading>Checking pending reviews</Loading>;
   if (lookup.kind === "error")
     return (
-      <Problem error={lookup.error} retry={lookup.retry}>
+      <Problem
+        error={{ ...lookup.error, message: "The review lookup failed." }}
+        retry={lookup.retry}
+      >
         {unsupported(lookup.error)
           ? "Pending reviews are unavailable. " + unknown
           : "Could not load pending reviews. " + unknown}
