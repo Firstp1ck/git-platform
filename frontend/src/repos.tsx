@@ -44,6 +44,7 @@ import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { ActionsList, ActionPolicyPage } from "./actions";
+import { ActionDispatchPage, DispatchUnavailable } from "./actions-dispatch";
 import { Contributions, ContributionPage } from "./contributions";
 import { Discussions, DiscussionPage, NewDiscussion } from "./discussions";
 import { Review } from "./review";
@@ -538,6 +539,16 @@ function Workspace({
         <Route
           path="actions/:policyId"
           element={privateAccess ? <ActionPolicyPage repo={current} /> : actionsUnavailable}
+        />
+        <Route
+          path="actions/:policyId/dispatch"
+          element={
+            privateAccess ? (
+              <ActionDispatchPage repo={current} />
+            ) : (
+              <DispatchUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
         />
         <Route path="tags" element={<Tags id={current.id} />} />
         {(["releases", "packages"] as const).map((kind) => (

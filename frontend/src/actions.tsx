@@ -17,6 +17,7 @@ import { emptyDraft, PreviewWorkflow, type PreviewDraft } from "./actions-previe
 import { useApproval } from "./actions-approve";
 import { DisableOffer, DisableStatus, useDisable } from "./actions-disable";
 import { disableTarget, type DisableTarget } from "./action-disable";
+import { undispatchable } from "./action-dispatch";
 import { cursor } from "./routes";
 import { CopyValue, LeaveGuard, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
 import "./actions.css";
@@ -64,6 +65,8 @@ export function ActionsList({ repo }: { repo: Repo }) {
   const legacy = unsupported(list.error);
   // The server lets any administrator validate; the web preview stays with the owner.
   const owner = !checking && !!user && repo.role === "owner" && repo.can_administer;
+  // Any confirmed writer may start a manual run; the dispatch page checks the list again.
+  const pusher = !checking && !!user && repo.role !== "visitor" && repo.can_push;
   // Drafts survive a permission refresh but never pass to another account or a confirmed non-owner.
   const [saved, setSaved] = useState<{
     user: string | null;
@@ -179,7 +182,9 @@ export function ActionsList({ repo }: { repo: Repo }) {
                 <div className="stack tight">
                   <Link to={root + "/actions/" + item.id}>
                     <strong>
-                      <bdi className="policy-path">{item.path}</bdi>
+                      <bdi className="policy-path" id={"policy-path-" + item.id}>
+                        {item.path}
+                      </bdi>
                     </strong>
                   </Link>
                   <span>
@@ -188,6 +193,16 @@ export function ActionsList({ repo }: { repo: Repo }) {
                   <span className="subtle">
                     Triggers <Triggers values={item.triggers} />
                   </span>
+                  {pusher && !undispatchable(item) && (
+                    <span>
+                      <Link
+                        to={root + "/actions/" + item.id + "/dispatch"}
+                        aria-describedby={"policy-path-" + item.id}
+                      >
+                        Run workflow
+                      </Link>
+                    </span>
+                  )}
                 </div>
                 <div className="stack tight">
                   <span>
