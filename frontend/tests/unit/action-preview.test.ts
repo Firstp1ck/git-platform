@@ -55,6 +55,37 @@ test("repeated runner labels, sparse diagnostics and a missing root digest are k
   expect(previewReport.safeParse(nulls).success).toBe(true);
 });
 
+test("unsupported runner selections retain the validator's labels and diagnostics", () => {
+  // The validator echoes the selection even when no pool can run it.
+  const example = sample.preview_unsupported;
+  for (const selection of [
+    Array<string>(65).fill("ubuntu-latest"),
+    Array.from({ length: 65 }, (_, i) => "pool" + i),
+    "a".repeat(256),
+    " ",
+  ]) {
+    const report = {
+      ...example,
+      jobs: [{ ...example.jobs[0], id: "build", runs_on: selection }],
+      runner_pools: Array.isArray(selection) ? [...new Set(selection)].sort() : [selection],
+      diagnostics: [
+        {
+          file: example.path,
+          line: 7,
+          column: 14,
+          path: "jobs.build.runs-on",
+          key: "runs-on",
+          kind: "unsupported",
+          code: "runner-label",
+          reason: "runner selection has no mapped local pool",
+          capability: "runner.label",
+        },
+      ],
+    };
+    expect(previewReport.parse(report)).toEqual(report as never);
+  }
+});
+
 test("malformed or inconsistent previews are refused rather than shown partially", () => {
   const bad: ((p: any) => void)[] = [
     (p) => (p.executable = true),
@@ -86,6 +117,9 @@ test("malformed or inconsistent previews are refused rather than shown partially
         kind: "local_workflow",
       }),
     (p) => (p.jobs[0].runs_on = []),
+    (p) => (p.jobs[0].runs_on = [""]),
+    (p) => (p.runner_pools = ["linux", "linux"]),
+    (p) => (p.runner_pools = [""]),
     (p) => (p.jobs[0].runs_on = 3),
     (p) => delete p.jobs[0].uses,
     (p) => (p.jobs[0].id = "a\0b"),

@@ -400,9 +400,13 @@ function ChangeGroup({ label, values }: { label: string; values: string[] }) {
   );
 }
 
+function displayLabel(label: string) {
+  return label.trim() === label ? label : JSON.stringify(label);
+}
+
 function runsOn(value: Job["runs_on"]) {
   if (value === null) return "none";
-  return typeof value === "string" ? value : value.join(", ");
+  return typeof value === "string" ? displayLabel(value) : value.map(displayLabel).join(", ");
 }
 
 function Jobs({ rows }: { rows: Job[] }) {
@@ -555,7 +559,7 @@ function Scope({ report }: { report: PreviewReport }) {
             <ul className="pairs">
               {report.runner_pools.map((pool) => (
                 <li key={pool}>
-                  <code>{pool}</code>
+                  <code>{displayLabel(pool)}</code>
                 </li>
               ))}
             </ul>

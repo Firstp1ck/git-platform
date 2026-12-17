@@ -68,11 +68,18 @@ const remotePin = z.strictObject({
 });
 export type RemotePin = z.infer<typeof remotePin>;
 
+// preview.mjs echoes every nonempty runner label, even for unsupported selections.
+// validator.py bounds its JSON output to 1 MiB. Each array entry needs at least
+// two quotes, one character and a separator (or the closing bracket).
+const validatorBytes = 1024 * 1024;
+const runnerLabel = text(validatorBytes, true).refine((value) => value.length > 0);
+const runnerLabels = z.array(runnerLabel).max(validatorBytes / 4);
+
 const job = z.strictObject({
   file: text(255),
   id: text(255),
   // A runner selection may repeat a label. Keep the list as the server sent it.
-  runs_on: z.union([z.null(), text(255), z.array(text(255)).min(1).max(64)]),
+  runs_on: z.union([z.null(), runnerLabel, runnerLabels.min(1)]),
   uses: z.union([z.null(), text(1000)]),
 });
 export type Job = z.infer<typeof job>;
@@ -127,7 +134,7 @@ export const previewReport = z
     approval_fingerprint: sha256,
     engine_revision: text(64),
     triggers: strings(64, 64),
-    runner_pools: strings(64),
+    runner_pools: runnerLabels.refine((labels) => new Set(labels).size === labels.length),
     max_permissions: mapping(text(16)),
     limits: mapping(count),
     jobs: z.array(job).max(1024),
