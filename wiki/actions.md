@@ -137,6 +137,18 @@ Both repositories must be ready, private and in private mode. The source owner n
 
 Use a new UUID for each decision. If the reply is lost, repeat the exact request with the same UUID. This returns the recorded decision even if an owner later revoked it. Read the list again for current status. An owner can page through either repository’s list with `?before=ID`. An agreement can become stale when the policy, repository audience or owner access changes. Approval history survives revocation. Once it contains decisions, migration 0051 refuses to roll back over them.
 
+#### Use a private source in a job
+
+A trusted job running on a Linux pool with `gateway_only` egress and `contents: read` can use an accepted agreement. Fork jobs cannot use it. Take the origin from `GITHUB_API_URL`, keeping its scheme, host and port. Use that origin for all three paths below. Reject redirects and keep tokens in memory. Never put them in URLs, command arguments, saved Git configuration or output files.
+
+1. POST to `/_actions/sources/SOURCE_REPO/SOURCE_COMMIT/grant` with an empty body. Use the job’s `GITHUB_TOKEN` as a bearer credential. Supply the numeric source repository ID and the exact approved source commit. The reply contains `approval_id`, `source_repo`, `source_commit`, `expires_at` and `token`. If several agreements match, issuance picks the highest eligible ID.
+2. For a Git checkout, use `/_actions/sources/APPROVAL_ID/snapshot.git` as the remote. Supply the returned token as a bearer header scoped to this remote, or as the HTTP Basic password. Only the shallow `snapshot` branch is available. Check that HEAD equals the approved commit. The commit may name parents whose objects are absent.
+3. For a ZIP instead, GET `/_actions/sources/APPROVAL_ID/archive` with the same source token. Verify the SHA-256 of the response body against `X-Content-SHA256`. The ZIP contains the stored regular files, including executable bits. The server refuses unsafe names, symlinks and submodules. It does not apply archive filters.
+
+The grant lasts at most five minutes and ends no later than the parent credential or job deadline. Requests share the job’s API allowance. Loss of the live lease, authority or agreement stops reads. The server rechecks permission before returning the bytes. If the source branch moves, the approved commit stays fixed. If its objects disappear, the read fails. A replacement agreement requires a new credential.
+
+The snapshot allows 4,096 file entries, 8 MiB per blob and 32 MiB in total. Repeated paths count separately. The commit is limited to 1 MiB and the 4,096 trees together to 8 MiB. The gateway stops a response above 64 MiB. Workers mask complete raw source tokens in logs and annotations and exclude them from published outputs and environment URLs. Avoid printing even part of a token or an encoded form.
+
 ### Authority and failed admissions
 
 Failed admissions (parse errors, unsupported keys, unapproved policies, or mismatched fingerprints) are persisted as `rejected` `ActionAttempt` rows with their diagnostics before any scheduling occurs. Changing repository grants, visibility, or disabling an active policy invalidates pending `ActionAttempt` rows immediately. Manual admissions bind the requesting token or session credential; revoking that credential invalidates the pending attempt on recheck.
