@@ -1,16 +1,17 @@
 """YAML Actions manifest, workflow policies and required jobs, owner validation and writes,
-manual dispatch and read-only run inspection.
+manual dispatch, read-only run inspection and run cancel and rerun requests.
 
-Reads, `validate`, the receipt-protected writes (`approve`, `disable`, `require`) and `dispatch`
-never fall back to native `gp workflow` automation or its dispatch tokens. Response checks follow
-backend/hosting/actions/{manifest,definitions,validator,views,requirements}.py and the Node
-helper tests/actions/validation/preview.mjs exactly.
+Reads, `validate`, the receipt-protected writes (`approve`, `disable`, `require`, `dispatch`,
+`run cancel` and `run rerun`) never fall back to native `gp workflow` automation or its dispatch
+tokens. Response checks follow backend/hosting/actions/{manifest,definitions,validator,views,
+requirements}.py and the Node helper tests/actions/validation/preview.mjs exactly.
 """
 
 import json
 import re
 from urllib.parse import urlencode
 
+import gp_actions_control
 import gp_actions_inspect
 import gp_actions_logs
 import gp_actions_runs
@@ -63,6 +64,7 @@ JOB_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:/[A-Za-z_][A-Za-z0-9_-]*)*")
 # requirements.MAX_REQUIREMENTS on the server.
 MAX_REQUIRED_JOBS = 16
 CONDITIONS_SHOWN = 240
+CONTROL = ("actions_run_cancel", "actions_run_rerun")
 STATUSES = ("valid", "invalid", "unsupported")
 DEPENDENCY_KINDS = ("local_action", "local_workflow")
 DIAGNOSTIC_FIELDS = {
@@ -170,6 +172,10 @@ def endpoint(args):
             # One job only; a refused selection is reported, never replaced by another job.
             path = f"{root}/runs/{args.run}/logs"
             return (path + "?" + urlencode({"job": args.job}) if args.job else path), None
+        case "actions_run_cancel" | "actions_run_rerun":
+            # One POST to the run's own endpoint; the selection is sent exactly as given.
+            verb = "cancel" if args.action == "actions_run_cancel" else "rerun"
+            return f"{root}/runs/{args.run}/{verb}", gp_actions_control.body(args)
         case "actions_dispatch":
             # The pinned commit, never a branch, so a moved ref cannot change what runs.
             return f"{root}/{args.policy}/dispatch", {
@@ -702,6 +708,10 @@ def validate(args, data):
                 return gp_actions_inspect.detail(args, data)
             case "actions_run_logs":
                 return gp_actions_logs.document(args, data)
+            case "actions_run_cancel":
+                return gp_actions_control.cancelled(args, data)
+            case "actions_run_rerun":
+                return gp_actions_control.reran(args, data, getattr(args, "identity", None))
             case "actions_dispatch":
                 return workflow_path(data["path"]) and gp_actions_runs.dispatched(
                     args, data, getattr(args, "identity", None)
@@ -717,6 +727,8 @@ def problem_hint(args, status, code):
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
     if args.action == "actions_require":
         return require_hint(args, status, code, workflow)
+    if args.action in CONTROL:
+        return gp_actions_control.hint(args, status, code)
     if args.action.startswith("actions_run_"):
         return run_hint(args, status, code)
     if status == 404 and code == "not_found":
@@ -802,6 +814,12 @@ def logs_hint(args, status, code):
 
 def invalid_hint(args):
     """Extra guidance for a response that failed validation; nothing has been printed."""
+    if args.action in CONTROL:
+        return (
+            " The server may have recorded the request, but the reply did not match this gp"
+            " version's checks for the run and operation; an older or newer server may send a"
+            " different format. Check the run with gp actions run show before deciding."
+        )
     if args.action.startswith("actions_run_"):
         return (
             " Nothing was printed. The run data did not match this gp version's checks; an older"
@@ -900,6 +918,8 @@ def warning(args):
             f"Replace the required Actions jobs for {target} with {count}, queue checks {queue}."
             f" {expected}"
         )
+    if args.action in CONTROL:
+        return gp_actions_control.warning(args)
     if args.action == "actions_dispatch":
         source = "a reviewed inputs file" if args.file is not None else "no inputs"
         return (
@@ -1225,4 +1245,8 @@ def human(args, data):
             return gp_actions_inspect.jobs_block(args, data)
         case "actions_run_logs":
             return gp_actions_logs.block(args, data)
+        case "actions_run_cancel":
+            return gp_actions_control.cancel_block(args, data)
+        case "actions_run_rerun":
+            return gp_actions_control.rerun_block(args, data)
     raise ValueError(args.action)

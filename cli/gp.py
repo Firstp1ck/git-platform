@@ -926,6 +926,24 @@ def actions_commands(commands):
             parser.option(
                 "--context", choices=tuple(map(str, range(11))), help="default 2; needs --find"
             )
+    for name in ("cancel", "rerun"):
+        parser = command(runs, name, "actions_run_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name == "rerun":
+            parser.option(
+                "--failed",
+                nargs=0,
+                default=False,
+                help="failed and cancelled jobs and their dependents",
+            )
+            parser.add_argument(
+                "--job",
+                dest="jobs",
+                action="append",
+                metavar="KEY",
+                help="workflow job or call key from run jobs, not a row ID; repeat per job",
+            )
+        retryable(parser, canonical=True)
 
 
 def actions_path(value):
@@ -1926,6 +1944,11 @@ def pull_endpoint(pulls, args):
     raise UsageError("Unknown pull request command.")
 
 
+CONTROL_RETRY = (
+    " Keep the same server, account and run, and for a rerun the same --failed or --job options"
+    " in the same order. Check gp actions run show before starting a new request; a new request"
+    " ID can start another attempt."
+)
 DISPATCH_RETRY = (
     " Use the same server, account, policy and commit. A new request ID can start a second run."
 )
@@ -1984,6 +2007,8 @@ def report(
             )
         if action == "actions_dispatch":
             detail += DISPATCH_RETRY
+        if action in ("actions_run_cancel", "actions_run_rerun"):
+            detail += CONTROL_RETRY
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
@@ -2532,7 +2557,7 @@ def main(argv):
         if (
             args.action in PERSONAL_ACTIONS
             or is_community(args.action)
-            or args.action in ("detail", "actions_dispatch")
+            or args.action in ("detail", "actions_dispatch", "actions_run_rerun")
         ):
             args.identity = client.identity
         if args.action == "visibility":
