@@ -87,7 +87,11 @@ A rerun appends a new attempt to the run once the latest attempt has finished. I
 - `"jobs"` lists 1 to 256 job keys from the run detail (`build`, or `build/test` for a job inside a call). A selected call reruns every job inside it. `"failed": true` selects every job that failed or was cancelled, including a failure tolerated by `continue-on-error`, and is refused with `actions_rerun_nothing_failed` when there is none. An unknown key is refused with `actions_rerun_unknown_job`.
 - The selection grows to every job that needs a selected job, directly or through a call that contains one. A job inside a call that did not run takes the whole call with it, since its jobs need the call's decision.
 - Every other job is reused: its finished row from the previous attempt is copied with its status, conclusion and outputs, and `reused_from` names the row that ran. Its steps and logs are read from that row. A partial rerun needs a graph whose kept jobs all finished; otherwise it is refused with `actions_rerun_requires_full`.
+- Before a partial rerun, the server checks artifacts that the selected jobs and their dependents previously downloaded from jobs you plan to reuse. If any of those artifacts expired, disappeared or became inaccessible after a repository visibility or mode change, the server returns HTTP 409 `actions_rerun_requires_full`. Include the producer in your selection or rerun the whole workflow.
+- This check covers successful runtime downloads within the same run, including byte ranges, from the job's last execution. Listing an artifact or requesting a download URL does not count. The server has no record of downloads made before migration `0050`. It still checks access and expiry at download time.
 - `github.actor` stays the user whose event started the run, and `github.triggering_actor` is the user who asked for the rerun. The rerun runs with the requester's credential, and both users must be able to push: the rerun is refused with `actions_rerun_actor_unauthorized` when the original actor is inactive or lost push access, and a waiting rerun is invalidated with `grant_changed` for the same reason.
+
+Keep a backup from before migration `0050`. Once the server has recorded a download dependency, reverting the migration would discard that history. The downgrade stops and asks you to restore the backup.
 
 ### Concurrency groups
 
