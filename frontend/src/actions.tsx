@@ -137,6 +137,9 @@ export function ActionsList({ repo }: { repo: Repo }) {
         <div className="row">
           <Link to={root + "/actions/runs"}>Actions runs</Link>
           <Link to={root + "/runs"}>Runs</Link>
+          {!checking && user && repo.role !== "visitor" && (
+            <Link to={root + "/actions/caches"}>Caches</Link>
+          )}
           {admin && <Link to={root + "/actions/requirements"}>Required jobs</Link>}
           {repo.can_administer && (
             <Link to={root + "/settings?tab=automation"}>Automation settings</Link>

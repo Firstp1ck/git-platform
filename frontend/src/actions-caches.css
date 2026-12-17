@@ -1,0 +1,11 @@
+.action-caches .cache-text {
+  white-space: break-spaces;
+  unicode-bidi: isolate;
+}
+.action-caches h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.action-caches dd {
+  overflow-wrap: anywhere;
+}
