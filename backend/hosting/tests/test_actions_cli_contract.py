@@ -20,6 +20,15 @@ from .test_reviews import key as request_key
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = json.loads((ROOT / "wiki/fixtures/actions.json").read_text())
+RUNNER_WORKFLOW = """name: Runner
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: {selection}
+    steps:
+      - run: echo runner
+"""
 DEFINITION_FIELDS = (
     "source_commit",
     "root_sha256",
@@ -139,6 +148,23 @@ class PolicyWriteCliTests(m1.ActionsM1Case):
     def refused(self, response, status, example):
         self.assertEqual((response.status_code, response.json()), (status, EXAMPLES[example]))
 
+    def args(self, path, ref):
+        return Namespace(
+            action="actions_validate",
+            id=self.repo_row.pk,
+            path=path,
+            ref=ref,
+            account=None,
+            anonymous=False,
+        )
+
+    def validated(self, path, ref):
+        response = self.send("validate", path=path, ref=ref)
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(self.cli.validate(self.args(path, ref), data), data)
+        return data
+
     def test_unsupported_runner_selection_preserves_repeated_labels(self):
         workflow = m1.CALLEE_WORKFLOW.replace("ubuntu-latest", "[self-hosted, self-hosted]")
         commit = self.commit_files({self.path: workflow})
@@ -150,6 +176,48 @@ class PolicyWriteCliTests(m1.ActionsM1Case):
         args = Namespace(action="actions_validate", id=self.repo_row.pk, path=self.path, ref=commit)
         self.assertTrue(self.cli.validate(args, data), data)
         self.assertIn("runs-on self-hosted, self-hosted", self.cli.human(args, data))
+
+    def test_unmapped_runner_selections_keep_their_diagnostics(self):
+        """Every selection shape the validator echoes reaches gp with its report intact."""
+        unique = [f"pool{n}" for n in range(65)]
+        cases = [
+            ("repeat", ["ubuntu-latest"] * 65, ", ".join(["ubuntu-latest"] * 65)),
+            ("unique", unique, ", ".join(unique)),
+            ("wide", "a" * 256, "a" * 256),
+            ("blank", " ", '" "'),
+            ("padded", ["linux", " gpu"], 'linux, " gpu"'),
+            ("ordinary", ["self-hosted", "linux"], "self-hosted, linux"),
+        ]
+        for name, runs_on, shown in cases:
+            with self.subTest(name):
+                path = f".github/workflows/{name}.yml"
+                workflow = RUNNER_WORKFLOW.format(selection=json.dumps(runs_on))
+                data = self.validated(path, self.commit_files({path: workflow}))
+                self.assertEqual(data["status"], "unsupported")
+                self.assertEqual(data["jobs"][0]["runs_on"], runs_on)
+                labels = [runs_on] if isinstance(runs_on, str) else runs_on
+                self.assertEqual(data["runner_pools"], sorted(set(labels)))
+                self.assertEqual(
+                    [
+                        (d["line"], d["column"], d["path"], d["kind"], d["code"])
+                        for d in data["diagnostics"]
+                    ],
+                    [(6, 14, "jobs.build.runs-on", "unsupported", "runner-label")],
+                )
+                out = self.cli.human(self.args(path, data["source_commit"]), data)
+                self.assertIn(f"  build  runs-on {shown}\n", out)
+                self.assertIn(f"  {path}:6:14  unsupported  runner-label", out)
+                self.assertIn("Approval is refused while the status is unsupported.", out)
+                self.assertNotIn("To approve", out)
+
+    def test_empty_runner_labels_leave_no_selection(self):
+        path = ".github/workflows/empty.yml"
+        workflow = RUNNER_WORKFLOW.format(selection='["", ""]')
+        data = self.validated(path, self.commit_files({path: workflow}))
+        self.assertIsNone(data["jobs"][0]["runs_on"])
+        self.assertEqual(data["runner_pools"], [])
+        out = self.cli.human(self.args(path, data["source_commit"]), data)
+        self.assertIn("runs-on none", out)
 
     def test_validate_approve_and_disable_responses_match_examples(self):
         files = {

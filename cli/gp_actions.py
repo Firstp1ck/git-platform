@@ -7,6 +7,7 @@ backend/hosting/actions/{manifest,definitions,validator,views,requirements}.py a
 helper tests/actions/validation/preview.mjs exactly.
 """
 
+import json
 import re
 from urllib.parse import urlencode
 
@@ -114,6 +115,14 @@ CURRENT_FIELDS = {
 # Terminal output stays bounded; --json keeps every diagnostic.
 DIAGNOSTICS_SHOWN = 40
 REASON_SHOWN = 240
+# preview.mjs echoes every nonempty runner label, even when the selection is unsupported, and
+# validator.py caps the validator's stdout at 1 MiB. A JSON array entry needs at least two
+# quotes, one character and a separator (or the closing bracket), which bounds the count.
+VALIDATOR_BYTES = 1024 * 1024
+RUNNER_LABELS = VALIDATOR_BYTES // 4
+# Large enough to show every label the validator returns for a realistic selection in full.
+RUNNER_LABELS_SHOWN = 128
+RUNNER_LABEL_SHOWN = 256
 EXECUTION_NOTE = (
     "An enabled policy records approval only. Whether a worker can run it depends on the"
     " installation (gp actions manifest) and an enrolled runner pool."
@@ -506,21 +515,33 @@ def remote_pin(row):
     )
 
 
-def job(row):
-    runs_on = row.get("runs_on") if isinstance(row, dict) else None
+def runner_label(value):
+    """A nonempty label within the validator's output bound; whitespace-only labels are kept."""
     return (
-        isinstance(row, dict)
-        and row.keys() == {"file", "id", "runs_on", "uses"}
-        and text(row["file"], 255)
+        text(value, VALIDATOR_BYTES, blank=True)
+        and value != ""
+        and len(value.encode()) <= VALIDATOR_BYTES
+    )
+
+
+def runner_labels(values):
+    return (
+        isinstance(values, list) and len(values) <= RUNNER_LABELS and all(map(runner_label, values))
+    )
+
+
+def job(row):
+    if not (isinstance(row, dict) and row.keys() == {"file", "id", "runs_on", "uses"}):
+        return False
+    runs_on = row["runs_on"]
+    return (
+        text(row["file"], 255)
         and text(row["id"], 255)
+        # A selection may repeat labels; the list stays in the order the workflow gave it.
         and (
             runs_on is None
-            or text(runs_on, 255)
-            or (
-                isinstance(runs_on, list)
-                and 1 <= len(runs_on) <= 64
-                and all(text(label, 255) for label in runs_on)
-            )
+            or runner_label(runs_on)
+            or (runner_labels(runs_on) and len(runs_on) >= 1)
         )
         and nullable(row["uses"], lambda value: text(value, 1000))
     )
@@ -592,7 +613,8 @@ def preview(args, data):
         and sha256(data["approval_fingerprint"])
         and text(data["engine_revision"], 64)
         and strings(data["triggers"], 64, 64)
-        and strings(data["runner_pools"], 64)
+        and runner_labels(data["runner_pools"])
+        and len(set(data["runner_pools"])) == len(data["runner_pools"])
         and mapping(data["max_permissions"], lambda value: text(value, 16))
         and mapping(data["limits"], count)
         and isinstance(data["jobs"], list)
@@ -969,10 +991,29 @@ def tree_suffix(row):
     return f"  tree {row['tree_oid']}  tree sha256 {row.get('tree_sha256', 'missing')}"
 
 
+def runner_label_line(label):
+    """Quote labels with surrounding whitespace, which would otherwise be invisible."""
+    shown = label
+    if len(shown) > RUNNER_LABEL_SHOWN:
+        shown = shown[: RUNNER_LABEL_SHOWN - 1] + "\u2026"
+    if label.strip() != label:
+        shown = json.dumps(shown, ensure_ascii=False)
+    return safe(shown)
+
+
+def runner_labels_line(labels):
+    if not labels:
+        return "none"
+    line = ", ".join(map(runner_label_line, labels[:RUNNER_LABELS_SHOWN]))
+    if len(labels) > RUNNER_LABELS_SHOWN:
+        line += f" and {len(labels) - RUNNER_LABELS_SHOWN} more; see gp --json"
+    return line
+
+
 def runs_on(value):
     if value is None:
         return "none"
-    return safe(value) if isinstance(value, str) else joined(value)
+    return runner_label_line(value) if isinstance(value, str) else runner_labels_line(value)
 
 
 def current_line(args, data):
@@ -1011,7 +1052,7 @@ def preview_block(args, data):
         f"  engine {safe(data['engine_revision'])}",
         current_line(args, data),
         f"Triggers {joined(data['triggers'])}",
-        f"Runner pools {joined(data['runner_pools'])}",
+        f"Runner pools {runner_labels_line(data['runner_pools'])}",
         f"Max permissions {permissions or 'none'}",
         f"Jobs {len(data['jobs'])}" if data["jobs"] else "Jobs none",
     ]

@@ -313,6 +313,26 @@ def preview_args(key, ref=None):
     return [*VALIDATE, reply["path"], "--ref", ref or reply["source_commit"]], reply
 
 
+def runner_reply(runs_on, pools):
+    """An unsupported report for a runner selection that maps to no local pool."""
+    reply = changed("preview_unsupported", runner_pools=pools)
+    reply["jobs"] = [dict(reply["jobs"][0], id="build", runs_on=runs_on)]
+    reply["diagnostics"] = [
+        {
+            "file": reply["path"],
+            "line": 7,
+            "column": 14,
+            "path": "jobs.build.runs-on",
+            "key": "runs-on",
+            "kind": "unsupported",
+            "code": "runner-label",
+            "reason": "runner selection has no mapped local pool",
+            "capability": "runner.label",
+        }
+    ]
+    return reply
+
+
 class ActionsPolicyValidation(LoopbackCase):
     def test_approval_hint_keeps_the_account_that_requested_validation(self):
         home = self.enterContext(tempfile.TemporaryDirectory())
@@ -506,6 +526,98 @@ class ActionsPolicyValidation(LoopbackCase):
         self.assertIn("Status UNSUPPORTED", human.stdout)
         self.assertIn("runs-on self-hosted, self-hosted", human.stdout)
         self.assertEqual(json.loads(self.invoke(args, data, machine=True).stdout), data)
+
+    def test_unmapped_runner_selections_keep_their_diagnostics(self):
+        """The shapes the Node validator returned for selections that map to no local pool."""
+        argv = preview_args("preview_unsupported")[0]
+        wide = "a" * 256
+        unique = [f"pool{n}" for n in range(65)]
+        cases = [
+            ("repeat", ["ubuntu-latest"] * 65, ["ubuntu-latest"], "runs-on ubuntu-latest, "),
+            ("unique", unique, sorted(unique), "runs-on pool0, pool1, pool2, "),
+            ("wide", wide, [wide], f"runs-on {wide}\n"),
+            ("blank", " ", [" "], 'runs-on " "\n'),
+            ("padded", ["linux", " gpu\t"], [" gpu\t", "linux"], 'runs-on linux, " gpu\\t"\n'),
+            ("ordinary", ["self-hosted", "linux"], ["linux", "self-hosted"], "self-hosted, linux"),
+        ]
+        for name, labels, pools, shown in cases:
+            with self.subTest(name):
+                reply = runner_reply(labels, pools)
+                out = self.invoke(argv, reply).stdout
+                self.assertIn("Status UNSUPPORTED", out)
+                self.assertIn(shown, out)
+                self.assertIn("  .github/workflows/svc.yml:7:14  unsupported  runner-label", out)
+                self.assertIn("Approval is refused while the status is unsupported.", out)
+                self.assertNotIn("To approve", out)
+                self.assertTrue(all(c.isprintable() or c == "\n" for c in out), out)
+                self.assertEqual(json.loads(self.invoke(argv, reply, machine=True).stdout), reply)
+        out = self.invoke(argv, runner_reply(["ubuntu-latest"] * 65, ["ubuntu-latest"])).stdout
+        self.assertIn("runs-on " + ", ".join(["ubuntu-latest"] * 65) + "\n", out)
+        out = self.invoke(argv, runner_reply(unique, sorted(unique))).stdout
+        self.assertIn("runs-on " + ", ".join(unique) + "\n", out)
+        self.assertIn("Runner pools " + ", ".join(sorted(unique)) + "\n", out)
+        out = self.invoke(argv, runner_reply(" ", [" "])).stdout
+        self.assertIn('Runner pools " "\n', out)
+
+    def test_runner_labels_within_the_validator_output_bound_are_accepted(self):
+        argv = preview_args("preview_unsupported")[0]
+        largest = "a" * (1024 * 1024)
+        many = ["a"] * (1024 * 1024 // 4)
+        evil = "\x1b[2J\r\u009b\u202e\u2028"
+        cases = [
+            (largest, [largest], "a" * 255 + "\u2026\n"),
+            (many, ["a"], "a, a and 262016 more; see gp --json\n"),
+            ([" " + evil], [" " + evil], r'runs-on " \u001b[2J\r\x9b\u202e\u2028"'),
+        ]
+        for labels, pools, shown in cases:
+            with self.subTest(shown):
+                reply = runner_reply(labels, pools)
+                out = self.invoke(argv, reply).stdout
+                self.assertIn(shown, out)
+                self.assertTrue(all(c.isprintable() or c == "\n" for c in out))
+                self.assertTrue(all(len(line) < 4000 for line in out.splitlines()))
+                self.assertEqual(json.loads(self.invoke(argv, reply, machine=True).stdout), reply)
+
+    def test_malformed_runner_selections_are_rejected(self):
+        argv = preview_args("preview_unsupported")[0]
+        over = "\u00e9" * (1024 * 1024 // 2 + 1)
+        cases = [
+            ("", [""]),
+            ([""], [""]),
+            (["linux", ""], ["linux"]),
+            ([], []),
+            (7, []),
+            ([7], []),
+            ([None], []),
+            ({"group": "x"}, []),
+            ("a\0b", ["a\0b"]),
+            (["a\0b"], ["a\0b"]),
+            ("\ud800", ["\ud800"]),
+            (["x\udc00"], ["x\udc00"]),
+            ("a" * (1024 * 1024 + 1), ["a"]),
+            (over, ["a"]),
+            (["a"] * (1024 * 1024 // 4 + 1), ["a"]),
+            ("linux", ["linux", "linux"]),
+            ("linux", [""]),
+            ("linux", [7]),
+            ("linux", "linux"),
+            ("linux", ["a"] * (1024 * 1024 // 4 + 1)),
+        ]
+        for labels, pools in cases:
+            with self.subTest(labels=str(labels)[:40], pools=str(pools)[:40]):
+                for machine in (False, True):
+                    result = self.invoke(
+                        argv, runner_reply(labels, pools), machine=machine, exit_code=3
+                    )
+                    self.assertIn("invalid_response", result.stderr)
+
+    def test_stored_policy_runner_pools_keep_their_bounds(self):
+        policy = EXAMPLES["policy"]
+        for pools in ([" "], ["a" * 256], [f"pool{n}" for n in range(65)]):
+            with self.subTest(pools=pools[:2]):
+                reply = changed("policy", runner_pools=pools)
+                self.invoke(SHOW, reply, exit_code=3)
+        self.assertEqual(json.loads(self.invoke(SHOW, policy, machine=True).stdout), policy)
 
     def test_invalid_reports_may_omit_data_the_validator_could_not_produce(self):
         args = preview_args("preview_invalid")[0]
