@@ -6,7 +6,6 @@ refs, unrelated unreachable objects, private space stores, and host files are ne
 advertised or reachable. Host hooks and filters are unconditionally disabled.
 """
 
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -22,6 +21,7 @@ from . import grants
 
 OID_RE = re.compile(r"^[0-9a-f]{40}\Z")
 SERVICES = ("git-upload-pack", "git-receive-pack")
+CGI_HEADER_LIMIT = 8192
 
 
 def _record_git_failure(grant, method, path, code, detail):
@@ -239,45 +239,7 @@ def _scoped_smart_http(request, owner, name, endpoint):
         repo_view.mkdir(mode=0o700)
         _build_scoped_bare_view(target_repo, grant, repo_view)
 
-        env = {
-            "GIT_HTTP_MAX_REQUEST_BUFFER": str(GIT_LIMIT),
-            "GIT_PROJECT_ROOT": str(Path(tmpdir)),
-            "GIT_HTTP_EXPORT_ALL": "1",
-            "PATH_INFO": f"/repo.git/{endpoint}",
-            "QUERY_STRING": query,
-            "REQUEST_METHOD": request.method,
-            "REMOTE_ADDR": "127.0.0.1",
-            "REMOTE_USER": "x-access-token",
-        }
-        protocol = request.headers.get("Git-Protocol")
-        if protocol in ("version=1", "version=2"):
-            env["HTTP_GIT_PROTOCOL"] = protocol
-        if body:
-            env.update(CONTENT_TYPE=request_type, CONTENT_LENGTH=str(len(body)))
-            if request.headers.get("Content-Encoding") == "gzip":
-                env["HTTP_CONTENT_ENCODING"] = "gzip"
-
-        header_limit = 8192
-        args = [
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "uploadpack.allowAnySHA1InWant=false",
-            "-c",
-            "uploadpack.allowReachableSHA1InWant=true",
-            "-c",
-            "uploadpack.allowFilter=true",
-        ]
-        result = git(
-            *args,
-            "http-backend",
-            env=env,
-            body=body,
-            timeout=HTTP_TIMEOUT,
-            limit=GIT_LIMIT + header_limit,
-        )
+        result = upload_pack(request, repo_view, endpoint, body)
 
     # Post-I/O reauthorization: catch cancellation, role loss, or lease expiry during fetch!
     grants.authenticate_grant(
@@ -288,11 +250,60 @@ def _scoped_smart_http(request, owner, name, endpoint):
         required_level="read",
     )
 
+    return upload_response(result, discovery)
+
+
+def upload_pack(request, repo_view, endpoint, body, *, deadline=None):
+    """Run the read-only CGI exchange on a prepared, disposable bare repository."""
+    query = request.META.get("QUERY_STRING", "")
+    request_type = "application/x-git-upload-pack-request"
+    env = {
+        "GIT_HTTP_MAX_REQUEST_BUFFER": str(GIT_LIMIT),
+        "GIT_PROJECT_ROOT": str(repo_view.parent),
+        "GIT_HTTP_EXPORT_ALL": "1",
+        "PATH_INFO": f"/{repo_view.name}/{endpoint}",
+        "QUERY_STRING": query,
+        "REQUEST_METHOD": request.method,
+        "REMOTE_ADDR": "127.0.0.1",
+        "REMOTE_USER": "x-access-token",
+    }
+    protocol = request.headers.get("Git-Protocol")
+    if protocol in ("version=1", "version=2"):
+        env["HTTP_GIT_PROTOCOL"] = protocol
+    if body:
+        env.update(CONTENT_TYPE=request_type, CONTENT_LENGTH=str(len(body)))
+        if request.headers.get("Content-Encoding") == "gzip":
+            env["HTTP_CONTENT_ENCODING"] = "gzip"
+
+    args = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "uploadpack.allowAnySHA1InWant=false",
+        "-c",
+        "uploadpack.allowReachableSHA1InWant=true",
+        "-c",
+        "uploadpack.allowFilter=true",
+    ]
+    return git(
+        *args,
+        "http-backend",
+        env=env,
+        body=body,
+        timeout=HTTP_TIMEOUT,
+        deadline=deadline,
+        limit=GIT_LIMIT + CGI_HEADER_LIMIT,
+    )
+
+
+def upload_response(result, discovery):
     headers, delimiter, payload = result.partition(b"\r\n\r\n")
     kind = "advertisement" if discovery else "result"
-    content_type = f"application/x-{service}-{kind}"
+    content_type = f"application/x-git-upload-pack-{kind}"
     expected = f"Content-Type: {content_type}".encode()
-    if not delimiter or len(headers) > header_limit or expected not in headers.splitlines():
+    if not delimiter or len(headers) > CGI_HEADER_LIMIT or expected not in headers.splitlines():
         raise Unavailable("Scoped Actions Git transport")
     if len(payload) > GIT_LIMIT:
         raise Limit()

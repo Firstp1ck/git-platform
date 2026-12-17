@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from ..access import auth_required, digest, forbidden
 from ..errors import Problem, invalid
-from ..models import ACTION_GRANT_KINDS, ActionEvent, ActionGrant, JobAttempt
+from ..models import ACTION_GRANT_KINDS, ActionEvent, ActionGrant
 from . import admission
 
 SUPPORTED_SCOPES = (
@@ -476,7 +476,13 @@ def authenticate_grant(
                 f"Job grant lacks {required_scope}:{required_level} permission.",
             )
 
-    if kind == "api_git" and not getattr(request, "_gp_rate_counted", False):
+    if kind == "api_git":
+        count_api_request(request, grant)
+    return grant
+
+
+def count_api_request(request, grant):
+    if not getattr(request, "_gp_rate_counted", False):
         # Count each HTTP request once, even when a handler re-authenticates after I/O.
         request._gp_rate_counted = True
         counted = ActionGrant.objects.filter(
@@ -487,8 +493,6 @@ def authenticate_grant(
             raise Problem(403, "actions_rate_limited", "API rate limit exceeded for this job.")
         grant.refresh_from_db(fields=["request_count"])
         request.gp_rate_remaining = max(0, API_RATE_LIMIT_PER_GRANT - grant.request_count)
-
-    return grant
 
 
 def renew_transfer_grant(request):
