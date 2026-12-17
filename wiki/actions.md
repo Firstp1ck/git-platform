@@ -66,6 +66,10 @@ Repository members can open **Actions runs** from **Actions** or **Runs**. Choos
 
 The latest attempt shows jobs and matrix cells. Expand **Steps** to see the recorded results and durations. The page shows counts for inputs and step outputs and hides their values. **Reused** identifies a job kept from an earlier attempt. Its steps and logs belong to the original job.
 
+Open **Dependency graph** to see what a job is waiting for. Select a job or reusable workflow call. **Prerequisites** lists what must finish first, and **Dependents** lists what waits for that selection. Follow either direction by choosing a name. **Call members** shows the jobs and calls inside a reusable workflow. Use **Inside call** to go back up a level.
+
+Choose **List** for a keyboard-accessible index of all jobs and calls, including those with no dependencies. Use **Previous** and **Next** to read longer groups six at a time. Matrix cells appear under **Job rows** with their own IDs and statuses. A declared job can appear before the scheduler creates any rows for it. If a rerun starts while the [graph](#job-graph) loads, select **Refresh run** to see the new attempt.
+
 Under **Steps**, look for notices, warnings and errors from workflow commands and problem matchers. These annotations appear once the job publishes its results and only while its log is available. They have a separate count from ordinary outputs. File paths appear as plain text, and masked text stays masked.
 
 Use **Next** above the annotations to read the next five. A long message has its own **Next** button. If the page cannot read a step’s annotations, it flags that step and keeps the other results visible.
