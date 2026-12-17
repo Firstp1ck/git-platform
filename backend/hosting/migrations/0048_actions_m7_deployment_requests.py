@@ -98,9 +98,12 @@ REQUEST_INSERT = f"""
         AND json_extract(NEW.body, '$.attempt')=a.attempt_number
         AND json_extract(NEW.body, '$.job') IS j.job_id
         AND (SELECT count(*) FROM json_each(NEW.body, '$.artifacts')) = (SELECT count(*) {ARTIFACTS})
+        AND (SELECT count(DISTINCT CASE WHEN type='object' THEN json_extract(value, '$.name') END)
+            FROM json_each(NEW.body, '$.artifacts'))
+            = json_array_length(NEW.body, '$.artifacts')
         AND NOT EXISTS(SELECT 1 FROM json_each(NEW.body, '$.artifacts') e WHERE NOT EXISTS(
             SELECT 1 {ARTIFACTS}
-            AND json_type(e.value) = 'object' AND (SELECT count(*) FROM json_each(e.value)) = 3
+            AND e.type = 'object' AND (SELECT count(*) FROM json_each(e.value)) = 3
             AND json_extract(e.value, '$.name') IS ra.filename
             AND json_extract(e.value, '$.digest') IS ra.sha256
             AND json_type(e.value, '$.size') IS 'integer' AND json_extract(e.value, '$.size')=ra.size))
@@ -129,8 +132,11 @@ ATTEMPT_INSERT = f"""
     EXISTS(SELECT 1 FROM {ATTEMPT} WHERE id=NEW.id OR (request_id=NEW.request_id AND number=NEW.number))
     OR NEW.outcome != 'sending' OR NEW.finished_at IS NOT NULL OR NEW.http_status IS NOT NULL
     OR NEW.number NOT BETWEEN 1 AND 4
-    OR NOT EXISTS(SELECT 1 FROM {REQUEST} WHERE id=NEW.request_id AND state='pending'
-        AND attempt_count+1=NEW.number)
+    OR NOT EXISTS(SELECT 1 FROM {REQUEST} q
+        JOIN hosting_actiondeployment d ON d.id=q.deployment_id
+        JOIN hosting_actionjob j ON j.id=d.job_id
+        WHERE q.id=NEW.request_id AND q.state='pending' AND q.attempt_count+1=NEW.number
+        AND j.status='succeeded' AND j.published_at IS NOT NULL)
 """
 # 2xx is accepted, a 4xx other than 408 or 429 rejected. Anything else the receiver answered
 # (3xx, 408, 429, 5xx) is uncertain; a timeout, transport error or interruption has no status.

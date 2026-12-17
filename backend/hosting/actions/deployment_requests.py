@@ -11,7 +11,7 @@ transport (`receiver.send`), signed with the destination's key and the deploymen
 `X-GP-Delivery` and idempotency key. A 2xx accepts the request and a 4xx other than 408 or 429
 rejects it. Any other answer, a timeout, a transport error or an interrupted attempt leaves it
 `unresolved`: the receiver may have acted, so nothing is sent again blindly. Until a request is
-accepted, rejected or stopped, later jobs naming the environment are held (`holding_gates`).
+accepted, rejected or stopped, later jobs naming the environment are held (`environments.held`).
 
 Reconciliation with the receiver and administrator resolution of unresolved requests are M7f2;
 until then an unresolved request holds its environment.
@@ -24,12 +24,10 @@ from dataclasses import dataclass
 from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.db.models import Exists, OuterRef
-from django.db.models.functions import Lower
 from django.utils import timezone
 
 from .. import destinations, receiver
 from ..delivery import result_transaction
-from ..errors import Problem, invalid
 from ..management.locks import exclusive
 from ..models import (
     ACTION_DEPLOYMENT_REQUEST_HOLDING,
@@ -37,11 +35,10 @@ from ..models import (
     ActionDeploymentAttempt,
     ActionDeploymentRequest,
     ActionEnvironment,
-    ActionEnvironmentGate,
     ActionEnvironmentSnapshot,
     RunArtifact,
 )
-from . import admission
+from . import admission, environments
 
 EVENT = "deployment.requested"
 BATCH_SECONDS = 60
@@ -50,54 +47,12 @@ COMMIT_RESERVE = 1
 STOPPED_ATTEMPTS = ("cancelled", "invalidated", "rejected")
 
 
-def holding_gates():
-    """Gates (of the outer job, `OuterRef("pk")`) whose environment has a request in a holding
-    state. Matching by repository and case-folded name keeps the hold across a deleted and
-    recreated environment."""
-    blocking = ActionDeploymentRequest.objects.filter(
-        repo_id=OuterRef("repo_id"),
-        environment_key=Lower(OuterRef("environment_name")),
-        state__in=ACTION_DEPLOYMENT_REQUEST_HOLDING,
-    )
-    return ActionEnvironmentGate.objects.filter(job_id=OuterRef("pk")).filter(Exists(blocking))
-
-
-def holds(repo_id, environment_name):
-    """Whether a request to `environment_name` of the repository is pending, sending or unresolved."""
-    return ActionDeploymentRequest.objects.filter(
-        repo_id=repo_id,
-        environment_key=environment_name.lower(),
-        state__in=ACTION_DEPLOYMENT_REQUEST_HOLDING,
-    ).exists()
-
-
-def choose(name):
-    """The receiver fields an environment stores for destination `name`, or empty ones for "".
-
-    Raises a Problem unless the destination file is readable and names `name`."""
-    if name == "":
-        return {"receiver": None, "receiver_generation": None, "receiver_revision": None}
-    state, targets = destinations.configuration()
-    if state != "ready":
-        raise Problem(
-            409,
-            "actions_receiver_unavailable",
-            "The operator's destination file is missing or invalid, so no receiver can be chosen.",
-        )
-    target = targets.get(name)
-    if target is None:
-        raise invalid("receiver names an operator destination, or is empty for none.")
-    return {
-        "receiver": target.name,
-        "receiver_generation": target.generation,
-        "receiver_revision": target.revision,
-    }
-
-
-def _artifacts(job_id):
+def _artifacts(job_id, *, live_at=None):
     rows = RunArtifact.objects.filter(
         reservation__job_id=job_id, reservation__state="finalized", purged=False
     ).order_by("filename")
+    if live_at is not None:
+        rows = rows.filter(expires_at__gt=live_at)
     return [
         {"name": name, "digest": digest, "size": size}
         for name, digest, size in rows.values_list("filename", "sha256", "size")
@@ -192,41 +147,37 @@ def _next(repo_id, skip):
         .filter(state="pending")
         .exclude(Exists(earlier))
         .exclude(pk__in=skip)
-        .select_related("deployment__job__attempt")
+        .select_related("deployment__job__attempt__graph", "deployment__gate")
         .order_by("pk")
         .first()
     )
 
 
-def refusal(row, target):
+def refusal(row, target, now):
     """Why `row` may no longer be sent, or None. Checked in the transaction that writes the
     attempt, immediately before the send."""
-    if target is None or (target.generation, target.revision) != (
+    if not environments.accepts_deployments(target) or (target.generation, target.revision) != (
         row.destination_generation,
         row.destination_revision,
     ):
         return "receiver_changed"
-    env = ActionEnvironment.objects.filter(repo_id=row.repo_id, key=row.environment_key).first()
+    job = row.deployment.job
+    attempt = job.attempt
+    if attempt.status in STOPPED_ATTEMPTS or attempt.graph.cancel_requested_at is not None:
+        return "run_stopped"
+    env = ActionEnvironment.objects.filter(pk=row.environment_pk, repo_id=row.repo_id).first()
     if env is None or (env.receiver, env.receiver_generation, env.receiver_revision) != (
         row.destination,
         row.destination_generation,
         row.destination_revision,
     ):
         return "environment_changed"
-    attempt = row.deployment.job.attempt
-    if attempt.status in STOPPED_ATTEMPTS:
-        return "run_stopped"
-    if not admission.revalidate_attempt(attempt, allow_active=True, allow_finished=True):
+    if environments.approval_refusal(job, row.deployment.gate, env, now):
+        return "environment_changed"
+    if not admission.revalidate_attempt(attempt, allow_active=True, for_delivery=True):
         return "authority_revoked"
-    for artifact in json.loads(row.body)["artifacts"]:
-        if not RunArtifact.objects.filter(
-            reservation__job_id=row.deployment.job_id,
-            reservation__state="finalized",
-            filename=artifact["name"],
-            sha256=artifact["digest"],
-            purged=False,
-        ).exists():
-            return "artifact_unavailable"
+    if _artifacts(job.pk, live_at=now) != json.loads(row.body)["artifacts"]:
+        return "artifact_unavailable"
     return None
 
 
@@ -247,7 +198,7 @@ def admit(repo_id, skip, deadline):
         targets = _ready()
         target = targets.get(row.destination)
         now = timezone.now()
-        reason = refusal(row, target)
+        reason = refusal(row, target, now)
         if reason is not None:
             stopped = _rows(repo_id).filter(pk=row.pk, state="pending", attempt_count=0).update(
                 state="stopped", reason=reason, resolved_at=now

@@ -6,8 +6,13 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
+from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -29,13 +34,15 @@ from hosting.models import (
     ActionEnvironmentGate,
     ActionEnvironmentSnapshot,
     ActionJob,
+    Grant,
     RunArtifact,
 )
 
 from . import test_delivery as delivery_tests
 from .test_actions_m6_artifact_rpc import ZIP, ArtifactRpcHelpers
 from .test_actions_m7_deployments import NO_DEPLOYMENT, Job
-from .test_actions_m7_environments import EnvironmentRunCase
+from .test_actions_m7_environments import EnvironmentRunCase, add_user
+from .test_extensions import MANIFEST
 from .test_reviews import key
 
 ACCEPTED = b"HTTP/1.1 202 Accepted\r\n\r\n"
@@ -117,6 +124,11 @@ class ReceiverCase(ArtifactRpcHelpers, EnvironmentRunCase):
 
 
 class ReceiverConfigurationTests(ReceiverCase):
+    def test_an_extension_limited_to_release_events_cannot_receive_deployments(self):
+        self.configure(dict(self.target, manifest=MANIFEST))
+        self.assertEqual(destinations.configuration()[0], "ready")
+        self.error(self.post_environment(receiver="builds"), 400, "invalid_input")
+
     def test_older_clients_keep_their_receipts_and_the_receiver(self):
         request_id = key()
         body = {"request_id": request_id, "version": "0", "reviewers": "", "wait_timer": "0",
@@ -309,6 +321,16 @@ class DeploymentRequestTests(ReceiverCase):
         self.start()
         self.claim()
 
+    def test_time_behind_a_receiver_is_not_a_runner_capacity_wait(self):
+        self.post_environment(receiver="builds")
+        self.deploy()
+        waiting = self.start()
+        self.nothing_claimable()
+        later = timezone.now() + timedelta(minutes=35)
+        with patch.object(timezone, "now", return_value=later):
+            self.send(202)
+            self.assertEqual(self.claim().job.pk, self.job(waiting).pk)
+
     def test_a_rejection_releases_the_environment(self):
         self.post_environment(receiver="builds")
         row = self.request_of(self.deploy())
@@ -376,6 +398,50 @@ class DeploymentRequestTests(ReceiverCase):
         self.assertEqual((row.state, row.attempts.get().outcome, row.attempt_count), ("unresolved", "interrupted", 1))
         self.nothing_claimable()
 
+    def test_process_exit_during_send_keeps_the_attempt_across_restart(self):
+        # A TestCase transaction alone cannot prove that another process sees the attempt.
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with self.settings(SECRET_KEY=secrets.token_urlsafe(64)):
+            (data / "secret_key").write_text(settings.SECRET_KEY)
+            self.post_environment(receiver="builds")
+            self.deploy()
+        database = data / "platform.sqlite3"
+        database.touch(mode=0o600)
+        with closing(sqlite3.connect(database)) as db:
+            db.executescript("\n".join(connection.connection.iterdump()))
+
+        def run_sender(expected):
+            script = """
+import os, socket
+from unittest.mock import patch
+from django.core.management import call_command
+from django.db import connection
+from hosting import receiver
+
+def interrupt(*args):
+    assert not connection.in_atomic_block
+    os._exit(76)
+
+with patch.object(socket.socket, "connect", side_effect=AssertionError), patch.object(receiver, "send", interrupt):
+    call_command("deliver_deployments", os.environ["TEST_REPOSITORY"])
+"""
+            result = subprocess.run(
+                [sys.executable, "-B", "manage.py", "shell", "-c", script],
+                env=dict(os.environ, GIT_PLATFORM_DATA=str(data), TEST_REPOSITORY=str(self.repo_row.pk)),
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=20,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr[-512:])
+            with closing(sqlite3.connect(database)) as db:
+                return db.execute(
+                    "SELECT r.state, r.attempt_count, a.outcome FROM hosting_actiondeploymentrequest r "
+                    "JOIN hosting_actiondeploymentattempt a ON a.request_id=r.id"
+                ).fetchall()
+
+        self.assertEqual(run_sender(76), [("sending", 1, "sending")])
+        self.assertEqual(run_sender(0), [("unresolved", 1, "interrupted")])
+
     def test_a_concurrent_sender_is_refused(self):
         self.post_environment(receiver="builds")
         row = self.request_of(self.deploy())
@@ -427,6 +493,68 @@ class DeploymentRequestTests(ReceiverCase):
         send.assert_not_called()
         row.refresh_from_db()
         self.assertEqual((row.state, row.reason), ("stopped", "authority_revoked"))
+
+    def test_new_rules_stop_the_request_even_with_the_same_destination(self):
+        version = self.post_environment(receiver="builds").json()["version"]
+        row = self.request_of(self.deploy())
+        self.assertEqual(self.post_environment(version=version, reviewers="lab").status_code, 200)
+        send, _ = self.send(202)
+        send.assert_not_called()
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.reason), ("stopped", "environment_changed"))
+
+    def test_refused_delivery_does_not_rewrite_a_waiting_attempt(self):
+        self.post_environment(receiver="builds")
+        attempt = self.start()
+        self.finish(self.claim())
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, "waiting")
+        User.objects.filter(username="lab").update(is_active=False)
+        send, _ = self.send(202)
+        send.assert_not_called()
+        self.assertEqual(ActionDeploymentRequest.objects.get().reason, "authority_revoked")
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, "waiting")
+
+    def test_departed_reviewer_cannot_authorize_a_later_send(self):
+        reviewer = add_user("sam", "reader")
+        self.post_environment(receiver="builds", reviewers="sam")
+        attempt = self.start()
+        self.assertEqual(self.decide(attempt, reviewer).status_code, 200)
+        self.finish(self.claim())
+        Grant.objects.filter(user__username="sam").delete()
+        send, _ = self.send(202)
+        send.assert_not_called()
+        row = ActionDeploymentRequest.objects.get()
+        self.assertEqual((row.state, row.reason), ("stopped", "environment_changed"))
+
+    def test_cancellation_stops_delivery_while_the_next_job_is_still_running(self):
+        self.post_environment(receiver="builds")
+        attempt = self.start()
+        self.finish(self.claim())
+        after = Job(self, next(self.scopes))
+        self.assertEqual(after.job.job_id, "after")
+        resp = self.owner.post(
+            f"{self.actions_url}/runs/{attempt.run_id}/cancel",
+            json.dumps({"request_id": key()}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIsNotNone(attempt.graph.cancel_requested_at)
+        send, _ = self.send(202)
+        send.assert_not_called()
+        row = ActionDeploymentRequest.objects.get()
+        self.assertEqual((row.state, row.reason), ("stopped", "run_stopped"))
+
+    def test_an_expired_artifact_stops_delivery_before_it_is_purged(self):
+        self.post_environment(receiver="builds")
+        row = self.request_of(self.deploy(artifact=True))
+        expiry = RunArtifact.objects.get(reservation__job=row.deployment.job).expires_at
+        with patch.object(timezone, "now", return_value=expiry):
+            send, _ = self.send(202)
+        send.assert_not_called()
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.reason), ("stopped", "artifact_unavailable"))
 
     def test_a_cancelled_run_stops_its_unsent_request(self):
         self.post_environment(receiver="builds")
@@ -538,11 +666,13 @@ class DeploymentRequestTests(ReceiverCase):
 class DeploymentRequestGuardTests(ReceiverCase):
     """The ledger's SQL guards, at the real database boundary."""
 
-    def cleaning(self):
+    def cleaning(self, *, second_artifact=False):
         self.post_environment(receiver="builds")
         attempt = self.start()
         job = self.claim()
         self.upload(job, "dist")
+        if second_artifact:
+            self.upload(job, "docs")
         for step in job.claimed["plan"]["steps"]:
             job.observe("step_start", {"ordinal": step["ordinal"], "phase": "main"})
             job.observe("step_end", {"ordinal": step["ordinal"], "phase": "main", "exit_code": 0})
@@ -550,6 +680,25 @@ class DeploymentRequestGuardTests(ReceiverCase):
         deploy = self.job(attempt)
         self.assertEqual(deploy.status, "cleaning")
         return job, deploy
+
+    def test_duplicate_artifact_cannot_replace_another_in_the_request(self):
+        _, deploy = self.cleaning(second_artifact=True)
+        with transaction.atomic():
+            row = deployment_requests.intend(deploy, timezone.now())
+            transaction.set_rollback(True)
+        body = json.loads(row.body)
+        self.assertEqual([a["name"] for a in body["artifacts"]], ["dist", "docs"])
+        body["artifacts"][1] = body["artifacts"][0]
+        row.body = json.dumps(body)
+        self.refused("action_deployment_request_insert", lambda: row.save(force_insert=True))
+
+    def test_a_request_cannot_be_sent_before_the_job_succeeds(self):
+        _, deploy = self.cleaning()
+        row = deployment_requests.intend(deploy, timezone.now())
+        self.refused(
+            "action_deployment_attempt_insert",
+            lambda: ActionDeploymentAttempt.objects.create(request=row, number=1, started_at=timezone.now()),
+        )
 
     def test_a_request_copies_its_deployment_job_snapshot_and_artifacts(self):
         job, deploy = self.cleaning()
@@ -573,6 +722,7 @@ class DeploymentRequestGuardTests(ReceiverCase):
             ("job", with_body(job="after")),
             ("repository", with_body(repository={"id": body["repository"]["id"], "name": "lab/other"})),
             ("digest", with_body(artifacts=[{**artifact, "digest": "0" * 64}])),
+            ("encoded object", with_body(artifacts=[json.dumps(artifact)])),
             ("size", with_body(artifacts=[{**artifact, "size": str(artifact["size"])}])),
             ("no artifacts", with_body(artifacts=[])),
             ("twice", with_body(artifacts=[artifact, artifact])),

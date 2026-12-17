@@ -20,17 +20,21 @@ import re
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Exists
+from django.db.models import Exists, OuterRef
+from django.db.models.functions import Lower
 from django.utils import timezone
 
+from .. import destinations
 from ..access import forbidden, member_condition
 from ..errors import Problem, invalid, missing
 from ..membership import log
 from ..models import (
+    ACTION_DEPLOYMENT_REQUEST_HOLDING,
     ACTION_ENVIRONMENT_VARIABLE_BYTES,
     ACTION_ENVIRONMENT_VARIABLES,
     ACTION_VARIABLE_VALUE_BYTES,
     ActionAttempt,
+    ActionDeploymentRequest,
     ActionEnvironment,
     ActionEnvironmentGate,
     ActionEnvironmentSnapshot,
@@ -42,7 +46,7 @@ from ..models import (
     Repository,
     User,
 )
-from . import deployment_requests, deployments, grants, graph, validator
+from . import deployments, grants, graph, validator
 from . import variables as repo_variables
 from .variables import next_revision
 
@@ -193,6 +197,35 @@ def detail(repo, name):
     return serialize(row)
 
 
+def accepts_deployments(target):
+    # Extension manifests limit a destination to their declared events. Ordinary destinations
+    # have no manifest and can also receive the separately configured deployment protocol.
+    return target is not None and (target.manifest is None or "deployment.requested" in target.allowed_events)
+
+
+def _receiver_fields(name):
+    """The receiver fields an environment stores for destination `name`, or empty ones for "".
+
+    Raises a Problem unless the destination file is readable and names `name`."""
+    if name == "":
+        return {"receiver": None, "receiver_generation": None, "receiver_revision": None}
+    state, targets = destinations.configuration()
+    if state != "ready":
+        raise Problem(
+            409,
+            "actions_receiver_unavailable",
+            "The operator's destination file is missing or invalid, so no receiver can be chosen.",
+        )
+    target = targets.get(name)
+    if not accepts_deployments(target):
+        raise invalid("Choose a deployment receiver without an extension event restriction, or leave it empty.")
+    return {
+        "receiver": target.name,
+        "receiver_generation": target.generation,
+        "receiver_revision": target.revision,
+    }
+
+
 def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patterns, receiver=None):
     """Create the environment (`version` "0") or replace the rules of its current `version`.
 
@@ -216,7 +249,7 @@ def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patte
         "patterns": _patterns(patterns, branch_policy),
     }
     if receiver is not None:
-        rules.update(deployment_requests.choose(receiver))
+        rules.update(_receiver_fields(receiver))
     now = timezone.now()
     row = ActionEnvironment.objects.filter(repo=repo, key=name.lower()).first()
     if expected == 0:
@@ -510,13 +543,34 @@ def open_gate(job, name, now):
     return None
 
 
+def holding_gates():
+    """Gates (of the outer job, `OuterRef("pk")`) whose environment has a request in a holding
+    state. Matching by repository and case-folded name keeps the hold across a deleted and
+    recreated environment."""
+    blocking = ActionDeploymentRequest.objects.filter(
+        repo_id=OuterRef("repo_id"),
+        environment_key=Lower(OuterRef("environment_name")),
+        state__in=ACTION_DEPLOYMENT_REQUEST_HOLDING,
+    )
+    return ActionEnvironmentGate.objects.filter(job_id=OuterRef("pk")).filter(Exists(blocking))
+
+
+def holds(repo_id, environment_name):
+    """Whether a request to `environment_name` of the repository is pending, sending or unresolved."""
+    return ActionDeploymentRequest.objects.filter(
+        repo_id=repo_id,
+        environment_key=environment_name.lower(),
+        state__in=ACTION_DEPLOYMENT_REQUEST_HOLDING,
+    ).exists()
+
+
 def held(queryset, now):
     """Exclude jobs whose environment gate has not released them yet, and jobs whose environment
     has a deployment request the receiver has not settled."""
     return (
         queryset.exclude(environment_gate__status="pending")
         .exclude(environment_gate__release_at__gt=now)
-        .exclude(Exists(deployment_requests.holding_gates()))
+        .exclude(Exists(holding_gates()))
     )
 
 
@@ -525,17 +579,23 @@ def released_at(job):
     gate = ActionEnvironmentGate.objects.filter(job=job).first()
     if gate is None:
         return None
-    return max(gate.release_at, gate.decided_at) if gate.decided_at else gate.release_at
+    released = max(gate.release_at, gate.decided_at) if gate.decided_at else gate.release_at
+    # A receiver can hold an already-approved job longer than the pool capacity timeout.
+    last_resolution = (
+        ActionDeploymentRequest.objects.filter(
+            repo_id=job.repo_id, environment_key=gate.environment_name.lower(), resolved_at__gt=released
+        )
+        .order_by("-resolved_at")
+        .values_list("resolved_at", flat=True)
+        .first()
+    )
+    return last_resolution or released
 
 
-def recheck(job, now):
-    """Reason the job may no longer launch under its gate, or None (also without a gate)."""
-    gate = ActionEnvironmentGate.objects.filter(job=job).first()
-    if gate is None:
-        return None
+def approval_refusal(job, gate, env, now):
+    """Revalidate the approval at launch and before an external deployment effect."""
     if gate.status != "approved" or gate.release_at > now:
         return INVALIDATED
-    env = ActionEnvironment.objects.filter(pk=gate.environment_pk, repo_id=job.repo_id).first()
     if env is None or env.version != gate.revision or binding(job, env) != gate.digest:
         return INVALIDATED
     if not admits(env, job.repo, _ref(job)):
@@ -544,8 +604,19 @@ def recheck(job, now):
         gate.decided_by_id not in env.reviewers or not is_member(job.repo, gate.decided_by_id)
     ):
         return INVALIDATED
+    return None
+
+
+def recheck(job, now):
+    """Reason the job may no longer launch under its gate, or None (also without a gate)."""
+    gate = ActionEnvironmentGate.objects.filter(job=job).first()
+    if gate is None:
+        return None
+    env = ActionEnvironment.objects.filter(pk=gate.environment_pk, repo_id=job.repo_id).first()
+    if reason := approval_refusal(job, gate, env, now):
+        return reason
     # A job claimed before an earlier deployment's request was written must not launch past it.
-    if deployment_requests.holds(job.repo_id, gate.environment_name):
+    if holds(job.repo_id, gate.environment_name):
         return RECEIVER_UNRESOLVED
     return None
 

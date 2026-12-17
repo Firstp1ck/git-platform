@@ -155,13 +155,12 @@ def admit(
 
 
 def revalidate_attempt(
-    attempt, *, allow_waiting=False, allow_active=False, allow_recovery=False, allow_finished=False
+    attempt, *, allow_waiting=False, allow_active=False, allow_recovery=False, for_delivery=False
 ):
     """Recheck durable attempt status, owner, generations, policy identity, and manual credential.
 
-    `allow_finished` also accepts an attempt that ended as succeeded or failed, for effects that
-    follow a finished job (deployment requests); a cancelled, rejected or invalidated attempt
-    never passes.
+    `for_delivery` checks a successful job's authority even after its attempt finishes. It
+    leaves status changes to the scheduler when other jobs in that attempt are still waiting.
 
     Always reloads the attempt, repository, owner, and mode from the database
     inside a transaction so stale in-memory model instances cannot bypass
@@ -175,7 +174,7 @@ def revalidate_attempt(
         allowed.update(("leased", "running", "cleaning", "cancelling"))
     if allow_recovery:
         allowed.add("recovery_required")
-    if allow_finished:
+    if for_delivery:
         allowed.update(("succeeded", "failed"))
 
     with transaction.atomic():
@@ -194,7 +193,7 @@ def revalidate_attempt(
             return False
 
         def _invalidate(reason):
-            if current.status in ("pending", "waiting"):
+            if not for_delivery and current.status in ("pending", "waiting"):
                 current.status = "invalidated"
                 current.reason = reason
                 current.save(update_fields=["status", "reason"])
