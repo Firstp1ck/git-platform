@@ -1488,6 +1488,28 @@ reused jobs before the scheduler adds fresh ones. Use `show` or `jobs`
 for current progress. With `--json`, stdout contains the complete receipt,
 including input and step output values.
 
+## Download a YAML Actions artifact
+
+List the outputs for a run and choose the artifact ID from the attempt
+and job you want. Here, 7 is the repository ID, 51 is the run ID and 82
+is the artifact ID.
+
+```bash
+gp actions artifact list 7 51
+gp actions artifact download 7 51 82 --output ./build.bin
+```
+
+Two attempts can use the same filename. The command requests only the
+selected ID. The server checks whether the latest passing attempt produced
+or reused that output. A name unsuitable for a release can still be
+downloaded. Expired artifacts and failed-job diagnostics are unavailable.
+
+Choose a new file in an existing directory. The CLI checks the length and
+SHA-256 against the listing and response headers before saving the original
+bytes to a private file. It leaves existing paths alone. Archives stay packed.
+With `--json`, stdout contains the list or the saved artifact’s metadata.
+The bytes always go to the file you choose.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
