@@ -914,6 +914,57 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    environments = actions.add_parser("environment").add_subparsers(required=True)
+    for verb in ("list", "show", "set", "delete"):
+        parser = command(environments, verb, "actions_environment_" + verb)
+        if verb != "list":
+            parser.add_argument("name", metavar="NAME")
+        if verb in ("set", "delete"):
+            version_help = "current version" + (" (0 to create)" if verb == "set" else "")
+            parser.option("--version", required=True, metavar="V", help=version_help)
+            effect = (
+                "replace all rules"
+                if verb == "set"
+                else "delete the environment, variables and secrets"
+            )
+            parser.option(
+                "--confirm",
+                nargs=0,
+                required=True,
+                help=f"{effect} and invalidate jobs waiting for approval",
+            )
+            retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option("--wait-timer", required=True, metavar="MINUTES", help="0 to 43200")
+            parser.option(
+                "--branch-policy", required=True, choices=("all", "protected", "selected")
+            )
+            parser.add_argument(
+                "--pattern",
+                action="append",
+                default=[],
+                metavar="branch:GLOB|tag:GLOB",
+                help="repeat for each selected rule (up to 50)",
+            )
+            reviewers = parser.add_mutually_exclusive_group(required=True)
+            reviewers.add_argument(
+                "--reviewer",
+                action="append",
+                type=identifier,
+                metavar="USER",
+                help="repeat for up to six reviewers",
+            )
+            reviewers.add_argument("--no-reviewers", action=Once, nargs=0)
+            receiver = parser.add_mutually_exclusive_group()
+            receiver.add_argument(
+                "--receiver",
+                action=Once,
+                metavar="NAME",
+                help="bind the current destination revision (omit to keep the saved revision)",
+            )
+            receiver.add_argument(
+                "--clear-receiver", action=Once, nargs=0, help="remove the receiver"
+            )
     variables = actions.add_parser("variable").add_subparsers(required=True)
     for verb in ("list", "show", "set", "delete"):
         parser = command(variables, verb, "actions_variable_" + verb)
@@ -2116,6 +2167,8 @@ def report(
             )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
+    if uncertain and action in ("actions_environment_set", "actions_environment_delete"):
+        detail += gp_actions.environments.RETRY
     if uncertain and action in ("actions_variable_set", "actions_variable_delete"):
         detail += gp_actions.variables.RETRY
     if uncertain and action in ("actions_secret_set", "actions_secret_delete"):
@@ -2232,6 +2285,9 @@ def request(
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if args.action.startswith("actions_environment_"):
+            code, detail = gp_actions.environments.problem(status, code)
+            structured = structured and code != "http_error"
         if args.action.startswith("actions_variable_"):
             code, detail = gp_actions.variables.problem(status, code)
             structured = structured and code != "http_error"
@@ -2323,7 +2379,7 @@ def request(
             uncertain = True
         if (
             write
-            and args.action.startswith("actions_secret_")
+            and args.action.startswith(("actions_secret_", "actions_environment_"))
             and (args.request_id or code == "request_id_conflict")
         ):
             # Refusal of a retry cannot settle the original submission.
@@ -2626,14 +2682,16 @@ def refresh_receipt(args, data, origin, token):
 def main(argv):
     token = None
     client = None
-    secret_retry = {}
+    pending_retry = {}
     machine = "--json" in argv
     try:
         args = arguments(argv)
         machine = args.json or args.action in ("api", "schema")
         # Failure before a retry reaches the server cannot settle the original write.
-        if args.action in ("actions_secret_set", "actions_secret_delete") and args.request_id:
-            secret_retry = dict(
+        if args.action.startswith(("actions_secret_", "actions_environment_")) and getattr(
+            args, "request_id", None
+        ):
+            pending_retry = dict(
                 request_id=args.request_id, uncertain=True, action=args.action, account=args.account
             )
         if args.action == "account":
@@ -2699,6 +2757,8 @@ def main(argv):
             "actions_cache_list",
             "actions_cache_usage",
             "actions_secret_list",
+            "actions_environment_list",
+            "actions_environment_show",
             "actions_variable_list",
             "actions_variable_show",
         ):
@@ -2734,18 +2794,18 @@ def main(argv):
             token=token,
             status=error.status,
             retry_after=error.retry_after,
-            **(secret_retry or dict(request_id=error.request_id, account=args.account)),
+            **(pending_retry or dict(request_id=error.request_id, account=args.account)),
         )
         return error.exit_code
     except KeyboardInterrupt:
-        report(machine, "interrupted", "Interrupted.", **secret_retry)
+        report(machine, "interrupted", "Interrupted.", **pending_retry)
         return 130
     except OSError:
         report(
             machine,
             "io_error",
             "Local I/O failed or timed out. Check files and permissions.",
-            **secret_retry,
+            **pending_retry,
         )
         return 3
     except (UsageError, UnicodeError) as error:
@@ -2754,7 +2814,7 @@ def main(argv):
             "usage",
             str(error),
             token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
-            **secret_retry,
+            **pending_retry,
         )
         return 2
     except Exception as error:
