@@ -91,8 +91,13 @@ test("an owner opens the compact preview by keyboard and validates a first appro
   await expect(shown).toContainText("ea165f8d65b6e75b540449e92b4886f43607fa02");
   await expect(shown).toContainText("No diagnostics.");
   await expect(shown.locator("dd").filter({ hasText: "contents" }).first()).toContainText("read");
+  // M9g offers approval beside a valid report; disablement, dispatch and runs stay elsewhere.
   await expect(
-    page.locator(".action-preview").getByRole("button", { name: /approve|disable|dispatch|run/i }),
+    page.locator(".action-preview").getByRole("button", { name: /approve/i }),
+  ).toHaveCount(1);
+  await expect(button(page, "Approve workflow")).toHaveCount(1);
+  await expect(
+    page.locator(".action-preview").getByRole("button", { name: /disable|dispatch|run/i }),
   ).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(/will run|can run|approved by this/i);
   await capture(page, "actions-preview-initial");

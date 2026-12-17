@@ -14,8 +14,9 @@ import {
   type PolicySummary,
 } from "./action-policy";
 import { emptyDraft, PreviewWorkflow, type PreviewDraft } from "./actions-preview";
+import { useApproval } from "./actions-approve";
 import { cursor } from "./routes";
-import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
+import { CopyValue, LeaveGuard, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
 import "./actions.css";
 
 const approvalNote =
@@ -76,8 +77,13 @@ export function ActionsList({ repo }: { repo: Repo }) {
   useEffect(() => {
     if (denied) setSaved({ user, draft: emptyDraft });
   }, [denied, user]);
+  const approval = useApproval({ root, denied, refresh: list.retry });
   return (
     <div className="automation action-policies stack">
+      <LeaveGuard
+        active={approval.locked}
+        message="Leaving discards this approval and its request ID. The server may still record it, so check the policy list before approving again."
+      />
       <div className="heading">
         <h1>Actions</h1>
         <div className="row">
@@ -105,6 +111,7 @@ export function ActionsList({ repo }: { repo: Repo }) {
           paths={list.data.items.map((item) => item.path)}
           draft={draft}
           setDraft={setDraft}
+          approval={approval}
         />
       )}
       {list.data && (

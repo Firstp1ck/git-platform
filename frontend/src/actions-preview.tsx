@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import { Access, Failure, request } from "./api";
@@ -12,6 +12,8 @@ import {
   type Job,
   type PreviewReport,
 } from "./action-preview";
+import { approvalTarget, ineligible } from "./action-approval";
+import { ApprovalOffer, ApprovalStatus, type Approval } from "./actions-approve";
 import { CopyValue, Loading } from "./ui";
 
 /** Draft fields that survive permission checks while the list stays open. */
@@ -54,36 +56,48 @@ function explain(error: Failure) {
  * Callers must render it only for the confirmed owner and remount it (via key)
  * when the repository, user or access generation changes, so a reply to an
  * earlier request can never appear. It sends exactly {path, ref} to the
- * validation endpoint on explicit submission and nothing else.
+ * validation endpoint on explicit submission and nothing else. Approval state
+ * comes from the parent so it survives the remounts; only the confirm button of
+ * a valid, unedited report submits it.
  */
 export function PreviewWorkflow({
   root,
   paths,
   draft,
   setDraft,
+  approval,
 }: {
   root: string;
   paths: string[];
   draft: PreviewDraft;
   setDraft: (update: (previous: PreviewDraft) => PreviewDraft) => void;
+  approval: Approval;
 }) {
   const { csrf, fail } = useContext(Access);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
+  const [confirming, setConfirming] = useState(false);
+  const { locked } = approval;
   const inflight = useRef<AbortController | undefined>(undefined);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => () => inflight.current?.abort(), []);
 
   function discard() {
     inflight.current?.abort();
     inflight.current = undefined;
+    setConfirming(false);
     setOutcome({ kind: "idle" });
+    approval.clear();
   }
   function edit(field: "path" | "ref", value: string) {
+    if (locked) return;
     discard();
     setDraft((previous) => ({ ...previous, [field]: value }));
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inflight.current) return;
+    if (inflight.current || locked) return;
+    setConfirming(false);
+    approval.clear();
     const { path, ref } = draft;
     if (!validWorkflowPath(path) || !validRef(ref)) {
       setOutcome({
@@ -116,7 +130,18 @@ export function PreviewWorkflow({
     }
   }
 
+  function approve() {
+    if (locked || outcome.kind !== "report" || ineligible(outcome.report)) return;
+    // The report must still describe the draft; an old report never acts on a new one.
+    if (outcome.report.path !== draft.path || outcome.ref !== draft.ref) return;
+    const target = approvalTarget(outcome.report, outcome.ref);
+    setConfirming(false);
+    setOutcome({ kind: "idle" });
+    approval.submit(target);
+  }
+
   const pending = outcome.kind === "pending";
+  const slot = approval.slot;
   return (
     <section className="panel action-preview" aria-label="Workflow preview">
       {/* A controlled button keeps closing synchronous. Native details toggle
@@ -126,7 +151,9 @@ export function PreviewWorkflow({
         className="disclosure"
         aria-expanded={draft.open}
         aria-controls="action-preview-body"
+        aria-disabled={locked || undefined}
         onClick={() => {
+          if (locked) return;
           if (draft.open) discard();
           setDraft((previous) => ({ ...previous, open: !draft.open }));
         }}
@@ -140,7 +167,7 @@ export function PreviewWorkflow({
             Check a workflow at a branch, ref or commit. A preview creates no policy, receipt or
             run.
           </p>
-          <form className="preview-form" onSubmit={submit} noValidate>
+          <form ref={form} className="preview-form" onSubmit={submit} noValidate>
             <label>
               Workflow path
               <input
@@ -151,6 +178,7 @@ export function PreviewWorkflow({
                 spellCheck={false}
                 autoCapitalize="off"
                 autoComplete="off"
+                readOnly={locked}
                 onChange={(e) => edit("path", e.target.value)}
               />
             </label>
@@ -168,10 +196,11 @@ export function PreviewWorkflow({
                 spellCheck={false}
                 autoCapitalize="off"
                 autoComplete="off"
+                readOnly={locked}
                 onChange={(e) => edit("ref", e.target.value)}
               />
             </label>
-            <button type="submit" className="primary" aria-disabled={pending}>
+            <button type="submit" className="primary" aria-disabled={pending || locked}>
               {pending ? "Validating…" : "Validate"}
             </button>
           </form>
@@ -185,8 +214,29 @@ export function PreviewWorkflow({
               <span>{outcome.message}</span>
             </div>
           )}
-          {outcome.kind === "report" && (
-            <Report report={outcome.report} requested={outcome.ref} root={root} />
+          {locked && (
+            <p className="hint">The fields stay locked until the approval result is known.</p>
+          )}
+          {slot ? (
+            <Report report={slot.target.report} requested={slot.target.requested} root={root}>
+              <ApprovalStatus
+                approval={{ ...approval, slot }}
+                root={root}
+                revalidate={() => form.current?.requestSubmit()}
+              />
+            </Report>
+          ) : (
+            outcome.kind === "report" && (
+              <Report report={outcome.report} requested={outcome.ref} root={root}>
+                <ApprovalOffer
+                  report={outcome.report}
+                  root={root}
+                  confirming={confirming}
+                  setConfirming={setConfirming}
+                  onConfirm={approve}
+                />
+              </Report>
+            )
           )}
         </div>
       )}
@@ -198,10 +248,12 @@ function Report({
   report,
   requested,
   root,
+  children,
 }: {
   report: PreviewReport;
   requested: string;
   root: string;
+  children: ReactNode;
 }) {
   return (
     <section className="stack preview-report" aria-labelledby="preview-title">
@@ -250,6 +302,7 @@ function Report({
           location.
         </p>
       )}
+      {children}
       <Diagnostics rows={report.diagnostics} />
       <Changes report={report} />
       <Jobs rows={report.jobs} />
