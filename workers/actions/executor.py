@@ -140,7 +140,7 @@ def bounded_file_outputs(text):
 
 
 def _reveals(value, masks):
-    return any(mask and mask in value for mask in masks)
+    return actions_runtime.SOURCE_TOKEN_RE.search(value) is not None or any(mask and mask in value for mask in masks)
 
 
 def observed_step_outputs(step_outputs, masks, annotations=None):
@@ -167,7 +167,7 @@ def evaluate_job_outputs(templates, ctx, masks):
             value = interpolate_template(str(template), ctx)
         except StepExpressionError:
             continue
-        if _reveals(value, masks):
+        if actions_runtime.SOURCE_TOKEN_RE.search(name) or _reveals(value, masks):
             # GitHub drops an output that would reveal a secret rather than masking it.
             continue
         # Measured as the client encodes it, since the whole completion request must fit the
@@ -193,7 +193,7 @@ def evaluate_environment_url(template, ctx, masks):
         value = interpolate_template(template, ctx, with_secrets=False)
     except StepExpressionError:
         return None
-    if not value or len(value) > MAX_ENVIRONMENT_URL_CHARS or any(mask and mask in value for mask in masks):
+    if not value or len(value) > MAX_ENVIRONMENT_URL_CHARS or _reveals(value, masks):
         return None
     return value
 
