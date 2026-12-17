@@ -1827,6 +1827,16 @@ Keep native workflow and job-token routes separate. Apply the existing account v
 
 **M9v baseline, 17 December 2026.** At `35e3c56`, a reader’s list included a reused build and two artifacts named `log` from different attempts. Both proposed commands exited with usage status 2 before making a request or creating a file.
 
+### M9w design for item 49, inspecting and downloading Actions artifacts on the web
+
+A member can open **Artifacts** on an Actions run to see outputs across attempts. Fetch the existing listing only on request. Keep the run, graph, logs and controls usable if the list is empty, malformed or unavailable. Show the artifact ID and name, producing job, status and attempt, size, full SHA-256, expiry and promotion eligibility. Distinguish same-name uploads by ID. Page longer lists locally. The listing covers the run’s history, so reused jobs can have outputs from an earlier attempt.
+
+Use **Verify download** to fetch only the selected ID’s content. Check the expected byte count and SHA-256 against the headers and received bytes, then offer a separate download link for a binary file named `artifact-{id}`. Never preview, unpack, execute or use a workflow-supplied filename as a local path. A release filename restriction alone does not disqualify a download. The content endpoint decides whether an artifact is available. Explain pending or failed runs, expired or ineligible artifacts, integrity failures and older servers without trying another ID. Keep expired rows visible with no download action.
+
+Limit verification to one file at a time and allow cancellation. Bound transfers and discard partial data. Recheck membership and matching metadata after verification before offering the download. Revoke temporary URLs and ignore late responses on cancellation, dismissal, expiry, refresh, loss of access, closing the panel or leaving the run. Use the existing repository and account handling for access errors. Keep promotion in a separate change. Check keyboard navigation, both themes, 320px layout, real downloads and access loss.
+
+**M9w baseline, 17 December 2026.** At `274d1c4`, a reader opened a rerun with two jobs in headless Chromium. The member API returned three artifacts across two attempts. The page had no artifact controls and issued no artifact requests.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
