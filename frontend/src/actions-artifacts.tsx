@@ -1,15 +1,16 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ChevronRight } from "lucide-react";
 import { Access, Failure, request, useRead } from "./api";
 import { runArtifacts, expired, matches, type Artifact } from "./action-artifacts";
+import { eligible } from "./action-promote";
 import { words, type Run } from "./action-runs";
 import { canVerify, receive, transferLimit, unavailable } from "./transfer";
 import { CopyValue, Loading, Timestamp } from "./ui";
 
 const pageSize = 10;
 
-export function RunArtifacts({ api, run }: { api: string; run: Run }) {
+export function RunArtifacts({ api, run, writer }: { api: string; run: Run; writer: boolean }) {
   const { generation } = useContext(Access);
   const { key } = useLocation();
   const [open, setOpen] = useState(false);
@@ -37,6 +38,7 @@ export function RunArtifacts({ api, run }: { api: string; run: Run }) {
             key={[key, generation, api, revision].join(":")}
             path={api + "/artifacts"}
             run={run}
+            writer={writer}
           />
         </div>
       )}
@@ -44,7 +46,7 @@ export function RunArtifacts({ api, run }: { api: string; run: Run }) {
   );
 }
 
-function Listing({ path, run }: { path: string; run: Run }) {
+function Listing({ path, run, writer }: { path: string; run: Run; writer: boolean }) {
   const { data, error } = useRead(path, runArtifacts);
   const [page, setPage] = useState(0);
   const [selected, select] = useState<number>();
@@ -107,6 +109,11 @@ function Listing({ path, run }: { path: string; run: Run }) {
                 {stale ? "Expired" : "Expires"} <Timestamp date={row.expires_at} /> ·{" "}
                 {!stale && row.promotable ? "Promotable" : "Not promotable"}
               </span>
+              {writer && !stale && eligible(run, row) && (
+                <div className="row">
+                  <Link to={path + "/" + row.id + "/promote"}>Add to release</Link>
+                </div>
+              )}
               {!stale && (
                 <Availability
                   row={row}

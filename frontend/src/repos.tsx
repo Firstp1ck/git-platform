@@ -44,6 +44,7 @@ import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { ActionsList, ActionPolicyPage } from "./actions";
+import { ActionPromotePage } from "./actions-promote";
 import { ActionLogPage } from "./actions-logs";
 import { ActionRunPage, ActionRunsList, ActionRunsUnavailable } from "./actions-runs";
 import { ActionDispatchPage, DispatchUnavailable } from "./actions-dispatch";
@@ -564,6 +565,16 @@ function Workspace({
           element={
             privateAccess ? (
               <ActionRunPage repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs/:runId/artifacts/:artifactId/promote"
+          element={
+            privateAccess ? (
+              <ActionPromotePage repo={current} />
             ) : (
               <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
             )
