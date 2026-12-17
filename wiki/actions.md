@@ -301,6 +301,16 @@ Use a disposable receiver for testing. If the receiver acts but its reply is los
 
 A protected branch rule can require jobs from Actions workflows, in addition to manual checks and native required workflows. A pull request into that branch is blocked with `checks_required` until every required job has succeeded for its current base and head.
 
+As a repository administrator, open **Actions → Required jobs**, enter the branch name and choose **Load rule**. Check the version, job list and queue setting before editing.
+
+1. Choose **Add required jobs** or **Edit required jobs**. Enter each workflow path and job ID separately. For example, if `.github/workflows/ci.yml` calls a workflow from job `call` and the called workflow defines job `build`, enter `.github/workflows/ci.yml` and `call/build`.
+2. Choose whether queued merges must pass the jobs again. **Review change** shows which jobs you’re adding, keeping and removing. **Replace required jobs** saves the entire list. The page skips identical changes.
+3. To remove all Actions requirements, choose **Clear required jobs** on the current rule and confirm. This also turns off Actions queue checks. Other branch settings, including queue-only merging, stay in place.
+
+If someone changes the rule while you edit, compare your draft with the new rule. **Continue with version N** keeps your rows and asks you to choose the queue setting again. You can also discard the draft.
+
+If the result is unknown, stay on the page and choose **Retry change request** when the server is available. The retry uses the original request ID. Its receipt can describe an earlier version even when **Current rule** already shows a later edit. Leaving the page loses the retry, so reload the rule before making another change.
+
 - Administrators can [replace or clear required jobs with gp](../cli/README.md#change-required-actions-jobs). The API reads the list with `GET /api/v1/repos/{id}/actions/required_jobs?branch=main`. To replace it, send `request_id`, `branch`, `version`, `jobs` and `queue` as strings to `POST .../required_jobs`. Use up to 16 distinct `path:job` lines, such as `.github/workflows/ci.yml:test`. Set `queue` to `"true"` or `"false"`. To clear the list, send an empty `jobs` string and `"false"` for `queue`.
 - The merge policy and required jobs share the branch rule's version. A change advances the version and creates an audit entry. An identical selection keeps the version. The server rejects stale edits with `policy_changed`.
 - Only a protected branch can hold the list, and each path needs an enabled, approved policy that runs on `pull_request`. Protection cannot be removed while the list is not empty.
