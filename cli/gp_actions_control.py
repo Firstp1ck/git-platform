@@ -115,7 +115,7 @@ def cancelled(args, data):
     if not detail(args, data) or data["latest_attempt"] is None or not history_finished(data):
         return False
     latest = data["latest_attempt"]
-    if latest["status"] in ("pending", "rejected"):
+    if latest["status"] in ("pending", "rejected", "succeeded", "failed"):
         return False
     if latest["status"] == "invalidated":
         return latest["reason"] == "cancelled_before_permit"

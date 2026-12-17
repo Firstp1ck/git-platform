@@ -161,6 +161,8 @@ class ActionsControl(LoopbackCase):
             (CANCEL, FAILED),
             (CANCEL, reply(CANCELLING, id=52)),
             (CANCEL, reply(CANCELLING, attempt=dict(status="pending"))),
+            (CANCEL, reply(CANCELLING, attempt=dict(status="succeeded", jobs=[]))),
+            (CANCEL, reply(CANCELLING, attempt=dict(status="failed", jobs=[]))),
             (CANCEL, reply(CANCELLING, attempt=dict(status="invalidated", reason="rejected"))),
             (RERUN, CANCELLING),
             (RERUN, SELECTED),

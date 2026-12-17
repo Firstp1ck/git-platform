@@ -48,6 +48,7 @@ class RunControlCliTests(m5.M5Helpers, LandingCase):
 
     # Borrowed through the module so the read tests are not collected a second time here.
     drain = runs.RunReadCliTests.drain
+    read = runs.RunReadCliTests.read
     started = runs.RunReadCliTests.started
     normalized = runs.RunReadCliTests.normalized
 
@@ -217,6 +218,7 @@ class RunControlCliTests(m5.M5Helpers, LandingCase):
         # The rerun's first matrix cell fails; fail-fast cancels the other.
         self.assertEqual(self.drain(fail={"test"}), ["build", "test"])
         self.assertEqual(ActionAttempt.objects.filter(run_id=run_id).latest("pk").status, "failed")
+        self.rejects(self.namespace("cancel", run_id), self.read(f"runs/{run_id}"))
 
         # Selected keys: test reruns with every cell; build and skipped are reused.
         jobs_body, selected = self.ok(run_id, "rerun", {"jobs": ["test"]})
@@ -242,6 +244,7 @@ class RunControlCliTests(m5.M5Helpers, LandingCase):
         self.assertEqual(self.attempt_count(run_id), 3)
 
         self.assertEqual(self.drain(), ["test", "test"])
+        self.rejects(self.namespace("cancel", run_id), self.read(f"runs/{run_id}"))
         self.refused(run_id, "rerun", {"failed": True}, 409, "actions_rerun_nothing_failed")
         unknown = self.refused(
             run_id, "rerun", {"jobs": ["nope"]}, 400, "actions_rerun_unknown_job"
