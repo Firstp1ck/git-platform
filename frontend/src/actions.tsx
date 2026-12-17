@@ -141,6 +141,7 @@ export function ActionsList({ repo }: { repo: Repo }) {
             <>
               <Link to={root + "/actions/caches"}>Caches</Link>
               <Link to={root + "/actions/variables"}>Variables</Link>
+              <Link to={root + "/actions/secrets"}>Secrets</Link>
             </>
           )}
           {admin && <Link to={root + "/actions/requirements"}>Required jobs</Link>}
