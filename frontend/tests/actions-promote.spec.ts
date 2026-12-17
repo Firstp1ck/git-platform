@@ -86,13 +86,15 @@ test("writer chooses a matching tag across pages and publishes only on explicit 
   }
   await review(page);
   expect(pages).toEqual(["", "7", "6"]);
+  expect(run.number).not.toBe(run.id);
+  await expect(page.locator("main")).not.toContainText("Run #51");
   await page.keyboard.press("Enter");
   for (const value of [
     artifact.name,
     artifact.sha256,
     "520 bytes",
     run.source_commit,
-    "Run #51",
+    "Run ID 51",
     "Artifact #8",
     "Release #3",
     "Tag v1",
@@ -213,7 +215,7 @@ test("a lost reply survives permission checks, purge, CSRF and recovery without 
   await review(page);
   await publish(page).click();
   await expect(retry(page)).toBeVisible();
-  await page.getByRole("link", { name: "Back to run #51" }).click();
+  await page.getByRole("link", { name: "Back to run ID 51" }).click();
   await button(page, "Stay").click();
   unavailable = true;
   await button(page, "Refresh review").click();
@@ -297,7 +299,7 @@ for (const loss of ["role", "403", "account", "leave"])
         channel.close();
       });
     } else {
-      await page.getByRole("link", { name: "Back to run #51" }).click();
+      await page.getByRole("link", { name: "Back to run ID 51" }).click();
       await button(page, "Leave page").click();
       await expect(page).toHaveURL(detail);
       await expect(button(page, "Artifacts")).toBeVisible();

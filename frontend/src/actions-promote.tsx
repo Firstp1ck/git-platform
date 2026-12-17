@@ -96,7 +96,7 @@ function Promotion({ repo, runId, artifactId }: Source) {
       {!checking && (
         <>
           <div className="row">
-            <Link to={runPath}>Back to run #{runId}</Link>
+            <Link to={runPath}>Back to run ID {runId}</Link>
             <Refresh className="push" label="Refresh review" />
           </div>
           <h1>Add to release</h1>
@@ -309,7 +309,7 @@ function Details({
         Commit <code>{release.source.commit}</code>
       </span>
       <span>
-        Run #{runId} · Artifact #{artifact.id} · {visibility} repository at review
+        Run ID {runId} · Artifact #{artifact.id} · {visibility} repository at review
       </span>
       <span>
         <bdi>{artifact.name}</bdi> · {artifact.size.toLocaleString()} bytes
