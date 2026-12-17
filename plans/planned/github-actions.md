@@ -1424,6 +1424,14 @@ The integration owner added cancellation and rerun checks in `1dddb69` and cover
 
 On Python 3.13 and Django 5.2.20, all 52 tests passed at `1dddb69` through `t3-build` using isolated data and `uv run --locked python -B manage.py test --noinput` with the three M7 OIDC modules, M7 deployments, catalog and the M1 public manifest check. Offline Ruff passed on the verifier and manifest and on the issuer with its pre-existing I001 import-order warning excluded. The full suite subsequently passed at `9eab139`, including these claims. [Operator guidance](../../wiki/actions.md#trusting-tokens-from-this-installation) covers external trust and credential expiry.
 
+### M9a design for item 47, reading workflow policies in the CLI
+
+The server exposes the Actions manifest, policies and required jobs, but `gp workflow` reads only native automation. Users need to see which YAML revision the owner approved and which jobs a branch requires without changing either.
+
+Add `gp actions manifest` for the public installation capabilities. Add `gp actions workflow list ID`, `show ID POLICY` and `history ID POLICY [--before CURSOR]` for members. Administrators can read the branch rule with `gp actions workflow requirements ID --branch BRANCH`. The policy ID identifies one immutable version. Show its commit, fingerprint and recorded action pins. Keep the installation execution switch distinct from policy approval and the support level of an action.
+
+Use the existing CLI transport, account selection, paging and output conventions. Keep Actions response checks separate from the native workflow validators. Test against representative server responses, including empty and paged results, missing permissions, unsupported servers, identity mismatches and unsafe terminal text. The commands make no changes. Workflow validation, edits, dispatch and the web client follow separately. This work does not require a guest or a new source grant.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
