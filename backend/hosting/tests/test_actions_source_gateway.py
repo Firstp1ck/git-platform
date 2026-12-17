@@ -154,6 +154,22 @@ class SourceMaskTests(SimpleTestCase):
         proc = actions_runtime.WorkflowCommandProcessor(masks={secret})
         self.assertEqual(proc.mask_text(secret + " " + TOKEN), "*** ***")
 
+    def test_explicit_masks_overlapping_a_grant_are_redacted_together(self):
+        proc = actions_runtime.WorkflowCommandProcessor(masks={"private-gpsrc1_", TOKEN[-7:] + "-hidden"})
+        self.assertEqual(proc.mask_text("a private-" + TOKEN + "-hidden b"), "a *** b")
+
+    def test_matcher_owner_is_masked_in_serialized_observations(self):
+        matcher = {"owner": "lint-" + TOKEN, "pattern": [{"regexp": "^issue (.*)$", "message": 1}]}
+        proc = actions_runtime.WorkflowCommandProcessor(
+            file_reader=lambda _: json.dumps({"problemMatcher": [matcher]})
+        )
+        proc.process_output("::add-matcher::lint.json\nissue warning")
+        observed = executor.observed_step_outputs({}, set(), proc.annotations)
+        annotation, = observed["_annotations"]
+        self.assertEqual(annotation["message"], "warning")
+        self.assertNotIn(TOKEN, json.dumps(observed))
+        self.assertEqual(annotation["matcher"], "lint-***")
+
     def test_outputs_and_urls_keep_only_unrelated_values(self):
         safe = {"short": TOKEN[:-1], "upper": "gpsrc1_" + "A" * 96, "plain": "ok"}
         values = {**safe, TOKEN: "key", "private": "x" + TOKEN + "y"}

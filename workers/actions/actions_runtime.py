@@ -3,6 +3,7 @@ workflow commands (annotations, matchers, groups, masks, truncation), and egress
 """
 
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -280,14 +281,30 @@ class WorkflowCommandProcessor:
                 self.masks.add(line)
 
     def mask_text(self, text):
-        out, grants = SOURCE_TOKEN_RE.subn("***", text)
-        for secret in sorted(self.masks, key=len, reverse=True):
-            if secret:
-                # An explicit mask can cover a whole string containing a grant.
-                if grants:
-                    secret = SOURCE_TOKEN_RE.sub("***", secret)
-                out = out.replace(secret, "***")
-        return out
+        if not SOURCE_TOKEN_RE.search(text):
+            for secret in sorted(self.masks, key=len, reverse=True):
+                if secret:
+                    text = text.replace(secret, "***")
+            return text
+
+        # A mask can straddle a grant boundary. Match both on the original
+        # text so replacing either first cannot expose part of the other.
+        def occurrences(secret):
+            start = text.find(secret)
+            while start >= 0:
+                yield start, start + len(secret)
+                start = text.find(secret, start + 1)
+
+        grants = (match.span() for match in SOURCE_TOKEN_RE.finditer(text))
+        masks = (occurrences(secret) for secret in self.masks if secret)
+        parts = []
+        end = 0
+        for left, right in heapq.merge(grants, *masks):
+            if left >= end:
+                parts.extend((text[end:left], "***"))
+            end = max(end, right)
+        parts.append(text[end:])
+        return "".join(parts)
 
     def _read_matcher_text(self, rel_or_abs):
         if self.file_reader is not None:
@@ -384,7 +401,7 @@ class WorkflowCommandProcessor:
                     "file": self.mask_text(hit.get("file") or ""),
                     "line": self.mask_text(str(hit.get("line") or "")),
                     "col": self.mask_text(str(hit.get("col") or "")),
-                    "matcher": hit.get("owner") or "",
+                    "matcher": self.mask_text(hit.get("owner") or ""),
                 }
             )
         if dropped:
