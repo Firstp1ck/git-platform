@@ -43,6 +43,8 @@ export function returnTarget(search: string) {
     )
   )
     return path;
+  const log = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/jobs\/(\d+)\/logs$/.exec(path);
+  if (log) return log.slice(1).every(validLogId) ? target : "/";
   const match =
     /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|actions(?:\/(?:requirements|runs(?:\/([0-9]+))?|([0-9]+)(?:\/dispatch)?))?|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,
@@ -90,4 +92,8 @@ export function pageLink(
   if (value) next.set(field, String(value));
   else next.delete(field);
   return path + (next.size ? "?" + next : "");
+}
+
+export function validLogId(value: string) {
+  return positiveId.test(value) && Number.isSafeInteger(Number(value));
 }
