@@ -1304,6 +1304,47 @@ the same account and server, adding `--request-id UUID` with the ID
 printed before the write. The server returns the original receipt even
 if the policy has changed since then. Use `list` to check its current state.
 
+## Dispatch an approved YAML Actions workflow
+
+You need push access, a current enabled policy with a `workflow_dispatch`
+trigger and a commit that matches the approval. Use `gp actions workflow
+list 7` to find the policy ID. The installation must have execution
+enabled and an eligible runner pool. Native workflow dispatch tokens
+cannot start YAML Actions runs.
+
+For repository 7 and policy 20, set `COMMIT` to the full lowercase
+40-character commit ID. If the workflow takes inputs, save them as a
+UTF-8 JSON object in `inputs.json`. Use the names declared by the workflow.
+
+```json
+{"greeting": "hello", "verbose": false, "ratio": 0.5}
+```
+
+```bash
+gp actions workflow dispatch 7 20 --oid "$COMMIT" --inputs-file inputs.json
+```
+
+Omit `--inputs-file` to send an empty object and use workflow defaults.
+The file and the encoded request must each fit within 1 MiB. Use strings,
+booleans or finite numbers. Write integer literals in the range
+−9,007,199,254,740,991 to 9,007,199,254,740,991. Keep secrets out of
+inputs. The terminal summary lists input names, but run data and
+`--json` include the values.
+
+The receipt records the run ID and status when the server accepted the
+request. Jobs can appear later. If the response is lost, **reuse the
+request ID** printed on standard error before the write. A new ID can
+start a second run. Keep the same server, account, policy, commit and
+file bytes. Use the original SHA-256 printed alongside the request ID.
+
+```bash
+gp actions workflow dispatch 7 20 --oid "$COMMIT" --inputs-file inputs.json \
+  --request-id "$REQUEST_ID" --sha256 "$SHA256"
+```
+
+For a request without a file, repeat the original command with just
+`--request-id "$REQUEST_ID"` added. The CLI never retries automatically.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
