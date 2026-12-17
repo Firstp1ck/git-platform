@@ -84,3 +84,31 @@
     gap: 5px;
   }
 }
+.step-annotations {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.step-annotations button {
+  min-height: 32px;
+  padding: 5px 9px;
+}
+.annotation {
+  border-inline-start: 3px solid var(--violet);
+  padding: 6px 10px;
+  background: var(--inset);
+}
+.annotation + .annotation {
+  margin-top: 6px;
+}
+.annotation-error {
+  border-color: var(--red);
+}
+.annotation-warning {
+  border-color: light-dark(#925600, #ffca79);
+}
+.annotation > strong {
+  text-transform: capitalize;
+}
+.annotation bdi {
+  white-space: pre-wrap;
+}
