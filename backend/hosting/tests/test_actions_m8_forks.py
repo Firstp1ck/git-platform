@@ -561,6 +561,8 @@ class ForkArtifactTests(ForkCase):
         self.assertEqual(fork_run.attempts.get().status, "succeeded")
         listed = self.owner.get(f"{self.actions_url}/runs/{fork_run.pk}/artifacts").json()["items"]
         self.assertEqual([(i["name"], i["promotable"]) for i in listed], [("dist", False)])
+        content = f"{self.actions_url}/runs/{fork_run.pk}/artifacts/{made['artifact_id']}/content"
+        self.error(self.owner.get(content), 409, "artifact_not_downloadable")
 
         reader_policy = self.approve(READER_PATH)
         with self.captureOnCommitCallbacks(execute=True):

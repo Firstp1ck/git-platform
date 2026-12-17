@@ -24,6 +24,7 @@ from hosting.models import (
 
 from . import test_actions_m5 as m5
 from .base import client_for
+from .test_accounts import TOKENS, bearer, issuance, sign_in
 from .test_actions_m6_access import LOG, PRODUCER, make_public
 from .test_actions_m6_artifact_rpc import ZIP, ArtifactRpcHelpers, Running
 from .test_landing import LandingCase
@@ -138,6 +139,30 @@ class ArtifactDownloadTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         probe.finish()
         self.assertEqual(self.owner.get(self.path(new)).content, LOG)
         self.error(self.owner.get(self.path(self.dist)), 409, "artifact_not_downloadable")
+
+    def test_scoped_read_token_must_match_the_repository(self):
+        other = self.post(self.owner, "/api/v1/repos", name="other").json()["id"]
+        path = self.path(self.dist)
+        session = sign_in()
+        for repo_id in (self.repo_row.pk, other):
+            token = self.post(session, TOKENS, **issuance(repo_id=str(repo_id))).json()["token"]
+            response = bearer(token).get(path)
+            if repo_id == self.repo_row.pk:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content, ZIP)
+            else:
+                self.error(response, 404, "repository_not_found")
+
+    def test_mode_generation_change_alone_discards_verified_bytes(self):
+        def change_mode_version():
+            mode = self.repo_row.mode_record
+            mode.version += 1
+            mode.save(update_fields=["version"])
+
+        self.error(self.during_read(change_mode_version), 409, "artifact_not_downloadable")
+        with patch.object(artifact_store, "content") as read:
+            self.error(self.reader.get(self.path(self.dist)), 409, "artifact_not_downloadable")
+            read.assert_not_called()
 
     def test_revoked_credentials_discard_verified_bytes(self):
         response = self.during_read(lambda: Token.objects.filter(user__username="rita").delete())
