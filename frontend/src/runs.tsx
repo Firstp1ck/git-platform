@@ -69,6 +69,7 @@ export function Runs({ repo }: { repo: Repo }) {
       <div className="heading">
         <h1>Runs</h1>
         <div className="row">
+          <Link to={root + "/actions"}>Actions policies</Link>
           {repo.can_administer && (
             <Link to={root + "/settings?tab=automation"}>Manage workflows</Link>
           )}

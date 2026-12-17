@@ -1,0 +1,80 @@
+/* Read-only Actions policies. Builds on the automation and run list styles. */
+.action-policies .stack.tight {
+  gap: 4px;
+}
+.action-policies .heading {
+  margin-bottom: 0;
+}
+.action-policies .run-item:first-child {
+  border-top: 0;
+}
+.action-policies .outcome.disabled {
+  color: var(--muted);
+}
+.policy-path {
+  overflow-wrap: anywhere;
+}
+.policy-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+.facts dt {
+  font-weight: 600;
+}
+.facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.policy-list,
+.pairs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.policy-list > li {
+  border-top: 1px solid var(--edge);
+  padding-block: 12px;
+}
+.policy-list > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.policy-list > li:last-child {
+  padding-bottom: 0;
+}
+.pairs li + li {
+  margin-top: 4px;
+}
+.action-policies .copy code,
+.action-policies code {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .policy-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .facts dd + dt {
+    margin-top: 10px;
+  }
+}
+/* The Actions destination adds a tab. Tighten the workspace tabs on wide
+   screens just below the point where they would otherwise wrap. */
+@media (min-width: 1211px) and (max-width: 1360px) {
+  .tabs[aria-label="Workspace"]:has(a[href$="/actions"]) {
+    gap: 12px;
+  }
+}
