@@ -17,6 +17,7 @@ import gp_actions_deployments as deployments
 import gp_actions_environments as environments
 import gp_actions_inspect
 import gp_actions_logs
+import gp_actions_reviews as reviews
 import gp_actions_runs
 import gp_actions_secrets as secrets
 import gp_actions_variables as variables
@@ -146,6 +147,8 @@ def endpoint(args):
         return secrets.endpoint(args, root)
     if args.action.startswith("actions_deployment_"):
         return deployments.endpoint(args, root)
+    if args.action.startswith("actions_review_"):
+        return reviews.endpoint(args, root)
     if args.action.startswith("actions_environment_"):
         return environments.endpoint(args, root)
     if args.action.startswith("actions_variable_"):
@@ -700,6 +703,8 @@ def validate(args, data):
             return secrets.validate(args, data)
         if args.action.startswith("actions_deployment_"):
             return deployments.validate(args, data)
+        if args.action.startswith("actions_review_"):
+            return reviews.validate(args, data)
         if args.action.startswith("actions_environment_"):
             return environments.validate(args, data)
         if args.action.startswith("actions_variable_"):
@@ -766,7 +771,9 @@ def validate(args, data):
 
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
-    if args.action.startswith(("actions_variable_", "actions_secret_", "actions_environment_")):
+    if args.action.startswith(
+        ("actions_variable_", "actions_secret_", "actions_environment_", "actions_review_")
+    ):
         return ""
     if args.action.startswith("actions_cache_"):
         return gp_actions_caches.hint(args, status, code)
@@ -955,6 +962,8 @@ def warning(args):
     """The pre-send notice for a receipt-protected write, printed with its request ID."""
     if args.action.startswith("actions_secret_"):
         return secrets.warning(args)
+    if args.action.startswith("actions_review_"):
+        return reviews.warning(args)
     if args.action.startswith("actions_environment_"):
         return environments.warning(args)
     if args.action.startswith("actions_variable_"):
@@ -1283,6 +1292,8 @@ def human(args, data):
         return secrets.human(args, data)
     if args.action.startswith("actions_deployment_"):
         return deployments.human(args, data)
+    if args.action.startswith("actions_review_"):
+        return reviews.human(args, data)
     if args.action.startswith("actions_environment_"):
         return environments.human(args, data)
     if args.action.startswith("actions_variable_"):
