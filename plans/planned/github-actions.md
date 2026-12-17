@@ -1603,6 +1603,16 @@ The temporary check `uv run --locked --offline python -B manage.py test --noinpu
 
 GPT Sol approved the fixes at `194adbf` in round two (96/100) after inspecting the code, regression results and live replay evidence. On the integrated tree, `bun run typecheck`, `bun test tests/unit` (109 passed), `bun run build` and `bun run playwright test --workers=1` (343 passed) all succeeded through `t3-build` with Bun 1.4.5, React 19.3.1, Zod 4.6.7 and Playwright 1.65.0. This frontend change left the server unchanged. The full Django suite and `scripts/check.sh` were outside this check.
 
+### M9k design for item 48, inspecting Actions runs with gp
+
+A repository member who saved a dispatch receipt needs the current run state and the jobs in the latest attempt. Add `gp actions run list ID [--before CURSOR]`, `gp actions run show ID RUN` and `gp actions run jobs ID RUN`. Use the numeric run ID from the receipt or list. Keep the repository's run number visible as a separate field. Each command makes one Actions read after any existing account verification. The native `gp run` commands keep their current behavior.
+
+Use the server's newest-first pagination. Show the run's path, event, commit, status and attempt count. The detail view distinguishes the original actor from the person who triggered a rerun, shows attempt history, and explains why jobs are waiting or missing when the server supplies a reason. List jobs from that same detail response. Include job row IDs, workflow job keys, matrix cells, reused jobs, step outcomes and log availability. Keep terminal text inert and omit input and step output values from summaries.
+
+Validate the entire response before printing. Allow real automatic and manual attempts, rejected admissions, empty job lists, skipped steps and partial reruns. A mismatched run ID, an inconsistent latest attempt, a broken cursor or a malformed job anywhere on a page fails the read. Keep the existing `gp --json` convention of returning the full API response. Both show and jobs read the same detail document, so their JSON includes the run identity and attempt history alongside the latest job array. No log reads, polling, cancellation or reruns in this unit.
+
+Check the CLI against shared examples and the real Django serializers. On a disposable server compare each read with the API before and after a rerun and confirm the reads leave the run history unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
