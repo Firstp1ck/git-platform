@@ -78,6 +78,30 @@ test("a list must be sorted by unique path with unique IDs", () => {
   expect(policies.safeParse([]).success).toBe(false);
 });
 
+test("workflow paths follow SQLite ordering across Unicode planes", () => {
+  const items = ["Ａ", "🌿"].map((name, index) => ({
+    ...sample.policies.items[0]!,
+    id: index + 1,
+    path: `.github/workflows/${name}.yml`,
+  }));
+  expect(policies.safeParse({ items }).success).toBe(true);
+  expect(policies.safeParse({ items: items.reverse() }).success).toBe(false);
+});
+
+test("local action pins follow the same Unicode order as the server", () => {
+  const pins = ["Ａ", "🌿"].map((name) => {
+    const path = `.github/actions/${name}/action.yml`;
+    return {
+      ...sample.policy.pins[0]!,
+      call_path: path,
+      resolved_ref: path,
+      requested_ref: "./" + path,
+    };
+  });
+  expect(policy.safeParse({ ...sample.policy, pins }).success).toBe(true);
+  expect(policy.safeParse({ ...sample.policy, pins: pins.reverse() }).success).toBe(false);
+});
+
 test("history pages must match the cursor, path and newest-first order", () => {
   const page = historyPage.parse(sample.history);
   const path = page.items[0]!.path;

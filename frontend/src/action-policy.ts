@@ -86,14 +86,28 @@ export const policySummary = z.object({
 });
 export type PolicySummary = z.infer<typeof policySummary>;
 
+// SQLite orders the UTF-8 bytes. JavaScript's string comparison orders UTF-16
+// units, which puts some supplementary characters before earlier code points.
+function strictlyOrdered(keys: string[]) {
+  const encoder = new TextEncoder();
+  let previous: Uint8Array | undefined;
+  for (const key of keys) {
+    const current = encoder.encode(key);
+    if (previous) {
+      let i = 0;
+      while (i < previous.length && previous[i] === current[i]) i++;
+      if (i === current.length || (i < previous.length && previous[i]! > current[i]!)) return false;
+    }
+    previous = current;
+  }
+  return true;
+}
+
 export const policy = policySummary.extend({
   pins: z
     .array(pin)
     .max(256)
-    .refine((pins) => {
-      const keys = pins.map((p) => p.call_path + "\0" + p.requested_ref);
-      return keys.every((key, i) => i === 0 || keys[i - 1]! < key);
-    }),
+    .refine((pins) => strictlyOrdered(pins.map((p) => p.call_path + "\0" + p.requested_ref))),
 });
 export type Policy = z.infer<typeof policy>;
 
@@ -101,10 +115,7 @@ export const policies = z
   .object({ items: z.array(policySummary).max(1000) })
   .refine(({ items }) => {
     const paths = items.map((p) => p.path);
-    return (
-      paths.every((path, i) => i === 0 || paths[i - 1]! < path) &&
-      new Set(items.map((p) => p.id)).size === items.length
-    );
+    return strictlyOrdered(paths) && new Set(items.map((p) => p.id)).size === items.length;
   });
 
 export const historyPage = z.object({
