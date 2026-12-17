@@ -30,7 +30,8 @@ from ..models import (
     RunArtifact,
 )
 from ..models import ActionAttemptGraph as graph_model
-from . import admission, bundles, definitions, expressions, grants, graph, manifest, variables
+from . import admission, definitions, expressions, grants, graph, manifest, variables
+from .composite_plan import ActionResolver
 
 SUPPORTED_INPUT_TYPES = ("string", "boolean", "number", "choice")
 SUPPORTED_M2_SHELLS = ("sh", "bash")
@@ -172,7 +173,16 @@ def validate_dispatch_inputs(declared, supplied):
 
 
 def build_job_plan(
-    validated, jp, normalized_inputs, pool, *, repo=None, policy=None, call=None, event_trust="trusted"
+    validated,
+    jp,
+    normalized_inputs,
+    pool,
+    *,
+    repo=None,
+    policy=None,
+    call=None,
+    event_trust="trusted",
+    action_resolver=None,
 ):
     """Build one job's immutable Linux plan (shell steps and pinned local/remote actions).
 
@@ -203,20 +213,7 @@ def build_job_plan(
             "Workflow job must declare at least one step.",
         )
 
-    # Index approved local action content digests by relative directory
-    local_action_digests = {}
-    for dep in validated.get("local_dependencies") or []:
-        if dep.get("kind") == "local_action":
-            action_file = dep.get("file") or ""
-            action_dir = action_file.rsplit("/", 1)[0] if "/" in action_file else ""
-            if action_dir and dep.get("content_tree_sha256"):
-                local_action_digests[action_dir] = dep["content_tree_sha256"]
-
-    # Index approved remote pins from the validated workflow/policy
-    approved_pins = {
-        p["ref"]: p for p in (validated.get("pins") or []) if p.get("ref") and p.get("commit")
-    }
-
+    actions = action_resolver or ActionResolver(validated)
     steps = []
     for item in steps_raw:
         wd = item.get("working_directory")
@@ -240,20 +237,12 @@ def build_job_plan(
             else pool.job_timeout_seconds
         )
         if item.get("uses"):
-            parsed_ref = bundles.parse_action_ref(item["uses"])
-            if parsed_ref["kind"] == "docker":
-                raise Problem(
-                    400,
-                    "actions_docker_unsupported_m4",
-                    "Docker container actions start in M5.",
-                )
             step_spec = {
                 "ordinal": int(item["ordinal"]),
                 "phase": "main",
                 "id": item.get("id") or "",
                 "name": item.get("name") or f"Run {item['uses']}",
-                "uses": item["uses"],
-                "action_kind": parsed_ref["kind"],
+                **actions.resolve(item["uses"]),
                 "with_inputs": dict(item.get("with_inputs") or {}),
                 "run": None,
                 "shell": "",
@@ -263,35 +252,6 @@ def build_job_plan(
                 "continue_on_error": step_continue_on_error(item.get("continue_on_error")),
                 "timeout_seconds": step_timeout,
             }
-            if parsed_ref["kind"] == "local":
-                rel_dir = parsed_ref["path"]
-                expected_sha = local_action_digests.get(rel_dir)
-                if not expected_sha:
-                    raise Problem(
-                        409,
-                        "actions_local_unapproved",
-                        f"Local action ./{rel_dir} has no approved content digest.",
-                    )
-                step_spec["local_path"] = rel_dir
-                step_spec["expected_content_sha256"] = expected_sha
-            else:
-                approved = approved_pins.get(item["uses"]) or {}
-                resolved = bundles.resolve_remote_action(
-                    item["uses"], expected_commit=approved.get("commit")
-                )
-                if not approved.get("content_sha256"):
-                    raise Problem(
-                        409,
-                        "actions_bundle_unapproved",
-                        f"Remote action {item['uses']!r} has no approved bundle digest.",
-                    )
-                if resolved["content_sha256"] != approved["content_sha256"]:
-                    raise Problem(
-                        409,
-                        "actions_digest_mismatch",
-                        f"Action {item['uses']!r} content digest changed since approval.",
-                    )
-                step_spec["resolved_action"] = resolved
             steps.append(step_spec)
             continue
 
@@ -369,6 +329,9 @@ def build_job_plan(
             "egress_policy": pool.egress_policy,
         },
     }
+    children = actions.children_for_job(steps)
+    if children:
+        plan["composite_actions"] = children
     if call is not None and isinstance(call.get("workflow_file"), str):
         # The called workflow's own file, for the `job_workflow_ref` identity claim.
         plan["workflow_file"] = call["workflow_file"]
@@ -440,6 +403,7 @@ class _TemplateBuilder:
 
     def __init__(self, validated, normalized_inputs, repo, policy, event=None):
         self.validated = validated
+        self.actions = ActionResolver(validated)
         self.normalized_inputs = normalized_inputs
         self.repo = repo
         self.policy = policy
@@ -472,6 +436,7 @@ class _TemplateBuilder:
             policy=self.policy,
             call=call,
             event_trust=self.trust,
+            action_resolver=self.actions,
         )
         if self.event:
             plan.update(self.event)
