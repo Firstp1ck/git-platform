@@ -43,6 +43,8 @@ export function returnTarget(search: string) {
     )
   )
     return path;
+  const promotion = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/artifacts\/(\d+)\/promote$/.exec(path);
+  if (promotion) return promotion.slice(1).every(validLogId) ? target : "/";
   const log = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/jobs\/(\d+)\/logs$/.exec(path);
   if (log) return log.slice(1).every(validLogId) ? target : "/";
   const match =

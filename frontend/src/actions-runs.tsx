@@ -251,7 +251,9 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
         !checking &&
         item &&
         !result.error &&
-        !result.refreshing && <RunArtifacts key={"artifacts:" + user} api={api} run={item} />}
+        !result.refreshing && (
+          <RunArtifacts key={"artifacts:" + user} api={api} run={item} writer={repo.can_push} />
+        )}
       {!item ? (
         result.data ? (
           <p role="alert">The server returned a different run. Nothing is shown.</p>
