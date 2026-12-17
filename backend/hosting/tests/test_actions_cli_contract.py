@@ -16,6 +16,7 @@ from hosting.models import ActionDefinition, ActionPin, ActionPolicy
 
 from . import test_actions_m1 as m1
 from .test_landing import LandingCase
+from .test_reviews import key as request_key
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = json.loads((ROOT / "wiki/fixtures/actions.json").read_text())
@@ -86,6 +87,159 @@ class ApprovedPolicyCliTests(m1.ActionsM1Case):
                         expected.append(policy)
                     self.assertEqual([row["id"] for row in data["items"]], expected)
                     self.assertIn("disabled", output)
+
+
+class PolicyWriteCliTests(m1.ActionsM1Case):
+    """Validate, approve and disable through the Node validator, as the CLI receives them.
+
+    Live commits and database IDs differ from the examples, so each comparison replaces only
+    those values. File digests, tree IDs, pins and fingerprints come from identical file bytes and
+    must match exactly.
+    """
+
+    path = ".github/workflows/ci.yml"
+
+    def setUp(self):
+        super().setUp()
+        self.cli = cli_validator()
+
+    def send(self, route, client=None, **body):
+        return (client or self.owner).post(
+            f"{self.actions_url}/{route}", json.dumps(body), content_type="application/json"
+        )
+
+    def preview(self, path, ref, example, **fields):
+        response = self.send("validate", path=path, ref=ref)
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        args = Namespace(action="actions_validate", id=self.repo_row.pk, path=path, ref=ref)
+        self.assertTrue(self.cli.validate(args, data), data)
+        self.assertIn(data["source_commit"], self.cli.human(args, data))
+        expected = EXAMPLES[example]
+        self.assertEqual(dict(data, source_commit=expected["source_commit"], **fields), expected)
+        return data
+
+    def written(self, action, data, example, **args):
+        namespace = Namespace(action=action, id=self.repo_row.pk, **args)
+        self.assertTrue(self.cli.validate(namespace, data), data)
+        self.assertIn(data["approval_fingerprint"], self.cli.human(namespace, data))
+        expected = EXAMPLES[example]
+        normalized = {key: expected[key] for key in ("id", "version", "created_at")}
+        self.assertEqual(
+            dict(data, source_commit=expected["source_commit"], **normalized), expected
+        )
+
+    def refused(self, response, status, example):
+        self.assertEqual((response.status_code, response.json()), (status, EXAMPLES[example]))
+
+    def test_validate_approve_and_disable_responses_match_examples(self):
+        files = {
+            self.path: m1.VALID_WORKFLOW,
+            ".github/actions/greet/action.yml": m1.LOCAL_ACTION_V1,
+        }
+        first = self.commit_files(files)
+        self.preview(self.path, first, "preview_initial")
+        receipt = request_key()
+        approved = self.send("approve", path=self.path, ref=first, version="0", request_id=receipt)
+        self.assertEqual(approved.status_code, 200, approved.content)
+        original = approved.json()
+        namespace = Namespace(
+            action="actions_approve", id=self.repo_row.pk, path=self.path, oid=first, version="0"
+        )
+        self.assertTrue(self.cli.validate(namespace, original))
+        replay = self.send("approve", path=self.path, ref=first, version="0", request_id=receipt)
+        self.assertEqual(replay.json(), original)
+        conflict = self.send("approve", path=self.path, ref=first, version="1", request_id=receipt)
+        self.refused(conflict, 409, "request_id_conflict")
+
+        second = self.commit_files({".github/actions/greet/action.yml": m1.LOCAL_ACTION_V2})
+        current = EXAMPLES["preview"]["current_policy"]
+        live = {
+            "id": original["id"],
+            "version": 1,
+            "enabled": True,
+            "approval_fingerprint": original["approval_fingerprint"],
+            "source_commit": first,
+            "matches_active_approval": False,
+        }
+        preview = self.preview(self.path, "main", "preview", current_policy=current)
+        self.assertEqual(preview["source_commit"], second)
+        self.assertEqual(preview["current_policy"], live)
+        # A moving branch previews the same commit; approval takes only the exact commit.
+        self.preview(self.path, second, "preview", current_policy=current)
+
+        self.refused(
+            self.send("approve", path=self.path, ref=second, version="0", request_id=request_key()),
+            409,
+            "policy_changed",
+        )
+        response = self.send(
+            "approve", path=self.path, ref=second, version="1", request_id=request_key()
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        policy = response.json()
+        self.assertEqual(policy["approval_fingerprint"], preview["approval_fingerprint"])
+        self.written("actions_approve", policy, "approved", path=self.path, oid=second, version="1")
+        matched = self.send("validate", path=self.path, ref=second).json()
+        self.assertTrue(matched["current_policy"]["matches_active_approval"])
+
+        self.refused(
+            self.send(
+                "approve",
+                client=self.member,
+                path=self.path,
+                ref=second,
+                version="2",
+                request_id=request_key(),
+            ),
+            403,
+            "forbidden",
+        )
+        self.refused(
+            self.send("validate", client=self.member, path=self.path, ref=second), 403, "forbidden"
+        )
+
+        response = self.send(f"{policy['id']}/disable", request_id=request_key())
+        self.assertEqual(response.status_code, 200, response.content)
+        disabled = response.json()
+        self.written("actions_disable", disabled, "disabled", policy=policy["id"])
+        self.refused(
+            self.send(f"{policy['id']}/disable", request_id=request_key()), 409, "policy_changed"
+        )
+        self.refused(
+            self.send(f"{disabled['id']}/disable", request_id=request_key()), 409, "policy_disabled"
+        )
+
+    def test_invalid_and_unsupported_reports_match_examples(self):
+        commit = self.commit_files(
+            {
+                ".github/workflows/svc.yml": m1.UNSUPPORTED_SKIPPED_WORKFLOW,
+                ".github/workflows/node.yml": m1.NODE_WORKFLOW,
+                "local/action.yml": m1.NODE_ACTION_ESCAPING,
+            }
+        )
+        invalid = self.preview(".github/workflows/node.yml", commit, "preview_invalid")
+        self.assertEqual(invalid["status"], "invalid")
+        unsupported = self.preview(".github/workflows/svc.yml", "main", "preview_unsupported")
+        self.assertEqual(unsupported["status"], "unsupported")
+        self.refused(
+            self.send(
+                "approve",
+                path=".github/workflows/svc.yml",
+                ref=commit,
+                version="0",
+                request_id=request_key(),
+            ),
+            400,
+            "approve_unsupported",
+        )
+        missing = self.send("validate", path=".github/workflows/none.yml", ref=commit)
+        example = EXAMPLES["workflow_not_found"]
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(
+            missing.json(),
+            dict(example, detail=example["detail"].replace("6" * 40, commit)),
+        )
 
 
 class ActionsCliContractTests(LandingCase):

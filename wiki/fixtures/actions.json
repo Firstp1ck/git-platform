@@ -351,5 +351,536 @@
   "forbidden": {
     "code": "forbidden",
     "detail": "You do not have permission for this operation."
+  },
+  "preview": {
+    "version": 1,
+    "executable": false,
+    "status": "valid",
+    "path": ".github/workflows/ci.yml",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "id": "build",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262"
+      },
+      {
+        "ref": "actions/upload-artifact@v4",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02"
+      }
+    ],
+    "local_dependencies": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "kind": "local_action",
+        "using": "composite",
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [],
+    "changed_pins": {
+      "files_added": [],
+      "files_removed": [],
+      "files_modified": [
+        ".github/actions/greet/action.yml"
+      ],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": {
+      "id": 12,
+      "version": 2,
+      "enabled": true,
+      "approval_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "source_commit": "4444444444444444444444444444444444444444",
+      "matches_active_approval": false
+    }
+  },
+  "preview_initial": {
+    "version": 1,
+    "executable": false,
+    "status": "valid",
+    "path": ".github/workflows/ci.yml",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "5864cf3c644870d22ac4c6d8706b9afdaffa39a0a81850235ef126af7ad5e526",
+    "approval_fingerprint": "cee726b0a0b83f57c0f1e801559e7ab3d1bd19a8d3b51b45aa1ba70af397fa79",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "id": "build",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "147da68fae41f8b34863144edb80597d9ee79005ee8eed32aaed65d3285db9bf",
+        "bytes": 195,
+        "tree_oid": "fb1f366917bc6afc9bc327428fa42d0c5ab38a0f",
+        "tree_sha256": "417345b3e655aca8df26fd1a1f65b123573dc2c9482babb7122bbdc038c6d04a",
+        "content_tree_sha256": "004bdf471817f6a37e6de5019258c5b1c4cb22b2c7e1a5aa592677b82c6724f1"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262"
+      },
+      {
+        "ref": "actions/upload-artifact@v4",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02"
+      }
+    ],
+    "local_dependencies": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "147da68fae41f8b34863144edb80597d9ee79005ee8eed32aaed65d3285db9bf",
+        "bytes": 195,
+        "kind": "local_action",
+        "using": "composite",
+        "tree_oid": "fb1f366917bc6afc9bc327428fa42d0c5ab38a0f",
+        "tree_sha256": "417345b3e655aca8df26fd1a1f65b123573dc2c9482babb7122bbdc038c6d04a",
+        "content_tree_sha256": "004bdf471817f6a37e6de5019258c5b1c4cb22b2c7e1a5aa592677b82c6724f1"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [],
+    "changed_pins": {
+      "files_added": [
+        ".github/actions/greet/action.yml",
+        ".github/workflows/ci.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [
+        "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "actions/upload-artifact@v4"
+      ],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "preview_invalid": {
+    "version": 1,
+    "executable": false,
+    "status": "invalid",
+    "path": ".github/workflows/node.yml",
+    "source_commit": "6666666666666666666666666666666666666666",
+    "root_sha256": "7c38d2e0442375caad6ec49d6015262a12ec86be709591634ba43cf812912208",
+    "graph_sha256": "e3d2d187702d9e0ccbdf9b63e0ac48e0c4b8e3e7c11271ba6e4fd36416832ea5",
+    "approval_fingerprint": "1e0f7406aa3bb14d9b0640ab3306480a81b95f6165bbbbdecda10c185de64989",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/node.yml",
+        "id": "run-node",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/workflows/node.yml",
+        "sha256": "7c38d2e0442375caad6ec49d6015262a12ec86be709591634ba43cf812912208",
+        "bytes": 104
+      },
+      {
+        "file": "local/action.yml",
+        "sha256": "424f023d9ada48f2b6be3ab05cc4deaa13cbcdd2a81636af14b7ebf196614333",
+        "bytes": 107,
+        "tree_oid": "cffb21122fa415305d9ced4fa382b0aeb5e1278d",
+        "tree_sha256": "2f435a067fef20730765f2713d4aa36e887ed8753a59ac079e9fe9c8977a243a",
+        "content_tree_sha256": "0008592ca8ed9b0e205ab9ed1e499550ee937e089245cff9391ca40081e77f39"
+      }
+    ],
+    "pins": [],
+    "local_dependencies": [
+      {
+        "file": "local/action.yml",
+        "sha256": "424f023d9ada48f2b6be3ab05cc4deaa13cbcdd2a81636af14b7ebf196614333",
+        "bytes": 107,
+        "kind": "local_action",
+        "using": "node20",
+        "tree_oid": "cffb21122fa415305d9ced4fa382b0aeb5e1278d",
+        "tree_sha256": "2f435a067fef20730765f2713d4aa36e887ed8753a59ac079e9fe9c8977a243a",
+        "content_tree_sha256": "0008592ca8ed9b0e205ab9ed1e499550ee937e089245cff9391ca40081e77f39"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [
+      {
+        "file": "local/action.yml",
+        "line": 5,
+        "column": 9,
+        "path": "runs.main",
+        "key": "main",
+        "kind": "invalid",
+        "code": "action_entry_escape",
+        "reason": "runs.main must stay inside the local action directory",
+        "capability": "actions.local-reference"
+      }
+    ],
+    "changed_pins": {
+      "files_added": [
+        ".github/workflows/node.yml",
+        "local/action.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "preview_unsupported": {
+    "version": 1,
+    "executable": false,
+    "status": "unsupported",
+    "path": ".github/workflows/svc.yml",
+    "source_commit": "6666666666666666666666666666666666666666",
+    "root_sha256": "e29bf2eab50558f8d1cf8342a24febbe929e66788d3c04844a5fc8dae89fb5eb",
+    "graph_sha256": "b3f47facfdf4b2e21185929e453946104a62b1d0fed99ae61d13f6a98a061fe3",
+    "approval_fingerprint": "dbccaf22969828bd566c62ae2459ff0767bbd347d77f648038788d14b04036a3",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "id": "never",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      },
+      {
+        "file": ".github/workflows/svc.yml",
+        "id": "runs",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "sha256": "e29bf2eab50558f8d1cf8342a24febbe929e66788d3c04844a5fc8dae89fb5eb",
+        "bytes": 267
+      }
+    ],
+    "pins": [],
+    "local_dependencies": [],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "line": 12,
+        "column": 5,
+        "path": "jobs.never.services",
+        "key": "services",
+        "kind": "unsupported",
+        "code": "job-key",
+        "reason": "job key is outside the local static profile",
+        "capability": "job.services"
+      }
+    ],
+    "changed_pins": {
+      "files_added": [
+        ".github/workflows/svc.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "approved": {
+    "id": 13,
+    "path": ".github/workflows/ci.yml",
+    "version": 3,
+    "enabled": true,
+    "executable": false,
+    "author": "lab",
+    "created_at": "2026-12-17T11:20:00.125Z",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "engine_revision": "m4-rust-worker-v1",
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "call_path": ".github/actions/greet/action.yml",
+        "kind": "local_action",
+        "requested_ref": "./.github/actions/greet/action.yml",
+        "resolved_ref": ".github/actions/greet/action.yml",
+        "content_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "source_authority": "repository"
+      },
+      {
+        "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "kind": "remote_action",
+        "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      },
+      {
+        "call_path": "remote:actions/upload-artifact@v4",
+        "kind": "remote_action",
+        "requested_ref": "actions/upload-artifact@v4",
+        "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      }
+    ]
+  },
+  "disabled": {
+    "id": 14,
+    "path": ".github/workflows/ci.yml",
+    "version": 4,
+    "enabled": false,
+    "executable": false,
+    "author": "lab",
+    "created_at": "2026-12-17T11:30:00.500Z",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "engine_revision": "m4-rust-worker-v1",
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "call_path": ".github/actions/greet/action.yml",
+        "kind": "local_action",
+        "requested_ref": "./.github/actions/greet/action.yml",
+        "resolved_ref": ".github/actions/greet/action.yml",
+        "content_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "source_authority": "repository"
+      },
+      {
+        "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "kind": "remote_action",
+        "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      },
+      {
+        "call_path": "remote:actions/upload-artifact@v4",
+        "kind": "remote_action",
+        "requested_ref": "actions/upload-artifact@v4",
+        "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      }
+    ]
+  },
+  "policy_changed": {
+    "code": "actions_policy_changed",
+    "detail": "Refresh the Actions workflow policy and inspect the latest version."
+  },
+  "policy_disabled": {
+    "code": "actions_policy_disabled",
+    "detail": "Approve an enabled Actions policy revision first."
+  },
+  "request_id_conflict": {
+    "code": "request_id_conflict",
+    "detail": "The request ID was already used."
+  },
+  "approve_unsupported": {
+    "code": "actions_unsupported",
+    "detail": "job key is outside the local static profile"
+  },
+  "workflow_not_found": {
+    "code": "workflow_not_found",
+    "detail": ".github/workflows/none.yml does not exist at 6666666666666666666666666666666666666666."
   }
 }

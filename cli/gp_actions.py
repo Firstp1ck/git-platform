@@ -1,13 +1,26 @@
-"""Read-only views of the YAML Actions manifest, approved workflow policies and required jobs.
+"""YAML Actions manifest, workflow policies and required jobs, plus owner validation and writes.
 
-These commands never write and never fall back to native `gp workflow` automation. Response
-checks follow backend/hosting/actions/{manifest,definitions,views,requirements}.py exactly.
+Reads, `validate` and the two receipt-protected writes (`approve`, `disable`) never fall back to
+native `gp workflow` automation. Response checks follow
+backend/hosting/actions/{manifest,definitions,validator,views,requirements}.py and the Node
+helper tests/actions/validation/preview.mjs exactly.
 """
 
 import re
 from urllib.parse import urlencode
 
-from gp_response import page, page_lines, positive, safe, sha1, slug, text, timestamp
+from gp_response import (
+    branch_name,
+    page,
+    page_lines,
+    positive,
+    safe,
+    sha1,
+    shell_argument,
+    slug,
+    text,
+    timestamp,
+)
 
 SCHEMA = "git-platform/actions-compatibility"
 PIN_KINDS = {
@@ -40,6 +53,60 @@ FILE_DIGESTS = {"tree_sha256", "content_tree_sha256"}
 WORKFLOW_PATH = re.compile(r"\.github/workflows/[^/\\$@\0]+\.(?:yml|yaml)")
 JOB_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:/[A-Za-z_][A-Za-z0-9_-]*)*")
 CONDITIONS_SHOWN = 240
+STATUSES = ("valid", "invalid", "unsupported")
+DEPENDENCY_KINDS = ("local_action", "local_workflow")
+DIAGNOSTIC_FIELDS = {
+    "file",
+    "line",
+    "column",
+    "path",
+    "key",
+    "kind",
+    "code",
+    "reason",
+    "capability",
+}
+CHANGE_FIELDS = (
+    "files_added",
+    "files_removed",
+    "files_modified",
+    "pins_added",
+    "pins_removed",
+    "pins_modified",
+)
+PREVIEW_FIELDS = {
+    "version",
+    "executable",
+    "status",
+    "path",
+    "source_commit",
+    "root_sha256",
+    "graph_sha256",
+    "approval_fingerprint",
+    "engine_revision",
+    "triggers",
+    "runner_pools",
+    "max_permissions",
+    "jobs",
+    "files",
+    "pins",
+    "local_dependencies",
+    "limits",
+    "diagnostics",
+    "changed_pins",
+    "current_policy",
+}
+CURRENT_FIELDS = {
+    "id",
+    "version",
+    "enabled",
+    "approval_fingerprint",
+    "source_commit",
+    "matches_active_approval",
+}
+# Terminal output stays bounded; --json keeps every diagnostic.
+DIAGNOSTICS_SHOWN = 40
+REASON_SHOWN = 240
 EXECUTION_NOTE = (
     "An enabled policy records approval only. Whether a worker can run it depends on the"
     " installation (gp actions manifest) and an enrolled runner pool."
@@ -60,7 +127,21 @@ def endpoint(args):
             return (path + "?" + urlencode({"before": args.before}) if args.before else path), None
         case "actions_requirements":
             return f"{root}/required_jobs?" + urlencode({"branch": args.branch}), None
+        case "actions_validate":
+            return f"{root}/validate", {"path": args.path, "ref": args.ref}
+        case "actions_approve":
+            # The commit, never a moving branch, so the server approves what the owner reviewed.
+            return f"{root}/approve", {"path": args.path, "ref": args.oid, "version": args.version}
+        case "actions_disable":
+            return f"{root}/{args.policy}/disable", {}
     raise ValueError(args.action)
+
+
+def validation_ref(value):
+    """A ref the server's validator resolves: a full lowercase SHA-1, a refs/ name or a branch."""
+    if not isinstance(value, str) or not re.fullmatch(r"[^\0\r\n]{1,255}", value):
+        return False
+    return sha1(value) or branch_name(value)
 
 
 def sha256(value):
@@ -275,6 +356,167 @@ def requirements(args, data):
     return keys == sorted(set(keys)) and (bool(jobs) or not data["queue"])
 
 
+def nullable(value, check):
+    return value is None or check(value)
+
+
+def tree_fields(row):
+    """Optional local action tree binding; absent when the server could not hash the tree."""
+    return ("tree_oid" not in row or sha1(row["tree_oid"])) and all(
+        sha256(row[key]) for key in row.keys() & FILE_DIGESTS
+    )
+
+
+def dependency(row):
+    base = {"file", "sha256", "bytes", "kind"}
+    extra = {"using"} if row.get("kind") == "local_action" else set()
+    return (
+        isinstance(row, dict)
+        and base <= row.keys() <= base | extra | FILE_DIGESTS | {"tree_oid"}
+        and row["kind"] in DEPENDENCY_KINDS
+        and text(row["file"], 255)
+        and sha256(row["sha256"])
+        and count(row["bytes"])
+        and nullable(row.get("using"), lambda value: text(value, 64, blank=True))
+        and tree_fields(row)
+    )
+
+
+def remote_pin(row):
+    return (
+        isinstance(row, dict)
+        and {"ref", "commit"} <= row.keys() <= {"ref", "commit", "content_sha256"}
+        and text(row["ref"], 255)
+        and object_id(row["commit"])
+        and ("content_sha256" not in row or sha256(row["content_sha256"]))
+    )
+
+
+def job(row):
+    runs_on = row.get("runs_on") if isinstance(row, dict) else None
+    return (
+        isinstance(row, dict)
+        and row.keys() == {"file", "id", "runs_on", "uses"}
+        and text(row["file"], 255)
+        and text(row["id"], 255)
+        and (
+            runs_on is None
+            or text(runs_on, 255)
+            or (isinstance(runs_on, list) and 1 <= len(runs_on) <= 64 and strings(runs_on, 64))
+        )
+        and nullable(row["uses"], lambda value: text(value, 1000))
+    )
+
+
+def diagnostic(row):
+    """Diagnostics keep the validator's located fields; JSON drops any it left undefined."""
+    if not (
+        isinstance(row, dict)
+        and {"kind", "code", "reason"} <= row.keys() <= DIAGNOSTIC_FIELDS
+        and row["kind"] in ("invalid", "unsupported")
+        and text(row["code"], 128)
+        and text(row["reason"], 4000)
+    ):
+        return False
+    located = all(nullable(row.get(key), count) for key in ("line", "column"))
+    labels = all(
+        nullable(row.get(key), lambda value: text(value, 1000, blank=True))
+        for key in ("file", "path", "key", "capability")
+    )
+    return located and labels
+
+
+def changes(value):
+    return (
+        isinstance(value, dict)
+        and value.keys() == set(CHANGE_FIELDS)
+        and all(strings(value[key], 256) for key in CHANGE_FIELDS)
+    )
+
+
+def current_policy(data):
+    row = data["current_policy"]
+    if row is None:
+        return True
+    return (
+        isinstance(row, dict)
+        and row.keys() == CURRENT_FIELDS
+        and positive(row["id"])
+        and positive(row["version"])
+        and type(row["enabled"]) is bool
+        and sha256(row["approval_fingerprint"])
+        and sha1(row["source_commit"])
+        and type(row["matches_active_approval"]) is bool
+        # The server's own rule (definitions.build_preview); a mismatch means a broken report.
+        and row["matches_active_approval"]
+        == (
+            row["enabled"]
+            and data["status"] == "valid"
+            and row["approval_fingerprint"] == data["approval_fingerprint"]
+        )
+    )
+
+
+def preview(args, data):
+    if not (
+        data.keys() == PREVIEW_FIELDS
+        and data["version"] == 1
+        and type(data["version"]) is int
+        and data["executable"] is False
+        and data["status"] in STATUSES
+        and data["path"] == args.path
+        and sha1(data["source_commit"])
+        and (not sha1(args.ref) or data["source_commit"] == args.ref)
+        and (
+            sha256(data["root_sha256"]) or (data["root_sha256"] == "" and data["status"] != "valid")
+        )
+        and sha256(data["graph_sha256"])
+        and sha256(data["approval_fingerprint"])
+        and text(data["engine_revision"], 64)
+        and strings(data["triggers"], 64, 64)
+        and strings(data["runner_pools"], 64)
+        and mapping(data["max_permissions"], lambda value: text(value, 16))
+        and mapping(data["limits"], count)
+        and isinstance(data["jobs"], list)
+        and len(data["jobs"]) <= 1024
+        and all(map(job, data["jobs"]))
+        and isinstance(data["files"], list)
+        and len(data["files"]) <= 256
+        and all(map(policy_file, data["files"]))
+        and len({row["file"] for row in data["files"]}) == len(data["files"])
+        and isinstance(data["pins"], list)
+        and len(data["pins"]) <= 256
+        and all(map(remote_pin, data["pins"]))
+        and len({row["ref"] for row in data["pins"]}) == len(data["pins"])
+        and isinstance(data["local_dependencies"], list)
+        and len(data["local_dependencies"]) <= 256
+        and all(map(dependency, data["local_dependencies"]))
+        and isinstance(data["diagnostics"], list)
+        and len(data["diagnostics"]) <= 1000
+        and all(map(diagnostic, data["diagnostics"]))
+        and changes(data["changed_pins"])
+        and current_policy(data)
+    ):
+        return False
+    kinds = {row["kind"] for row in data["diagnostics"]}
+    status = "invalid" if "invalid" in kinds else "unsupported" if kinds else "valid"
+    # A valid workflow always has its root file in the graph.
+    return data["status"] == status and (status != "valid" or bool(data["files"]))
+
+
+def written(args, data):
+    """The approve or disable response is the new immutable revision this request asked for."""
+    if not (policy(data, pins=True) and data["path"] == getattr(args, "path", data["path"])):
+        return False
+    if args.action == "actions_approve":
+        return (
+            data["enabled"] is True
+            and data["version"] == int(args.version) + 1
+            and data["source_commit"] == args.oid
+        )
+    return data["enabled"] is False and data["id"] > args.policy and data["version"] >= 2
+
+
 def validate(args, data):
     if not isinstance(data, dict):
         return False
@@ -304,20 +546,64 @@ def validate(args, data):
                 )
             case "actions_requirements":
                 return requirements(args, data)
+            case "actions_validate":
+                return preview(args, data)
+            case "actions_approve" | "actions_disable":
+                return written(args, data)
     except (KeyError, TypeError, ValueError):
         return False
     return False
 
 
 def problem_hint(args, status, code):
-    """Extra terminal guidance for a refused Actions read."""
+    """Extra terminal guidance for a refused Actions request."""
+    unsupported = ("actions_manifest", "actions_list", "actions_requirements")
     if status == 404 and code == "not_found":
-        if args.action in ("actions_manifest", "actions_list", "actions_requirements"):
+        if args.action in (*unsupported, "actions_validate", "actions_approve"):
             return " This server may not support Actions policies."
         return f" Check the policy ID with gp actions workflow list {args.id}."
     if status == 403 and args.action == "actions_requirements":
         return " Reading required jobs needs repository administration."
+    if status == 403 and args.action == "actions_validate":
+        return " Validating needs repository administration."
+    if status == 403 and args.action in ("actions_approve", "actions_disable"):
+        return (
+            " Only the repository owner can approve or disable Actions policies,"
+            " with an unrestricted account token."
+        )
+    if code == "request_id_conflict":
+        return " Repeat the original command exactly, or omit --request-id for a new request."
+    if code == "actions_policy_changed":
+        if args.action == "actions_approve":
+            return (
+                f" Validate again with gp actions workflow validate {args.id}"
+                f" {shell_argument(args.path)} --ref {args.oid} and pass its current version."
+            )
+        return f" Check the current policy with gp actions workflow list {args.id}."
+    if code == "actions_policy_disabled":
+        return f" Check gp actions workflow history {args.id} {args.policy}."
+    if args.action == "actions_approve" and code in ("actions_invalid", "actions_unsupported"):
+        return (
+            f" Review the diagnostics with gp actions workflow validate {args.id}"
+            f" {shell_argument(args.path)} --ref {args.oid}."
+        )
     return ""
+
+
+def warning(args):
+    """The pre-send notice for a receipt-protected write, printed with its request ID."""
+    if args.action == "actions_approve":
+        target = "the first version" if args.version == "0" else f"version {int(args.version) + 1}"
+        return (
+            f"Approve {safe(args.path)} at commit {args.oid} as {target} in repository {args.id}."
+            " The server validates the commit and resolves its pins again."
+        )
+    if args.action == "actions_disable":
+        return (
+            f"Disable Actions policy {args.policy} in repository {args.id}"
+            " by appending a disabled revision."
+        )
+    return None
 
 
 def state(row):
@@ -424,6 +710,141 @@ def requirements_block(args, data):
     return "\n".join([head, "Required jobs", *rows])
 
 
+def diagnostic_line(row):
+    reason = " ".join(row["reason"].split())
+    if len(reason) > REASON_SHOWN:
+        reason = reason[: REASON_SHOWN - 1] + "\u2026"
+    where = safe(row.get("file") or "?")
+    if row.get("line") is not None:
+        where += f":{row['line']}"
+        if row.get("column") is not None:
+            where += f":{row['column']}"
+    key = f"  key {safe(row['key'])}" if row.get("key") else ""
+    capability = f"  ({safe(row['capability'])})" if row.get("capability") else ""
+    return f"  {where}  {row['kind']}  {safe(row['code'])}{key}  {safe(reason)}{capability}"
+
+
+def tree_suffix(row):
+    if "tree_oid" not in row:
+        return ""
+    return f"  tree {row['tree_oid']}  tree sha256 {row.get('tree_sha256', 'missing')}"
+
+
+def runs_on(value):
+    if value is None:
+        return "none"
+    return safe(value) if isinstance(value, str) else joined(value)
+
+
+def current_line(args, data):
+    row = data["current_policy"]
+    if row is None:
+        return "Current policy none  approve as initial version 0"
+    match = "matches this report" if row["matches_active_approval"] else "does not match"
+    return (
+        f"Current policy {row['id']}  version {row['version']}  {state(row)}"
+        f"  commit {row['source_commit']}  approval {match}"
+    )
+
+
+def next_step(args, data):
+    if data["status"] != "valid":
+        return f"Approval is refused while the status is {data['status']}."
+    row = data["current_policy"]
+    if row is not None and row["matches_active_approval"]:
+        return "The enabled policy already approves this fingerprint."
+    version = row["version"] if row is not None else 0
+    return (
+        f"To approve: gp actions workflow approve {args.id} {shell_argument(args.path)}"
+        f" --oid {data['source_commit']} --version {version}"
+    )
+
+
+def preview_block(args, data):
+    permissions = ", ".join(
+        f"{safe(k)}: {safe(v)}" for k, v in sorted(data["max_permissions"].items())
+    )
+    lines = [
+        f"Status {data['status'].upper()}  {safe(data['path'])}",
+        f"Commit {data['source_commit']}  from {safe(args.ref)}",
+        f"Approval fingerprint {data['approval_fingerprint']}",
+        f"Root sha256 {data['root_sha256'] or 'none'}  graph sha256 {data['graph_sha256']}"
+        f"  engine {safe(data['engine_revision'])}",
+        current_line(args, data),
+        f"Triggers {joined(data['triggers'])}",
+        f"Runner pools {joined(data['runner_pools'])}",
+        f"Max permissions {permissions or 'none'}",
+        f"Jobs {len(data['jobs'])}" if data["jobs"] else "Jobs none",
+    ]
+    lines.extend(
+        f"  {safe(row['file'])}  {safe(row['id'])}  runs-on {runs_on(row['runs_on'])}"
+        + (f"  uses {safe(row['uses'])}" if row["uses"] else "")
+        for row in data["jobs"]
+    )
+    lines.append(f"Files {len(data['files'])}" if data["files"] else "Files none")
+    lines.extend(
+        f"  {safe(f['file'])}  {f['bytes']} bytes  sha256 {f['sha256']}{tree_suffix(f)}"
+        for f in data["files"]
+    )
+    if data["local_dependencies"]:
+        lines.append(f"Local dependencies {len(data['local_dependencies'])}")
+        lines.extend(
+            f"  {row['kind']}  {safe(row['file'])}  sha256 {row['sha256']}{tree_suffix(row)}"
+            for row in data["local_dependencies"]
+        )
+    lines.append(f"Reviewed pins {len(data['pins'])}" if data["pins"] else "Reviewed pins none")
+    lines.extend(
+        f"  {safe(row['ref'])}  commit {row['commit']}  "
+        + (
+            f"content {row['content_sha256']}"
+            if "content_sha256" in row
+            else "content digest not recorded"
+        )
+        for row in data["pins"]
+    )
+    changed = data["changed_pins"]
+    against = "current policy" if data["current_policy"] else "no policy"
+    shown = [(key, changed[key]) for key in CHANGE_FIELDS if changed[key]]
+    lines.append(f"Changes against {against}" + ("" if shown else " none"))
+    lines.extend(f"  {key.replace('_', ' ')}  {joined(values)}" for key, values in shown)
+    diagnostics = data["diagnostics"]
+    lines.append(f"Diagnostics {len(diagnostics)}" if diagnostics else "Diagnostics none")
+    lines.extend(map(diagnostic_line, diagnostics[:DIAGNOSTICS_SHOWN]))
+    if len(diagnostics) > DIAGNOSTICS_SHOWN:
+        lines.append(
+            f"  {len(diagnostics) - DIAGNOSTICS_SHOWN} more; see gp --json actions workflow validate"
+        )
+    lines.append(next_step(args, data))
+    lines.append(
+        "Validation approves nothing. Approval validates the commit again and records the pins"
+        " the server resolves then."
+    )
+    return "\n".join(lines)
+
+
+def written_block(args, data):
+    if args.action == "actions_approve":
+        lead = (
+            f"Approved policy {data['id']}: {safe(data['path'])} version {data['version']}"
+            f" at commit {data['source_commit']}."
+        )
+        note = (
+            "Compare the fingerprint and pins with the preview; the server resolved the pins"
+            " again. Pending runs of earlier revisions of this path were invalidated."
+        )
+    else:
+        lead = (
+            f"Disabled: policy {data['id']} (version {data['version']}) replaces policy"
+            f" {args.policy}."
+        )
+        note = (
+            "Pending runs of this path were invalidated. To enable it again, validate and approve"
+            f" with --version {data['version']}."
+        )
+        return "\n".join([lead, policy_block(data), note])
+    return "\n".join([lead, policy_block(data), note, EXECUTION_NOTE])
+
+
 def human(args, data):
     match args.action:
         case "actions_manifest":
@@ -443,4 +864,8 @@ def human(args, data):
             )
         case "actions_requirements":
             return requirements_block(args, data)
+        case "actions_validate":
+            return preview_block(args, data)
+        case "actions_approve" | "actions_disable":
+            return written_block(args, data)
     raise ValueError(args.action)

@@ -870,6 +870,36 @@ def actions_commands(commands):
             paged(parser)
     requirements = command(workflows, "requirements", "actions_requirements")
     requirements.option("--branch", type=branch, required=True)
+    for name in ("validate", "approve"):
+        parser = command(workflows, name, "actions_" + name)
+        parser.add_argument(
+            "path", type=actions_path, metavar="PATH", help=".github/workflows/NAME.yml"
+        )
+        if name == "validate":
+            parser.option(
+                "--ref", type=actions_ref, required=True, help="branch, full ref or commit"
+            )
+        else:
+            parser.option("--oid", type=pinned_oid, required=True, help="commit from validate")
+            parser.option("--version", type=version, required=True, help="current version or 0")
+            retryable(parser, canonical=True)
+    disable = command(workflows, "disable", "actions_disable")
+    disable.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
+    retryable(disable, canonical=True)
+
+
+def actions_path(value):
+    if not gp_actions.workflow_path(value) or len(value.encode()) > 255:
+        raise argparse.ArgumentTypeError("expected .github/workflows/NAME.yml or .yaml")
+    return value
+
+
+def actions_ref(value):
+    if not gp_actions.validation_ref(value):
+        raise argparse.ArgumentTypeError(
+            "expected a branch, a full refs/ name or a full lowercase SHA-1 commit"
+        )
+    return value
 
 
 def mirror_commands(commands):
@@ -1118,7 +1148,7 @@ TOP_LEVEL_COMMANDS = (
     ("tag", "distribution", None),
     ("release", "distribution", None),
     ("package", "distribution", None),
-    ("actions", "actions", "Read approved Actions workflow policies and the installation manifest"),
+    ("actions", "actions", "Validate, approve, disable and read YAML Actions workflow policies"),
     ("workflow", "automation", None),
     ("run", "automation", None),
     ("mirror", "mirror", "Preview and manage repository mirrors as owner"),
@@ -1882,6 +1912,10 @@ def report(
             )
         if action == "workflow_dispatch":
             detail += " Use the original credential. A different token may create a separate run."
+        if action in ("actions_approve", "actions_disable"):
+            detail += (
+                " Do not start a new request until gp actions workflow history shows the result."
+            )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
@@ -1939,7 +1973,11 @@ def request(
 ):
     space = args.action.startswith("space_")
     mirror = args.action.startswith("mirror_")
-    write = body is not None and args.action not in ("workflow_validate", "space_plan")
+    write = body is not None and args.action not in (
+        "workflow_validate",
+        "space_plan",
+        "actions_validate",
+    )
     automation = is_automation(args.action)
     community = is_community(args.action)
     integration = is_integration(args.action)
@@ -2068,6 +2106,7 @@ def request(
                 or args.action in PUBLICATIONS
                 or upload
                 or args.action == "pins_set"
+                or is_actions(args.action)
             )
             and not structured
         ):
@@ -2229,6 +2268,8 @@ def announce_write(args, request_id):
         warning = (
             f"Dispatch workflow {args.workflow} at {args.oid}. Retry with the original credential."
         )
+    elif is_actions(args.action):
+        warning = gp_actions.warning(args)
     elif args.action == "pr_run":
         warning = f"Run workflow {args.workflow} on PR #{args.number} generation {args.generation} at {args.head_oid} against {args.base_oid}."
     elif args.action in ("run_rerun", "run_cancel"):
