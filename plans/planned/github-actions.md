@@ -1484,6 +1484,14 @@ In `backend/`, the integration owner ran `uv run --locked --offline python -B ma
 
 The full CLI run, `backend/.venv/bin/python -B -m unittest discover -s cli/tests`, passed 281 tests in 136 seconds through `t3-build`. Integration used Python 3.13.12, Django 5.2.20 and Node v26.15.0. The worker's Ruff 0.17.7 lint and format results on four unchanged Python files were reused. Older server behavior was tested with a simulated 404. No production backend code changed. The full Django suite and browser checks were outside this CLI change.
 
+### M9e design for item 47, inspecting YAML workflow policies on the web
+
+Members need to find the approved YAML for a repository and check exactly which revision and dependencies the owner reviewed. Add an Actions link beside Runs in the repository's More menu, with links from Runs and Automation settings. Use `/repos/:id/actions` for the latest policy per workflow path and `/repos/:id/actions/:policyId` for one immutable revision. Keep existing native workflows and run links intact.
+
+A member opening the list can identify each workflow's path, version, policy ID, approval state, commit and triggers. Following a path shows the recorded commit and fingerprint, files and local tree digests, requested and resolved action references, permissions, pools and who approved or disabled the revision. Explain that approval alone cannot guarantee execution. A member can browse older versions, open one and return to the same history page with Back. Preserve the revision and paging cursor through sign-in. Use the existing API client, shared response examples and repository access checks. Do not request private data for visitors. Drop stale results after navigation or permission loss.
+
+Verify that a denied, malformed or unavailable response cannot appear as an empty list, that a retry recovers from a temporary failure, and that native Runs and settings remain usable on an older server. Check keyboard navigation and long paths and digests at desktop and 320 px. This unit is read-only. Policy validation and approval, dispatch and branch requirements follow separately.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
