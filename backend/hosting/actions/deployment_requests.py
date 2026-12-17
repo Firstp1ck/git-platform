@@ -21,13 +21,19 @@ ACTION_DEPLOYMENT_ATTEMPTS attempts; if those checks fail, the request stops uns
 answer keeps it unresolved. After the last attempt only an administrator's audited resolution
 (`resolve`) settles what the receiver does not.
 
+A destination with `"deployment_proof": true` (M7f3) gets a fresh signed proof with every POST,
+first or resent (`deployment_proof`). It is prepared after the fresh checks and before the
+attempt is written; when no proof can be signed the request stays as it was, no attempt is spent,
+other environments are still served and the command then fails with the reason. Queries and
+destinations without the setting never load the deployment keys.
+
 Each environment's oldest open request is its head; later requests wait behind it. The command
 serves heads least recently served first, so a slow receiver cannot starve other environments.
 """
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.core.management.base import CommandError
 from django.db import connection, transaction
@@ -52,7 +58,7 @@ from ..models import (
     ActionEnvironmentSnapshot,
     RunArtifact,
 )
-from . import admission, deployments, environments
+from . import admission, deployment_proof, deployments, environments
 
 EVENT = "deployment.requested"
 BATCH_SECONDS = 60
@@ -119,10 +125,12 @@ def intend(job, now):
 
 @dataclass(frozen=True)
 class Outgoing:
-    """What `receiver.request` reads from a row: the body and the delivery header value."""
+    """What `receiver.request` reads from a row: the body, the delivery header value and, for a
+    destination that opted in, the proof text."""
 
     body: str
     delivery: int
+    proof: str | None = field(default=None, repr=False)
 
 
 def outcome_of(status):
@@ -249,7 +257,9 @@ def _resendable(repo_id, resend):
 
 def admit(repo_id, skip, deadline, *, pk=None, resend=None):
     """Write the next attempt, or stop a request that may no longer go out. Returns None when
-    nothing is due, () after a stop, or (request, number, target) to send after the commit.
+    nothing is due, () after a stop, or (request, number, target, proof) to send after the
+    commit; proof is None unless the destination opted in. Raises `deployment_proof.Unavailable`,
+    with nothing written, when an opted-in destination's proof cannot be signed.
 
     Without `resend` this is the first send of the oldest pending head (or of head `pk`). With
     `resend` = (pk, attempt count, checks) it is the next send of an unresolved request whose
@@ -273,9 +283,10 @@ def admit(repo_id, skip, deadline, *, pk=None, resend=None):
             return ()
         if time.monotonic() + receiver.ATTEMPT_SECONDS + COMMIT_RESERVE > deadline:
             return None
+        proof = deployment_proof.prepare(row, target, now) if target.deployment_proof else None
         number = row.attempt_count + 1
         ActionDeploymentAttempt.objects.create(request=row, number=number, started_at=now)
-        return row, number, target
+        return row, number, target, proof
 
 
 def finish(row, number, outcome, status):
@@ -296,12 +307,14 @@ def _outside_transaction():
         raise RuntimeError("Deployment requests are never sent inside a database transaction.")
 
 
-def transmit(target, row):
-    """Send one request. Never inside a transaction: a rolled-back attempt row must not stand
-    beside an effect the receiver already took."""
+def transmit(target, row, proof=None):
+    """Send one request, with `proof` when the destination opted in. Never inside a transaction:
+    a rolled-back attempt row must not stand beside an effect the receiver already took."""
     _outside_transaction()
+    if target.deployment_proof != (proof is not None):
+        raise RuntimeError("A deployment proof goes exactly to the destinations that opted in.")
     try:
-        status = receiver.send(target, Outgoing(row.body, row.deployment_id))
+        status = receiver.send(target, Outgoing(row.body, row.deployment_id, proof and proof.token))
     except TimeoutError:
         return "timeout", None
     except OSError:
@@ -370,8 +383,8 @@ def record_check(row, outcome, status):
         return attempt.checks + 1 if changed == 1 else None
 
 
-def _send(target, row, number, deadline):
-    outcome, status = transmit(target, row)
+def _send(target, row, number, proof, deadline):
+    outcome, status = transmit(target, row, proof)
     # A known result must not be lost to a busy database, or the request would end
     # unresolved; recording it may use one attempt's time past the batch.
     with result_transaction(max(deadline, time.monotonic() + receiver.ATTEMPT_SECONDS)):
@@ -385,13 +398,15 @@ def _due(deadline):
 def deliver(repo_id, limit):
     """Serve each environment's head request at most once within BATCH_SECONDS, sending at most
     `limit` requests: a pending head is sent, an unresolved one is checked and, after a definitive
-    404, sent again. Returns (requests sent, receiver checks)."""
+    404, sent again. Returns (requests sent, receiver checks). When a proof could not be signed
+    for some request, raises CommandError with the reason after the batch."""
     deadline = time.monotonic() + BATCH_SECONDS
     with exclusive(repo_id, kind="deployments"):
         with transaction.atomic():
             recover(repo_id, timezone.now())
         _ready()
-        sent = checked = 0
+        sent = checked = withheld = 0
+        reason = None
         served_environments = set()
         while sent < limit and _due(deadline):
             heads = _heads(repo_id, served_environments)
@@ -400,9 +415,13 @@ def deliver(repo_id, limit):
             row = heads[0]
             served_environments.add(row.environment_key)
             if row.state == "pending":
-                admitted = admit(repo_id, (), deadline, pk=row.pk)
+                try:
+                    admitted = admit(repo_id, (), deadline, pk=row.pk)
+                except deployment_proof.Unavailable as error:
+                    withheld, reason = withheld + 1, error.detail
+                    continue
                 if admitted:
-                    _send(admitted[2], admitted[0], admitted[1], deadline)
+                    _send(admitted[2], admitted[0], admitted[1], admitted[3], deadline)
                     sent += 1
                 continue
             target = _ready().get(row.destination)
@@ -414,10 +433,20 @@ def deliver(repo_id, limit):
             checks = record_check(row, outcome, status)
             if checks is None or outcome != "absent":
                 continue
-            admitted = admit(repo_id, (), deadline, resend=(row.pk, row.attempt_count, checks))
+            try:
+                admitted = admit(repo_id, (), deadline, resend=(row.pk, row.attempt_count, checks))
+            except deployment_proof.Unavailable as error:
+                # The 404 stays recorded; the next run asks the ledger again before any send.
+                withheld, reason = withheld + 1, error.detail
+                continue
             if admitted:
-                _send(admitted[2], admitted[0], admitted[1], deadline)
+                _send(admitted[2], admitted[0], admitted[1], admitted[3], deadline)
                 sent += 1
+        if withheld:
+            raise CommandError(
+                f"Deployment proof unavailable: {reason} {withheld} request(s) wait unsent without "
+                f"spending an attempt; this run sent {sent} and made {checked} receiver checks."
+            )
         return sent, checked
 
 

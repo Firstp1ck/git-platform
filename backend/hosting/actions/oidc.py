@@ -86,15 +86,21 @@ def load_keys():
             "actions_oidc_unconfigured",
             "Job identity tokens need a key file; the operator sets GIT_PLATFORM_ACTIONS_OIDC_KEYS.",
         )
-    active, entries = keyfile.read(
-        configured, "OIDC key file", key_file_problem, max_keys=MAX_KEYS, value_form="PEM strings"
-    )
+    return load_ring(configured, "OIDC key file", key_file_problem)
+
+
+def load_ring(configured, label, problem):
+    """SigningKeys from the key file at `configured`; `problem(detail)` builds each refusal.
+
+    Shared by job identity tokens and deployment proofs (`deployment_proof`), which keep separate
+    files with the same form."""
+    active, entries = keyfile.read(configured, label, problem, max_keys=MAX_KEYS, value_form="PEM strings")
     keys = {}
     for kid, pem in entries.items():
         try:
             keys[kid] = parse_key(pem)
         except (ValueError, TypeError):
-            raise key_file_problem(
+            raise problem(
                 f"Each key is an unencrypted PKCS#8 PEM RSA key of {' or '.join(map(str, KEY_SIZES))} bits."
             ) from None
     return SigningKeys(active, keys)
@@ -146,9 +152,9 @@ def discovery():
     }
 
 
-def sign(keys, claims):
-    """A compact RS256 JWT of `claims` under the active key."""
-    header = {"alg": ALGORITHM, "kid": keys.active, "typ": "JWT"}
+def sign(keys, claims, typ="JWT"):
+    """A compact RS256 JWT of `claims` under the active key, with header type `typ`."""
+    header = {"alg": ALGORITHM, "kid": keys.active, "typ": typ}
     signing_input = (
         _b64url(json.dumps(header, separators=(",", ":"), sort_keys=True).encode())
         + "."
@@ -156,7 +162,6 @@ def sign(keys, claims):
     )
     signature = keys.keys[keys.active].sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
     return signing_input + "." + _b64url(signature)
-
 
 
 def published_keys():
