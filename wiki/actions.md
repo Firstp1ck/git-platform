@@ -58,7 +58,7 @@ Use **Add input** for each value you want to supply. Copy the input names from t
 
 Select **Review run**, check the policy, commit and inputs, then select **Start run**. If the reply is lost, keep the page open and select **Retry run request**. The page resends the same request ID, commit and inputs. Starting a fresh request could create another run.
 
-The receipt shows the run ID and status at admission. The server records it before creating jobs. For current progress, use `GET /api/v1/repos/{id}/actions/runs/{run_id}`. You can also [dispatch from gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow).
+The receipt shows the run ID and status at admission. The server records it before creating jobs. For current progress, [inspect the run and jobs with gp](../cli/README.md#inspect-yaml-actions-runs) or use `GET /api/v1/repos/{id}/actions/runs/{run_id}`. You can also [dispatch from gp](../cli/README.md#dispatch-an-approved-yaml-actions-workflow).
 
 - `POST /api/v1/repos/{id}/actions/validate` takes `path` and `ref` (branch name, full ref, or 40-character commit OID). It reads the commit snapshot outside SQL under the repository lock and returns the validation status, diagnostics, triggers, runner pools, limits, approval fingerprint, and changed pins compared with the current policy. It writes nothing.
 - `POST /api/v1/repos/{id}/actions/approve` takes `path`, `ref`, `version` (expected current version, `0` for the first approval), and a UUID `request_id`. It refuses invalid or unsupported workflows and appends an immutable `ActionPolicy` version when the version matches. Repeating the same `request_id` with identical inputs returns the saved response; reusing it with different inputs returns `409 request_id_conflict`.

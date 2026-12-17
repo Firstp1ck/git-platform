@@ -1388,6 +1388,38 @@ gp actions workflow dispatch 7 20 --oid "$COMMIT" --inputs-file inputs.json \
 For a request without a file, repeat the original command with just
 `--request-id "$REQUEST_ID"` added. The CLI never retries automatically.
 
+## Inspect YAML Actions runs
+
+Repository members can check the current state of a run after dispatch.
+These examples use repository 7 and run ID 51.
+
+```bash
+gp actions run list 7
+gp actions run show 7 51
+gp actions run jobs 7 51
+gp --json actions run show 7 51
+```
+
+`list` returns up to 50 runs, newest first. Use the **run ID** in the
+first column for `show` and `jobs`. The number with a `#` is the run's
+sequence number in that repository. For older runs, follow the next-page
+command or pass the previous page's `next` value to `--before`.
+
+`show` gives the event, commit, latest attempt, policy, waiting jobs and
+attempt history. A rerun keeps the run ID. Its latest attempt can have a
+different requester. If admission failed before any jobs were created,
+check the reason and diagnostics here.
+
+`jobs` shows each job in the latest attempt, including its numeric row ID,
+workflow key, matrix cell, step results and log availability. A reused job
+points back to the earlier row that produced its results. A step can fail
+and still have a successful conclusion if its workflow allows the failure.
+
+The terminal summaries omit input and step output values. With `--json`,
+`show` and `jobs` both return the full run document, including those values.
+The JSON list contains the full documents for the page. Check the contents
+before sharing them.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
