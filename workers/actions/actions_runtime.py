@@ -3,9 +3,11 @@ workflow commands (annotations, matchers, groups, masks, truncation), and egress
 """
 
 import hashlib
+import heapq
 import io
 import json
 import os
+import posixpath
 import re
 import resource
 import subprocess
@@ -14,12 +16,17 @@ import tarfile
 import tempfile
 import threading
 import socketserver
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+MAX_SOURCE_REPLY_BYTES = 64 * 1024 * 1024
+# Jobs mint these after the worker receives its initial set of masks.
+SOURCE_TOKEN_RE = re.compile(r"gpsrc1_[0-9a-f]{96}")
 MAX_ARCHIVE_FILES = 4096
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_OUTPUT_VALUE_BYTES = 64 * 1024
@@ -31,7 +38,7 @@ BLOCKED_EXTERNAL_HOSTS = frozenset(
 # against ACTIONS_RESULTS_URL as an absolute path, so it cannot live under `/_actions/`.
 FORWARDED_PREFIXES = ("/_actions/", "/twirp/")
 RELAYED_HEADERS = frozenset((
-    "content-type", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
+    "content-type", "x-content-sha256", "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-bundle-sha256",
     "content-range", "accept-ranges", "etag", "x-ms-blob-type", "x-ms-error-code",
     # download-artifact v8 names raw files from the disposition; the other two keep a job's
     # bytes a download if a browser opens the URL.
@@ -274,11 +281,30 @@ class WorkflowCommandProcessor:
                 self.masks.add(line)
 
     def mask_text(self, text):
-        out = text
-        for secret in sorted(self.masks, key=len, reverse=True):
-            if secret:
-                out = out.replace(secret, "***")
-        return out
+        if not SOURCE_TOKEN_RE.search(text):
+            for secret in sorted(self.masks, key=len, reverse=True):
+                if secret:
+                    text = text.replace(secret, "***")
+            return text
+
+        # A mask can straddle a grant boundary. Match both on the original
+        # text so replacing either first cannot expose part of the other.
+        def occurrences(secret):
+            start = text.find(secret)
+            while start >= 0:
+                yield start, start + len(secret)
+                start = text.find(secret, start + 1)
+
+        grants = (match.span() for match in SOURCE_TOKEN_RE.finditer(text))
+        masks = (occurrences(secret) for secret in self.masks if secret)
+        parts = []
+        end = 0
+        for left, right in heapq.merge(grants, *masks):
+            if left >= end:
+                parts.extend((text[end:left], "***"))
+            end = max(end, right)
+        parts.append(text[end:])
+        return "".join(parts)
 
     def _read_matcher_text(self, rel_or_abs):
         if self.file_reader is not None:
@@ -375,7 +401,7 @@ class WorkflowCommandProcessor:
                     "file": self.mask_text(hit.get("file") or ""),
                     "line": self.mask_text(str(hit.get("line") or "")),
                     "col": self.mask_text(str(hit.get("col") or "")),
-                    "matcher": hit.get("owner") or "",
+                    "matcher": self.mask_text(hit.get("owner") or ""),
                 }
             )
         if dropped:
@@ -665,11 +691,15 @@ class JobEgressGateway:
             def _handle(self):
                 target = self.path
                 if target.startswith(("http://", "https://")):
-                    u = urlparse(target)
+                    try:
+                        u = urlsplit(target)
+                    except ValueError:
+                        self._blocked("Invalid gateway target.")
+                        return
                     host = (u.hostname or "").lower()
                     own_netloc = getattr(gateway, "listen_netloc", "")
                     if host in BLOCKED_EXTERNAL_HOSTS or u.netloc not in (gateway.allowed_netloc, own_netloc):
-                        self._blocked(f"External host {host!r} is blocked by gateway_only egress policy.")
+                        self._blocked("External host is blocked by gateway_only egress policy.")
                         return
                     if not u.path.startswith(FORWARDED_PREFIXES):
                         self._blocked("Only /_actions/* and /twirp/* paths are permitted.")
@@ -684,6 +714,7 @@ class JobEgressGateway:
                     if not target.startswith(FORWARDED_PREFIXES):
                         self._blocked("Only /_actions/* and /twirp/* paths are permitted.")
                         return
+                    u = urlsplit(target)
                     forward_url = gateway.control_plane_url + target
 
                 own_origin = "http://" + getattr(gateway, "listen_netloc", "")
@@ -694,6 +725,11 @@ class JobEgressGateway:
                 for h in ("Authorization", "Content-Type", "Accept", "Git-Protocol", "Content-Encoding", "Range"):
                     if h in self.headers:
                         fwd_headers[h] = self.headers[h]
+                path = unquote(u.path)
+                if path.startswith("/_actions/sources/") or posixpath.normpath(path).startswith("/_actions/sources/"):
+                    self._source_request(u, req_body, fwd_headers)
+                    return
+
                 opener = build_opener(ProxyHandler({}), _RelayTransferRedirects())
                 req = Request(forward_url, data=req_body, headers=fwd_headers, method=self.command)
                 try:
@@ -707,6 +743,32 @@ class JobEgressGateway:
                     self._reply(err.code, data, err.headers.items(), err.headers.get("Content-Length"))
                 except (URLError, OSError) as err:
                     self._local(502, {"code": "gateway_error", "message": str(err)})
+
+            def _source_request(self, target, body, headers):
+                # A direct connection uses only the configured origin and never follows
+                # redirects, even when Location names a signed artifact transfer.
+                origin = urlsplit(gateway.control_plane_url)
+                path = origin.path + target.path + (f"?{target.query}" if target.query else "")
+                if origin.scheme not in ("http", "https"):
+                    return self._source_error()
+                connection = HTTPSConnection if origin.scheme == "https" else HTTPConnection
+                try:
+                    with closing(connection(origin.netloc, timeout=30)) as client:
+                        client.request(self.command, path, body, headers)
+                        with client.getresponse() as response:
+                            if 300 <= response.status < 400:
+                                return self._source_error()
+                            data = response.read(MAX_SOURCE_REPLY_BYTES + 1)
+                            if len(data) > MAX_SOURCE_REPLY_BYTES or response.length:
+                                return self._source_error()
+                            self._reply(
+                                response.status, data, response.getheaders(), response.headers.get("Content-Length")
+                            )
+                except (HTTPException, OSError, ValueError):
+                    self._source_error()
+
+            def _source_error(self):
+                self._local(502, {"code": "gateway_error", "message": "Source request failed."})
 
             def _reply(self, status, data, headers, upstream_length):
                 """Relay a response; for HEAD, keep the upstream Content-Length and send no body."""
@@ -730,7 +792,7 @@ class JobEgressGateway:
                 self._reply(status, body, [("Content-Type", "application/json")], str(len(body)))
 
             def _blocked(self, message):
-                gateway.blocked_requests.append((self.command, self.path))
+                gateway.blocked_requests.append((self.command, SOURCE_TOKEN_RE.sub("***", self.path)))
                 self._local(403, {"code": "actions_egress_blocked", "message": message})
 
             do_GET = _handle
