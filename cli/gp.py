@@ -938,6 +938,31 @@ def actions_commands(commands):
             parser.option("--sha256", metavar="HEX", help="original file digest, required on retry")
         if verb == "delete":
             parser.option("--confirm", nargs=0, required=True, help="confirm variable deletion")
+    secrets = actions.add_parser("secret").add_subparsers(required=True)
+    for verb in ("list", "set", "delete"):
+        parser = command(secrets, verb, "actions_secret_" + verb)
+        parser.option("--environment", metavar="ENV", help="use this environment's secrets")
+        if verb == "list":
+            continue
+        parser.add_argument("name", metavar="NAME")
+        parser.option(
+            "--version",
+            required=True,
+            metavar="V",
+            help="current secret or environment version (0 only to create a repository secret)",
+        )
+        parser.option(
+            "--confirm-account", type=identifier, required=True, metavar="USER",
+            help="exact username of the administrator making this change",
+        )
+        retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option(
+                "--value-stdin", nargs=0, required=True,
+                help="pipe 1 to 49152 UTF-8 bytes without NUL. Line endings are preserved.",
+            )
+        else:
+            parser.option("--confirm", nargs=0, required=True, help="confirm secret deletion")
     caches = actions.add_parser("cache").add_subparsers(required=True)
     paged(command(caches, "list", "actions_cache_list"))
     command(caches, "usage", "actions_cache_usage")
@@ -1463,6 +1488,13 @@ def arguments(argv):
     try:
         args = root.parse_args(argv)
     except UsageError:
+        if selected == "actions" and any(
+            tuple(argv[i : i + 2]) == ("actions", "secret") for i in range(len(argv))
+        ):
+            raise UsageError(
+                "Invalid secret arguments. Use --value-stdin for set and --confirm for delete."
+                " See gp actions secret --help."
+            ) from None
         if selected == "actions" and any(
             tuple(argv[i : i + 2]) == ("actions", "variable") for i in range(len(argv))
         ):
@@ -2081,6 +2113,10 @@ def report(
         detail += " Outcome unknown. Check repo list before retrying the same name."
     if uncertain and action in ("actions_variable_set", "actions_variable_delete"):
         detail += gp_actions.variables.RETRY
+    if uncertain and action in ("actions_secret_set", "actions_secret_delete"):
+        detail += gp_actions.secrets.RETRY
+        if action == "actions_secret_set":
+            detail += " Pipe the original bytes again."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
         detail += " Check Account or gp repo pending-forks with an account token."
         if action == "fork" and status == 413:
@@ -2194,6 +2230,9 @@ def request(
         if args.action.startswith("actions_variable_"):
             code, detail = gp_actions.variables.problem(status, code)
             structured = structured and code != "http_error"
+        if args.action.startswith("actions_secret_"):
+            code, detail = gp_actions.secrets.problem(code)
+            structured = structured and code != "http_error"
         if space:
             code, detail = gp_spaces.problem(status, code)
         if mirror:
@@ -2276,6 +2315,11 @@ def request(
             )
             and not structured
         ):
+            uncertain = True
+        if write and args.action.startswith("actions_secret_") and (
+            args.request_id or code == "request_id_conflict"
+        ):
+            # Refusal of a retry cannot settle the original submission.
             uncertain = True
         if args.action in LANDING_WRITES or (
             (automation or integration or advice) and write and code == "recovery_required"
@@ -2625,6 +2669,8 @@ def main(argv):
             payload["request_id"] = request_id
         if args.action.startswith("mirror_"):
             gp_mirrors.authorize(args, client, payload)
+        if args.action.startswith("actions_secret_"):
+            gp_actions.secrets.authorize(args, client, payload)
         upload = None
         if args.action in UPLOADS or args.action == "space_upload":
             body, upload = prepare_upload(args, payload)
@@ -2639,6 +2685,7 @@ def main(argv):
         if args.action in (
             "actions_cache_list",
             "actions_cache_usage",
+            "actions_secret_list",
             "actions_variable_list",
             "actions_variable_show",
         ):
