@@ -222,6 +222,10 @@ Actions artifacts use the same private store as [native workflow artifacts](runs
 
 #### Check usage and remove an entry
 
+Open **Actions → Caches** to see repository usage and the entries on the current page. **Protected until** shows when a job’s hold ends. Use **Refresh caches** to check again after that time.
+
+If you administer the repository, choose **Delete cache** beside an unprotected entry. Check the ID, scope, key, version and size before you choose **Confirm deletion**. If the result is uncertain, stay on the page. **Retry original request** keeps the original ID even if a newer entry with the same key appears. Leaving the page discards the request ID.
+
 Repository members can read `GET /api/v1/repos/{id}/actions/caches`. Use `?before=ID` for the next page. The newest entries come first. Each entry shows its scope, key, version, size, last use and the times when protection ends and the entry expires. An expired entry still counts against the budget until collection. Reading this page leaves the protection deadline unchanged.
 
 `GET /api/v1/repos/{id}/actions/caches/usage` covers all pages in this repository. It separates stored bytes and entries from reservations for uploads in progress. Each reservation holds the full entry limit. The response includes the installation limit. Other repositories’ usage and archive contents stay private.
