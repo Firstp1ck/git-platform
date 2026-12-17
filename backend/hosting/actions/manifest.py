@@ -209,9 +209,17 @@ CAPABILITIES = (
             "a change to the environment. Each such job records a deployment with its commit, ref, "
             "actor, reviewer and environment version, and a status history derived from the gate "
             "and the job; `deployment: false` skips the record. `url` is evaluated after the steps "
-            "and kept if it is HTTPS (or loopback HTTP). Environment expressions are not supported."
+            "and kept if it is HTTPS (or loopback HTTP). Environment expressions are not supported. "
+            "An administrator may name an operator destination as the environment's receiver: a "
+            "successful deployment then records one HMAC-signed deployment.requested request that "
+            "an operator command sends once. Until the receiver accepts or rejects it, later jobs "
+            "naming the environment wait; a timeout, transport error or other answer leaves it "
+            "unresolved, and reconciling or resolving unresolved requests is not available yet."
         ),
-        "evidence": "backend/hosting/tests/test_actions_m7_environments.py, backend/hosting/tests/test_actions_m7_deployments.py",
+        "evidence": (
+            "backend/hosting/tests/test_actions_m7_environments.py, backend/hosting/tests/test_actions_m7_deployments.py, "
+            "backend/hosting/tests/test_actions_m7_deployment_requests.py"
+        ),
         "target_milestone": "M7",
     },
     {

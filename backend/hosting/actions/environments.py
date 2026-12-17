@@ -20,6 +20,7 @@ import re
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Exists
 from django.utils import timezone
 
 from ..access import forbidden, member_condition
@@ -41,7 +42,7 @@ from ..models import (
     Repository,
     User,
 )
-from . import deployments, grants, graph, validator
+from . import deployment_requests, deployments, grants, graph, validator
 from . import variables as repo_variables
 from .variables import next_revision
 
@@ -68,6 +69,7 @@ REJECTED = "environment_rejected"
 EXPIRED = "environment_approval_expired"
 INVALIDATED = "environment_approval_invalidated"
 PENDING = "environment_pending"
+RECEIVER_UNRESOLVED = "environment_receiver_unresolved"
 
 
 def canonical_name(name):
@@ -169,6 +171,7 @@ def serialize(row):
         "wait_timer": row.wait_minutes,
         "branch_policy": row.branch_policy,
         "patterns": list(row.patterns),
+        "receiver": row.receiver,
         "updated_at": row.updated_at,
         "updated_by": row.updated_by.username,
     }
@@ -190,8 +193,13 @@ def detail(repo, name):
     return serialize(row)
 
 
-def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patterns):
+def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patterns, receiver=None):
     """Create the environment (`version` "0") or replace the rules of its current `version`.
+
+    `receiver` names the operator destination that receives the environment's deployment
+    requests, "" removes it, and None (the field omitted, as older clients do) keeps the current
+    one. Naming a destination stores its current generation and revision; a request goes out
+    only while the destination still has both.
 
     Run inside the request's write transaction. A change fails every job still waiting on the
     environment, since the rules it was admitted or approved under no longer hold.
@@ -207,6 +215,8 @@ def write(repo, user, name, version, reviewers, wait_timer, branch_policy, patte
         "branch_policy": branch_policy,
         "patterns": _patterns(patterns, branch_policy),
     }
+    if receiver is not None:
+        rules.update(deployment_requests.choose(receiver))
     now = timezone.now()
     row = ActionEnvironment.objects.filter(repo=repo, key=name.lower()).first()
     if expected == 0:
@@ -371,7 +381,14 @@ def _snapshot(env, now):
         ActionEnvironmentVariable.objects.filter(environment=env).order_by("name").values_list("name", "value")
     )
     ActionEnvironmentSnapshot.objects.create(
-        repo_id=env.repo_id, environment_pk=env.pk, revision=env.version, variables=values, created_at=now
+        repo_id=env.repo_id,
+        environment_pk=env.pk,
+        revision=env.version,
+        variables=values,
+        receiver=env.receiver,
+        receiver_generation=env.receiver_generation,
+        receiver_revision=env.receiver_revision,
+        created_at=now,
     )
 
 
@@ -494,8 +511,13 @@ def open_gate(job, name, now):
 
 
 def held(queryset, now):
-    """Exclude jobs whose environment gate has not released them yet."""
-    return queryset.exclude(environment_gate__status="pending").exclude(environment_gate__release_at__gt=now)
+    """Exclude jobs whose environment gate has not released them yet, and jobs whose environment
+    has a deployment request the receiver has not settled."""
+    return (
+        queryset.exclude(environment_gate__status="pending")
+        .exclude(environment_gate__release_at__gt=now)
+        .exclude(Exists(deployment_requests.holding_gates()))
+    )
 
 
 def released_at(job):
@@ -522,7 +544,15 @@ def recheck(job, now):
         gate.decided_by_id not in env.reviewers or not is_member(job.repo, gate.decided_by_id)
     ):
         return INVALIDATED
+    # A job claimed before an earlier deployment's request was written must not launch past it.
+    if deployment_requests.holds(job.repo_id, gate.environment_name):
+        return RECEIVER_UNRESOLVED
     return None
+
+
+def gate_ending(reason):
+    """The status a refused job's gate ends with: a receiver hold leaves the approval standing."""
+    return "approved" if reason == RECEIVER_UNRESOLVED else "invalidated"
 
 
 def fail(job, reason, now, *, status="invalidated"):

@@ -264,8 +264,18 @@ def environment(request, repo, name):
         if request.META.get("QUERY_STRING"):
             raise invalid()
         return environments.detail(repo, name)
-    attempt, data = submission(request, *ENVIRONMENT_RULES)
-    return record(attempt, environments.write, repo, request.user, name, *(data[k] for k in ENVIRONMENT_RULES))
+    # `receiver` is optional so requests from older clients keep their receipts' payload digest.
+    optional = ("receiver",) if "receiver" in json_object(request) else ()
+    attempt, data = submission(request, *ENVIRONMENT_RULES, *optional)
+    return record(
+        attempt,
+        environments.write,
+        repo,
+        request.user,
+        name,
+        *(data[k] for k in ENVIRONMENT_RULES),
+        receiver=data.get("receiver"),
+    )
 
 
 @endpoint("POST", admin=True, atomic_post=True)

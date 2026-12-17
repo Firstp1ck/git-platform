@@ -443,7 +443,7 @@ def poll_and_claim(
                 continue
             refused = environments.recheck(job, now)
             if refused is not None:
-                environments.fail(job, refused, now)
+                environments.fail(job, refused, now, status=environments.gate_ending(refused))
                 finished.append(job.attempt_id)
                 continue
             # Sibling jobs may already have moved the attempt past waiting.
@@ -601,7 +601,7 @@ def issue_permit(supervisor, claim_id, *, message_id):
             claim.reason = refused
             claim.finished_at = now
             claim.save(update_fields=["status", "reason", "finished_at"])
-            environments.fail(claim.job, refused, now)
+            environments.fail(claim.job, refused, now, status=environments.gate_ending(refused))
             attempt_id = claim.job.attempt_id
             transaction.on_commit(lambda: graph.advance_quietly(attempt_id))
             deferred_error = Problem(409, "actions_permit_denied", f"Launch permit denied ({refused}).")

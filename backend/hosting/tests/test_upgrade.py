@@ -1389,3 +1389,99 @@ class UpgradeTests(unittest.TestCase):
                 self.assertIn("instr(json_extract(e.value, '$.job'), '//')", new)
             self.migrate("hosting", "0040")
             self.assertEqual(list(db.execute(sql)), before)
+
+    def test_actions_deployment_requests_keep_environment_guards_and_reverse_only_while_unused(self):
+        triggers = (
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
+            "('hosting_actionenvironment', 'hosting_actionenvironmentsnapshot') ORDER BY name"
+        )
+        columns = "SELECT name FROM pragma_table_info('hosting_actionenvironment') WHERE name LIKE 'receiver%'"
+        environment = (
+            "INSERT INTO hosting_actionenvironment(repo_id,name,key,version,reviewers,wait_minutes,"
+            "branch_policy,patterns,updated_by_id,created_at,updated_at{}) VALUES(1,'{}','{}',{},'[]',0,"
+            "'all','[]',1,'2040-01-01 00:00:00','2040-01-01 00:00:00'{})"
+        )
+        self.migrate("hosting", "0047")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(
+                """
+                INSERT INTO auth_user
+                  (id,username,password,is_superuser,first_name,last_name,email,is_staff,is_active,date_joined)
+                  VALUES(1,'lab','!',0,'','','',0,1,CURRENT_TIMESTAMP);
+                INSERT INTO hosting_repository(id,owner_id,name,ready,visibility,visibility_version)
+                  VALUES(1,1,'one',1,'private',1);
+                INSERT INTO hosting_actionsettingsclock(repo_id,revision) VALUES(1,4);
+                """
+                + environment.format("", "Prod", "prod", 4, "")
+                + ";"
+            )
+            db.commit()
+            before = dict(db.execute(triggers))
+
+            # Columns are added in place, so the environment's existing guards survive.
+            self.migrate("hosting", "0048")
+            after = dict(db.execute(triggers))
+            for name, sql in before.items():
+                if name != "action_environment_snapshot_insert":
+                    self.assertEqual(after.get(name), sql, name)
+            self.assertIn("receiver", after["action_environment_snapshot_insert"])
+            self.assertLessEqual(
+                {"action_environment_receiver_insert", "action_environment_receiver_update"}, set(after)
+            )
+            self.assertEqual(list(db.execute("SELECT receiver FROM hosting_actionenvironment")), [(None,)])
+            (revision,) = db.execute("SELECT revision FROM hosting_actionsettingsclock").fetchone()
+            receiver = (",receiver,receiver_generation,receiver_revision", ",'builds',2,'" + "a" * 64 + "'")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "action_environment_receiver_insert"):
+                db.execute(environment.format(receiver[0], "Stage", "stage", revision, receiver[1].upper()))
+
+            # A request is durable history of a possible external effect.
+            db.executescript("""
+                DROP TRIGGER action_deployment_request_insert;
+                INSERT INTO hosting_actiondeploymentrequest(id,repo_id,deployment_id,environment_pk,
+                  environment_key,destination,destination_generation,destination_revision,body,state,
+                  attempt_count,reason,created_at)
+                  VALUES(1,1,1,1,'prod','builds',2,'','{}','pending',0,'','2040-01-01 00:00:00');
+            """)
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0047", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0048_actions_m7_deployment_requests", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+            db.executescript("""
+                DROP TRIGGER action_deployment_request_keep;
+                DELETE FROM hosting_actiondeploymentrequest;
+                CREATE TRIGGER action_deployment_request_insert BEFORE INSERT ON hosting_actiondeploymentrequest
+                  BEGIN SELECT RAISE(ABORT,'action_deployment_request_insert'); END;
+                CREATE TRIGGER action_deployment_request_keep BEFORE DELETE ON hosting_actiondeploymentrequest
+                  BEGIN SELECT RAISE(ABORT,'action_deployment_request_keep'); END;
+            """)
+            db.commit()
+
+            # A configured receiver would be dropped silently by the downgrade.
+            db.execute(environment.format(receiver[0], "Stage", "stage", revision, receiver[1]))
+            db.commit()
+            before_refusal = list(db.iterdump())
+            result = self.migrate("hosting", "0047", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Cannot reverse 0048_actions_m7_deployment_requests", result.stderr)
+            self.assertEqual(list(db.iterdump()), before_refusal)
+
+            db.execute("DELETE FROM hosting_actionenvironment WHERE key='stage'")
+            db.commit()
+            self.migrate("hosting", "0047")
+            self.assertEqual(list(db.execute(columns)), [])
+            self.assertEqual(dict(db.execute(triggers)), before)
+            self.assertEqual(
+                list(
+                    db.execute(
+                        "SELECT name FROM sqlite_master WHERE tbl_name LIKE 'hosting_actiondeployment%' "
+                        "AND tbl_name != 'hosting_actiondeployment' AND tbl_name NOT LIKE 'hosting_actiondeploymentstatus%'"
+                        " OR name LIKE 'action_deployment_request%' OR name LIKE 'action_deployment_attempt%'"
+                        " OR name='action_job_deployment_request'"
+                    )
+                ),
+                [],
+            )
+            self.migrate("hosting", "0048")
+            self.assertEqual(len(list(db.execute(columns))), 3)

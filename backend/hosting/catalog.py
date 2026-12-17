@@ -369,7 +369,10 @@ def operations():
     yield post(ACTIONS + "/variables/{name}/delete", "owner", "version")
     yield get(ACTIONS + "/environments", "member", response="items")
     yield get(ACTIONS + "/environments/{name}", "member")
-    yield post(ACTIONS + "/environments/{name}", "owner", "version", "reviewers", "wait_timer", "branch_policy", "patterns")
+    # receiver may be omitted to keep the environment's current receiver.
+    yield post(
+        ACTIONS + "/environments/{name}", "owner", "version", "reviewers", "wait_timer", "branch_policy", "patterns", "receiver"
+    )
     yield post(ACTIONS + "/environments/{name}/delete", "owner", "version")
     yield get(ACTIONS + "/environments/{name}/variables", "member", response="items")
     yield get(ACTIONS + "/environments/{name}/variables/{variable}", "member")

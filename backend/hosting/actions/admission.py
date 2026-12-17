@@ -154,8 +154,14 @@ def admit(
     return attempt
 
 
-def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False, allow_recovery=False):
+def revalidate_attempt(
+    attempt, *, allow_waiting=False, allow_active=False, allow_recovery=False, allow_finished=False
+):
     """Recheck durable attempt status, owner, generations, policy identity, and manual credential.
+
+    `allow_finished` also accepts an attempt that ended as succeeded or failed, for effects that
+    follow a finished job (deployment requests); a cancelled, rejected or invalidated attempt
+    never passes.
 
     Always reloads the attempt, repository, owner, and mode from the database
     inside a transaction so stale in-memory model instances cannot bypass
@@ -169,6 +175,8 @@ def revalidate_attempt(attempt, *, allow_waiting=False, allow_active=False, allo
         allowed.update(("leased", "running", "cleaning", "cancelling"))
     if allow_recovery:
         allowed.add("recovery_required")
+    if allow_finished:
+        allowed.update(("succeeded", "failed"))
 
     with transaction.atomic():
         current = (

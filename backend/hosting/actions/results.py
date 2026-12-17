@@ -24,7 +24,7 @@ from ..models import (
     ActionStep,
     JobAttempt,
 )
-from . import admission, concurrency, deployments, environments, expressions, graph, grants, validator, workers
+from . import admission, concurrency, deployment_requests, deployments, environments, expressions, graph, grants, validator, workers
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -681,6 +681,10 @@ def record_observation(
                             # The URL is stored before the final status, which closes it.
                             if authority_ok and final_job in ("succeeded", "failed"):
                                 deployments.record_url(job, payload.get("environment_url"))
+                            # The receiver request is part of the success: written before it, in
+                            # the same transaction, or SQL refuses the job's final status.
+                            if final_job == "succeeded":
+                                deployment_requests.intend(job, now)
                             job.status = final_job
                             job.conclusion = final_conclusion
                             job.reason = final_reason

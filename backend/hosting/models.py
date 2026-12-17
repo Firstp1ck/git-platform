@@ -2210,6 +2210,12 @@ class ActionEnvironment(models.Model):
     wait_minutes = models.PositiveIntegerField()
     branch_policy = models.CharField(max_length=16)
     patterns = models.JSONField()
+    # The operator destination (GIT_PLATFORM_DESTINATIONS) that receives this environment's
+    # deployment requests, with the generation and revision it had when an administrator chose it.
+    # All three are set together or all empty; empty means deployments are only recorded.
+    receiver = models.CharField(max_length=64, null=True, default=None)
+    receiver_generation = models.PositiveIntegerField(null=True, default=None)
+    receiver_revision = models.CharField(max_length=64, null=True, default=None)
     updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField()
     updated_at = models.DateTimeField()
@@ -2312,6 +2318,11 @@ class ActionEnvironmentSnapshot(models.Model):
     environment_pk = models.PositiveBigIntegerField()
     revision = models.PositiveBigIntegerField()
     variables = models.JSONField(default=dict)
+    # The environment's receiver at this revision, so a job reports to the receiver its approval
+    # covered even if the environment changes while it runs.
+    receiver = models.CharField(max_length=64, null=True, default=None)
+    receiver_generation = models.PositiveIntegerField(null=True, default=None)
+    receiver_revision = models.CharField(max_length=64, null=True, default=None)
     created_at = models.DateTimeField()
 
     class Meta:
@@ -2345,6 +2356,77 @@ class ActionDeployment(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["repo", "environment_key", "id"])]
+
+
+ACTION_DEPLOYMENT_REQUEST_STATES = ("pending", "sending", "accepted", "rejected", "unresolved", "stopped")
+# Requests in these states hold later jobs naming the same environment: the receiver has not
+# answered yet, or may have acted without the platform knowing.
+ACTION_DEPLOYMENT_REQUEST_HOLDING = ("pending", "sending", "unresolved")
+ACTION_DEPLOYMENT_ATTEMPT_OUTCOMES = (
+    "sending",
+    "accepted",
+    "rejected",
+    "uncertain",
+    "timeout",
+    "transport",
+    "interrupted",
+)
+ACTION_DEPLOYMENT_ATTEMPTS = 4
+
+
+class ActionDeploymentRequest(models.Model):
+    """The intent to tell an environment's receiver about one successful deployment.
+
+    Written in the transaction that records the job's success, with the destination's name,
+    generation and revision from the environment revision the job ran under and a body fixed at
+    that moment. Only attempt rows move the state (SQL triggers in migration 0048), apart from
+    `stopped`, which ends a request that was never sent because its authority or target lapsed.
+    """
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    deployment = models.OneToOneField(ActionDeployment, on_delete=models.PROTECT, related_name="request")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_key = models.CharField(max_length=255)
+    destination = models.CharField(max_length=64)
+    destination_generation = models.PositiveIntegerField()
+    destination_revision = models.CharField(max_length=64)
+    body = models.TextField()
+    state = models.CharField(max_length=16, default="pending")
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    reason = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=ACTION_DEPLOYMENT_REQUEST_STATES)
+                & Q(attempt_count__lte=ACTION_DEPLOYMENT_ATTEMPTS),
+                name="valid_action_deployment_request",
+            ),
+        ]
+        indexes = [models.Index(fields=["repo", "environment_key", "state", "id"])]
+
+
+class ActionDeploymentAttempt(models.Model):
+    """One transmission of a deployment request, written before the request is sent."""
+
+    request = models.ForeignKey(ActionDeploymentRequest, on_delete=models.PROTECT, related_name="attempts")
+    number = models.PositiveSmallIntegerField()
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=12, default="sending")
+    http_status = models.PositiveSmallIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "number"], name="one_action_deployment_attempt"),
+            models.CheckConstraint(
+                condition=Q(number__range=(1, ACTION_DEPLOYMENT_ATTEMPTS))
+                & Q(outcome__in=ACTION_DEPLOYMENT_ATTEMPT_OUTCOMES),
+                name="valid_action_deployment_attempt",
+            ),
+        ]
 
 
 class ActionStep(models.Model):
