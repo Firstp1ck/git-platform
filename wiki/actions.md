@@ -124,6 +124,40 @@ From the [CLI](../cli/README.md#read-and-search-yaml-actions-logs), use `gp acti
 
 The approval fingerprint hashes the workflow path, every validated file's exact bytes, every reviewed remote pin, the triggers, the runner pools, and the permission ceiling. It does not include the Git commit OID. A later commit that touches unrelated source files matches the active approval. Any change to the workflow file, a local composite action, a local reusable workflow, or a remote action pin changes the fingerprint and requires a new owner approval.
 
+### Call another action from a local composite
+
+A local composite can call another local action or a reviewed bundle. Check out the consuming repository before invoking the composite. Local paths start at the workspace root, even inside another action.
+
+For example, this `.github/actions/outer/action.yml` passes a value into a second action and returns its `result` output to the workflow as `answer`.
+
+```yaml
+name: Outer
+description: Return the result of a local action
+inputs:
+  label:
+    description: Label for the child
+    required: true
+outputs:
+  answer:
+    description: Result from the child
+    value: ${{ steps.child.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: child
+      uses: ./.github/actions/leaf
+      with:
+        label: ${{ inputs.label }}
+```
+
+The approval covers the parent and child files. The worker checks the child directory before every call. If the first call edits a file in that directory, the second call fails. For a reviewed bundle, the worker checks the archive against the digest in the job plan. A reference in another job gives this composite no permission to call it.
+
+Nested steps appear under their caller’s workflow step in the run view. A child can use its own inputs and the results of earlier steps in the same composite. Pass any required secrets explicitly through inputs or environment variables. Writing to `GITHUB_ENV` or `GITHUB_PATH` makes the change available to later steps, including siblings inside the composite.
+
+Each JavaScript invocation keeps its own saved state. Eligible post hooks run in reverse order, including after a failed main step. The [live test](../backend/hosting/tests/test_actions_composite_live.py) checks state saved through both the command file and standard output.
+
+Use literal references. The worker allows up to eight levels below the workflow action and 256 nested calls per job. A mirrored composite can run shell steps, but the validator cannot inspect further references inside its archive. Those calls fail. Upgrade the controller and supervisor together and dispatch a new run to obtain a plan with the reviewed child references.
+
 ### Approve a second private repository
 
 The ordinary job token stays in its own repository. To share a private source commit, both repository owners must approve the same pair of commits. The consuming workflow must run at the commit in its approved definition. A matching fingerprint at a later commit is insufficient for this read.
