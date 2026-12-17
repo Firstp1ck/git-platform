@@ -1530,6 +1530,16 @@ The integration owner ran `uv run --locked --offline python -B manage.py test --
 
 The full CLI command `backend/.venv/bin/python -B -m unittest discover -s cli/tests` passed 285 tests in 139 seconds. The worker's focused Ruff lint and formatting results apply to the same three Python files. Checks used Python 3.13.12, Django 5.2.20 and Node v26.15.0. No production backend or browser code changed. The full Django suite and browser checks were outside this CLI change.
 
+### M9g design for item 47, approving a reviewed commit on the web
+
+An owner who previews a branch needs to approve the exact commit reviewed even if the branch advances. Offer approval after a valid preview on the Actions list. Show the path, resolved commit and expected policy version before asking for confirmation. A preview alone never approves anything. If the active approval already matches, link to the recorded policy instead of proposing another version. Keep disablement and dispatch separate.
+
+Use the existing approval route with the reviewed path, full commit as `ref`, current version as a decimal string (zero initially) and a fresh request ID. The server resolves dependencies again. Show the recorded revision and fingerprint and warn explicitly if it differs from the preview. Link to the immutable revision for its resolved pins. Refresh the current list independently because a replay can describe an earlier approval.
+
+On a stale version, require a new preview. If a reply is lost or inconsistent, keep the original submission and allow an explicit retry with the same ID. Prevent edits or a second approval while its outcome is uncertain. Warn before leaving with a pending or unresolved submission. Follow the existing session and permission checks, clear private details on access loss and never transfer a retry between accounts or repositories.
+
+Check first approval, replacement, re-enabling a disabled workflow, branch movement, changed pins, a stale policy, access loss and recovery after a lost reply. Verify the request and receipt with shared examples and an isolated repository, including exactly one new revision after retry. Keep the preview and the existing native workflow editor usable independently.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
