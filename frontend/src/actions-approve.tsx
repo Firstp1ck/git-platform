@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 import { Access, Failure, request } from "./api";
@@ -42,10 +42,13 @@ export function useApproval({
   root,
   denied,
   refresh,
+  writer: shared,
 }: {
   root: string;
   denied: boolean;
   refresh: () => void;
+  /** Shared with other policy writes on the page so only one is ever in flight. */
+  writer?: RefObject<string | null>;
 }): Approval {
   const { csrf, fail, user } = useContext(Access);
   const [saved, setSaved] = useState<{ user: string | null; slot: ApprovalSlot | null }>({
@@ -54,25 +57,30 @@ export function useApproval({
   });
   const slot = saved.user === user ? saved.slot : null;
   const scope = useRef(Symbol());
-  const sending = useRef(false);
+  const own = useRef<string | null>(null);
+  const writer = shared ?? own;
+  function release() {
+    if (writer.current === "approve") writer.current = null;
+  }
   useEffect(() => {
     if (!denied) return;
     scope.current = Symbol();
-    sending.current = false;
+    release();
     setSaved({ user, slot: null });
   }, [denied, user]);
   useEffect(() => {
     scope.current = Symbol();
-    sending.current = false;
+    release();
     return () => {
       scope.current = Symbol();
+      release();
     };
   }, [user, root]);
 
   async function send(target: ApprovalTarget, requestId: string, retry: boolean) {
-    if (denied || !user || sending.current) return;
+    if (denied || !user || writer.current) return;
     const current = scope.current;
-    sending.current = true;
+    writer.current = "approve";
     setSaved({ user, slot: { phase: "pending", target, requestId } });
     try {
       const receipt = await request(root + "/actions/approve", receiptFor(target, user), {
@@ -95,7 +103,7 @@ export function useApproval({
       });
       fail(error);
     } finally {
-      if (scope.current === current) sending.current = false;
+      if (scope.current === current) release();
     }
   }
 
@@ -131,18 +139,22 @@ export function useApproval({
  *
  * Opening and cancelling the confirmation send nothing. Only the confirm
  * button submits, and the parent discards the confirmation on any edit.
+ * `blocked` keeps the confirm button inert while another policy write on the
+ * page, such as a disablement, is pending or uncertain.
  */
 export function ApprovalOffer({
   report,
   root,
   confirming,
   setConfirming,
+  blocked = false,
   onConfirm,
 }: {
   report: PreviewReport;
   root: string;
   confirming: boolean;
   setConfirming: (open: boolean) => void;
+  blocked?: boolean;
   onConfirm: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -236,11 +248,19 @@ export function ApprovalOffer({
             </li>
             <li>Approval starts no run and does not show that a runner is available.</li>
           </ul>
+          {blocked && <p className="hint">Wait for the disablement result before approving.</p>}
           <div className="row">
             <button ref={cancel} type="button" onClick={() => setConfirming(false)}>
               Cancel
             </button>
-            <button type="button" className="primary" onClick={onConfirm}>
+            <button
+              type="button"
+              className="primary"
+              aria-disabled={blocked || undefined}
+              onClick={() => {
+                if (!blocked) onConfirm();
+              }}
+            >
               Confirm approval
             </button>
           </div>

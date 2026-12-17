@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { RefreshCw } from "lucide-react";
 import { Access, positiveId, useRead, type Repo } from "./api";
@@ -15,6 +15,8 @@ import {
 } from "./action-policy";
 import { emptyDraft, PreviewWorkflow, type PreviewDraft } from "./actions-preview";
 import { useApproval } from "./actions-approve";
+import { DisableOffer, DisableStatus, useDisable } from "./actions-disable";
+import { disableTarget, type DisableTarget } from "./action-disable";
 import { cursor } from "./routes";
 import { CopyValue, LeaveGuard, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
 import "./actions.css";
@@ -48,6 +50,9 @@ function Refresh({ label, className }: { label: string; className?: string }) {
   );
 }
 
+/** The one policy confirmation open on the list, if any. */
+type Confirm = { kind: "approve" } | { kind: "disable"; target: DisableTarget } | null;
+
 /** Latest Actions policy per workflow path. Callers must render it only for confirmed members. */
 export function ActionsList({ repo }: { repo: Repo }) {
   const root = "/repos/" + repo.id;
@@ -77,12 +82,49 @@ export function ActionsList({ repo }: { repo: Repo }) {
   useEffect(() => {
     if (denied) setSaved({ user, draft: emptyDraft });
   }, [denied, user]);
-  const approval = useApproval({ root, denied, refresh: list.retry });
+  // Approval and disablement share one writer so the page never sends both at once.
+  const writer = useRef<string | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const approval = useApproval({ root, denied, refresh: list.retry, writer });
+  const disablement = useDisable({
+    root,
+    denied,
+    refresh: list.retry,
+    writer,
+    settled: () => setEpoch((n) => n + 1),
+  });
+  // A confirmation never outlives the permission check or account it opened under.
+  const [opened, setOpened] = useState<{ stamp: string; confirm: Confirm }>({
+    stamp: "",
+    confirm: null,
+  });
+  const stamp = generation + "\0" + user;
+  const confirm = opened.stamp === stamp ? opened.confirm : null;
+  const setConfirm = (update: (previous: Confirm) => Confirm) =>
+    setOpened((previous) => ({
+      stamp,
+      confirm: update(previous.stamp === stamp ? previous.confirm : null),
+    }));
+  // Every list refresh starts a permission check, which closes the confirmation.
+  // A row ID names one immutable revision, so an open confirmation cannot
+  // follow a newer row; the server refuses a replaced target with a conflict.
+  const disabling = confirm?.kind === "disable" ? confirm.target : null;
+  const busy = approval.locked || disablement.locked;
+  function confirmDisable(target: DisableTarget) {
+    if (busy || !owner) return;
+    setConfirm(() => null);
+    approval.clear();
+    disablement.submit(target);
+  }
   return (
     <div className="automation action-policies stack">
       <LeaveGuard
-        active={approval.locked}
-        message="Leaving discards this approval and its request ID. The server may still record it, so check the policy list before approving again."
+        active={busy}
+        message={
+          disablement.locked
+            ? "Leaving discards this disablement and its request ID. The server may still record it, so check the policy list before disabling again."
+            : "Leaving discards this approval and its request ID. The server may still record it, so check the policy list before approving again."
+        }
       />
       <div className="heading">
         <h1>Actions</h1>
@@ -105,6 +147,9 @@ export function ActionsList({ repo }: { repo: Repo }) {
       )}
       {!list.data && !list.error && <Loading>Loading Actions policies</Loading>}
       {/* A list outage must not hide a confirmed owner's retry or receipt. */}
+      {owner && disablement.slot && (
+        <DisableStatus disablement={{ ...disablement, slot: disablement.slot }} root={root} />
+      )}
       {owner && (list.data || approval.slot) && (
         <PreviewWorkflow
           key={generation + "\0" + user}
@@ -113,10 +158,18 @@ export function ActionsList({ repo }: { repo: Repo }) {
           draft={draft}
           setDraft={setDraft}
           approval={approval}
+          confirming={confirm?.kind === "approve"}
+          setConfirming={(open) =>
+            setConfirm((previous) =>
+              open ? { kind: "approve" } : previous?.kind === "approve" ? null : previous,
+            )
+          }
+          epoch={epoch}
+          blocked={disablement.locked}
         />
       )}
       {list.data && (
-        <section className="panel" aria-label="Actions policies">
+        <section className="panel action-policy-rows" aria-label="Actions policies">
           {!list.data.items.length ? (
             <p className="pad">No Actions policies approved yet.</p>
           ) : (
@@ -147,6 +200,25 @@ export function ActionsList({ repo }: { repo: Repo }) {
                     {item.author} · <Timestamp date={item.created_at} />
                   </span>
                 </div>
+                {owner && item.enabled && (
+                  <DisableOffer
+                    target={disabling?.id === item.id ? disabling : disableTarget(item)}
+                    confirming={disabling?.id === item.id}
+                    setConfirming={(open) =>
+                      setConfirm((previous) =>
+                        open
+                          ? { kind: "disable", target: disableTarget(item) }
+                          : previous?.kind === "disable" && previous.target.id === item.id
+                            ? null
+                            : previous,
+                      )
+                    }
+                    blocked={busy}
+                    onConfirm={() => {
+                      if (disabling?.id === item.id) confirmDisable(disabling);
+                    }}
+                  />
+                )}
               </article>
             ))
           )}

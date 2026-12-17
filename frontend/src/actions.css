@@ -239,3 +239,31 @@
     gap: 12px;
   }
 }
+/* Owner disablement on the latest row of an enabled path. The confirmation
+   spans the row so the path, version and commit stay readable at 320px. */
+.action-policy-rows .run-item {
+  grid-template-columns: 9rem minmax(0, 1fr) minmax(0, 12rem) auto;
+}
+.action-policy-rows .disable-confirm {
+  grid-column: 1 / -1;
+  border-left-color: var(--red);
+}
+.action-policies button.danger:not([aria-disabled="true"]) {
+  color: var(--red);
+}
+.action-policies button.danger:not([aria-disabled="true"]):hover {
+  border-color: var(--red);
+  background: var(--error-bg);
+}
+.disable-status h2 {
+  margin: 0;
+  font-size: 16px;
+}
+@media (max-width: 620px) {
+  .action-policy-rows .run-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disable-offer {
+    justify-self: start;
+  }
+}

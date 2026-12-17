@@ -23,7 +23,7 @@ export const emptyDraft: PreviewDraft = { open: false, path: "", ref: "" };
 type Outcome =
   | { kind: "idle" }
   | { kind: "pending" }
-  | { kind: "report"; report: PreviewReport; ref: string }
+  | { kind: "report"; report: PreviewReport; ref: string; epoch: number }
   | { kind: "error"; message: string };
 
 const statusLabel = {
@@ -59,6 +59,11 @@ function explain(error: Failure) {
  * validation endpoint on explicit submission and nothing else. Approval state
  * comes from the parent so it survives the remounts; only the confirm button of
  * a valid, unedited report submits it.
+ *
+ * The parent owns the confirmation so that only one policy confirmation is
+ * open on the page. `epoch` changes whenever another write may have changed a
+ * policy; a report from an earlier epoch is stale and needs a new comparison.
+ * `blocked` keeps approval inert while another policy write is unresolved.
  */
 export function PreviewWorkflow({
   root,
@@ -66,17 +71,25 @@ export function PreviewWorkflow({
   draft,
   setDraft,
   approval,
+  confirming,
+  setConfirming,
+  epoch,
+  blocked,
 }: {
   root: string;
   paths: string[];
   draft: PreviewDraft;
   setDraft: (update: (previous: PreviewDraft) => PreviewDraft) => void;
   approval: Approval;
+  confirming: boolean;
+  setConfirming: (open: boolean) => void;
+  epoch: number;
+  blocked: boolean;
 }) {
   const { csrf, fail } = useContext(Access);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
-  const [confirming, setConfirming] = useState(false);
   const { locked } = approval;
+  const stale = outcome.kind === "report" && outcome.epoch !== epoch;
   const inflight = useRef<AbortController | undefined>(undefined);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => () => inflight.current?.abort(), []);
@@ -110,6 +123,7 @@ export function PreviewWorkflow({
     }
     const controller = new AbortController();
     inflight.current = controller;
+    const started = epoch;
     setOutcome({ kind: "pending" });
     try {
       const report = await request(root + "/actions/validate", previewFor(path, ref), {
@@ -118,7 +132,7 @@ export function PreviewWorkflow({
         signal: controller.signal,
       });
       if (inflight.current !== controller) return;
-      setOutcome({ kind: "report", report, ref });
+      setOutcome({ kind: "report", report, ref, epoch: started });
     } catch (error) {
       if (inflight.current !== controller) return;
       if (!(error instanceof Failure)) throw error;
@@ -131,7 +145,8 @@ export function PreviewWorkflow({
   }
 
   function approve() {
-    if (locked || outcome.kind !== "report" || ineligible(outcome.report)) return;
+    if (locked || blocked || stale || outcome.kind !== "report" || ineligible(outcome.report))
+      return;
     // The report must still describe the draft; an old report never acts on a new one.
     if (outcome.report.path !== draft.path || outcome.ref !== draft.ref) return;
     const target = approvalTarget(outcome.report, outcome.ref);
@@ -231,17 +246,24 @@ export function PreviewWorkflow({
               />
             </Report>
           ) : (
-            outcome.kind === "report" && (
+            outcome.kind === "report" &&
+            (stale ? (
+              <p className="notice" role="status">
+                A workflow policy changed after this preview. Validate again to compare with the
+                current version.
+              </p>
+            ) : (
               <Report report={outcome.report} requested={outcome.ref} root={root}>
                 <ApprovalOffer
                   report={outcome.report}
                   root={root}
                   confirming={confirming}
                   setConfirming={setConfirming}
+                  blocked={blocked}
                   onConfirm={approve}
                 />
               </Report>
-            )
+            ))
           )}
         </div>
       )}
