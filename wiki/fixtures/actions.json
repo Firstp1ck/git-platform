@@ -94,6 +94,7 @@
             "file": ".github/actions/greet/action.yml",
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
             "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
           },
@@ -144,6 +145,7 @@
         "file": ".github/actions/greet/action.yml",
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "bytes": 118,
+        "tree_oid": "0123456789abcdef0123456789abcdef01234567",
         "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       },
@@ -217,6 +219,7 @@
             "file": ".github/actions/greet/action.yml",
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
             "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
           },
@@ -288,6 +291,7 @@
             "file": ".github/actions/greet/action.yml",
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
             "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
           },

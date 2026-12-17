@@ -165,6 +165,7 @@ class ActionsPolicyReads(LoopbackCase):
             (SHOW, changed("policy", path="ci.yml")),
             (SHOW, changed("policy", created_at="2026-12-17T10:05:00+01:00")),
             (SHOW, changed("policy", files=[])),
+            (SHOW, changed("policy", files=[dict(policy["files"][0], tree_oid="bad")])),
             (SHOW, changed("policy", triggers=["push", "push"])),
             (SHOW, changed("policy", extra=True)),
             (SHOW, {k: v for k, v in policy.items() if k != "pins"}),
@@ -172,6 +173,8 @@ class ActionsPolicyReads(LoopbackCase):
             (SHOW, changed("policy", pins=[dict(pins[1], resolved_ref="v4")])),
             (SHOW, changed("policy", pins=[dict(pins[1], source_authority="repository")])),
             (SHOW, changed("policy", pins=[dict(pins[0], content_sha256="")])),
+            (SHOW, changed("policy", pins=[dict(pins[0], kind="unknown", source_authority=None)])),
+            (SHOW, changed("policy", pins=[dict(pins[0], resolved_ref="different.yml")])),
             (LIST, {"items": [policy]}),
             (LIST, {"items": EXAMPLES["policies"]["items"] * 2}),
             (LIST, {"items": [], "next": None}),
@@ -212,6 +215,17 @@ class ActionsPolicyReads(LoopbackCase):
             with self.subTest(args=args):
                 self.invoke(args, exit_code=2)
 
+    def test_unknown_pin_kind_with_null_authority_never_reaches_output(self):
+        policy = changed("policy")
+        policy["pins"][0].update(kind="\x1b[2J", source_authority=None)
+        for args, reply in ((SHOW, policy), (HISTORY, dict(items=[policy], next=None))):
+            for machine in (False, True):
+                with self.subTest(args=args, machine=machine):
+                    result = self.invoke(args, reply, machine=machine, exit_code=3)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("invalid_response", result.stderr)
+                    self.assertNotIn("\x1b", result.stderr)
+
     def test_old_servers_and_removed_access_use_global_errors(self):
         missing = EXAMPLES["not_found"]
         for args in (MANIFEST, LIST, REQUIRED):
@@ -243,7 +257,8 @@ class ActionsPolicyReads(LoopbackCase):
         policy = changed(
             "policy", path=f".github/workflows/ci{evil}.yml", runner_pools=[f"pool{evil}"]
         )
-        policy["pins"][0]["requested_ref"] = f"./x{evil}"
+        local = f".github/actions/{evil}/action.yml"
+        policy["pins"][0].update(requested_ref=f"./{local}", resolved_ref=local, call_path=local)
         manifest = changed("manifest", manifest_version=f"m{evil}")
         manifest["capabilities"][0]["conditions"] = f"cond{evil}"
         manifest["reviewed_action_pins"][0]["tag"] = f"v{evil}"

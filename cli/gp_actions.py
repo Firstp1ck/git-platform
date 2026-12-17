@@ -105,7 +105,8 @@ def count(value):
 def policy_file(row):
     return (
         isinstance(row, dict)
-        and FILE_FIELDS <= row.keys() <= FILE_FIELDS | FILE_DIGESTS
+        and FILE_FIELDS <= row.keys() <= FILE_FIELDS | FILE_DIGESTS | {"tree_oid"}
+        and ("tree_oid" not in row or sha1(row["tree_oid"]))
         and text(row["file"], 255)
         and sha256(row["sha256"])
         and count(row["bytes"])
@@ -125,7 +126,8 @@ def pin(row):
             "content_sha256",
             "source_authority",
         }
-        and PIN_KINDS.get(row["kind"]) == row["source_authority"]
+        and row["kind"] in PIN_KINDS
+        and PIN_KINDS[row["kind"]] == row["source_authority"]
         and all(text(row[key], 255) for key in ("call_path", "requested_ref", "resolved_ref"))
     ):
         return False
@@ -135,7 +137,11 @@ def pin(row):
             and object_id(row["resolved_ref"])
             and (row["content_sha256"] == "" or sha256(row["content_sha256"]))
         )
-    return row["requested_ref"].startswith("./") and sha256(row["content_sha256"])
+    return (
+        row["requested_ref"] == "./" + row["resolved_ref"]
+        and row["call_path"] == row["resolved_ref"]
+        and sha256(row["content_sha256"])
+    )
 
 
 def policy(row, *, pins):

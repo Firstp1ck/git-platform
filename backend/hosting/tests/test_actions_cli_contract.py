@@ -1,8 +1,7 @@
 """The shared Actions policy examples match what the server's GET endpoints return.
 
-Policies are stored through the ORM with the example values so the test needs no Node.js
-validator; the responses still come from the real views and serializers. The CLI's own response
-checks then accept every live response, so the examples cannot drift from either side.
+Fixture tests compare the examples with serialized rows. A separate approval test exercises
+the Node validator and Git tree metadata that the fixture rows alone cannot establish.
 """
 
 import copy
@@ -15,6 +14,7 @@ from django.contrib.auth.models import User
 
 from hosting.models import ActionDefinition, ActionPin, ActionPolicy
 
+from . import test_actions_m1 as m1
 from .test_landing import LandingCase
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -45,6 +45,47 @@ def shape(value):
     if isinstance(value, list):
         return [shape(item) for item in value]
     return type(value).__name__
+
+
+class ApprovedPolicyCliTests(m1.ActionsM1Case):
+    def test_read_approved_policy_and_disabled_revision(self):
+        path = ".github/workflows/ci.yml"
+        commit = self.commit_files(
+            {path: m1.VALID_WORKFLOW, ".github/actions/greet/action.yml": m1.LOCAL_ACTION_V1}
+        )
+        approved = self.approve_req(path, ref=commit)
+        self.assertEqual(approved.status_code, 200, approved.content)
+        policy = approved.json()["id"]
+        url = f"{self.actions_url}/{policy}"
+        disabled = self.write(f"{url}/disable")
+        cli = cli_validator()
+        for action, route in (
+            ("actions_show", url),
+            ("actions_list", self.actions_url),
+            ("actions_history", f"{url}/history"),
+        ):
+            with self.subTest(action=action):
+                args = Namespace(action=action, id=self.repo_row.pk, policy=policy, before=None)
+                response = self.member.get(route)
+                self.assertEqual(response.status_code, 200)
+                data = response.json()
+                self.assertTrue(cli.validate(args, data), data)
+                output = cli.human(args, data)
+                self.assertIn(commit, output)
+                if action == "actions_show":
+                    self.assertEqual(data, approved.json())
+                    files = {row["file"]: row for row in data["files"]}
+                    self.assertRegex(
+                        files[".github/actions/greet/action.yml"]["tree_oid"], r"^[a-f0-9]{40}$"
+                    )
+                    self.assertIn("actions/upload-artifact@v4", output)
+                    self.assertIn(".github/actions/greet/action.yml", output)
+                else:
+                    expected = [disabled["id"]]
+                    if action == "actions_history":
+                        expected.append(policy)
+                    self.assertEqual([row["id"] for row in data["items"]], expected)
+                    self.assertIn("disabled", output)
 
 
 class ActionsCliContractTests(LandingCase):
