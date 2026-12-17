@@ -328,7 +328,7 @@ test("readers, visitors and guests get no form and no write", async ({ page }) =
   session = { ...f.session, user: null };
   current = { ...reader, role: "visitor", visibility: "public" };
   await page.goto(page13);
-  const signIn = page.getByRole("link", { name: "Sign in", exact: true });
+  const signIn = page.getByRole("alert").getByRole("link", { name: "Sign in", exact: true });
   await expect(signIn).toHaveAttribute("href", "/login?next=" + encodeURIComponent(page13));
   await expect(page.getByRole("textbox", { name: "Commit" })).toHaveCount(0);
   expect(sent).toEqual([]);
