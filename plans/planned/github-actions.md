@@ -1547,6 +1547,14 @@ The integration owner ran `bun run typecheck`, `bun test tests/unit` (82 passed)
 
 The temporary check `uv run --locked --offline python -B manage.py test --noinput approval_probe.Approval.test_pinned_approval` used the built web client, Django 5.2.20, Node v26.15.0 and a disposable Git repository. After preview, the branch advanced with a changed local action. The browser approved the original commit and lost the reply after the server committed. An explicit retry returned the same receipt. The database held one policy, one receipt and no runs. The next preview showed the changed local action and a stale approval returned 409. This check left the reviewed bundle registry unchanged. The frontend change did not require the full Django suite or `scripts/check.sh`.
 
+### M9h design for item 47, disabling an approved workflow on the web
+
+An owner can disable an enabled workflow from its latest entry in the Actions list. Keep historical revisions read-only. Show the path, policy ID, version and full commit before confirmation. Explain that disabling creates a new revision and invalidates pending and waiting attempts for that path. Owners should use run cancellation to stop work already running.
+
+Send only the request ID to the disable route for the selected policy ID. A stale target requires a fresh selection. Check the returned disabled revision, including its author, path, next version, newer ID, unchanged commit and approval fingerprint. Link to that revision and refresh the list separately. A lost reply can precede a new approval, so retry only the original ID and target and never present the receipt as proof of the current state.
+
+Keep one write in progress at a time. Preserve explicit recovery through a list outage or routine permission check. Discard private state on loss of ownership or a change of account or repository. Keep the preview draft, but require a fresh comparison after a policy change. Check the confirmation, cancellation, keyboard controls, phone layout, mismatched receipts, competing approvals and access changes. Use a disposable repository to verify that replay after a later approval leaves the newer version enabled.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
