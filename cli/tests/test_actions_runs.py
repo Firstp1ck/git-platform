@@ -214,7 +214,11 @@ class ActionsRuns(LoopbackCase):
                 self.assertIn("\\x1b[2J\\r\\x9b\\u202e\\u2028", result.stdout)
         page = copy.deepcopy(PAGE)
         page["items"][0]["path"] = EVIL
-        self.assert_inert(self.invoke(LIST, page).stdout)
+        self.invoke(LIST, page, exit_code=3)
+        page["items"][0]["path"] = reply["path"]
+        listing = self.invoke(LIST, page).stdout
+        self.assert_inert(listing)
+        self.assertIn("\\x1b[2J\\r\\x9b\\u202e\\u2028", listing)
         problem = {"code": "not_found", "detail": EVIL}
         self.assert_inert(self.invoke(SHOW, problem, status=404, exit_code=1).stderr)
 
