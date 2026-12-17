@@ -400,6 +400,41 @@ test("paging keeps the original recovery when the cache disappears", async ({ pa
   expect(posts).toEqual([posts[0], posts[0]]);
 });
 
+test("a new account cannot retry the previous administrator's deletion", async ({ page }) => {
+  let actor = "lab";
+  const requests: string[] = [];
+  await open(page, path, {
+    ...routes,
+    "/session": (r) => mock({ ...f.session, user: actor })(r),
+    [path]: (r) =>
+      mock({
+        items: [{ ...entry, id: actor === "lab" ? 8 : 9, key: actor + "-dependencies" }],
+        next: null,
+      })(r),
+    [remove]: (r) => {
+      requests.push(r.request().postDataJSON().request_id);
+      return r.abort();
+    },
+  });
+  await review(page).click();
+  await submit(page).click();
+  await expect(retry(page)).toBeVisible();
+  await expect(page.locator("main")).toContainText(requests[0]!);
+  actor = "alex";
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("git-platform-session");
+    channel.postMessage("changed");
+    channel.close();
+  });
+  const main = page.locator("main");
+  await expect(main).toContainText("alex-dependencies");
+  await expect(main).not.toContainText("lab-dependencies");
+  await expect(main).not.toContainText(requests[0]!);
+  await expect(retry(page)).toHaveCount(0);
+  await expect(button(page, "Delete cache #9")).toBeEnabled();
+  expect(requests).toHaveLength(1);
+});
+
 test("a malformed cursor never requests the newest page by accident", async ({ page }) => {
   await open(page, path + "?before=4&before=5");
   await expect(page.getByText(/Invalid cache page/)).toBeVisible();
