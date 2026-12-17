@@ -1438,6 +1438,12 @@ At `8767dc0`, the CLI validates the Git tree ID, requires a known pin kind and c
 
 Through `t3-build`, `backend/.venv/bin/python -B -m unittest discover -s cli/tests` passed all 241 tests discovered before the last negative test was added. The final focused run passed all 12 Actions CLI tests and two scratch checks for named account selection and wrong-user refusal. In `backend/`, `uv run --locked python -B manage.py test --noinput hosting.tests.test_actions_cli_contract` passed six tests. Ruff lint and format checks passed on the four Python files using `backend/pyproject.toml`. These checks used Python 3.13.12, Django 5.2.20, disposable repositories and local HTTP. No backend application code changed. The full Django suite, external TLS and browser checks were not run for this CLI change.
 
+### M9b design for item 47, reviewing and changing Actions policies
+
+An owner who has reviewed a branch needs to approve the same commit even if the branch moves. Use `gp actions workflow validate ID PATH --ref REF` to preview a branch, full ref or commit without creating a policy. Display the resolved commit, current version, approval match, permissions, jobs, diagnostics, file changes and reviewed pins. A successful request returns the report even for invalid or unsupported YAML. Scripts must check its `status`.
+
+Use `gp actions workflow approve ID PATH --oid COMMIT --version VERSION` with the full commit from the preview and the expected policy version, starting at zero. The server resolves dependency pins again at approval. Show the returned fingerprint and pins so the owner can compare them with the preview. Use `gp actions workflow disable ID POLICY` to disable the current policy. Both writes use the existing UUID receipt protocol. Preserve the identifier on a lost response and require explicit retry with identical inputs. Validation sends no receipt. None of these commands dispatch a run.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
