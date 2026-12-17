@@ -16,12 +16,11 @@ from dataclasses import dataclass
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from django.conf import settings
-from django.http import JsonResponse
-from django.views.decorators.http import require_GET
-
 from django.db.models import F
+from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET
 
 from ..errors import Problem
 from ..membership import log

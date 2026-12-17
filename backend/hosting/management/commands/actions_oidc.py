@@ -9,6 +9,7 @@ Changes hold a lock file beside the key file, so concurrent commands apply one a
 """
 
 import json
+from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -22,6 +23,7 @@ class KeyRingCommand(BaseCommand):
     environment variable and label, and how the server loads it."""
 
     setting = "ACTIONS_OIDC_KEYS"
+    other_setting = "ACTIONS_DEPLOYMENT_KEYS"
     variable = "GIT_PLATFORM_ACTIONS_OIDC_KEYS"
     label = "OIDC key file"
     actions = ("status", "add", "activate", "remove")
@@ -42,6 +44,23 @@ class KeyRingCommand(BaseCommand):
 
     def configured(self):
         return getattr(settings, self.setting)
+
+    def require_separate_file(self, path):
+        other = getattr(settings, self.other_setting)
+        if not other:
+            return
+        try:
+            # Resolve parent aliases before first creation. Existing files can also be hard links.
+            shared = path.resolve() == Path(other).resolve()
+            if not shared:
+                try:
+                    shared = path.samefile(other)
+                except FileNotFoundError:
+                    return
+        except (OSError, RuntimeError, ValueError):
+            raise CommandError("Could not confirm that OIDC and deployment keys use separate files.") from None
+        if shared:
+            raise CommandError("Configure separate files for OIDC and deployment keys before rotation.")
 
     def add_arguments(self, parser):
         parser.add_argument("action", choices=self.actions)
@@ -65,6 +84,7 @@ class KeyRingCommand(BaseCommand):
             path = keyfile.checked_path(self.configured(), self.label, self.problem)
         except Problem as problem:
             raise CommandError(problem.detail) from None
+        self.require_separate_file(path)
         try:
             with keyfile.locked(path):
                 result = self._change(path, action, kid)

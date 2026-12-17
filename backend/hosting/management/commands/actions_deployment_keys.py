@@ -7,7 +7,7 @@ can trust it before it signs; `activate KID` makes it sign; `remove KID` retires
 last proof has expired (60 seconds). Destinations need no change during a rotation.
 
 `status` and `jwks` refuse a file that shares a key with the OIDC key file, under any key ID, or
-holds one key twice; `remove` stays available so the operator can take the shared key out.
+holds one key twice. Rotation stays available on distinct files to replace a shared key.
 """
 
 import json
@@ -24,6 +24,7 @@ class Command(KeyRingCommand):
     help = "Report (status), rotate (add, activate, remove) or publish (jwks) Actions deployment proof keys."
 
     setting = "ACTIONS_DEPLOYMENT_KEYS"
+    other_setting = "ACTIONS_OIDC_KEYS"
     variable = "GIT_PLATFORM_ACTIONS_DEPLOYMENT_KEYS"
     label = deployment_proof.LABEL
     actions = ("status", "add", "activate", "remove", "jwks")

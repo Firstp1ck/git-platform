@@ -22,6 +22,7 @@ import hashlib
 import uuid
 
 from django.conf import settings
+from django.utils import timezone
 
 from .. import receiver
 from ..errors import Problem
@@ -132,13 +133,13 @@ def claims(row, target, now):
     }
 
 
-def prepare(row, target, now):
+def prepare(row, target):
     """A fresh Proof for one POST of `row` to `target`, or Unavailable. Only a succeeded job's
     request is ever signed."""
     if row.deployment.job.status != "succeeded":
         raise Unavailable("Only a succeeded job's deployment request is signed.")
-    statement = claims(row, target, now)
     keys = load_keys()
+    statement = claims(row, target, timezone.now())
     try:
         token = oidc.sign(keys, statement, typ=TYPE)
     except Exception:  # Any signing fault withholds the POST; its text could name key details.

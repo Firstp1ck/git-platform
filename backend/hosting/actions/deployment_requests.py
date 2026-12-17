@@ -281,9 +281,14 @@ def admit(repo_id, skip, deadline, *, pk=None, resend=None):
             if stopped != 1:
                 raise CommandError("Deployment request changed. Check its history.")
             return ()
-        if time.monotonic() + receiver.ATTEMPT_SECONDS + COMMIT_RESERVE > deadline:
+        if not _due(deadline):
             return None
-        proof = deployment_proof.prepare(row, target, now) if target.deployment_proof else None
+        proof = None
+        if target.deployment_proof:
+            proof = deployment_proof.prepare(row, target)
+            if not _due(deadline):
+                return None
+            now = timezone.now()
         number = row.attempt_count + 1
         ActionDeploymentAttempt.objects.create(request=row, number=number, started_at=now)
         return row, number, target, proof
@@ -383,7 +388,7 @@ def record_check(row, outcome, status):
         return attempt.checks + 1 if changed == 1 else None
 
 
-def _send(target, row, number, proof, deadline):
+def _send(row, number, target, proof, deadline):
     outcome, status = transmit(target, row, proof)
     # A known result must not be lost to a busy database, or the request would end
     # unresolved; recording it may use one attempt's time past the batch.
@@ -421,7 +426,7 @@ def deliver(repo_id, limit):
                     withheld, reason = withheld + 1, error.detail
                     continue
                 if admitted:
-                    _send(admitted[2], admitted[0], admitted[1], admitted[3], deadline)
+                    _send(*admitted, deadline)
                     sent += 1
                 continue
             target = _ready().get(row.destination)
@@ -440,7 +445,7 @@ def deliver(repo_id, limit):
                 withheld, reason = withheld + 1, error.detail
                 continue
             if admitted:
-                _send(admitted[2], admitted[0], admitted[1], admitted[3], deadline)
+                _send(*admitted, deadline)
                 sent += 1
         if withheld:
             raise CommandError(

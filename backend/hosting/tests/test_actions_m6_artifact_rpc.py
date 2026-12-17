@@ -177,7 +177,7 @@ class ArtifactRpcHelpers:
         if blocks is None:
             blocks = [body]
         ids = [block_id(n) for n in range(len(blocks))]
-        for bid, chunk in zip(ids, blocks):
+        for bid, chunk in zip(ids, blocks, strict=True):
             self.assertEqual(self.blob("put", f"{url}&comp=block&blockid={quote(bid)}", chunk).status_code, 201)
         self.assertEqual(self.blob("put", f"{url}&comp=blocklist", block_list(*ids)).status_code, 201)
         finalized = self.ok(

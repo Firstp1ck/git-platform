@@ -342,6 +342,43 @@ class RefusalTests(ProofCase):
             self.assertIsNone(deployment_requests.admit(self.repo_row.pk, (), time.monotonic()))
         self.unsent(self.row)
 
+    def test_signing_must_leave_time_for_the_post_and_commit(self):
+        elapsed = 0
+        sign = oidc.sign
+
+        def slow_sign(*args, **kwargs):
+            nonlocal elapsed
+            elapsed = 55
+            return sign(*args, **kwargs)
+
+        clock = SimpleNamespace(monotonic=lambda: elapsed)
+        with patch.object(deployment_requests, "time", clock), patch.object(oidc, "sign", side_effect=slow_sign):
+            send, _ = self.deliver(202)
+        self.assertEqual(elapsed, 55)
+        send.assert_not_called()
+        self.unsent(self.row)
+        self.deliver(202)
+        self.unsent(self.row, "accepted", 1)
+
+    def test_proof_lifetime_starts_after_loading_the_keys(self):
+        now = timezone.now()
+        ready = now + timedelta(seconds=8)
+        load = deployment_proof.load_keys
+
+        def slow_load():
+            keys = load()
+            clock.return_value = ready
+            return keys
+
+        seen, answer = self.capture()
+        with patch.object(timezone, "now", return_value=now) as clock:
+            with patch.object(deployment_proof, "load_keys", side_effect=slow_load):
+                self.deliver(answer)
+        claims = verify(seen[0].proof, self.jwks())
+        self.assertEqual(claims["iat"], int(ready.timestamp()))
+        self.assertEqual(claims["exp"], int(ready.timestamp()) + 60)
+        self.assertEqual(self.row.attempts.get().started_at, ready)
+
     def test_an_opted_in_destination_never_gets_an_unsigned_post(self):
         target = destinations.configuration()[1]["builds"]
         with patch.object(receiver, "send") as send, self.assertRaises(RuntimeError):
@@ -356,7 +393,7 @@ class RefusalTests(ProofCase):
         row = SimpleNamespace(deployment=SimpleNamespace(job=SimpleNamespace(status="failed")))
         with patch.object(deployment_proof, "load_keys", side_effect=AssertionError("keys loaded")):
             with self.assertRaisesMessage(deployment_proof.Unavailable, "succeeded"):
-                deployment_proof.prepare(row, None, timezone.now())
+                deployment_proof.prepare(row, None)
 
 
 class PrivacyTests(ProofCase):
@@ -392,6 +429,29 @@ class PrivacyTests(ProofCase):
 
 
 class KeyCommandTests(ProofCase):
+    def test_neither_command_can_rewrite_a_shared_key_file(self):
+        keyfile.write(self.oidc_keys, "o1", {"o1": pem(1), "o2": pem(0)})
+        alias = self.keys_dir / "alias"
+        alias.hardlink_to(self.oidc_keys)
+        before = self.oidc_keys.read_bytes()
+        for path in (self.oidc_keys, alias):
+            with override_settings(ACTIONS_DEPLOYMENT_KEYS=str(path)):
+                for command in ("actions_deployment_keys", "actions_oidc"):
+                    for action in ("activate", "remove"):
+                        with self.assertRaisesMessage(CommandError, "separate files"):
+                            call_command(command, action, "o2", stdout=StringIO())
+                        self.assertTrue(path.read_bytes() == self.oidc_keys.read_bytes() == before)
+
+    def test_neither_command_can_create_a_shared_key_file_through_a_directory_alias(self):
+        alias = self.keys_dir / "alias"
+        alias.symlink_to(self.keys_dir, target_is_directory=True)
+        path = self.keys_dir / "initial"
+        with override_settings(ACTIONS_DEPLOYMENT_KEYS=str(alias / "initial"), ACTIONS_OIDC_KEYS=str(path)):
+            for command in ("actions_deployment_keys", "actions_oidc"):
+                with self.assertRaisesMessage(CommandError, "separate files"):
+                    call_command(command, "add", "first", stdout=StringIO())
+                self.assertFalse(path.exists())
+
     def test_rotation_publishes_activates_and_retires_without_editing_the_destination(self):
         self.assertEqual([k["kid"] for k in self.jwks()["keys"]], ["d1"])
         for jwk in self.jwks()["keys"]:
