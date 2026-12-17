@@ -68,7 +68,17 @@ The latest attempt shows jobs and matrix cells. Expand **Steps** to see the reco
 
 For a job waiting on an environment, check the review status, wait timer and expiry. If the review list is unavailable or belongs to a different attempt, refresh the run. A missing review alone does not establish approval.
 
-Writers can [cancel or rerun a workflow with gp](../cli/README.md#cancel-or-rerun-a-yaml-actions-run). For a partial rerun, use workflow job keys such as `build` or `call/test`. If a reply is lost, retry with the original request ID and the same selection in the same order.
+### Cancel or rerun a workflow
+
+Repository writers can open a run and choose **Cancel run** or, once the attempt has finished, **Rerun scope**. Check the workflow, commit and observed attempt before confirming. The server applies a new request to the latest attempt when it handles the request. Another writer can start a new attempt while you have the page open.
+
+**Confirm cancellation** asks running jobs to stop. Cleanup can continue and jobs with conditions such as `always()` or `cancelled()` can still start. Use **Refresh run** to check their progress.
+
+For a rerun, choose **Whole run**, **Failed and cancelled jobs** or **Selected jobs or calls**. Enter comma-separated workflow keys such as `build, call/test` for a selection. Use the key before the numeric ID in the job details. A selected job includes all its matrix cells and dependent jobs. Selecting a call includes the jobs inside it. Choose **Review rerun** and then **Confirm rerun**. If the server requires a whole rerun, you must select and confirm that scope yourself.
+
+If the reply is lost, stay on the page and choose **Retry original request**. This repeats the same request ID and selection. If the server already recorded the operation, it returns that receipt even if a newer attempt exists. Otherwise the retry can still start the operation. **Refresh run** keeps the retry available. Leaving the page or reloading the browser discards it.
+
+You can also [cancel or rerun a workflow with gp](../cli/README.md#cancel-or-rerun-a-yaml-actions-run). To retry, use the original request ID and the same selection in the same order.
 
 ### Read and search a job log
 
