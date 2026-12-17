@@ -139,7 +139,7 @@ class SourceCheckoutTests(SimpleTestCase):
         self.addCleanup(server.shutdown)
         self.names = ["org/root", "org/child", "other/leaf", "org/four", "org/five"]
 
-    def repo(self, number, files, child=None, mode="100644"):
+    def repo(self, number, files, child=None, mode="100644", *, copies=1):
         directory = self.root / f"{number}.git"
         directory.mkdir(exist_ok=True)
 
@@ -167,7 +167,9 @@ class SourceCheckoutTests(SimpleTestCase):
             oid = blobs[content]
             entries.append(f"{mode} blob {oid}\t{name}\n")
         if child:
-            subtree = git("mktree", data=f"160000 commit {child}\tdep\n".encode())
+            links = ["dep"] + [f"copy{i}" for i in range(1, copies)]
+            data = "".join(f"160000 commit {child}\t{name}\n" for name in links)
+            subtree = git("mktree", data=data.encode())
             entries.append(f"040000 tree {subtree}\tlib\n")
         tree = git("mktree", data="".join(entries).encode())
         commit = git(
@@ -221,6 +223,19 @@ class SourceCheckoutTests(SimpleTestCase):
         self.assertTrue(binary.stat().st_mode & 0o100)
         self.assertFalse(list(self.dest.rglob(".git")))
         self.assertEqual(self.server.calls[-1][2], ["Bearer " + TOKENS[3]])
+
+    def test_repeated_pin_uses_a_fresh_request_and_counts_each_checkout(self):
+        child = self.repo(2, {"raw": PAYLOAD})
+        for count in (16, 2):
+            declarations = MODULE + b"".join(
+                MODULE.replace(b"dep", f"copy{i}".encode()) for i in range(1, count)
+            )
+            self.repo(1, {".gitmodules": declarations}, child, copies=count)
+            self.action(count == 2, INPUT_SUBMODULES="recursive")
+            requests = [url for _, url, _ in self.server.calls if url.endswith("/grant")]
+            self.assertEqual(requests[1:], [f"/_actions/sources/2/{child}/grant"] * min(count, 15))
+        for name in ("dep", "copy1"):
+            self.assertEqual((self.dest / "lib" / name / "raw").read_bytes(), PAYLOAD)
 
     def test_disabled_preserves_pointer_and_skips_gitlink(self):
         self.repo(1, {"file": POINTER, ".gitmodules": MODULE}, "a" * 40)

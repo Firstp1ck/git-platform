@@ -9,9 +9,9 @@ const { bindings, check, modules, safePath, tree } = require('./tree.cjs');
 
 const MiB = 1024 ** 2;
 const deadline = performance.now() + 90_000;
-const budget = { files: 4096, bytes: 64 * MiB };
-const tokens = new Set();
-const approvals = new Set();
+const budget = { checkouts: 16, files: 4096, bytes: 64 * MiB };
+const tokens = new Map();
+const approvals = new Map();
 const env = process.env;
 const workspace = env.GITHUB_WORKSPACE;
 let gateway;
@@ -63,11 +63,14 @@ async function grant(id, commit) {
   const reply = JSON.parse(await request(url, env.GITHUB_TOKEN, 'POST', 16384));
   const { token, approval_id: approval } = reply;
   check(reply.source_repo === id && reply.source_commit === commit);
-  check(Number.isSafeInteger(approval) && approval > 0 && !approvals.has(approval));
+  check(Number.isSafeInteger(approval) && approval > 0);
   check(typeof token === 'string' && /^gpsrc1_[a-f0-9]{96}$/.test(token));
-  check(token !== env.GITHUB_TOKEN && !tokens.has(token));
-  approvals.add(approval);
-  tokens.add(token);
+  // Repeated gitlinks can receive the same grant within one expiry second.
+  const pin = id + '/' + commit;
+  check(!approvals.has(approval) || approvals.get(approval) === pin);
+  check(token !== env.GITHUB_TOKEN && (!tokens.has(token) || tokens.get(token) === approval));
+  approvals.set(approval, pin);
+  tokens.set(token, approval);
   return { token, remote: gateway + '/' + approval + '/snapshot.git' };
 }
 
@@ -177,7 +180,8 @@ async function snapshot(source, commit) {
 async function checkout(sources, name, commit, dir, ancestors) {
   stage = 'source mapping';
   check(sources.has(name) && ancestors.length <= 3 && !ancestors.includes(name));
-  check(approvals.size < 16 && /^[0-9a-f]{40}$/.test(commit));
+  check(budget.checkouts > 0 && /^[0-9a-f]{40}$/.test(commit));
+  budget.checkouts--;
   const source = await grant(sources.get(name), commit);
   const { files, links } = await snapshot(source, commit);
   stage = 'submodule declarations';
