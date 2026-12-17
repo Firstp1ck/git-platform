@@ -225,6 +225,36 @@ class GatewayTests(SimpleTestCase):
         self.payload = json.dumps({"transfer": "basic", "objects": [item]}).encode()
         return self.request(self.prefix + "batch", body=json.dumps(BATCH).encode())
 
+    def test_https_origin(self):
+        target = self.prefix + OID
+        for configured, expected in (
+            ("https://SOURCE.example", "https://source.example"),
+            ("https://source.example:443", "https://source.example"),
+            ("https://SOURCE.example:8443", "https://source.example:8443"),
+        ):
+            with self.subTest(origin=configured):
+                self.gateway.control_plane_url = configured
+                with patch.object(
+                    gateway.actions_runtime,
+                    "HTTPSConnection",
+                    side_effect=lambda host, timeout: gateway.HTTPConnection(
+                        self.origin.removeprefix("http://"), timeout=timeout
+                    ),
+                ):
+                    status, _, data = self.send(
+                        dict(ITEM, actions={"download": {"href": expected + target}})
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(
+                        json.loads(data)["objects"][0]["actions"]["download"]["href"],
+                        self.local + target,
+                    )
+                    other = "https://source.example:8444"
+                    self.assertEqual(
+                        self.send(dict(ITEM, actions={"download": {"href": other + target}}))[0],
+                        502,
+                    )
+
     def test_local_only(self):
         target = self.prefix + OID
         status, headers, data = self.send(

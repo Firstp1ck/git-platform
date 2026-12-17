@@ -644,6 +644,10 @@ def _unique_fields(pairs):
 def _local_lfs_batch(data, path, origin, local):
     # Accept only our control plane's download and unavailable-object shapes.
     # Exact comparison also excludes URL credentials, escapes, queries and fragments.
+    # Match the server's configured HTTPS origin while keeping the supplied href exact.
+    parsed = urlsplit(origin)
+    if parsed.scheme == "https":
+        origin = parsed._replace(netloc=parsed.netloc.lower().removesuffix(":443")).geturl()
     payload = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(payload, dict) or payload.keys() != {"transfer", "objects"}:
         raise ValueError
