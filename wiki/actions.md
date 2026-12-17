@@ -349,7 +349,13 @@ To rotate keys, `add` a new key, wait until verifiers have refreshed their copy 
 
 ### Environments
 
-A job that names an environment with `environment: production` or `environment: {name: production}` waits behind that environment's rules before any runner can claim it. The name must be a literal: expressions and `environment` on a reusable workflow call are reported as unsupported by validation. The map form also takes `url` and `deployment` (see Deployment records below). Environment secrets are not available yet.
+A job that names an environment with `environment: production` or `environment: {name: production}` must satisfy that environment’s rules before a runner can claim it. Use a literal name. Validation reports expressions and `environment` on a reusable workflow call as unsupported. The map form also takes `url` and `deployment` (see Deployment records below).
+
+Open **Actions → Environments** to inspect an environment’s version, reviewers, wait timer, branch and tag rules, and deployment receiver. Repository administrators can create an environment or choose **Edit rules**. **Review change** shows the complete replacement. Saving a change fails jobs still waiting for approval. **Delete environment** also removes the environment’s variables and secrets.
+
+For a timer or reviewer change, leave **Keep saved revision** selected. If the operator has changed the destination, check the new settings with them before choosing **Use current settings** and entering the destination name again. **Remove receiver** clears the binding.
+
+If the reply is lost, stay on the page and choose **Retry original request**. A retry can return the receipt for an earlier version even after another administrator has edited the rules. Check the refreshed list for the current version.
 
 - Names use letters, digits, `.`, `_` and `-`, hold at most 255 characters and are not made of dots alone. They compare case-insensitively. A repository holds at most 100 environments.
 - Members list environments with `GET /api/v1/repos/{id}/actions/environments` and read one with `GET .../environments/{name}`. Administrators write with `POST .../environments/{name}` and `{"request_id", "version", "reviewers", "wait_timer", "branch_policy", "patterns"}`, and delete with `POST .../environments/{name}/delete` and `{"request_id", "version"}`. `version` works as for variables and draws from the same per-repository counter. `reviewers` is a comma-separated list of up to 6 usernames, each a member of the repository. `wait_timer` is a number of minutes from 0 to 43,200. `branch_policy` is `all`, `protected` or `selected`; `selected` takes newline-separated `patterns` such as `branch:release/*` or `tag:v*`, at most 50. In a pattern `*` matches within one path segment, `**` matches across segments and `?` matches one character. The audit log records each write and decision.
