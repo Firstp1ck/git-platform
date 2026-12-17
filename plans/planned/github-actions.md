@@ -1879,6 +1879,18 @@ Test with a writer and a reader, an older server, release paging, wrong commit, 
 
 **M9y baseline, 17 December 2026.** At `a898898`, a disposable repository writer saw a promotable build and could verify its download. Chromium showed no publication control. Neither the release nor the run changed.
 
+### M9z design for item 49, cache usage and deletion in the repository API
+
+Members need to see which caches use the repository’s budget. Administrators need to remove an exact entry without disturbing a running job or a newer copy of the same key. Keep the existing job service, retention, limits, automatic eviction and scope rules. Add no archive download to the member API.
+
+- `GET .../actions/caches[?before=ID]` returns `items` and `next` using the existing descending ID pages. Include only finalized entries in this repository, including idle entries awaiting collection. Each item contains `id`, `key`, `scope`, `version`, `size`, `finalized_at`, `used_at`, `expires_at`, `protected_until`, `expired` and `protected`. Derive expiry and protection from last use, the seven-day idle limit and ten-minute lease. Use one time per page. A newly finalized entry also starts with this protection.
+- `GET .../actions/caches/usage` gives repository totals independent of the page. Return `stored_count` and `stored_bytes` for finalized entries, `reserved_count` and `reserved_bytes` for open uploads at their effective limit, and the configured `entry_limit_bytes`, `repository_limit_bytes`, `repository_limit_entries` and `installation_limit_bytes`. Count everything that still holds budget. Never report other repositories’ usage, storage tokens, paths, signed URLs, contents or job grants. Neither read extends a lease.
+- `POST .../actions/caches/{cache_id}/delete` takes only `request_id`. Reauthorize administration before receipt replay. In one write transaction, refuse open, missing, foreign or already closed IDs with 404, refuse protected entries with 409 `actions_cache_in_use`, or evict the finalized entry, audit its ID and save `{"id": cache_id}`. At the exact lease deadline eviction is allowed. Defer file removal until commit. Rollback preserves the archive. An unlink failure leaves a disposable orphan for the existing sweeper. A replay after collection must return the original receipt even if someone saved another entry with the same key.
+
+Verify with real cache uploads and restores, member and visitor reads, owner and non-owner deletion, revoked access, paging, exact time boundaries, changed use after listing, quotas, rollback, replay and a saved replacement. Check the catalog and existing worker restores. Keep the CLI and web clients in separate changes.
+
+**M9z baseline, 17 December 2026.** At `a898898`, two jobs shared a cache through the existing runtime service. Listing as a member and deleting as the owner both returned 404. Neither changed records. The second job restored the original bytes through its leased URL.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
