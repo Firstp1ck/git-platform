@@ -31,6 +31,7 @@ EXCLUDED = (
     "/account/dispatch-tokens",
     "/account/package-tokens",
     "/account/tokens",
+    "/repos/{id}/actions/runs/{run_id}/artifacts/{artifact_id}/content",
     "/repos/{id}/automation/runs/{run_id}/artifacts/{file_id}/content",
     "/repos/{id}/issues/{number}/attachments/{file_id}/content",
     "/repos/{id}/packages/{package_id}/content",

@@ -491,13 +491,13 @@ For this catalog version, both the backend and the CLI use the
 [generic_writes list](fixtures/tooling.json) for general POST access.
 It covers discussions, issues, PR creation, projects, profile, stars
 and inbox changes. These all need a request ID. For every other POST
-keep client false. For GET, mark client false exactly on the nine
-`generic_read_exclusions` in the same fixture. Apply those exclusions
+keep client false. For GET, set client false for exactly the paths
+listed under `generic_read_exclusions` in the same fixture. Apply those exclusions
 locally to concrete paths even if a server advertises client true.
 Shared advice history and file metadata are ordinary permission-checked
-reads. Advice preview, session data, all three credential lists and the
-four binary downloads stay with their dedicated clients. Never use
-the server's description to bypass local restrictions. Preserve the
+reads. Use dedicated clients for advice preview, session data, credential
+lists, space operations and binary downloads, including Actions artifacts.
+Never use the server's description to bypass local restrictions. Preserve the
 payload as data. A malformed or oversize generic response fails the
 whole operation with exit 3.
 
