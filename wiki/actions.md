@@ -80,6 +80,10 @@ Use **Next** above the annotations to read the next five. A long message has its
 
 For a job waiting on an environment, check the review status, wait timer and expiry. If the review list is unavailable or belongs to a different attempt, refresh the run. A missing review alone does not establish approval.
 
+On the latest **Actions run**, find **Review** for the environment. A listed reviewer can decide even with read-only access. The person who started the run cannot approve or reject it. Check the attempt and every listed job and matrix cell. **Approve** or **Reject** applies to the entire pending set for that environment. You can add a comment before confirming. Approval still respects any remaining wait timer. Rejection fails the affected jobs and can cancel other matrix cells.
+
+If the reply is lost, stay on the page and use **Retry original review**. The receipt lists the result for each gate. A gate can expire before the decision, or a job can already have ended. A receipt from an earlier attempt does not decide a newer one. Refresh and review any new gates separately.
+
 ### Cancel or rerun a workflow
 
 Repository writers can open a run and choose **Cancel run** or, once the attempt has finished, **Rerun scope**. Check the workflow, commit and observed attempt before confirming. The server applies a new request to the latest attempt when it handles the request. Another writer can start a new attempt while you have the page open.
