@@ -385,6 +385,8 @@ Check **Job outcome** and **Receiver delivery** separately. A job can succeed wh
 
 In gp, run `gp actions deployment list 7 --environment Production` to find the deployment ID, then `gp actions deployment show 7 42` to inspect deployment 42 in repository 7. The terminal shows the last 40 statuses. Use `gp --json actions deployment show 7 42` for the full history.
 
+For reviews, use `gp actions deployment pending 7 81` with the repository and run IDs. Use the gate IDs from that response with `gp actions deployment approve` or `reject`. A gate identifies a waiting job. A deployment ID identifies a history record. A job can need review even when it creates no deployment.
+
 #### Deployment receivers
 
 A deployment receiver performs the deployment after a job succeeds. The installation records a signed delivery for each successful deployment and sends requests in order within each environment.

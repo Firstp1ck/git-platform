@@ -1731,6 +1731,41 @@ These commands read saved records without contacting the receiver.
 Terminal output shows the last 40 statuses in chronological order and
 shortens long descriptions and URLs. Use `--json` for the complete record.
 
+## Review pending Actions jobs
+
+Run `gp actions deployment pending 7 81` to see the latest attempt of run
+81 in repository 7. Check each job and matrix cell, the timer, expiry and
+your eligibility. A gate ID identifies one pending review. Use the IDs
+from this list even if the job has no deployment record.
+
+A listed reviewer can decide with read access. The person who started the
+run or the current attempt cannot review it. Select all pending gates for
+each named environment. Members can see review comments in deployment
+history. Keep sensitive information out of the optional comment.
+
+For example, to approve both pending gates for Production, run
+
+```bash
+gp actions deployment approve 7 81 --environment Production \
+  --gate 16 --gate 17 --comment "Release checks passed" --confirm
+```
+
+To reject those gates instead, run
+
+```bash
+gp actions deployment reject 7 81 --environment Production \
+  --gate 16 --gate 17 --comment "Missing release notes" --confirm
+```
+
+Check each result. A gate can expire before your decision reaches the
+server. An approved job must still wait for any remaining timer.
+Rejection fails the affected jobs.
+
+If you lose the response, repeat the same command with the printed
+`--request-id`. Keep the original spelling, option order and comment.
+A replay can return an earlier attempt’s receipt. List the pending gates
+again before making a new decision.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
