@@ -29,7 +29,7 @@ import "./actions.css";
 import "./actions-runs.css";
 
 const jobNote =
-  "Only the latest attempt records jobs. Jobs appear in recorded order; the run document does not record dependencies between them.";
+  "This list shows jobs from the latest attempt in the order they were recorded. It does not show dependencies.";
 
 function Status({ value }: { value: string }) {
   return <strong className={"outcome " + tone(value)}>{words(value)}</strong>;
@@ -301,8 +301,8 @@ function Summary({ item, root }: { item: Run; root: string }) {
             <dd>
               {latest.input_count
                 ? latest.input_count +
-                  (latest.input_count === 1 ? " value" : " values") +
-                  " recorded; values are not shown here"
+                  (latest.input_count === 1 ? " input" : " inputs") +
+                  " (values hidden)"
                 : "None"}
             </dd>
             {latest.diagnostic_count > 0 && (
@@ -332,7 +332,7 @@ function Jobs({ item, latest, api }: { item: Run; latest: Attempt; api: string }
     pendingReviews,
     false,
     String(latest.id),
-    { version: generation, related: true },
+    { version: generation },
   );
   const matched = reviews.data ? matchReviews(item, reviews.data) : undefined;
   const lookup: ReviewLookup = reviews.error
@@ -423,10 +423,14 @@ function JobRow({ job, lookup }: { job: Job; lookup: ReviewLookup }) {
             <>
               Started <Timestamp date={job.started_at} />
             </>
+          ) : job.finished_at ? (
+            <>
+              Finished <Timestamp date={job.finished_at} />
+            </>
           ) : (
             "Not started"
           )}
-          {job.finished_at && (
+          {job.started_at && job.finished_at && (
             <>
               {" "}
               · finished <Timestamp date={job.finished_at} />

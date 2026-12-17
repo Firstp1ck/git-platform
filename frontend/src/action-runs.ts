@@ -232,10 +232,12 @@ export const run = z
     if (new Set(history.map((item) => item.admission_id)).size !== total) return false;
     const latest = row.latest_attempt;
     if (latest === null) return total === 0 && row.status === "rejected" && row.reason === "";
+    const newest = history[0];
     return (
+      newest !== undefined &&
       row.status === latest.status &&
       row.reason === latest.reason &&
-      summaryFields.every((key) => history[0]![key] === latest[key])
+      summaryFields.every((key) => newest[key] === latest[key])
     );
   });
 export type Run = z.infer<typeof run>;

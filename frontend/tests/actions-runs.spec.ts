@@ -136,7 +136,7 @@ test("a run shows its history, latest jobs, reused rows, steps and no input or o
   const jobs = page.locator(".action-job");
   await expect(jobs).toHaveCount(4);
   await expect(page.getByRole("heading", { name: "Jobs · attempt 2" })).toBeVisible();
-  await expect(page.getByText(/does not record dependencies/)).toBeVisible();
+  await expect(page.getByText(/does not show dependencies/)).toBeVisible();
   const build = jobs.nth(0);
   await expect(build).toContainText("Reused");
   await expect(build).toContainText("Kept from job ID 101 of an earlier attempt");
@@ -185,6 +185,34 @@ test("cancelling and rejected runs explain their state", async ({ page }) => {
   await expect(page.getByText("The server did not admit this run")).toBeVisible();
   await expect(page.getByText("Policy").locator("+ dd")).toHaveText("None recorded");
   await expect(page.getByText("No jobs recorded for this attempt.")).toBeVisible();
+});
+
+test("a denied pending review read clears the private run and its jobs", async ({ page }) => {
+  const reads: string[] = [];
+  let refuse!: () => void;
+  const pending = new Promise<void>((resolve) => (refuse = resolve));
+  await open(
+    page,
+    list + "/51",
+    runRoutes(reads, {
+      [api + "/51"]: mock(waiting()),
+      [api + "/51/pending_deployments"]: async (route) => {
+        await pending;
+        await failure(route, 403, "forbidden");
+      },
+    }),
+  );
+  try {
+    await expect(page.getByText("Checking pending reviews")).toBeVisible();
+    await expect(page.locator(".action-job")).toHaveCount(4);
+    await expect(page.locator("body")).toContainText("inspect.yml");
+  } finally {
+    refuse();
+  }
+  await expect(page.getByText("Only repository members can view Actions runs.")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("inspect.yml");
+  await expect(page.locator(".action-job, #action-run-title, #action-run-history")).toHaveCount(0);
+  expect(reads).toEqual([api + "/51", api + "/51/pending_deployments"]);
 });
 
 test("an environment wait shows only a review for the same run and attempt", async ({ page }) => {

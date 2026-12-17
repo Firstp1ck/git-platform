@@ -64,6 +64,10 @@ test("malformed runs are refused whole", () => {
     (r) => (r.status = "failed"),
     (r) => (r.reason = "x".repeat(65)),
     (r) => (r.attempt_count = 3),
+    (r) => {
+      r.attempts = [];
+      r.attempt_count = 0;
+    },
     (r) => r.attempts.reverse(),
     (r) => (r.attempts[1].id = r.attempts[0].id),
     (r) => (r.attempts[0].created_at = "2026-12-17T11:00:01Z"),
