@@ -1516,6 +1516,14 @@ The integration owner ran `uv run --locked --offline python -B manage.py test --
 
 In `frontend/` on `732bf08`, the integration owner ran `bun run typecheck`, `bun test tests/unit` (74 passed), `bun run build` and `bun run playwright test --workers=1` through `t3-build`. After the Appearance failure recorded under Problems, the final browser run passed all 292 tests in 1.7 minutes. Prettier at width 100 passed on the three files in the fix. Checks used Bun 1.4.5, React 19.3.1, Zod 4.6.7 and Playwright 1.65.0. The build retained existing module directive warnings. The full Django suite and `scripts/check.sh` were outside this frontend change.
 
+### M9f2 design for item 47, preserving runner diagnostics in gp
+
+The API returns a successful validation report when the local runner selection is unsupported. The CLI currently loses the report if the job names more than 64 labels, a label is longer than 255 characters or a label is only whitespace. The web client now shows the diagnostic in each case.
+
+Update only the preview checks and display in `gp actions workflow validate`. Preserve job label order and duplicates, keep aggregate pool names unique and retain the validator's output bound. Make surrounding whitespace visible in the terminal and preserve the original values in JSON. Keep rejecting malformed lists, empty labels and invalid types. Leave the stored policy checks unchanged.
+
+Use the Node-backed validation endpoint and the CLI in both output modes. Verify all four previously rejected cases, ordinary unsupported selections, malformed replies and safe terminal output. The report must retain its status and diagnostics. Validation must neither approve a policy nor issue an automatic retry.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
