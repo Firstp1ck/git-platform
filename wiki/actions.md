@@ -184,22 +184,25 @@ A job can request tokens when its effective permissions include `id-token: write
 
 - The runner sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` for such a job, so `core.getIDToken()` from `@actions/core` works unchanged. The request token is masked in logs. It ends with the job and can mint at most 100 tokens.
 - `GET {ACTIONS_ID_TOKEN_REQUEST_URL}&audience=AUD` with the request token as a bearer returns `{"value": TOKEN}`. The default audience is `{GIT_PLATFORM_HTTPS_ORIGIN}/{owner}`. Any other audience must be listed in `GIT_PLATFORM_ACTIONS_OIDC_AUDIENCES`, a comma-separated list such as `sts.amazonaws.com,https://deploy.example`; others are refused with `403 actions_oidc_audience`.
-- Each token is valid for 5 minutes. It carries `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, `exp`, and GitHub's claim names: `repository`, `repository_id`, `repository_owner`, `repository_owner_id`, `ref`, `ref_type`, `sha`, `workflow`, `workflow_ref`, `job_workflow_ref` (the called workflow's file for a job in a reusable workflow), `run_id`, `run_number`, `run_attempt`, `actor`, `actor_id`, `event_name`, `environment` when the job has one, and `runner_environment: self-hosted`. Two claims are specific to this installation: `job_id` is the job's ID as a string, the same `job_id` the deployment API reports, and `job` is the workflow job identifier, including the call path for a job in a reusable workflow, such as `call/inner`. Cells of one matrix share `job` and differ in `job_id`.
+- Each token is valid for 5 minutes. It carries `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, `exp`, and GitHub's claim names: `repository`, `repository_id`, `repository_owner`, `repository_owner_id`, `ref`, `ref_type`, `sha`, `workflow`, `workflow_ref`, `job_workflow_ref` (the called workflow's file for a job in a reusable workflow), `run_id`, `run_number`, `run_attempt`, `actor`, `actor_id`, `event_name`, `environment` when the job has one, and `runner_environment: self-hosted`.
+- Git Platform adds two claims. `job_id` is the deployment API's numeric job ID written as a string. `job` identifies the workflow job and includes its call path, such as `call/inner`. Two cells of the same matrix share `job` and have different `job_id` values.
 - `ref` is the ref the run tested: `refs/pull/N/merge` for a pull request run. A manually dispatched run has no ref yet, so its `ref` is empty and its workflow refs end in `@`. `actor` is whoever triggered the run's first attempt, such as the person who pushed, and stays the same on reruns.
 - `sub` follows GitHub's format: `repo:OWNER/REPO:environment:NAME` for a job with an environment, `repo:OWNER/REPO:pull_request` for a pull request event, otherwise `repo:OWNER/REPO:ref:REF`. Names can change, so verifiers should also pin `repository_id` and `repository_owner_id`.
 - Finishing, cancelling or revoking the job stops new tokens at once. A token already issued stays valid until it expires. The audit log records each token by job, token ID and audience, never its value.
 
 #### Trusting tokens from this installation
 
-A verifier such as a cloud provider or a deployment receiver should trust this installation explicitly and check every token the same way:
+Configure the cloud provider or deployment receiver to trust this installation explicitly.
 
-- Configure the issuer `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc` and its JWKS location `{issuer}/jwks` yourself. Fetch both over HTTPS with certificate checks, and refuse a discovery document whose `issuer` or `jwks_uri` differs from your configuration instead of following it.
-- Accept only `alg: RS256` with a `kid` from the published JWKS. When a token names a key you don't have, refresh the JWKS once and refuse the token if the key is still missing.
-- Require `aud` to equal your audience exactly, and `sub` to equal the exact subject you expect, not a prefix or pattern wider than you mean.
-- Pin `repository_id` and `repository_owner_id`, because names can change. To accept one job, also pin `run_id`, `run_attempt`, `job_id` and `job`. `job_workflow_ref` names the workflow that defined the job; for a job in a reusable workflow, `workflow_ref` names the caller. Pin both when the trust depends on either.
-- Accept a token from `nbf` until one second before `exp`, and refuse one valid for longer than 5 minutes.
+- Pin the issuer `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc` and the key URL `{issuer}/jwks`. Fetch the discovery document and keys over HTTPS with certificate verification. Reject the document if either `issuer` or `jwks_uri` differs from the configured value.
+- Verify the token's RS256 signature with the published key matching its `kid`. If the key is missing, refresh the JWKS once. Reject the token if the key is still missing.
+- Require exact matches for the audience (`aud`) and subject (`sub`). Pin `repository_id` and `repository_owner_id` because names can change.
+- To accept a specific job, check `run_id`, `run_attempt`, `job_id` and `job`. For a reusable workflow, check both the caller (`workflow_ref`) and the workflow that defines the job (`job_workflow_ref`).
+- Reject a token before `nbf` or `iat`, at or after `exp`, or if its lifetime exceeds five minutes.
 
-Revoking a job's grants or ending the job stops new tokens at once, even when the job still has requests left. Revocation can't recall a token that was already issued: it stays valid until its `exp`. A credential that a verifier exchanged it for, such as a cloud session, lasts as long as that verifier allows. To contain a leaked token, keep that lifetime short on the verifier, revoke the credential there, or remove the signing key here. Removing a key refuses its tokens only once verifiers refresh the JWKS, and it also refuses every other token that key signed.
+Cancelling a job or revoking its grants stops new tokens immediately. An issued token remains valid until it expires. If the verifier has already exchanged it for a cloud session, revoke that session at the provider. Its lifetime is independent of the token's expiry.
+
+If a signing key is compromised, activate a replacement before removing the old key. Verifiers may accept tokens signed by the old key until they refresh the JWKS. Removing the key affects every job that used it.
 
 #### OIDC key file
 

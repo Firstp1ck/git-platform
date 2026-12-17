@@ -34,6 +34,7 @@ from hosting.actions import grants, oidc
 from hosting.models import ActionAttempt, ActionGrant, ActionJob
 
 from .test_actions_m7_environments import WORKFLOW_PATH, EnvironmentRunCase
+from .test_reviews import key
 
 HOSTNAME = "issuer.test"
 TOKEN_PATH = "/_actions/runtime/idtoken"
@@ -366,6 +367,15 @@ class VerifierCase(EnvironmentRunCase):
 
 
 class VerifierTests(VerifierCase):
+    def test_discovery_rejects_a_different_issuer_before_fetching_keys(self):
+        verifier = self.issuer.verifier()
+        # Keep the configured HTTP host valid so discovery reaches the verifier.
+        with self.issuer.online(), mock.patch.object(oidc, "issuer", return_value="https://other.test/_actions/oidc"):
+            with self.assertRaisesRegex(Rejected, "^issuer$"):
+                verifier.discover()
+        self.assertEqual(verifier.fetches, 1)
+        self.assertEqual(verifier.keys, {})
+
     def test_only_the_intended_job_is_accepted(self):
         self.environment()
         attempt = self.dispatch_run()
@@ -382,7 +392,7 @@ class VerifierTests(VerifierCase):
         east_claims = self.verify(verifier, east_token, self.now, **self.expected(east))
         west_claims = self.verify(verifier, west_token, self.now, **self.expected(west))
         # Everything but the job row's ID is shared, so only `job_id` tells the cells apart.
-        shared = set(oidc.CLAIMS_SUPPORTED) - {"jti", "job_id"}
+        shared = (east_claims.keys() | west_claims.keys()) - {"jti", "job_id"}
         self.assertEqual({k: east_claims.get(k) for k in shared}, {k: west_claims.get(k) for k in shared})
         self.assertEqual((east_claims["job"], east_claims["run_id"]), ("deploy", str(attempt.run_id)))
         self.assertEqual(east_claims["job_id"], str(east.pk))
@@ -424,12 +434,12 @@ class VerifierTests(VerifierCase):
         self.assertEqual(renamed.fetches, 0)
 
         # The time window: valid from issuance until one second before `exp`.
-        exp = self.now + oidc.TOKEN_SECONDS
+        exp = self.now + MAX_LIFETIME
         self.assertEqual(east_claims["exp"], exp)
         self.verify(verifier, east_token, exp - 1, **self.expected(east))
         self.rejected("expired", verifier, east_token, exp, **self.expected(east))
         self.rejected("not yet valid", verifier, east_token, self.now - 1, **self.expected(east))
-        stale = self.mint(east_bearer, at=self.issued_at - datetime.timedelta(seconds=oidc.TOKEN_SECONDS))
+        stale = self.mint(east_bearer, at=self.issued_at - datetime.timedelta(seconds=MAX_LIFETIME))
         self.rejected("expired", verifier, stale, self.now, **self.expected(east))
 
         header, claims, signature = east_token.split(".")
@@ -493,7 +503,7 @@ class VerifierTests(VerifierCase):
         self.discover(verifier)
         issued = self.mint(bearer)
 
-        self.assertEqual(grants.revoke_job_grants(job, reason="operator_revoked") > 0, True)
+        self.assertGreater(grants.revoke_job_grants(job, reason="operator_revoked"), 0)
         grant = ActionGrant.objects.get(job=job, kind="oidc")
         job.refresh_from_db()
         # The job is still running and has allowance left; only the revocation refuses it.
@@ -504,10 +514,53 @@ class VerifierTests(VerifierCase):
         grant.refresh_from_db()
         self.assertEqual(grant.request_count, 1)
 
-        # The external credential lives on until its own expiry.
-        exp = self.now + oidc.TOKEN_SECONDS
+        # The verifier can still accept the issued token until its expiry.
+        exp = self.now + MAX_LIFETIME
         self.verify(verifier, issued, exp - 1, **self.expected(job))
         self.rejected("expired", verifier, issued, exp, **self.expected(job))
+
+    def test_cancel_from_repository_api(self):
+        self.environment()
+        attempt = self.dispatch_run()
+        claimed, scope, job, bearer = self.claim()
+        self.launch(claimed, scope)
+        verifier = self.issuer.verifier()
+        self.discover(verifier)
+        token = self.mint(bearer)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.member.post(
+                f"{self.actions_url}/runs/{attempt.run_id}/cancel",
+                json.dumps({"request_id": key()}),
+                content_type="application/json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.ask(bearer).status_code, 401)
+        self.assertEqual(ActionGrant.objects.get(job=job, kind="oidc").request_count, 1)
+        self.verify(verifier, token, self.now + MAX_LIFETIME - 1, **self.expected(job))
+        self.rejected("expired", verifier, token, self.now + MAX_LIFETIME, **self.expected(job))
+
+    def test_rerun_keeps_run_and_issues_a_different_job_identity(self):
+        self.environment()
+        attempt = self.dispatch_run()
+        verifier = self.issuer.verifier()
+        self.discover(verifier)
+        jobs = {}
+        for _ in range(2):
+            claimed, scope, job, bearer = self.claim()
+            jobs[job.matrix_key] = (job, self.mint(bearer))
+            with self.captureOnCommitCallbacks(execute=True):
+                self.drive(self.token, claimed, scope)
+            self.assertEqual(self.ask(bearer).status_code, 401)
+        self.assertEqual(self.rerun(attempt, client=self.member).status_code, 200)
+        _, _, new, bearer = self.claim()
+        old, token = jobs[new.matrix_key]
+        first = self.verify(verifier, token, self.now, **self.expected(old))
+        second = self.verify(verifier, self.mint(bearer), self.now, **self.expected(new))
+        self.assertEqual(first["run_id"], second["run_id"])
+        self.assertEqual((first["run_attempt"], second["run_attempt"]), ("1", "2"))
+        self.assertNotEqual(first["job_id"], second["job_id"])
+        with self.assertRaises(Rejected):
+            self.verify(verifier, token, self.now, **self.expected(new))
 
 
 class ReusableCallerTests(VerifierCase):

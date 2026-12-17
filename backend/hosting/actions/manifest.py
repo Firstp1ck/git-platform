@@ -246,7 +246,7 @@ CAPABILITIES = (
         "evidence": (
             "backend/hosting/tests/test_actions_m7_secrets.py, backend/hosting/tests/test_actions_m7_secret_delivery.py, "
             "backend/hosting/tests/test_actions_m7_secret_executor.py, backend/hosting/tests/test_actions_m7_oidc.py, "
-            "backend/hosting/tests/test_actions_m7_oidc_tokens.py"
+            "backend/hosting/tests/test_actions_m7_oidc_tokens.py, backend/hosting/tests/test_actions_m7_oidc_verifier.py"
         ),
         "target_milestone": "M7",
     },
