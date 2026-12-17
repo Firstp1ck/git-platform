@@ -70,6 +70,10 @@ Open **Dependency graph** to see what a job is waiting for. Select a job or reus
 
 Choose **List** for a keyboard-accessible index of all jobs and calls, including those with no dependencies. Use **Previous** and **Next** to read longer groups six at a time. Matrix cells appear under **Job rows** with their own IDs and statuses. A declared job can appear before the scheduler creates any rows for it. If a rerun starts while the [graph](#job-graph) loads, select **Refresh run** to see the new attempt.
 
+Open **Artifacts** to see the [outputs](#artifact-storage) from all attempts. Check the artifact ID, job and attempt before choosing **Verify download**. A reused job keeps its original artifact. A later attempt may use the same name for another file.
+
+The browser checks the byte count and SHA-256, then requests the list again to confirm access and the selected file’s details. Choose **Download artifact-ID** to save the verified bytes. **Dismiss** discards the temporary copy. Closing the panel, refreshing it or reaching expiry also clears that copy. **Not promotable** can mean that the filename is unsuitable for a release. If the download is available, you can still verify and save it.
+
 Under **Steps**, look for notices, warnings and errors from workflow commands and problem matchers. These annotations appear once the job publishes its results and only while its log is available. They have a separate count from ordinary outputs. File paths appear as plain text, and masked text stays masked.
 
 Use **Next** above the annotations to read the next five. A long message has its own **Next** button. If the page cannot read a step’s annotations, it flags that step and keeps the other results visible.
