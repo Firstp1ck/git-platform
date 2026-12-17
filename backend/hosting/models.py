@@ -2926,3 +2926,25 @@ class ActionCompatFailure(models.Model):
                 name="valid_action_compat_failure",
             ),
         ]
+
+
+class ActionSourceApproval(models.Model):
+    """A source owner's offer bound to an immutable consumer policy revision."""
+
+    source_repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    consumer_repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    source_owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    consumer_owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    source_visibility_version = models.PositiveBigIntegerField()
+    consumer_visibility_version = models.PositiveBigIntegerField()
+    source_mode_version = models.PositiveBigIntegerField()
+    consumer_mode_version = models.PositiveBigIntegerField()
+    source_commit = models.CharField(max_length=40)
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT)
+    offered_at = models.DateTimeField(auto_now_add=True)
+    accepted_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    revoked_from = models.ForeignKey(
+        Repository, null=True, on_delete=models.PROTECT, related_name="+"
+    )
