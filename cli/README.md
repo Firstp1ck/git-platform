@@ -1237,7 +1237,38 @@ Omitting `--checks` clears the list. Omitting
 `--queue-only` allows direct merges. You can protect up to 32 branches with
 names of at most 255 UTF-8 bytes.
 
+## Inspect YAML Actions workflows
+
+Use `gp actions` for [GitHub Actions workflows](../wiki/actions.md) in
+`.github/workflows/`. These commands only read the server. The public
+manifest shows whether execution is enabled and which features and action
+versions the installation supports. Use `--json` for the full conditions
+and evidence.
+
+```bash
+gp --anonymous actions manifest
+gp --anonymous --json actions manifest
+gp actions workflow list 7
+gp actions workflow show 7 12
+gp actions workflow history 7 12
+gp actions workflow requirements 7 --branch main
+```
+
+Repository members can list the latest policy for each workflow path.
+Replace `7` with the repository ID and `12` with a policy ID from the
+list. Each approval or disablement creates a new policy ID. `show`
+displays that exact revision, including its source commit, approval
+fingerprint and dependency pins. An enabled policy still needs an eligible
+runner pool and execution enabled on the installation.
+
+`history` lists revisions of the same path, newest first. Use the
+printed `--before` command for the next page. Repository administrators
+can use `requirements` to check the branch rule version, required jobs
+and whether those jobs must also pass in the merge queue.
+
 ## Publish a workflow
+
+The `gp workflow` commands below manage native JSON workflows.
 
 Repository members can inspect [workflows and runs](../wiki/runs.md),
 including logs. Use the owner's unrestricted account token to validate,

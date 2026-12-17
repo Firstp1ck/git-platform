@@ -4,7 +4,7 @@ Git Platform validates and records `.github/workflows/*.yml` and `.yaml` definit
 
 ## Capability manifest
 
-The host serves the same versioned capability manifest at `GET /api/v1/actions/manifest` (`schema: git-platform/actions-compatibility`, `manifest_version: m8-6`). Every runtime capability starts `unsupported` until its milestone supplies passing verification.
+Run `gp --anonymous actions manifest` or read `GET /api/v1/actions/manifest` for the installation's current manifest. The `git-platform/actions-compatibility` schema reports the manifest version, engine revision and execution switch separately. Use `gp --anonymous --json actions manifest` for the full conditions and evidence. Every runtime capability starts `unsupported` until its milestone supplies passing verification.
 
 | Capability | Status | Scope and limits | Target |
 | --- | --- | --- | --- |
@@ -27,6 +27,8 @@ The host serves the same versioned capability manifest at `GET /api/v1/actions/m
 Redistribution of third-party actions, Node runtimes, and guest images remains disabled. The four pinned actions (`actions/checkout` v4.4.0, `actions/upload-artifact` v4.6.2, `actions/download-artifact` v5.0.0, `actions/cache` v4.3.0) are MIT-licensed and recognized only for static validation and M0 trials.
 
 ## Policy and approval contract
+
+Use [`gp actions workflow`](../cli/README.md#inspect-yaml-actions-workflows) to inspect policies, their history and the jobs a branch requires. A policy ID selects one revision. The [shared examples](fixtures/actions.json) show the response fields.
 
 Only an unrestricted, active repository owner can validate, approve, or disable an Actions policy. Scoped repository tokens, collaborators, and visitors are refused.
 
