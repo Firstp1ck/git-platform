@@ -952,13 +952,18 @@ def actions_commands(commands):
             help="current secret or environment version (0 only to create a repository secret)",
         )
         parser.option(
-            "--confirm-account", type=identifier, required=True, metavar="USER",
+            "--confirm-account",
+            type=identifier,
+            required=True,
+            metavar="USER",
             help="exact username of the administrator making this change",
         )
         retryable(parser, canonical=True)
         if verb == "set":
             parser.option(
-                "--value-stdin", nargs=0, required=True,
+                "--value-stdin",
+                nargs=0,
+                required=True,
                 help="pipe 1 to 49152 UTF-8 bytes without NUL. Line endings are preserved.",
             )
         else:
@@ -2316,8 +2321,10 @@ def request(
             and not structured
         ):
             uncertain = True
-        if write and args.action.startswith("actions_secret_") and (
-            args.request_id or code == "request_id_conflict"
+        if (
+            write
+            and args.action.startswith("actions_secret_")
+            and (args.request_id or code == "request_id_conflict")
         ):
             # Refusal of a retry cannot settle the original submission.
             uncertain = True
@@ -2619,10 +2626,16 @@ def refresh_receipt(args, data, origin, token):
 def main(argv):
     token = None
     client = None
+    secret_retry = {}
     machine = "--json" in argv
     try:
         args = arguments(argv)
         machine = args.json or args.action in ("api", "schema")
+        # Failure before a retry reaches the server cannot settle the original write.
+        if args.action in ("actions_secret_set", "actions_secret_delete") and args.request_id:
+            secret_retry = dict(
+                request_id=args.request_id, uncertain=True, action=args.action, account=args.account
+            )
         if args.action == "account":
             data = gp_accounts.administer(args)
             print(json.dumps(data) if args.json else gp_tools.human(args, data))
@@ -2720,19 +2733,19 @@ def main(argv):
             error.detail,
             token=token,
             status=error.status,
-            request_id=error.request_id,
             retry_after=error.retry_after,
-            account=args.account,
+            **(secret_retry or dict(request_id=error.request_id, account=args.account)),
         )
         return error.exit_code
     except KeyboardInterrupt:
-        report(machine, "interrupted", "Interrupted.")
+        report(machine, "interrupted", "Interrupted.", **secret_retry)
         return 130
     except OSError:
         report(
             machine,
             "io_error",
             "Local I/O failed or timed out. Check files and permissions.",
+            **secret_retry,
         )
         return 3
     except (UsageError, UnicodeError) as error:
@@ -2741,6 +2754,7 @@ def main(argv):
             "usage",
             str(error),
             token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
+            **secret_retry,
         )
         return 2
     except Exception as error:

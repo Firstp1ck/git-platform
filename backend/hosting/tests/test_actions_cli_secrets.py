@@ -36,6 +36,7 @@ class SecretCommands(SecretCase):
         member=False,
         lose=False,
         revoke=False,
+        identity_denied=False,
         code=0,
         name="dEpLoY",
     ):
@@ -77,10 +78,11 @@ class SecretCommands(SecretCase):
                     raise ConnectionResetError
             return response.status_code, response.json()
 
+        stream = io.TextIOWrapper(io.BytesIO(value.encode()))
         out, err = io.StringIO(), io.StringIO()
         with (
             patch.dict(os.environ, {"GIT_PLATFORM_TOKEN": token}, clear=True),
-            patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(value.encode()))),
+            patch.object(sys, "stdin", stream),
             patch.object(gp_http, "exchange", exchange),
             patch.object(gp, "exchange", exchange),
             redirect_stdout(out),
@@ -88,7 +90,9 @@ class SecretCommands(SecretCase):
         ):
             result = gp.main(argv)
         self.assertEqual(result, code)
-        self.assertEqual(len(posts), int(verb != "list"))
+        self.assertEqual(len(posts), int(verb != "list" and not identity_denied))
+        if identity_denied:
+            self.assertEqual(stream.buffer.tell(), 0)
         output = out.getvalue() + err.getvalue()
         for needle in (self.marker, self.later, token, hashlib.sha256(value.encode()).hexdigest()):
             self.assertFalse(needle in output, "Protected command output check failed")
@@ -154,4 +158,19 @@ class SecretCommands(SecretCase):
         denied = self.command("set", **args, revoke=True, code=1)
         self.assertEqual(denied["status"], 401)
         self.assertTrue("Outcome unknown" in denied["detail"])
+        self.assertEqual(Audit.objects.filter(action__contains="secret").count(), 1)
+
+    def test_revoked_account_before_retry_cannot_settle_an_earlier_save(self):
+        request_id = key()
+        args = dict(version=0, request_id=request_id, value=self.original)
+        lost = self.command("set", **args, lose=True, code=3)
+        self.assertEqual(lost["request_id"], request_id)
+        Token.objects.filter(user__username="lab").delete()
+        refused = self.command("set", **args, identity_denied=True, code=1)
+        self.assertEqual(refused["status"], 401)
+        self.assertEqual(refused["request_id"], request_id)
+        self.assertIn("Outcome unknown", refused["detail"])
+        self.assertTrue(
+            secret_store.decrypt(self.keys(), ActionSecret.objects.get()) == self.original
+        )
         self.assertEqual(Audit.objects.filter(action__contains="secret").count(), 1)

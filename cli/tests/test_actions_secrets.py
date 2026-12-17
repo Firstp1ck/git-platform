@@ -190,6 +190,33 @@ class SecretCommands(LoopbackCase):
                 self.run_cli(retry, reply, machine=machine)
                 self.assertEqual(self.server.calls[-1][-1]["request_id"], request_id)
 
+    def test_identity_refusal_before_replay_leaves_the_original_outcome_unknown(self):
+        request_id = str(uuid.uuid4())
+        for machine in (True, False):
+            for operation in (SET, DELETE):
+                for scope in ([], ENV):
+                    args = [*operation, "7", *scope]
+                    failure = dict(code="invalid_credentials", detail=self.marker)
+                    _, first = self.run_cli(
+                        args, failure, status=401, machine=machine, identity=None, code=1, calls=1
+                    )
+                    self.assertNotIn("Outcome unknown", first)
+                    _, retry = self.run_cli(
+                        [*args, "--request-id", request_id],
+                        failure,
+                        status=401,
+                        machine=machine,
+                        identity=None,
+                        code=1,
+                        calls=1,
+                    )
+                    self.assertEqual(self.server.calls[0][:2], ("GET", "/api/v1/account/identity"))
+                    self.assertIn("Outcome unknown", retry)
+                    self.assertIn("--request-id " + request_id, retry)
+                    self.assertEqual("original bytes" in retry, operation == SET)
+                    if machine:
+                        self.assertEqual(json.loads(retry)["request_id"], request_id)
+
     def test_protected_input_boundaries(self):
         for raw in (b"", b"\xff", b"x\0y", b"x" * 49153):
             self.run_cli([*SET, "0"], raw=raw, code=2, calls=1)
