@@ -2024,5 +2024,15 @@
         "promotable": true
       }
     ]
+  },
+  "artifact_promote_request": {
+    "release_id": "17",
+    "filename": "dist",
+    "sha256": "44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66",
+    "visibility": "private",
+    "request_id": "bc572303-2426-48a2-a9f8-0d08581db19f"
+  },
+  "artifact_promoted": {
+    "id": 91
   }
 }

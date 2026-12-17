@@ -1,10 +1,9 @@
 """YAML Actions manifest, workflow policies and required jobs, owner validation and writes,
-manual dispatch, read-only run inspection and run cancel and rerun requests.
+manual dispatch, run inspection and control, and artifact promotion.
 
-Reads, `validate`, the receipt-protected writes (`approve`, `disable`, `require`, `dispatch`,
-`run cancel` and `run rerun`) never fall back to native `gp workflow` automation or its dispatch
-tokens. Response checks follow backend/hosting/actions/{manifest,definitions,validator,views,
-requirements}.py and the Node helper tests/actions/validation/preview.mjs exactly.
+Actions commands never fall back to native `gp workflow` automation or its dispatch tokens.
+Response checks follow backend/hosting/actions/{manifest,definitions,validator,views,
+requirements,promotion}.py and the Node helper tests/actions/validation/preview.mjs.
 """
 
 import json
@@ -141,6 +140,9 @@ def endpoint(args):
     match args.action:
         case "actions_artifact_list" | "actions_artifact_download":
             return f"{root}/runs/{args.run}/artifacts", None
+        case "actions_artifact_promote":
+            path = f"{root}/runs/{args.run}/artifacts/{args.file_id}/promote"
+            return path, gp_actions_artifacts.promotion_body(args)
         case "actions_list":
             return root, None
         case "actions_show":
@@ -677,6 +679,8 @@ def validate(args, data):
         match args.action:
             case "actions_artifact_list" | "actions_artifact_download":
                 return gp_actions_artifacts.listing(data)
+            case "actions_artifact_promote":
+                return data.keys() == {"id"} and positive(data["id"])
             case "actions_manifest":
                 return manifest(data)
             case "actions_list":
@@ -729,6 +733,8 @@ def validate(args, data):
 def problem_hint(args, status, code):
     """Extra terminal guidance for a refused Actions request."""
     workflow = command(args, "actions workflow")
+    if args.action == "actions_artifact_promote":
+        return gp_actions_artifacts.promotion_hint(args, status, code)
     if args.action.startswith("actions_artifact_"):
         return gp_actions_artifacts.hint(args, status)
     unsupported = ("actions_manifest", "actions_list", "actions_requirements")
@@ -925,6 +931,8 @@ def warning(args):
             f"Replace the required Actions jobs for {target} with {count}, queue checks {queue}."
             f" {expected}"
         )
+    if args.action == "actions_artifact_promote":
+        return gp_actions_artifacts.promotion_warning(args)
     if args.action in CONTROL:
         return gp_actions_control.warning(args)
     if args.action == "actions_dispatch":
@@ -1219,6 +1227,11 @@ def written_block(args, data):
 
 def human(args, data):
     match args.action:
+        case "actions_artifact_promote":
+            return (
+                f"Promotion receipt for artifact {args.file_id} in run {args.run},"
+                f" repository {args.id}: release {args.release}, asset {data['id']} ({args.filename})."
+            )
         case "actions_artifact_list":
             return "\n".join(map(gp_actions_artifacts.summary, data["items"])) or "No artifacts."
         case "actions_artifact_download":
