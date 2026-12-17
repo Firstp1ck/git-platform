@@ -212,7 +212,9 @@ CAPABILITIES = (
             "and kept if it is HTTPS (or loopback HTTP). Environment expressions are not supported. "
             "Administrators can select an operator destination without an extension manifest. "
             "After job success, an operator command rechecks approval and sends the signed "
-            "deployment.requested request. Later jobs wait for delivery to stop or for the "
+            "deployment.requested request. A destination can also require a 60-second deployment "
+            "proof signed by the installation for that job and request. "
+            "Later jobs wait for delivery to stop or for the "
             "receiver to accept or reject the request. An uncertain outcome holds the environment "
             "until a signed query of the receiver's ledger settles it; a 404 from the ledger sends "
             "the same request again after the same checks, up to 4 attempts. After the last "
@@ -222,7 +224,8 @@ CAPABILITIES = (
         "evidence": (
             "backend/hosting/tests/test_actions_m7_environments.py, backend/hosting/tests/test_actions_m7_deployments.py, "
             "backend/hosting/tests/test_actions_m7_deployment_requests.py, "
-            "backend/hosting/tests/test_actions_m7_deployment_reconciliation.py"
+            "backend/hosting/tests/test_actions_m7_deployment_reconciliation.py, "
+            "backend/hosting/tests/test_actions_m7_deployment_receiver.py"
         ),
         "target_milestone": "M7",
     },

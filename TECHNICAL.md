@@ -419,6 +419,17 @@ If the missed count increases, reconcile the receiver against the host.
 Removing a subscription stops waiting work. A transmission already in
 progress can still arrive.
 
+## Verify delayed Actions deployments
+
+The deployment worker uses `deliver_deployments` and the environment's
+pinned destination. To require signed job provenance, follow the
+[deployment proof setup](wiki/actions.md#verify-a-deployment-after-the-job-finishes)
+before enabling delivery. The receiver needs the public keys, the
+installation's issuer and its own exact HTTPS URL. Only the delivery
+worker needs the private deployment signing keys. Keep the transport
+HMAC enabled. A signed ledger query can settle a lost reply even when
+the worker cannot read its deployment signing keys.
+
 ## Ask a review agent
 
 Review agents start disabled. To offer a signed-in tool and a direct

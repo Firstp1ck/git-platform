@@ -213,7 +213,7 @@ To rotate keys:
 
 ### Job identity tokens
 
-The installation is an OpenID Connect issuer, so a cloud provider or a deployment receiver can trust a job by its signed identity instead of a stored secret.
+The installation is an OpenID Connect issuer. A cloud provider can verify a running job's signed identity. For delivery after a job finishes, use a separate [deployment proof](#verify-a-deployment-after-the-job-finishes).
 
 - The issuer is `{GIT_PLATFORM_HTTPS_ORIGIN}/_actions/oidc`. Without an HTTPS origin, the issuer routes answer `503 actions_oidc_unconfigured`. The issuer never claims to be GitHub, so a verifier must be configured to trust this installation explicitly.
 - `GET /_actions/oidc/.well-known/openid-configuration` returns the discovery document and `GET /_actions/oidc/jwks` the public signing keys. Both are public, and both answer `503 actions_oidc_key_file` while the key file is missing or unusable, so discovery never names an issuer whose keys cannot be fetched.
@@ -300,6 +300,41 @@ Use a disposable receiver for testing. If the receiver acts but its reply is los
 - Until a request is accepted, rejected or stopped, later jobs naming the environment wait, matched by name case-insensitively, also after the environment is deleted and created again. A job that a runner had already claimed when an earlier request appeared fails before it starts, with `environment_receiver_unresolved`. Its approval is not marked invalid, and a rerun waits behind the open request like a new job. The hold does not count against the wait for a runner. The overall run deadline still applies.
 - Members see the request on `GET .../actions/deployments/{deployment_id}` as `request`: the receiver's name, `state`, stop `reason`, `attempt_count` and `attempt_limit`, `resolvable`, an administrator's `resolution`, and each attempt with its send `outcome` and `http_status` and the receiver's latest ledger answer (`check_outcome`, `check_status`, `checked_at` and the number of `checks`). Only the latest answer per attempt is kept. The listing adds `receiver_state`. The status history gains `pending` when the request is written and `success`, `failure` or `error` when it is accepted, rejected or stopped. The destination's address, path and key are never shown.
 - Database triggers preserve the request body, attempt history and any resolution. Requests have no listing of their own; each one appears on its deployment.
+
+#### Verify a deployment after the job finishes
+
+Delivery can happen hours after the job releases its credentials. A deployment proof tells the receiver which job succeeded and that the installation authorized this specific POST at the time of signing. It carries no permission to act as the job. A policy change after signing cannot recall a proof that is already in transit.
+
+To opt in, set `GIT_PLATFORM_ACTIONS_DEPLOYMENT_KEYS` on the delivery worker to an absolute path outside the data directory. Set `GIT_PLATFORM_HTTPS_ORIGIN` to the installation's HTTPS origin. Use a private directory owned by the service account and a key file with mode `0600`. Back up the file separately from the data directory and the OIDC keys. Never reuse an OIDC signing key.
+
+If the delivery worker also has `GIT_PLATFORM_ACTIONS_OIDC_KEYS` set, it must be able to read that file. Signing and public key export stop if the worker cannot check the two files or finds a shared key, even under different IDs. Both rotation commands refuse to modify a file configured for both purposes. With separate files, you can rotate out a shared key. If the services have separate configurations, compare their public key thumbprints before activation. The OIDC issuer needs no access to the deployment keys.
+
+Run these commands from `backend/` as the service account. The first key becomes active immediately.
+
+```bash
+python manage.py actions_deployment_keys add deploy-1
+python manage.py actions_deployment_keys status
+python manage.py actions_deployment_keys jwks
+```
+
+Give the receiver the public key set from `jwks` through a trusted channel. Pin the issuer, receiver URL, permitted repository IDs, workflow paths, source revisions and environments there. Ignore key URLs supplied by a request. To rotate keys, use the same command with these arguments.
+
+1. Run `add deploy-2` and distribute the updated `jwks` to every receiver.
+2. Once all receivers trust both public keys, run `activate deploy-2`.
+3. Keep the first public key available until its last proof expires. Run `remove deploy-1` and distribute the updated `jwks` again.
+
+Settle pending deliveries before changing the destination. Add `"deployment_proof": true` to its entry in `GIT_PLATFORM_DESTINATIONS`, advance its generation and save the environment with that receiver again. This changes the destination revision, including for subscriptions that share the destination. A dedicated destination avoids changing those subscriptions. Omitting the field keeps existing HMAC-only delivery. Configure both ends to require proofs before enabling delivery. Missing keys or a signing failure must never cause a fallback to HMAC alone.
+
+For a deployment POST, check the following before acting.
+
+1. Require the existing [HMAC and timestamp](integrations.md#delivering-an-event) and one `X-GP-Deployment-Proof` header. Verify the compact JWT with the trusted deployment public key selected by `kid`. Require `alg=RS256` and `typ=gp-deployment+jwt`. Reject malformed or duplicate fields and unknown keys.
+2. Require `iss` to equal the configured origin followed by `/_actions/deployments` and `aud` to equal the destination HTTPS URL including the path. Require a nonempty proof ID (`jti`) and integer Unix seconds with `iat == nbf <= now < exp` and `exp == iat + 60`.
+3. Match `method` and `path` to the received POST. Compare `body_sha256` with the lowercase SHA-256 hex digest of the received bytes before parsing or reformatting JSON. Match `deployment_id` to both the body and `X-GP-Delivery`. Check `repository_id`, `run_id`, `attempt`, `job`, `commit` and `environment` against the body. Enforce the receiver's policy on these values and on `workflow` and `job_workflow`, the caller and executing workflow paths. The integer `job_id` identifies the exact job row, including a single matrix cell.
+4. Durably reserve the pair `(iss, deployment_id)` with the body digest before acting. For the same digest, return the recorded outcome without repeating the effect. Reject a different digest for that pair. If the outcome is still uncertain, return a temporary error and keep the reservation. Use 404 on a ledger query only when the receiver knows that no effect took place.
+
+A ledger GET remains a signed, empty, read-only request. It requires no deployment proof. After a confirmed absence the sender repeats its authorization checks, signs a new proof and sends the original request bytes. The deployment ID stays fixed. Returning the saved result for a duplicate must remain safe even when the proof ID changes. The [local receiver test](../backend/hosting/tests/test_actions_m7_deployment_receiver.py) exercises this sequence with a disposable TLS endpoint.
+
+When signing fails, `deliver_deployments` continues serving other environments and exits with an error and delivery counts. The affected request keeps its place without spending an attempt. Correct the configuration and run the command again. If the previous POST had an uncertain outcome, the worker checks the ledger again before resending.
 
 ### Required Actions jobs
 
