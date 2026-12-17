@@ -1,0 +1,49 @@
+.action-log {
+  overflow-wrap: anywhere;
+}
+.action-log form {
+  align-items: end;
+}
+.action-log label:first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.action-log textarea {
+  min-height: 2.75rem;
+  font-family: var(--mono);
+}
+.action-log ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.action-log li {
+  display: grid;
+  grid-template-columns: 6rem 10rem minmax(0, 1fr);
+  gap: 4px 10px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--edge);
+}
+.action-log li > span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.action-log .matched {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--selected-edge);
+}
+.action-log .matched strong {
+  color: var(--ink);
+}
+.action-log code {
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+@media (max-width: 760px) {
+  .action-log li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .action-log li > div {
+    grid-column: 1/-1;
+  }
+}

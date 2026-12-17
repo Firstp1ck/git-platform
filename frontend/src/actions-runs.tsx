@@ -325,6 +325,7 @@ function Summary({ item, root }: { item: Run; root: string }) {
 
 function Jobs({ item, latest, api }: { item: Run; latest: Attempt; api: string }) {
   const { generation, checking } = useContext(Access);
+  const [params] = useSearchParams();
   const waiting = waitingForReview(latest).length > 0;
   // A review list is read only for a job that waits on one, and is keyed to this attempt.
   const reviews = useRead(
@@ -351,7 +352,12 @@ function Jobs({ item, latest, api }: { item: Run; latest: Attempt; api: string }
       ) : (
         <ol className="action-jobs" aria-labelledby="action-run-jobs">
           {latest.jobs.map((job) => (
-            <JobRow key={job.id} job={job} lookup={lookup} />
+            <JobRow
+              key={job.id}
+              job={job}
+              lookup={lookup}
+              logPath={api + "/jobs/" + job.id + "/logs" + suffix(cursor(params))}
+            />
           ))}
         </ol>
       )}
@@ -365,7 +371,7 @@ type ReviewLookup =
   | { kind: "error"; error: Failure; retry: () => void }
   | { kind: "listed"; items: Map<number, Review[]> };
 
-function JobRow({ job, lookup }: { job: Job; lookup: ReviewLookup }) {
+function JobRow({ job, lookup, logPath }: { job: Job; lookup: ReviewLookup; logPath: string }) {
   const heading = "action-job-" + job.id;
   const duration = elapsed(job.started_at, job.finished_at);
   const pending = job.status === "waiting" && job.reason === "environment_pending";
@@ -448,6 +454,14 @@ function JobRow({ job, lookup }: { job: Job; lookup: ReviewLookup }) {
         )}
         <dt>Logs</dt>
         <dd>
+          {job.logs_available && (
+            <>
+              <Link to={logPath}>
+                View log<span className="sr"> for job {job.id}</span>
+              </Link>
+              {" · "}
+            </>
+          )}
           {job.logs_available ? (
             job.log_expires_at ? (
               <>
