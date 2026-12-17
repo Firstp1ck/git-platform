@@ -1722,6 +1722,8 @@ Use the existing Actions POST endpoints and one request UUID per confirmed opera
 
 Test writer and reader access, exact bodies, refusals, recovery, late replies, keyboard use and narrow layouts. Verify with a disposable server that replaying a cancellation after a rerun leaves the new attempt active and retrying a rerun creates no duplicate attempt. Keep the existing API, CLI and native run controls unchanged.
 
+**M9p baseline, 17 December 2026.** Headless Chromium opened the run detail as a non-owner writer and found no cancellation or rerun controls. Using that browser session against a disposable server, the writer cancelled the first attempt and reran failed and cancelled jobs. Replaying the first cancellation returned the original receipt and left the second attempt waiting. After cancelling that attempt, the writer selected `build`. Replaying this rerun returned the same receipt for attempt three. The skipped `lint` job retained its original source, the original actor and requesting writer remained distinct, and no job was claimed.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
