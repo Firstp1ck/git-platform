@@ -914,6 +914,30 @@ def actions_commands(commands):
         "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
     )
     retryable(dispatch, canonical=True)
+    variables = actions.add_parser("variable").add_subparsers(required=True)
+    for verb in ("list", "show", "set", "delete"):
+        parser = command(variables, verb, "actions_variable_" + verb)
+        parser.option("--environment", metavar="ENV", help="use this environment's variables")
+        if verb != "list":
+            parser.add_argument("name", metavar="NAME")
+        if verb in ("set", "delete"):
+            parser.option(
+                "--version",
+                required=True,
+                metavar="V",
+                help="current variable or environment version (0 only to create a repository variable)",
+            )
+            retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option(
+                "--file",
+                required=True,
+                metavar="PATH",
+                help="1 to 49152 bytes of UTF-8 configuration visible to members. Never use secrets.",
+            )
+            parser.option("--sha256", metavar="HEX", help="original file digest, required on retry")
+        if verb == "delete":
+            parser.option("--confirm", nargs=0, required=True, help="confirm variable deletion")
     caches = actions.add_parser("cache").add_subparsers(required=True)
     paged(command(caches, "list", "actions_cache_list"))
     command(caches, "usage", "actions_cache_usage")
@@ -1439,6 +1463,13 @@ def arguments(argv):
     try:
         args = root.parse_args(argv)
     except UsageError:
+        if selected == "actions" and any(
+            tuple(argv[i : i + 2]) == ("actions", "variable") for i in range(len(argv))
+        ):
+            # argparse can quote a value supplied by mistake.
+            raise UsageError(
+                "Invalid variable arguments. Use --file for set and --confirm for delete. See gp actions variable --help."
+            ) from None
         if selected == "mirror":
             raise UsageError("Invalid mirror arguments. See gp mirror --help.") from None
         if selected == "space":
@@ -2014,6 +2045,8 @@ def report(
             detail += " Keep the original definition bytes, name and version."
         elif action == "space_upload":
             detail += " Keep the original bytes, filename, space and version."
+        elif action == "actions_variable_set":
+            detail += " Keep the original file bytes."
         elif action == "actions_dispatch":
             detail += " Keep the original inputs file bytes." + DISPATCH_RETRY
         else:
@@ -2046,6 +2079,8 @@ def report(
             )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
+    if uncertain and action in ("actions_variable_set", "actions_variable_delete"):
+        detail += gp_actions.variables.RETRY
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
         detail += " Check Account or gp repo pending-forks with an account token."
         if action == "fork" and status == 413:
@@ -2156,6 +2191,9 @@ def request(
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if args.action.startswith("actions_variable_"):
+            code, detail = gp_actions.variables.problem(status, code)
+            structured = structured and code != "http_error"
         if space:
             code, detail = gp_spaces.problem(status, code)
         if mirror:
@@ -2443,7 +2481,7 @@ def announce_write(args, request_id):
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
     elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
-        args.action == "actions_dispatch" and args.sha256
+        args.action in ("actions_dispatch", "actions_variable_set") and args.sha256
     ):
         notice["sha256"] = args.sha256
     if warning:
@@ -2456,7 +2494,7 @@ def announce_write(args, request_id):
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
         elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
-            args.action == "actions_dispatch" and args.sha256
+            args.action in ("actions_dispatch", "actions_variable_set") and args.sha256
         ):
             print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
@@ -2598,7 +2636,12 @@ def main(argv):
             gp_spaces.authorize(args, client)
         elif args.account and token and args.action not in DOWNLOADS and client.identity is None:
             client.verify()
-        if args.action in ("actions_cache_list", "actions_cache_usage"):
+        if args.action in (
+            "actions_cache_list",
+            "actions_cache_usage",
+            "actions_variable_list",
+            "actions_variable_show",
+        ):
             # A disconnected GET on the identity socket would be retried automatically.
             client.close()
         if (
