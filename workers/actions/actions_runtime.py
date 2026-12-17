@@ -24,6 +24,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+LFS_ROUTE = re.compile(r"/_actions/sources/[1-9][0-9]{0,18}/snapshot\.git/info/lfs/objects/(batch|[0-9a-f]{64})")
+MAX_LFS_BATCH_BYTES = 1024**2
 MAX_SOURCE_REPLY_BYTES = 64 * 1024 * 1024
 # Jobs mint these after the worker receives its initial set of masks.
 SOURCE_TOKEN_RE = re.compile(r"gpsrc1_[0-9a-f]{96}")
@@ -632,6 +634,43 @@ def load_action_metadata(action_dir):
     raise ValueError(f"actions_missing_metadata: {action_dir}")
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
+def _local_lfs_batch(data, path, origin, local):
+    # Accept only our control plane's download and unavailable-object shapes.
+    # Exact comparison also excludes URL credentials, escapes, queries and fragments.
+    # Match the server's configured HTTPS origin while keeping the supplied href exact.
+    parsed = urlsplit(origin)
+    if parsed.scheme == "https":
+        origin = parsed._replace(netloc=parsed.netloc.lower().removesuffix(":443")).geturl()
+    payload = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if not isinstance(payload, dict) or payload.keys() != {"transfer", "objects"}:
+        raise ValueError
+    objects = payload["objects"]
+    if payload["transfer"] != "basic" or not isinstance(objects, list) or not 1 <= len(objects) <= 100:
+        raise ValueError
+    for item in objects:
+        if not isinstance(item, dict) or not {"oid", "size"} <= item.keys():
+            raise ValueError
+        oid, size = item["oid"], item["size"]
+        if not isinstance(oid, str) or not re.fullmatch("[0-9a-f]{64}", oid) or type(size) is not int or size < 0:
+            raise ValueError
+        if item.keys() == {"oid", "size", "error"}:
+            if item["error"] != {"code": 404, "message": "Object unavailable."}:
+                raise ValueError
+            continue
+        target = path.removesuffix("batch") + oid
+        if item.keys() != {"oid", "size", "actions"} or item["actions"] != {"download": {"href": origin + target}}:
+            raise ValueError
+        item["actions"]["download"]["href"] = local + target
+    return json.dumps(payload).encode()
+
+
 class JobEgressGateway:
     """Loopback HTTP proxy allowing ONLY the control plane's `/_actions/*` and `/twirp/*` paths and blocking
     GitHub/external hosts."""
@@ -718,6 +757,17 @@ class JobEgressGateway:
                     forward_url = gateway.control_plane_url + target
 
                 own_origin = "http://" + getattr(gateway, "listen_netloc", "")
+                path = unquote(u.path)
+                if lfs := LFS_ROUTE.fullmatch(path):
+                    self.connection.settimeout(30)
+                    limit = MAX_LFS_BATCH_BYTES if lfs[1] == "batch" else 0
+                    length_text = self.headers.get("Content-Length") or "0"
+                    if (
+                        path != u.path or not re.fullmatch("[0-9]{1,10}", length_text)
+                        or int(length_text) > limit or "Transfer-Encoding" in self.headers
+                        or len(self.headers.get_all("Content-Length", [])) > 1
+                    ):
+                        return self._source_error()
                 length = int(self.headers.get("Content-Length") or 0)
                 req_body = self.rfile.read(length) if length > 0 else None
                 fwd_headers = {}
@@ -725,7 +775,6 @@ class JobEgressGateway:
                 for h in ("Authorization", "Content-Type", "Accept", "Git-Protocol", "Content-Encoding", "Range"):
                     if h in self.headers:
                         fwd_headers[h] = self.headers[h]
-                path = unquote(u.path)
                 if path.startswith("/_actions/sources/") or posixpath.normpath(path).startswith("/_actions/sources/"):
                     self._source_request(u, req_body, fwd_headers)
                     return
@@ -758,21 +807,41 @@ class JobEgressGateway:
                         with client.getresponse() as response:
                             if 300 <= response.status < 400:
                                 return self._source_error()
-                            data = response.read(MAX_SOURCE_REPLY_BYTES + 1)
-                            if len(data) > MAX_SOURCE_REPLY_BYTES or response.length:
+                            lfs = LFS_ROUTE.fullmatch(target.path)
+                            batch = lfs and lfs[1] == "batch"
+                            limit = MAX_LFS_BATCH_BYTES if batch else MAX_SOURCE_REPLY_BYTES
+                            if lfs and ("Location" in response.headers or "Link" in response.headers):
                                 return self._source_error()
+                            data = response.read(limit + 1)
+                            if len(data) > limit or response.length:
+                                return self._source_error()
+                            if batch:
+                                if response.status == 200:
+                                    data = _local_lfs_batch(
+                                        data, target.path, gateway.control_plane_url, "http://" + gateway.listen_netloc
+                                    )
+                                elif response.status < 400:
+                                    return self._source_error()
+                                else:
+                                    error = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+                                    if not isinstance(error, dict) or error.keys() != {"code", "detail"}:
+                                        return self._source_error()
+                                    data = b'{"message":"Source request refused."}'
                             self._reply(
-                                response.status, data, response.getheaders(), response.headers.get("Content-Length")
+                                response.status, data, response.getheaders(), response.headers.get("Content-Length"),
+                                no_store=bool(lfs),
                             )
-                except (HTTPException, OSError, ValueError):
+                except (HTTPException, OSError, ValueError, RecursionError):
                     self._source_error()
 
             def _source_error(self):
                 self._local(502, {"code": "gateway_error", "message": "Source request failed."})
 
-            def _reply(self, status, data, headers, upstream_length):
+            def _reply(self, status, data, headers, upstream_length, *, no_store=False):
                 """Relay a response; for HEAD, keep the upstream Content-Length and send no body."""
                 self.send_response(status)
+                if no_store:
+                    self.send_header("Cache-Control", "no-store")
                 own_origin = "http://" + getattr(gateway, "listen_netloc", "")
                 for k, v in headers:
                     if k.lower() in RELAYED_HEADERS:
