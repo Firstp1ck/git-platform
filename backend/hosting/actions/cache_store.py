@@ -108,7 +108,7 @@ def _unlink(target):
         pass
 
 
-def _held(entries):
+def usage(entries):
     """Live entries and the bytes they hold: finalized entries at their size, open ones at the
     entry limit."""
     row = entries.filter(state__in=LIVE).aggregate(
@@ -116,14 +116,21 @@ def _held(entries):
         stored=Sum("size", filter=Q(state="finalized"), default=0),
         open=Count("pk", filter=Q(state="open")),
     )
-    return row["count"], row["stored"] + row["open"] * entry_limit()
+    return {
+        "stored_count": row["count"] - row["open"],
+        "stored_bytes": row["stored"],
+        "reserved_count": row["open"],
+        "reserved_bytes": row["open"] * entry_limit(),
+    }
 
 
 def _make_room(entries, budget, max_count, now):
     """Evict the least recently used finalized entries among `entries`, skipping leased ones, until
     one more open entry fits. Runs inside the caller's write transaction. Returns the evicted
     entries, whose files the caller removes after commit; raises Refused if they cannot make room."""
-    count, held = _held(entries)
+    totals = usage(entries)
+    count = totals["stored_count"] + totals["reserved_count"]
+    held = totals["stored_bytes"] + totals["reserved_bytes"]
 
     def fits():
         return held + entry_limit() <= budget and (max_count is None or count + 1 <= max_count)
@@ -353,14 +360,24 @@ def _remove_files(entry):
         pass
 
 
-def _close(entry, from_state, to_state, now, **still):
+def _close(entry, from_state, to_state, now, *, defer_cleanup=False, **still):
     with transaction.atomic():
         closed = (
             CacheEntry.objects.filter(pk=entry.pk, state=from_state, **still).update(state=to_state, closed_at=now)
         )
     if closed:
-        _remove_files(entry)
+        if defer_cleanup:
+            transaction.on_commit(lambda: _remove_files(entry))
+        else:
+            _remove_files(entry)
     return bool(closed)
+
+
+def evict_unleased(entry, now):
+    """Evict inside the administrator's write transaction, preserving the file on rollback."""
+    return _close(
+        entry, "finalized", "evicted", now, defer_cleanup=True, used_at__lte=now - LEASE
+    )
 
 
 def evict(entry, *, now=None, idle_before=None):
