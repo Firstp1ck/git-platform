@@ -1817,6 +1817,16 @@ Test a reader, a public visitor, revoked access during the read, same-size corru
 
 **M9u baseline, 17 December 2026.** On `53e3d9f`, a disposable repository member listed two artifacts from the same passing run. The successful build’s `dist` was promotable and the failed probe’s `log` was not. Both content requests returned 404. Neither request changed any rows.
 
+### M9v design for item 49, listing and downloading Actions artifacts with gp
+
+Members need to identify the exact build output they want, even when a rerun produced another artifact with the same name. Use `gp actions artifact list ID RUN` to show each artifact’s ID, name, producing attempt, job and status, byte count, SHA-256, expiry and promotion eligibility. A job’s result and the artifact’s suitability for release are separate facts. A filename that cannot be published can still be downloaded. Preserve the API’s ordering and escape terminal text. Validate the complete response, including unique IDs, before printing anything.
+
+Use `gp actions artifact download ID RUN ARTIFACT --output PATH`. Fetch the list once and take the exact ID’s size and digest. Refuse missing or expired rows and never substitute by name. For a live entry, let the content endpoint decide whether it is downloadable. Verify the body against both the headers and the listing before publishing it with the existing private, exclusive file writer. An explicit destination keeps names from the workflow out of local paths. Never execute, extract, overwrite or write to stdout. With `--json`, return the whole list or the verified item’s metadata.
+
+Keep native workflow and job-token routes separate. Apply the existing account verification and credential restrictions. No write, generated request ID, automatic retry or fallback. Test real responses with reused and failed jobs and an artifact name outside the release filename rules. Exercise wrong IDs, corrupt contents and headers, destination conflicts, access loss, expired responses and servers without the download route. Verify failures leave no files behind.
+
+**M9v baseline, 17 December 2026.** At `35e3c56`, a reader’s list included a reused build and two artifacts named `log` from different attempts. Both proposed commands exited with usage status 2 before making a request or creating a file.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
