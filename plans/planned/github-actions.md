@@ -1758,6 +1758,8 @@ Wait for confirmed membership. Discard private details on denial, scope change o
 
 Test real response shapes, including missing jobs, policy changes, matrix failures, pending events, different PR and candidate outcomes, mismatched snapshots, late replies, refresh, denial and visitor access. Check keyboard navigation, long labels and 320px light and dark layouts. Compare the rendered results with a disposable repository's API before and during queue testing. Verify inspection causes no writes. The dependency graph remains separate.
 
+**M9r baseline, 17 December 2026.** Headless Chromium opened the Merge tab as a writer on a disposable Django repository. The required job was initially missing. After both pull request matrix cells passed, the queue candidate waited for its event, then failed its second cell. The member API reported each state. The previous page displayed native runner checks and made no request for the required Actions jobs. Browsing left the review, rule results, runs, attempts, jobs, receipts, queue candidate and target branch unchanged.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
