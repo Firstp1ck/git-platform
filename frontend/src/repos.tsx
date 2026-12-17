@@ -45,6 +45,7 @@ import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { ActionsList, ActionPolicyPage } from "./actions";
 import { ActionVariables } from "./actions-variables";
+import { ActionEnvironments } from "./actions-environments";
 import { ActionSecrets } from "./actions-secrets";
 import { ActionCaches } from "./actions-caches";
 import { ActionPromotePage } from "./actions-promote";
@@ -546,6 +547,10 @@ function Workspace({
         <Route
           path="actions/secrets"
           element={<ActionSecrets repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/environments"
+          element={<ActionEnvironments repo={current} allowed={privateAccess} />}
         />
         <Route
           path="actions/variables"
