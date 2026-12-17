@@ -24,6 +24,7 @@ import {
 } from "./action-runs";
 import { StepAnnotations } from "./actions-annotations";
 import { RunControl } from "./actions-run-control";
+import { DependencyGraph } from "./actions-graph";
 import { Refresh } from "./actions";
 import { cursor, signIn } from "./routes";
 import { CopyValue, Loading, Missing, Pages, Person, Problem, Timestamp } from "./ui";
@@ -233,6 +234,13 @@ function RunDetail({ id, repo }: { id: string; repo: Repo }) {
         <RunControl
           key={user}
           user={user}
+          api={api}
+          item={result.error || result.refreshing ? undefined : item}
+        />
+      )}
+      {user && repo.role !== "visitor" && (
+        <DependencyGraph
+          key={"graph:" + user}
           api={api}
           item={result.error || result.refreshing ? undefined : item}
         />
