@@ -34,7 +34,7 @@ def _run_rows(run):
     )
 
 
-def _eligible_ids(run, repo):
+def _eligible_ids(run, repo, *, now=None):
     """Live outputs eligible for member download, before release filename checks."""
     latest = _latest(run)
     if latest is None or latest.status != "succeeded" or grants.untrusted_run(run):
@@ -53,7 +53,7 @@ def _eligible_ids(run, repo):
             reservation__job__attempt__visibility_version=visibility,
             reservation__job__attempt__mode_version=mode,
             purged=False,
-            expires_at__gt=timezone.now(),
+            expires_at__gt=now if now is not None else timezone.now(),
         )
         .order_by("-reservation__job__attempt__attempt_number", "-pk")
         .values_list("pk", "filename")
@@ -66,7 +66,7 @@ def _eligible_ids(run, repo):
     return eligible
 
 
-def _serialize(row, eligible):
+def _serialize(row, eligible, now):
     job = row.reservation.job
     return {
         "id": row.pk,
@@ -77,7 +77,7 @@ def _serialize(row, eligible):
         "job": job.job_id,
         "job_status": job.status,
         "expires_at": row.expires_at,
-        "expired": row.purged or row.expires_at <= timezone.now(),
+        "expired": row.purged or row.expires_at <= now,
         "promotable": row.pk in eligible and files.valid_filename(row.filename),
     }
 
@@ -85,9 +85,10 @@ def _serialize(row, eligible):
 def listing(repo, run_id):
     """Every Actions artifact of the run, newest attempt first, with its promotion eligibility."""
     run = lookup_run(repo, run_id)
-    eligible = _eligible_ids(run, repo)
+    now = timezone.now()
+    eligible = _eligible_ids(run, repo, now=now)
     rows = _run_rows(run).order_by("-reservation__job__attempt__attempt_number", "-pk")
-    return {"items": [_serialize(row, eligible) for row in rows]}
+    return {"items": [_serialize(row, eligible, now) for row in rows]}
 
 
 def download(actor, repo, run_id, artifact_id):

@@ -129,6 +129,16 @@ class PromotionTests(ArtifactRpcHelpers, m5.M5Helpers, LandingCase):
         self.assertFalse(self.listing(run)["dist@1"]["promotable"])
         self.error(self.promote(run, dist, release, visibility="public")[0], 409, "artifact_not_promotable")
 
+    def test_listing_evaluates_expiry_and_promotion_at_the_same_instant(self):
+        run, dist, _log = self.produce()
+        expires = RunArtifact.objects.get(pk=dist).expires_at
+        with patch("hosting.actions.promotion.timezone") as clock:
+            clock.now.side_effect = itertools.chain([timezone.now()], itertools.repeat(expires))
+            before = self.listing(run)["dist@1"]
+            after = self.listing(run)["dist@1"]
+        self.assertEqual((before["expired"], before["promotable"]), (False, True))
+        self.assertEqual((after["expired"], after["promotable"]), (True, False))
+
     def test_a_rerun_keeps_reused_output_promotable_and_retires_the_failed_one(self):
         run, dist, old_log = self.produce()
         resp = self.owner.post(
