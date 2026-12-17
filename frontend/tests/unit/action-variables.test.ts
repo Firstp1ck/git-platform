@@ -43,6 +43,8 @@ test("path segments and exact UTF-8 limits", () => {
 test("metadata rejects duplicates, values, invalid revisions, impossible dates and mixed scopes", () => {
   const repo = variableList(null);
   expect(repo.parse({ items: [] }).items).toEqual([]);
+  const later = { ...item, version: 10_000_000_000 };
+  expect(repo.parse({ items: [later] }).items).toEqual([later]);
   for (const invalid of [
     { items: [item, item] },
     { items: [item, { ...item, name: "ALPHA" }] },
@@ -53,7 +55,7 @@ test("metadata rejects duplicates, values, invalid revisions, impossible dates a
     expect(repo.safeParse(invalid).success).toBe(false);
   for (const patch of [
     { version: 0 },
-    { version: 1e10 },
+    { version: Number.MAX_SAFE_INTEGER + 1 },
     { version: true },
     { size: 0 },
     { size: 49153 },

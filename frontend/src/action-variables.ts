@@ -33,7 +33,10 @@ const fields = {
         Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 19) === s.slice(0, 19),
     ),
 };
-const metadata = z.strictObject({ ...fields, version: id.max(9999999999) });
+const metadata = z.strictObject({ ...fields, version: id });
+// Only the repository write endpoint limits the expected revision to ten digits.
+export const writableRevision = (environment: string | null, version: number) =>
+  environment !== null || version <= 9_999_999_999;
 export type Variable = z.infer<typeof metadata>;
 export type Listing = { environment: string | null; version: number | null; items: Variable[] };
 

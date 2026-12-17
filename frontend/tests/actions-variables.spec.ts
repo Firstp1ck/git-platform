@@ -445,3 +445,17 @@ test("long environment and variable names reflow during review and recovery", as
     await fits(page);
   }
 });
+
+test("a large settings revision remains readable alongside editable rows", async ({ page }) => {
+  const later = { ...row, version: 10_000_000_000 };
+  await open(page, path, {
+    [path]: mock({ items: [{ ...row, name: "FIRST" }, later] }),
+    [target]: mock({ ...later, value: "eu" }),
+  });
+  await expect(button(page, "Delete FIRST")).toBeEnabled();
+  await button(page, "Show TARGET").click();
+  await expect(page.getByText('"eu"', { exact: true })).toBeVisible();
+  await expect(page.getByText(/accepts at most ten digits/)).toBeVisible();
+  await expect(button(page, "Delete TARGET")).toHaveCount(0);
+  await expect(button(page, "Replace value")).toHaveCount(0);
+});

@@ -10,6 +10,7 @@ import {
   validEnvironment,
   variableDetail,
   variableList,
+  writableRevision,
   type Change,
   type Draft,
   type Listing,
@@ -318,7 +319,7 @@ function Variables({ actions, admin }: { actions: string; admin: boolean }) {
                         >
                           {selected === item ? "Hide value" : "Show value"}
                         </button>
-                        {admin && (
+                        {admin && writableRevision(list.environment, item.version) && (
                           <button
                             disabled={busy}
                             aria-label={"Delete " + item.name}
@@ -342,13 +343,23 @@ function Variables({ actions, admin }: { actions: string; admin: boolean }) {
                         )}
                       </div>
                     </div>
+                    {admin && !writableRevision(list.environment, item.version) && (
+                      <p className="notice">
+                        This version is read-only. The server accepts at most ten digits for
+                        repository variable edits and deletions.
+                      </p>
+                    )}
                     {selected === item && (
                       <Detail
                         path={path}
                         item={item}
                         environment={list.environment}
                         disabled={busy}
-                        replace={admin ? (value, button) => start(item, value, button) : undefined}
+                        replace={
+                          admin && writableRevision(list.environment, item.version)
+                            ? (value, button) => start(item, value, button)
+                            : undefined
+                        }
                       />
                     )}
                   </li>
