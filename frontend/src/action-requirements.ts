@@ -24,14 +24,19 @@ export function wellFormed(value: string) {
   return !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(value);
 }
 
-/** A path the server accepts: Python counts code points, and the body splits only at LF. */
-export function validPath(path: string) {
+/** The server separates requirements at LF and counts Unicode code points. */
+export function validStoredPath(path: string) {
   return (
-    !/[\r\n]/.test(path) &&
+    !path.includes("\n") &&
     wellFormed(path) &&
     Array.from(path).length <= MAX_PATH &&
     WORKFLOW_PATH.test(path)
   );
+}
+
+/** The editor also refuses carriage returns in a submitted row. */
+export function validPath(path: string) {
+  return !path.includes("\r") && validStoredPath(path);
 }
 
 /** A stable job ID, including the slash-separated path of a job in a called workflow. */

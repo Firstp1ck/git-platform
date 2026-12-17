@@ -226,3 +226,17 @@ test("a reader loses details while access is being checked and on review failure
   await expect(page.getByText(job.path)).toHaveCount(0);
   expect(reads).toBe(1);
 });
+
+test("a stored carriage return is visible as escaped text alongside other checks", async ({
+  page,
+}) => {
+  const unusual = { ...job, path: ".github/workflows/c\ri.yml", run_id: 84 };
+  await open(page, tab, { [path]: mock({ ...snapshot, items: [job, unusual] }) });
+  const section = page.getByRole("region", { name: "Required Actions jobs" });
+  await expect(section.getByText(".github/workflows/c\\u000di.yml", { exact: true })).toBeVisible();
+  await expect(section.getByText(job.path, { exact: true })).toBeVisible();
+  await expect(section.getByRole("link", { name: "Run ID 84" })).toHaveAttribute(
+    "href",
+    repo + "/actions/runs/84",
+  );
+});

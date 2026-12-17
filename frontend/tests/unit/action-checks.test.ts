@@ -128,3 +128,11 @@ test("a candidate belongs only to its waiting queued pull, generation, tips and 
     expect(matchesReview(data, other, 42)).toBe(false);
   }
 });
+
+test("the read contract splits required jobs at LF only", () => {
+  const parse = (path: string) =>
+    actionChecks.safeParse({ ...snapshot, items: [{ ...job, path }] }).success;
+  expect(parse(".github/workflows/c\ri.yml")).toBe(true);
+  expect(parse(".github/workflows/c\ni.yml")).toBe(false);
+  expect(parse(".github/workflows/c\0i.yml")).toBe(false);
+});

@@ -6,7 +6,7 @@ import {
   MAX_REQUIRED,
   sameJobs,
   validJob,
-  validPath,
+  validStoredPath,
   wellFormed,
 } from "./action-requirements";
 import { jobStatuses } from "./action-runs";
@@ -23,7 +23,7 @@ const cell = z.object({
   conclusion: z.enum(["", "success", "failure", "cancelled", "skipped"]),
 });
 const item = z.object({
-  path: z.string().refine(validPath),
+  path: z.string().refine(validStoredPath),
   job: z.string().refine(validJob),
   status: z.enum([
     "success",
