@@ -45,6 +45,7 @@ import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
 import { ActionsList, ActionPolicyPage } from "./actions";
 import { ActionDispatchPage, DispatchUnavailable } from "./actions-dispatch";
+import { ActionRequirementsPage, RequirementsUnavailable } from "./actions-requirements";
 import { Contributions, ContributionPage } from "./contributions";
 import { Discussions, DiscussionPage, NewDiscussion } from "./discussions";
 import { Review } from "./review";
@@ -535,6 +536,16 @@ function Workspace({
         <Route
           path="actions"
           element={privateAccess ? <ActionsList repo={current} /> : actionsUnavailable}
+        />
+        <Route
+          path="actions/requirements"
+          element={
+            privateAccess ? (
+              <ActionRequirementsPage repo={current} />
+            ) : (
+              <RequirementsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
         />
         <Route
           path="actions/:policyId"

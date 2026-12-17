@@ -65,6 +65,8 @@ export function ActionsList({ repo }: { repo: Repo }) {
   const legacy = unsupported(list.error);
   // The server lets any administrator validate; the web preview stays with the owner.
   const owner = !checking && !!user && repo.role === "owner" && repo.can_administer;
+  // Required jobs belong to administrators; the page confirms access again before any read.
+  const admin = !checking && !!user && repo.role !== "visitor" && repo.can_administer;
   // Any confirmed writer may start a manual run; the dispatch page checks the list again.
   const pusher = !checking && !!user && repo.role !== "visitor" && repo.can_push;
   // Drafts survive a permission refresh but never pass to another account or a confirmed non-owner.
@@ -133,6 +135,7 @@ export function ActionsList({ repo }: { repo: Repo }) {
         <h1>Actions</h1>
         <div className="row">
           <Link to={root + "/runs"}>Runs</Link>
+          {admin && <Link to={root + "/actions/requirements"}>Required jobs</Link>}
           {repo.can_administer && (
             <Link to={root + "/settings?tab=automation"}>Automation settings</Link>
           )}
