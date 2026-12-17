@@ -437,3 +437,39 @@ test("remote HTTP does not offer secret entry", async ({ page }) => {
   await expect(page.getByText(/Use HTTPS/)).toBeVisible();
   await expect(page.getByRole("button", { name: /Create secret|Replace|Delete/ })).toHaveCount(0);
 });
+
+test("a lost save remains recoverable when the environment disappears", async ({ page }) => {
+  const original = crypto.randomUUID();
+  const writes: boolean[] = [];
+  let id = "";
+  await open(page, path, {
+    ...routes,
+    [env]: (r) => (id ? failure(r, 404, "not_found") : mock(environmentList)(r)),
+    [env + "/TARGET"]: (r) => {
+      const body = r.request().postDataJSON();
+      if (!id) id = body.request_id;
+      writes.push(
+        !!id && body.request_id === id && body.version === "19" && body.value === original,
+      );
+      if (writes.length === 1) return r.abort();
+      return mock({ environment: "Production", name: "TARGET", version: 35 })(r);
+    },
+  });
+  await environment(page);
+  await button(page, "Replace TARGET").click();
+  await enter(page, original);
+  await save(page).click();
+  await expect(retry(page)).toBeVisible();
+  await button(page, "Refresh secrets").click();
+  await expect(page.getByText(/Could not load secrets/)).toBeVisible();
+  await expect(button(page, "Create secret")).toHaveCount(0);
+  await expect(retry(page)).toBeEnabled();
+  await retry(page).click();
+  await expect(save(page)).toBeDisabled();
+  await expect(page.getByText(/expected environment version 19/)).toBeVisible();
+  await enter(page, original);
+  await save(page).click();
+  await expect(page.getByText(/recorded a change.*version 35/)).toBeVisible();
+  await absent(page, original);
+  expect(writes).toEqual([true, true]);
+});

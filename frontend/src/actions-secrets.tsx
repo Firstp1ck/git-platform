@@ -131,8 +131,7 @@ function Secrets({ current, user }: { current: Repo; user: string }) {
       checking ||
       active.current ||
       change !== review ||
-      !list ||
-      (!recovery && problem(change, list))
+      (recovery ? change !== recovery.change : !list || problem(change, list))
     )
       return;
     const controller = new AbortController();
@@ -348,7 +347,6 @@ function Secrets({ current, user }: { current: Repo; user: string }) {
               <code>{recovery.requestId}</code>
               <div>
                 <button
-                  disabled={!list}
                   onClick={() => {
                     clearMessages();
                     setReview(recovery.change);
