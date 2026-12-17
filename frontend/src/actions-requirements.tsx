@@ -246,6 +246,7 @@ function Requirements({ repo }: { repo: Repo }) {
     choose(name);
   }
   function choose(name: string) {
+    if (locked || confirming) return;
     setSwitching(null);
     setProblem(undefined);
     update((previous) => ({
@@ -302,13 +303,19 @@ function Requirements({ repo }: { repo: Repo }) {
       });
       return;
     }
+    openReview(target);
+  }
+  function openReview(target: Target) {
+    setSwitching(null);
+    setBranchProblem(undefined);
     setProblem(undefined);
+    update(() => ({ input: target.branch }));
     setOpened({ stamp, target });
   }
   function reviewClear() {
     if (!fresh || locked || confirming || draft) return;
     if (!fresh.jobs.length) return;
-    setOpened({ stamp, target: clearTarget(fresh) });
+    openReview(clearTarget(fresh));
   }
 
   function confirm() {
@@ -402,6 +409,7 @@ function Requirements({ repo }: { repo: Repo }) {
                   aria-describedby="requirements-branch-hint"
                   onChange={(e) => {
                     const value = e.target.value;
+                    setSwitching(null);
                     setBranchProblem(undefined);
                     update(() => ({ input: value }));
                   }}
@@ -482,6 +490,7 @@ function Requirements({ repo }: { repo: Repo }) {
               }}
               discard={() => {
                 if (locked || confirming) return;
+                setSwitching(null);
                 setProblem(undefined);
                 update(() => ({ draft: null }));
               }}

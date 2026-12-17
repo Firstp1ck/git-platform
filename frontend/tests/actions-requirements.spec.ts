@@ -389,7 +389,32 @@ test("branch names are encoded, a dirty draft asks before switching, and leaving
   expect(server.sent).toEqual([]);
 });
 
-test("a lost reply keeps the original request for identical retries through a changed rule, a read outage, a session check and a rate limit", async ({
+test("reviewing a draft cancels a pending branch switch and locks the reviewed branch", async ({
+  page,
+}) => {
+  const server = serve(a.required, (r) => r.abort("failed"));
+  await open(page, page1, { [api]: endpoint(server) });
+  await load(page);
+  await queueDraft(page);
+  await queueOn(page).check();
+  await branchBox(page).fill("dev");
+  await button(page, "Load rule").click();
+  await expect(button(page, "Discard and load")).toBeVisible();
+  await button(page, "Review change").click();
+  await expect(confirmPanel(page)).toContainText("main");
+  await expect(button(page, "Discard and load")).toHaveCount(0);
+  await expect(branchBox(page)).toHaveValue("main");
+  await button(page, "Replace required jobs").click();
+  await expect(button(page, "Retry change request")).toBeVisible();
+  await expect(button(page, "Discard and load")).toHaveCount(0);
+  await expect(branchBox(page)).toHaveAttribute("readonly", "");
+  await button(page, "Reload rule").click();
+  await expect(current(page).locator(".facts")).toBeVisible();
+  expect(server.reads).toEqual(["?branch=main", "?branch=main"]);
+  expectBodies(server.sent, 1, without(a.require_queue_request));
+});
+
+test("a lost reply keeps the original request through rule changes, outages, recovery and session checks", async ({
   page,
 }) => {
   const server = serve(a.required, (r) => r.abort("failed"));
@@ -433,13 +458,19 @@ test("a lost reply keeps the original request for identical retries through a ch
   await retry();
   await expect(status(page)).toContainText("Nothing was changed by this attempt");
   await expect(button(page, "Retry change request")).toBeVisible();
+  server.post = (r) => failure(r, 503, "recovery_required");
+  await retry();
+  await expect(status(page)).toContainText("repository recovery");
+  await expect(status(page)).toContainText(id);
+  await expect(status(page)).not.toContainText("Nothing was saved");
+  await expect(branchBox(page)).toHaveAttribute("readonly", "");
   // The replayed receipt is the recorded state at version 4, older than the current rule.
   server.post = mock(a.required_queue);
   await retry();
   await expect(status(page).getByRole("heading")).toHaveText("Change recorded");
   await expect(status(page)).toContainText("recorded rule version 4");
   await expect(current(page)).toContainText("Rule version5");
-  expectBodies(server.sent, 5, without(a.require_queue_request));
+  expectBodies(server.sent, 6, without(a.require_queue_request));
   expect(server.sent.every((body) => body.request_id === id)).toBe(true);
 });
 
@@ -601,11 +632,21 @@ test("the page, editor, confirmation and receipt fit at 320px and desktop in lig
   await pathBox(page, 2).fill(long);
   await jobBox(page, 2).fill("call/a-very-long-nested-job-id/deploy-everything");
   await queueOff(page).check();
+  const checkChoices = async () => {
+    for (const choice of [queueOn(page), queueOff(page)]) {
+      // A full-width radio leaves the label wrapping one character per line.
+      const fraction = await choice.evaluate(
+        (el) => el.clientWidth / el.parentElement!.clientWidth,
+      );
+      expect(fraction).toBeLessThan(0.25);
+    }
+  };
   const check = async (name: string, buttons: string[]) => {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 320, height: 780 });
       await fits(page);
+      if (name === "editor") await checkChoices();
       for (const label of buttons) {
         const box = await button(page, label).boundingBox();
         expect(box!.x + box!.width).toBeLessThanOrEqual(320);
@@ -613,6 +654,7 @@ test("the page, editor, confirmation and receipt fit at 320px and desktop in lig
       await capture(page, "actions-requirements-" + name + "-phone-" + scheme);
       await page.setViewportSize({ width: 1280, height: 820 });
       await fits(page);
+      if (name === "editor") await checkChoices();
       await capture(page, "actions-requirements-" + name + "-desktop-" + scheme);
     }
   };

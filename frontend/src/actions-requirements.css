@@ -88,6 +88,9 @@
 }
 .requirements-choice input {
   flex: none;
+  width: 19px;
+  height: 19px;
+  accent-color: var(--violet);
   margin-top: 3px;
 }
 .requirements-confirm h2,

@@ -292,6 +292,9 @@ test("guidance never repeats server text for inputs and keeps lost replies uncer
   expect(
     explainDispatch(new Failure("network", "Could not reach the server.", true), target),
   ).toContain("Could not reach the server. The run may or may not have started.");
+  expect(
+    explainDispatch(new Failure("recovery_required", "", false, 503, true), target, true),
+  ).toContain("could not confirm the original run");
   expect(explainDispatch(new Failure("csrf_failed", "", false, 403, true), target, true)).toContain(
     "recover the original result",
   );

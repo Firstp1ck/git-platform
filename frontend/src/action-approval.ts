@@ -70,11 +70,15 @@ export function fingerprintChanged(target: ApprovalTarget, receipt: Policy) {
 /**
  * Keeps the request ID for an explicit identical retry when the outcome is unknown.
  *
- * Follows useWrite: CSRF and throttle checks can refuse a retry before the
- * server looks up its receipt, so they keep the attempt only on a retry.
+ * CSRF and throttle checks can block receipt lookup. Repository reconciliation
+ * can also block the response after the server has found the saved receipt.
  */
 export function keepsAttempt(error: Failure, retry: boolean) {
-  return error.uncertain || (retry && (error.code === "csrf_failed" || error.status === 429));
+  return (
+    error.uncertain ||
+    (retry &&
+      (error.code === "csrf_failed" || error.status === 429 || error.code === "recovery_required"))
+  );
 }
 
 /** Guidance for an approval the server refused or did not confirm. */

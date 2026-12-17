@@ -329,6 +329,8 @@ export function explainDispatch(error: Failure, target: DispatchTarget, retry = 
       : (error.status ? "The server did not confirm this request." : error.message) +
           " The run may or may not have started.";
   if (error.status === 429) return error.message + " Nothing was started by this attempt.";
+  if (retry && error.code === "recovery_required")
+    return "The server could not confirm the original run. Retry after repository recovery finishes.";
   if (error.code.startsWith("actions_input_"))
     return (
       (error.code === "actions_input_unknown"

@@ -106,12 +106,15 @@ test("a recorded fingerprint different from the preview is reported, not refused
   expect(fingerprintChanged(target, receiptFor(target, "lab").parse(sample.approved))).toBe(false);
 });
 
-test("only unknown outcomes keep the request ID, and retries keep it through CSRF and throttling", () => {
+test("unknown outcomes keep the request ID through CSRF, throttling and repository recovery", () => {
   const network = new Failure("network", "Could not reach the server.", true);
   const malformed = new Failure("bad_response", "Unexpected.", true);
   const stale = new Failure("actions_policy_changed", "Refresh.", false, 409, true);
   const csrf = new Failure("csrf_failed", "CSRF.", false, 403, true);
   const throttled = new Failure("throttled", "Too many attempts.", false, 429, true);
+  const recovery = new Failure("recovery_required", "Recovery needed.", false, 503, true);
+  expect(keepsAttempt(recovery, false)).toBe(false);
+  expect(keepsAttempt(recovery, true)).toBe(true);
   expect(keepsAttempt(network, false)).toBe(true);
   expect(keepsAttempt(malformed, false)).toBe(true);
   expect(keepsAttempt(stale, true)).toBe(false);

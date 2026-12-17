@@ -325,6 +325,8 @@ export function explainRequire(error: Failure, target: Target, retry = false) {
     case "limit_exceeded":
       return "The request exceeds the server's size limit. Nothing was saved.";
     case "recovery_required":
+      if (retry)
+        return "The server could not confirm the original change. Retry after repository recovery finishes.";
       return "The server is settling an earlier change. Nothing was saved. Ask the operator to reconcile the repository.";
     default:
       return (
