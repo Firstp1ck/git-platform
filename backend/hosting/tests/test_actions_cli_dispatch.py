@@ -188,6 +188,27 @@ class DispatchCliTests(m1.ActionsM1Case):
                     vars(args).update(change)
                     self.assertFalse(self.cli.validate(args, data))
 
+    def test_many_declared_defaults_survive_dispatch_and_replay(self):
+        names = [f"opt{i:04}" for i in range(1025)]
+        defaults = "".join(f"      {name}: {{type: string, default: ok}}\n" for name in names)
+        workflow = SKIPPED.replace("jobs:\n", "    inputs:\n" + defaults + "jobs:\n")
+        commit, policy = self.approved(SKIPPED_PATH, {SKIPPED_PATH: workflow})
+        with override_settings(ACTIONS_ENABLED=True):
+            self.enroll()
+            request_id = key()
+            response = self.dispatch(policy["id"], commit, {}, request_id)
+            self.assertEqual(response.status_code, 200, response.content)
+            data = response.json()
+            self.assertEqual(data["latest_attempt"]["inputs"], dict.fromkeys(names, "ok"))
+            replay = self.dispatch(policy["id"], commit, {}, request_id)
+            self.assertEqual(replay.json(), data)
+            self.assertEqual(ActionRun.objects.filter(repo=self.repo_row).count(), 1)
+        args = self.accepted(policy["id"], commit, {}, data)
+        output = self.cli.human(args, data)
+        self.assertIn("Inputs 1025: opt0000", output)
+        self.assertNotIn("opt1024", output)
+        self.assertIn("1005 more", output)
+
     def test_false_condition_admits_a_run_without_runnable_jobs(self):
         commit, policy = self.approved(SKIPPED_PATH, {SKIPPED_PATH: SKIPPED})
         with override_settings(ACTIONS_ENABLED=True):

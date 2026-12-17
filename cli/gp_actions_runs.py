@@ -111,6 +111,7 @@ STEP_FIELDS = {
     "finished_at",
 }
 JOBS_SHOWN = 20
+INPUTS_SHOWN = 20
 NOTE = (
     "This receipt records admission. Workers run jobs later, so the current status can differ."
     " Repeating this command with the same --request-id returns this receipt."
@@ -195,7 +196,6 @@ def normalized(sent, saved):
 def saved_inputs(sent, saved):
     return (
         isinstance(saved, dict)
-        and len(saved) <= 1024
         and all(
             isinstance(key, str)
             and key
@@ -336,6 +336,10 @@ def job_line(row):
 def receipt_block(data):
     latest = data["latest_attempt"]
     names = sorted(latest["inputs"])
+    # Only show names. Input values are available in the JSON receipt.
+    inputs = ", ".join(map(name_label, names[:INPUTS_SHOWN]))
+    if len(names) > INPUTS_SHOWN:
+        inputs += f" ({len(names) - INPUTS_SHOWN} more)"
     reason = f" ({safe(data['reason'])})" if data["reason"] else ""
     lines = [
         f"Dispatched run {data['id']} (#{data['number']}): {safe(data['path'])}"
@@ -344,8 +348,7 @@ def receipt_block(data):
         f" {latest['attempt_number']}  admission {latest['admission_id']}"
         f"  {latest['trigger_kind']} by {latest['triggering_actor']}  {latest['created_at']}",
         f"Recorded status {data['status']}{reason}",
-        # Names only: input values can be sensitive and are already in the run data.
-        f"Inputs {len(names)}: " + ", ".join(map(name_label, names)) if names else "Inputs none",
+        f"Inputs {len(names)}: {inputs}" if names else "Inputs none",
     ]
     jobs = latest["jobs"]
     lines.append(f"Jobs {len(jobs)}" if jobs else "Jobs none created yet")

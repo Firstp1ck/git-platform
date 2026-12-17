@@ -302,6 +302,15 @@ class ActionsDispatch(LoopbackCase):
         self.assertIn("Jobs 25", out)
         self.assertIn("  5 more; see gp --json", out)
 
+    def test_many_defaults_are_complete_in_json_and_checked_beyond_the_display_limit(self):
+        inputs = {f"opt{i:04}": "ok" for i in range(1025)}
+        reply = receipt(attempt=dict(inputs=inputs))
+        result = self.invoke(DISPATCH, reply, machine=True)
+        self.assertEqual(json.loads(result.stdout), reply)
+        inputs["opt1024"] = None
+        invalid = self.invoke(DISPATCH, reply, machine=True, exit_code=3)
+        self.assertIn("invalid_response", invalid.stderr)
+
     def test_malformed_or_mismatched_receipts_are_uncertain(self):
         path, digest = self.typed()
         attempt = RECEIPT["latest_attempt"]
