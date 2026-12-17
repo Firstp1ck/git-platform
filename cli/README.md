@@ -1510,6 +1510,39 @@ bytes to a private file. It leaves existing paths alone. Archives stay packed.
 With `--json`, stdout contains the list or the saved artifact’s metadata.
 The bytes always go to the file you choose.
 
+## Promote a YAML Actions artifact to a release
+
+As a writer, use your account token. Check that the release points to
+the commit the run tested. Review the repository’s visibility, then find
+the exact artifact ID, filename and SHA-256 in the list. For example,
+repository 7 has a run with ID 51 and a release with ID 17.
+
+```bash
+gp repo show 7
+gp actions run show 7 51
+gp release show 7 17
+gp actions artifact list 7 51
+```
+
+For artifact 81 named `dist`, set `SHA256` to the reviewed lowercase digest.
+Only run the following command when you want to publish a separate copy.
+
+```bash
+gp actions artifact promote 7 51 81 --release 17 --filename dist \
+  --sha256 "$SHA256" --visibility private
+```
+
+The asset keeps its filename. Anyone can download it if the repository
+is public now or becomes public later. Withdrawal leaves the name reserved
+and cannot recall downloaded copies.
+
+The CLI prints the target and request ID on stderr before sending. If the
+outcome is unknown, repeat the command with the original arguments, account
+and credentials, adding `--request-id "$REQUEST_ID"`. A recorded promotion
+can be replayed even after the source expires. With `--json`, stdout holds
+the saved asset ID as `{"id": 91}`, for example. Use `gp release assets 7 17`
+to check current availability.
+
 ## Publish a workflow
 
 The `gp workflow` commands below manage native JSON workflows.
