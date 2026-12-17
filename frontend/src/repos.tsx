@@ -47,6 +47,7 @@ import { ActionsList, ActionPolicyPage } from "./actions";
 import { ActionVariables } from "./actions-variables";
 import { ActionEnvironments } from "./actions-environments";
 import { ActionSecrets } from "./actions-secrets";
+import { ActionDeployments } from "./actions-deployments";
 import { ActionCaches } from "./actions-caches";
 import { ActionPromotePage } from "./actions-promote";
 import { ActionLogPage } from "./actions-logs";
@@ -555,6 +556,10 @@ function Workspace({
         <Route
           path="actions/variables"
           element={<ActionVariables repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/deployments/:deploymentId?"
+          element={<ActionDeployments repo={current} allowed={privateAccess} />}
         />
         <Route
           path="actions/caches"

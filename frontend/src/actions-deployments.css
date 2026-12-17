@@ -1,0 +1,18 @@
+.deployments {
+  overflow-wrap: anywhere;
+}
+.deployments form {
+  align-items: end;
+}
+.deployments label {
+  min-width: 0;
+  max-width: 100%;
+}
+.deployments dd,
+.deployments li > span,
+.deployments .stack > span {
+  white-space: pre-wrap;
+}
+.deployments .pages:not(:empty) {
+  margin-top: 16px;
+}

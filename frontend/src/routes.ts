@@ -45,6 +45,14 @@ export function returnTarget(search: string) {
     return path;
   const settings = /^\/repos\/(\d+)\/actions\/(?:variables|secrets|environments)$/.exec(path);
   if (settings) return validLogId(settings[1]!) ? path : "/";
+  const deployments = /^\/repos\/(\d+)\/actions\/deployments(?:\/(\d+))?$/.exec(path);
+  if (deployments) {
+    return validLogId(deployments[1]!) &&
+      (!deployments[2] || validLogId(deployments[2])) &&
+      deploymentQuery(next.slice(raw.length))
+      ? target
+      : "/";
+  }
   const caches = /^\/repos\/(\d+)\/actions\/caches$/.exec(path);
   if (caches) {
     const before = cacheCursor(next.slice(raw.length));
@@ -114,4 +122,18 @@ export function cacheCursor(search: string) {
 
 export function validLogId(value: string) {
   return positiveId.test(value) && Number.isSafeInteger(Number(value));
+}
+
+export function deploymentQuery(search: string) {
+  const params = new URLSearchParams(search);
+  const environment = params.get("environment");
+  const before = params.get("before");
+  if (
+    params.size !== Number(environment !== null) + Number(before !== null) ||
+    (before !== null && !validLogId(before)) ||
+    (environment !== null &&
+      (!/^[A-Za-z0-9._-]{1,255}$/.test(environment) || /^\.+$/.test(environment)))
+  )
+    return null;
+  return { environment, before };
 }
