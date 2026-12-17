@@ -1799,6 +1799,18 @@ Match all three run and attempt identifiers to the current detail. Check keys, p
 
 **M9t baseline, 17 December 2026.** On `81af417`, headless Chromium showed one job and later three jobs for a nested workflow with six declared nodes. A full rerun initially showed one job again. The matrix workflow went from one job to three rows for two job keys. The page made no graph request and showed no dependency view. Both disposable Django checks left run data unchanged.
 
+### M9u design for item 49, downloading an Actions artifact as a member
+
+A repository member can list Actions artifacts but has no way to download one from the run. Add a member-only `GET /api/v1/repos/{id}/actions/runs/{run_id}/artifacts/{artifact_id}/content` and register it as a byte response in the API catalog. Accept no query parameters. Keep the list, promotion, native, space and job APIs unchanged.
+
+Use the same source rules as promotion except for the release filename restriction. Require a trusted run whose latest attempt succeeded and a succeeded producer in that attempt or explicitly reused there. Require the current visibility and mode generations for both attempts. Serve only the newest live artifact of its name among eligible producers. Never substitute another artifact ID. A failed job’s diagnostics stay private to its job graph even if the run passed.
+
+Check current credentials, membership, repository, run, artifact, expiry and eligibility before and after storage I/O. Read outside the database snapshot. Verify the stored length and SHA-256 before returning any bytes. Use a fixed ASCII attachment name based on the artifact ID, `application/octet-stream`, length, digest, `nosniff` and `no-store`. Never extract content. A missing or foreign row returns 404. An expired or purged row returns 410 `artifact_expired`. Other ineligible sources return 409 `artifact_not_downloadable`. If storage verification fails, return 503. Preserve the existing access errors.
+
+Test a reader, a public visitor, revoked access during the read, same-size corruption, a rerun starting during transfer, successful reuse, changed audience, failed diagnostics, expiry and a name that cannot be promoted. Compare the bytes with the original upload and check that reads leave records unchanged.
+
+**M9u baseline, 17 December 2026.** On `53e3d9f`, a disposable repository member listed two artifacts from the same passing run. The successful build’s `dist` was promotable and the failed probe’s `log` was not. Both content requests returned 404. Neither request changed any rows.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
