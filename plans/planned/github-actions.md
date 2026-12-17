@@ -1452,6 +1452,16 @@ A disposable loopback server and the real CLI verified that changing a local act
 
 GPT Sol approved `609bdbd` in round two by inspection (94/100). The integration owner ran `backend/.venv/bin/python -B -m unittest discover -s cli/tests` through `t3-build`. All 256 tests passed in 123 seconds. The focused Django command was `uv run --locked --offline python -B manage.py test --noinput hosting.tests.test_actions_cli_contract` in `backend/`. Checks used Python 3.13.12, Django 5.2.20, Node v26.15.0 and Ruff 0.17.7. No production backend code changed. The full Django suite, live external services and the web client were outside this check.
 
+### M9c design for item 47, dispatching an approved workflow
+
+A writer needs to start a run at an exact commit and recover its run ID if the response is lost. Add `gp actions workflow dispatch ID POLICY --oid COMMIT [--inputs-file FILE] [--request-id UUID] [--sha256 HEX]`. Use the current enabled policy ID and a full lowercase SHA-1. Send one request to the existing Actions dispatch route. Keep the native JSON workflow commands and their dispatch tokens separate.
+
+Without a file, send an empty inputs object. With a file, read at most 1 MiB of strict UTF-8 JSON using the CLI's regular-file checks. Preserve strings, booleans and finite numbers, including false, zero and fractions. Reject duplicate keys, nulls, nested values and invalid text before the write. The server owns input declarations, defaults, permissions, execution settings and admission. Inputs appear in run data, so keep secrets out of them.
+
+Print the request ID and, for a file, its SHA-256 before sending. As with native workflow publication, require the original digest with an explicit request ID and a file. A changed file must fail locally. An ambiguous result requires an explicit retry with the same account, server, policy, commit and inputs. Return the validated receipt with `--json`. Show the run ID, number, path, commit, policy, first attempt and recorded status in the terminal. The receipt describes admission and can predate later status changes.
+
+Verify the submitted types, response identity, stale policy, missing permissions, disabled execution, changed file, duplicate submission and ambiguous response using loopback CLI tests and a real disposable Django dispatch. Exercise a workflow that admits no immediately runnable jobs. Leave branch requirement writes for M9d. They replace a protected branch's whole required-job list and use the branch rule version.
+
 ### M5d design: guest executor (proposed, awaiting owner approval)
 
 **Problem.** Items 31, 33, 35, 36 and 44 need jobs that run Docker or the original upstream actions inside clean guests. The production executor confines each job on the host with `systemd-run` and `bwrap` (`workers/actions/confinement.py`, `IsolatedJobWorkspace`). Only the trial harness in `tests/actions/spike/harness/confined/` boots a KVM guest, and only under per-run authorization. This design turns that harness into a production executor. It boots nothing; the owner chose on 16 December 2026 to review the design and the pins first.
