@@ -130,10 +130,12 @@ STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC = (
 )
 
 
-def bounded_file_outputs(text):
+def bounded_file_outputs(text, action_outputs=None):
     """Parse a step's GITHUB_OUTPUT text. Returns `(outputs, overflowed)`: when the outputs would
     encode to more than MAX_STEP_OUTPUTS_JSON_BYTES in the observation they are all discarded."""
     outputs, _ = actions_runtime.parse_kv_file_bounded(text)
+    if action_outputs:
+        outputs.update(action_outputs)
     if len(json.dumps(outputs, separators=(",", ":"))) > MAX_STEP_OUTPUTS_JSON_BYTES:
         return {}, True
     return outputs, False
@@ -454,6 +456,7 @@ def execute_claimed_job(
                     env_map[env_name] = str(github_ctx[key])
             return env_map
 
+        nested_calls = 0
         post_stack = []
         action_bundle_root = Path(tempfile.mkdtemp(prefix="gp-act-bundles-"))
         current_action = {"dir": None}
@@ -475,22 +478,50 @@ def execute_claimed_job(
         # The processor also masks each line of a multi-line value; job outputs check these too.
         masks.update(cmd_proc.masks)
 
+        def _remaining_time():
+            remaining = job_deadline - time.monotonic()
+            if remaining <= 0:
+                ws.request_cancel()
+            return 0 if ws._cancelled.is_set() else max(0, remaining)
+
         def _run_confined(step_ordinal, env_map, timeout, *, script="", shell="bash", argv=None,
                           action_dir=None, working_directory=""):
             current_action["dir"] = action_dir
+            remaining = _remaining_time()
+            if not remaining:
+                return 1, None, "actions_execution_cancelled\n", {}, True
             return ws.run_shell_step(
                 ordinal=step_ordinal,
                 shell=shell,
                 script=script,
                 env=env_map,
                 working_directory=working_directory,
-                timeout_seconds=timeout,
+                timeout_seconds=min(timeout, remaining),
                 argv=argv,
                 action_dir=action_dir,
                 gateway=gateway_info,
             )
 
-        def _execute_action(step, step_env_base, step_timeout, depth=0):
+        def _run_action_process(*args, outputs, state=None, **kwargs):
+            # Only masks, annotations, matchers and environment commands span invocations.
+            # Consume stdout here while the matcher reader still points at this action.
+            ec, sig, raw, files, cancelled = _run_confined(*args, **kwargs)
+            cmd_proc.states.clear()
+            cmd_proc.outputs.clear()
+            log = process_log_and_commands(raw, masks, processor=cmd_proc)
+            outputs.update(cmd_proc.outputs)
+            if state is not None:
+                saved, _ = actions_runtime.parse_kv_file_bounded(files.get("GITHUB_STATE") or "")
+                state.update(saved)
+                state.update(cmd_proc.states)
+            return ec, sig, log, files, cancelled
+
+        def _execute_action(step, step_env_base, step_timeout, caller, outputs, depth=0):
+            nonlocal nested_calls
+            remaining = _remaining_time()
+            if not remaining:
+                return 1, None, "actions_execution_cancelled\n", {}, True
+            step_timeout = min(step_timeout, remaining)
             if depth > actions_runtime.MAX_COMPOSITE_DEPTH:
                 return 1, None, "actions_composite_depth_exceeded\n", {}, False
             action_kind = step.get("action_kind")
@@ -527,7 +558,10 @@ def execute_claimed_job(
                 subpath = resolved.get("subpath") or ""
                 action_dir = (dest / subpath).resolve() if subpath else dest.resolve()
 
-            meta = actions_runtime.load_action_metadata(action_dir)
+            try:
+                meta = actions_runtime.load_action_metadata(action_dir)
+            except (ValueError, OSError) as exc:
+                return 1, None, f"Action metadata failed: {exc}\n", {}, False
             runs = meta.get("runs") or {}
             using = str(runs.get("using") or "").lower()
 
@@ -537,7 +571,7 @@ def execute_claimed_job(
                 if "default" in in_def:
                     action_inputs[in_name] = str(in_def["default"])
             for k, v in (step.get("with_inputs") or {}).items():
-                action_inputs[k] = interpolate_template(str(v), ctx)
+                action_inputs[k] = interpolate_template(str(v), caller)
 
             def _entry_argv(rel):
                 entry = (action_dir / rel).resolve()
@@ -557,16 +591,15 @@ def execute_claimed_job(
 
                 pre_rel = runs.get("pre")
                 pre_if = runs.get("pre-if")
-                if pre_rel and condition_or_false(pre_if or "always()", ctx):
+                if pre_rel and condition_or_false(pre_if or "always()", caller):
                     pre_argv = _entry_argv(pre_rel)
                     if pre_argv is None:
                         return 1, None, "actions_entry_escape: pre\n", {}, False
-                    ec, sig, out, cf, canc = _run_confined(
-                        step["ordinal"], act_env, step_timeout, argv=pre_argv, action_dir=action_dir
+                    ec, sig, out, cf, canc = _run_action_process(
+                        step["ordinal"], act_env, step_timeout, argv=pre_argv, action_dir=action_dir,
+                        outputs=outputs, state=saved_state,
                     )
                     logs_buf.append(out)
-                    st_kv, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_STATE") or "")
-                    saved_state.update(st_kv)
                     if ec != 0 or sig is not None or canc:
                         return ec, sig, "".join(logs_buf), cf, canc
 
@@ -578,12 +611,11 @@ def execute_claimed_job(
                     return 1, None, "actions_entry_escape: main\n", {}, False
                 for sk, sv in saved_state.items():
                     act_env[f"STATE_{sk}"] = sv
-                ec, sig, out, cf, canc = _run_confined(
-                    step["ordinal"], act_env, step_timeout, argv=main_argv, action_dir=action_dir
+                ec, sig, out, cf, canc = _run_action_process(
+                    step["ordinal"], act_env, step_timeout, argv=main_argv, action_dir=action_dir,
+                    outputs=outputs, state=saved_state,
                 )
                 logs_buf.append(out)
-                st_kv, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_STATE") or "")
-                saved_state.update(st_kv)
                 for k in merged_cmds:
                     merged_cmds[k] = cf.get(k) or ""
 
@@ -593,7 +625,7 @@ def execute_claimed_job(
                         post_stack.append(
                             {
                                 "name": f"Post {step['name']}",
-                                "step_ordinal": int(step["ordinal"]),
+                                "caller": caller,
                                 "post_if": post_if,
                                 "argv": post_argv,
                                 "action_dir": action_dir,
@@ -605,7 +637,11 @@ def execute_claimed_job(
                 return ec, sig, "".join(logs_buf), merged_cmds, canc
 
             if using == "composite":
-                comp_ctx = composite_context(ctx, action_inputs)
+                comp_ctx = composite_context(caller, action_inputs)
+                comp_ctx["env"] = dict(caller["env"])
+                for key in step.get("env") or {}:
+                    if not key.startswith(RESERVED_ENV_PREFIXES):
+                        comp_ctx["env"][key] = step_env_base[key]
                 logs_buf = []
                 merged_env_lines = []
                 merged_path_lines = []
@@ -621,42 +657,56 @@ def execute_claimed_job(
                         if sub_id:
                             comp_ctx["steps"][sub_id] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
                         continue
-                    if sub.get("uses"):
-                        # Nested actions need their own reviewed, digest-bound resolution; running
-                        # them unresolved, or skipping them, would misreport the composite's result.
-                        logs_buf.append(
-                            f"actions_nested_uses_unsupported: {sub.get('uses')!s} inside a composite "
-                            "action is not supported yet\n"
-                        )
-                        return 1, None, "".join(logs_buf), {
-                            "GITHUB_ENV": "\n".join(merged_env_lines),
-                            "GITHUB_PATH": "\n".join(merged_path_lines),
-                            "GITHUB_OUTPUT": "",
-                        }, False
+                    if not _remaining_time():
+                        return 1, None, "".join(logs_buf) + "actions_execution_cancelled\n", {}, True
                     sub_env = dict(step_env_base)
                     sub_env["GITHUB_ACTION_PATH"] = ACTION_MOUNT
                     for k, v in (sub.get("env") or {}).items():
                         if not k.startswith(RESERVED_ENV_PREFIXES):
                             sub_env[k] = interpolate_template(str(v), comp_ctx)
-                    if not sub.get("run"):
+                    sub_outputs = {}
+                    if sub.get("uses"):
+                        uses = sub["uses"]
+                        child = actions_runtime.reviewed_child(plan, step, uses)
+                        if child is None:
+                            logs_buf.append(f"actions_nested_uses_unsupported: {uses} has no reviewed edge\n")
+                            return 1, None, "".join(logs_buf), {}, False
+                        if nested_calls >= actions_runtime.MAX_NESTED_ACTION_CALLS:
+                            return 1, None, "".join(logs_buf) + "actions_nested_call_limit\n", {}, False
+                        nested_calls += 1
+                        child_step = {
+                            **child,
+                            "ordinal": step["ordinal"],
+                            "name": sub.get("name") or uses,
+                            "with_inputs": sub.get("with") or {},
+                            "env": sub.get("env") or {},
+                        }
+                        ec, sig, out, cf, canc = _execute_action(
+                            child_step, sub_env, step_timeout, comp_ctx, sub_outputs, depth + 1
+                        )
+                    elif sub.get("run"):
+                        ec, sig, out, cf, canc = _run_action_process(
+                            step["ordinal"],
+                            sub_env,
+                            step_timeout,
+                            script=interpolate_template(sub["run"], comp_ctx),
+                            shell=sub.get("shell") or "bash",
+                            action_dir=action_dir,
+                            working_directory=interpolate_template(sub.get("working-directory") or "", comp_ctx),
+                            outputs=sub_outputs,
+                        )
+                    else:
                         logs_buf.append("actions_composite_step_invalid: step needs run or uses\n")
                         return 1, None, "".join(logs_buf), {}, False
-                    rendered = interpolate_template(sub["run"], comp_ctx)
-                    ec, sig, out, cf, canc = _run_confined(
-                        step["ordinal"],
-                        sub_env,
-                        step_timeout,
-                        script=rendered,
-                        shell=sub.get("shell") or "bash",
-                        action_dir=action_dir,
-                        working_directory=interpolate_template(sub.get("working-directory") or "", comp_ctx),
-                    )
                     logs_buf.append(out)
                     if cf.get("GITHUB_ENV"):
                         merged_env_lines.append(cf["GITHUB_ENV"])
                     if cf.get("GITHUB_PATH"):
                         merged_path_lines.append(cf["GITHUB_PATH"])
-                    sub_out, _ = actions_runtime.parse_kv_file_bounded(cf.get("GITHUB_OUTPUT") or "")
+                    sub_out, overflow = bounded_file_outputs(cf.get("GITHUB_OUTPUT") or "", sub_outputs)
+                    if overflow:
+                        logs_buf.append(STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC)
+                        ec = ec or 1
                     if sub_id:
                         ok = ec == 0 and sig is None and not canc
                         comp_ctx["steps"][sub_id] = {
@@ -666,14 +716,13 @@ def execute_claimed_job(
                         }
                     if ec != 0 or sig is not None or canc:
                         return ec, sig, "".join(logs_buf), {"GITHUB_ENV": "\n".join(merged_env_lines), "GITHUB_PATH": "\n".join(merged_path_lines), "GITHUB_OUTPUT": ""}, canc
-                comp_outputs = []
                 for out_name, out_def in (meta.get("outputs") or {}).items():
                     val_expr = out_def.get("value") or ""
                     try:
                         resolved_val = interpolate_template(val_expr, comp_ctx)
                     except StepExpressionError:
                         resolved_val = ""
-                    comp_outputs.append(f"{out_name}={resolved_val}")
+                    outputs[out_name] = actions_runtime.bounded_output_value(resolved_val)
                 return (
                     0,
                     None,
@@ -681,7 +730,7 @@ def execute_claimed_job(
                     {
                         "GITHUB_ENV": "\n".join(merged_env_lines),
                         "GITHUB_PATH": "\n".join(merged_path_lines),
-                        "GITHUB_OUTPUT": "\n".join(comp_outputs),
+                        "GITHUB_OUTPUT": "",
                     },
                     False,
                 )
@@ -748,6 +797,8 @@ def execute_claimed_job(
                 server_cancelled.set()
                 ws.request_cancel()
 
+            cmd_proc.begin_step()
+            action_outputs = {}
             try:
                 if expr_error is not None:
                     raise expr_error
@@ -758,7 +809,7 @@ def execute_claimed_job(
                 remaining_for_step = max(0.1, job_deadline - time.monotonic())
                 if step.get("uses"):
                     exit_code, signal_num, raw_out, cmd_files, was_cancelled = _execute_action(
-                        step, step_env, min(step_limit, remaining_for_step)
+                        step, step_env, min(step_limit, remaining_for_step), ctx, action_outputs
                     )
                 else:
                     rendered_script = interpolate_template(step["run"], ctx)
@@ -780,7 +831,9 @@ def execute_claimed_job(
                 if not k.startswith(RESERVED_ENV_PREFIXES):
                     ctx["env"][k] = v
 
-            step_outputs, outputs_overflowed = bounded_file_outputs(cmd_files.get("GITHUB_OUTPUT") or "")
+            step_outputs, outputs_overflowed = bounded_file_outputs(
+                cmd_files.get("GITHUB_OUTPUT") or "", action_outputs
+            )
             if outputs_overflowed:
                 raw_out += STEP_OUTPUTS_OVERFLOW_DIAGNOSTIC
                 if exit_code == 0 and signal_num is None and not was_cancelled:
@@ -791,21 +844,17 @@ def execute_claimed_job(
                     extra_path_entries.insert(0, p_line)
 
             proc = cmd_proc
-            proc.begin_step()
-            masked_log = process_log_and_commands(raw_out, masks, processor=proc)
+            if step.get("uses"):
+                masked_log = proc.mask_text(raw_out)
+            else:
+                masked_log = process_log_and_commands(raw_out, masks, processor=proc)
+                step_outputs.update(proc.outputs)
             for k, v in proc.envs.items():
                 if not k.startswith(RESERVED_ENV_PREFIXES):
                     ctx["env"][k] = v
-            step_outputs.update(proc.outputs)
             for p_line in proc.paths:
                 if p_line and "\0" not in p_line:
                     extra_path_entries.insert(0, p_line)
-            # `::save-state::` on stdout feeds this step's post hook. It is taken from the job-scoped
-            # processor so an active stop-commands token suppresses it like every other command.
-            for post_item in post_stack:
-                if post_item.get("step_ordinal") == ordinal and proc.states:
-                    post_item["state"].update(proc.states)
-
             # Evaluated before step_end so the control plane records the same conclusion.
             step_continues = (
                 not was_cancelled
@@ -855,24 +904,29 @@ def execute_claimed_job(
         # Run registered JS post hooks in LIFO order even after main failure!
         post_ordinal = 0
         for post_item in reversed(post_stack):
-            if not condition_or_false(post_item["post_if"], ctx):
+            if ctx["cancelled"] or not _remaining_time():
+                break
+            post_ctx = {**post_item["caller"], "failed": ctx["failed"], "cancelled": ctx["cancelled"]}
+            if not condition_or_false(post_item["post_if"], post_ctx):
                 continue
             post_ordinal += 1
-            next_obs("step_start", {"ordinal": post_ordinal, "phase": "post", "name": post_item["name"]})
+            start = next_obs("step_start", {"ordinal": post_ordinal, "phase": "post", "name": post_item["name"]})
+            if start.get("cancel_requested") or start.get("timed_out"):
+                ws.request_cancel()
             post_env = dict(post_item["env"])
             for sk, sv in post_item["state"].items():
                 post_env[f"STATE_{sk}"] = sv
             pec, psig, pout, _pcf, pcanc = _run_confined(
                 post_ordinal,
                 post_env,
-                min(float(post_item["timeout"]), max(1.0, job_deadline - time.monotonic())),
+                post_item["timeout"],
                 argv=post_item["argv"],
                 action_dir=post_item["action_dir"],
             )
             pproc = cmd_proc
             pproc.begin_step()
             pmasked = process_log_and_commands(pout, masks, processor=pproc)
-            next_obs(
+            end = next_obs(
                 "step_end",
                 {
                     "ordinal": post_ordinal,
@@ -885,6 +939,9 @@ def execute_claimed_job(
                     "log": pmasked,
                 },
             )
+            if pcanc or end.get("cancel_requested") or end.get("timed_out"):
+                ws.request_cancel()
+                break
             if pec != 0 or psig is not None:
                 ctx["failed"] = True
         job_outputs = evaluate_job_outputs(plan.get("job_outputs"), ctx, masks)

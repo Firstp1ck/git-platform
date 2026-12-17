@@ -33,6 +33,7 @@ MAX_ARCHIVE_FILES = 4096
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_OUTPUT_VALUE_BYTES = 64 * 1024
 MAX_COMPOSITE_DEPTH = 8
+MAX_NESTED_ACTION_CALLS = 256
 BLOCKED_EXTERNAL_HOSTS = frozenset(
     {"github.com", "api.github.com", "raw.githubusercontent.com", "uploads.github.com", "objects.githubusercontent.com"}
 )
@@ -102,6 +103,50 @@ def _limit_matcher_process():
 
 def canonical_json(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def reviewed_child(plan, parent, uses):
+    """Match a literal edge in the immutable plan before touching the workspace or bundle store."""
+    edges = plan.get("composite_actions")
+    if (
+        parent.get("action_kind") != "local"
+        or not parent.get("expected_content_sha256")
+        or not isinstance(edges, dict)
+    ):
+        return None
+    children = edges.get(parent["local_path"])
+    child = children.get(uses) if isinstance(children, dict) else None
+    if not isinstance(child, dict) or child.get("uses") != uses:
+        return None
+    if uses.startswith("./"):
+        parts = [part for part in uses[2:].split("/") if part]
+        if not parts or any(part in (".", "..") for part in parts):
+            return None
+        if child.get("action_kind") != "local" or child.get("local_path") != "/".join(parts):
+            return None
+        digest = child.get("expected_content_sha256")
+    else:
+        resolved = child.get("resolved_action")
+        if child.get("action_kind") != "remote" or not isinstance(resolved, dict):
+            return None
+        path, _, ref = uses.partition("@")
+        parts = path.split("/")
+        if not ref or len(parts) < 2 or any(part in ("", ".", "..") for part in parts):
+            return None
+        if (
+            resolved.get("uses") != uses
+            or resolved.get("repository") != "/".join(parts[:2])
+            or resolved.get("subpath") != "/".join(parts[2:])
+            or resolved.get("requested_ref") != ref
+            or not isinstance(resolved.get("resolved_commit"), str)
+            or not re.fullmatch("[0-9a-f]{40}", resolved["resolved_commit"])
+            or (resolved.get("ref_kind") == "commit" and ref != resolved["resolved_commit"])
+        ):
+            return None
+        digest = resolved.get("content_sha256")
+    if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+        return child
+    return None
 
 
 def hash_workspace_action_dir(workspace_root, rel_dir):
@@ -209,6 +254,15 @@ def _unescape_prop(s):
     )
 
 
+def bounded_output_value(value, *, name=None, truncated_keys=None):
+    encoded = value.encode("utf-8")
+    if len(encoded) > MAX_OUTPUT_VALUE_BYTES:
+        if truncated_keys is not None:
+            truncated_keys.append(name)
+        return encoded[:MAX_OUTPUT_VALUE_BYTES].decode("utf-8", errors="ignore") + "...[truncated]"
+    return value
+
+
 def parse_kv_file_bounded(text):
     """Parse GITHUB_ENV / GITHUB_OUTPUT / GITHUB_STATE with multiline heredoc support and truncation bounds."""
     result = {}
@@ -240,11 +294,7 @@ def parse_kv_file_bounded(text):
             continue
         if not name:
             continue
-        encoded = val.encode("utf-8")
-        if len(encoded) > MAX_OUTPUT_VALUE_BYTES:
-            val = encoded[:MAX_OUTPUT_VALUE_BYTES].decode("utf-8", errors="ignore") + "...[truncated]"
-            truncated_keys.append(name)
-        result[name] = val
+        result[name] = bounded_output_value(val, name=name, truncated_keys=truncated_keys)
     return result, truncated_keys
 
 
