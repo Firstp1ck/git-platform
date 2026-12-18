@@ -15,6 +15,7 @@ import {
   Package,
   Rocket,
   Play,
+  Workflow,
   CircleDot,
   CodeXml,
   GitPullRequest,
@@ -42,6 +43,17 @@ import { Tags } from "./tags";
 import { Publications, Publication } from "./publications";
 import { Publish } from "./publish";
 import { Runs, RunPage } from "./runs";
+import { ActionsList, ActionPolicyPage } from "./actions";
+import { ActionVariables } from "./actions-variables";
+import { ActionEnvironments } from "./actions-environments";
+import { ActionSecrets } from "./actions-secrets";
+import { ActionDeployments } from "./actions-deployments";
+import { ActionCaches } from "./actions-caches";
+import { ActionPromotePage } from "./actions-promote";
+import { ActionLogPage } from "./actions-logs";
+import { ActionRunPage, ActionRunsList, ActionRunsUnavailable } from "./actions-runs";
+import { ActionDispatchPage, DispatchUnavailable } from "./actions-dispatch";
+import { ActionRequirementsPage, RequirementsUnavailable } from "./actions-requirements";
 import { Contributions, ContributionPage } from "./contributions";
 import { Discussions, DiscussionPage, NewDiscussion } from "./discussions";
 import { Review } from "./review";
@@ -288,6 +300,12 @@ function Workspace({
       Only repository members can view runs. {automationDenied && "Refresh access to try again."}
     </p>
   );
+  const actionsUnavailable = (
+    <p role="alert">
+      Only repository members can view Actions policies.{" "}
+      {automationDenied && "Refresh access to try again."}
+    </p>
+  );
   const contributionAccess = privateAccess ? undefined : (
     <p role="alert">
       Only repository members can view declared contributions. Refresh access to try again.
@@ -372,14 +390,16 @@ function Workspace({
             active={
               section === "runs" && member
                 ? "Runs"
-                : (destinations.find(([slug]) => section === slug)?.[1] ??
-                  (pathname.startsWith(root + "/projects")
-                    ? "Projects"
-                    : pathname === root + "/search"
-                      ? "Search"
-                      : pathname === root + "/settings"
-                        ? "Settings"
-                        : undefined))
+                : section === "actions" && member
+                  ? "Actions"
+                  : (destinations.find(([slug]) => section === slug)?.[1] ??
+                    (pathname.startsWith(root + "/projects")
+                      ? "Projects"
+                      : pathname === root + "/search"
+                        ? "Search"
+                        : pathname === root + "/settings"
+                          ? "Settings"
+                          : undefined))
             }
           >
             <Link
@@ -399,6 +419,15 @@ function Workspace({
               <Link to={root + "/runs"} aria-current={section === "runs" ? "page" : undefined}>
                 <Play />
                 Runs
+              </Link>
+            )}
+            {privateAccess && (
+              <Link
+                to={root + "/actions"}
+                aria-current={section === "actions" ? "page" : undefined}
+              >
+                <Workflow />
+                Actions
               </Link>
             )}
             {destinations.map(([slug, label, Icon]) => (
@@ -511,6 +540,94 @@ function Workspace({
         <Route
           path="runs/:runId"
           element={privateAccess ? <RunPage repo={current} /> : unavailable}
+        />
+        <Route
+          path="actions"
+          element={privateAccess ? <ActionsList repo={current} /> : actionsUnavailable}
+        />
+        <Route
+          path="actions/secrets"
+          element={<ActionSecrets repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/environments"
+          element={<ActionEnvironments repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/variables"
+          element={<ActionVariables repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/deployments/:deploymentId?"
+          element={<ActionDeployments repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/caches"
+          element={<ActionCaches repo={current} allowed={privateAccess} />}
+        />
+        <Route
+          path="actions/requirements"
+          element={
+            privateAccess ? (
+              <ActionRequirementsPage repo={current} />
+            ) : (
+              <RequirementsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs"
+          element={
+            privateAccess ? (
+              <ActionRunsList repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs/:runId"
+          element={
+            privateAccess ? (
+              <ActionRunPage repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs/:runId/artifacts/:artifactId/promote"
+          element={
+            privateAccess ? (
+              <ActionPromotePage repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/runs/:runId/jobs/:jobId/logs"
+          element={
+            privateAccess ? (
+              <ActionLogPage repo={current} />
+            ) : (
+              <ActionRunsUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
+        />
+        <Route
+          path="actions/:policyId"
+          element={privateAccess ? <ActionPolicyPage repo={current} /> : actionsUnavailable}
+        />
+        <Route
+          path="actions/:policyId/dispatch"
+          element={
+            privateAccess ? (
+              <ActionDispatchPage repo={current} />
+            ) : (
+              <DispatchUnavailable signedIn={!!user} denied={automationDenied} />
+            )
+          }
         />
         <Route path="tags" element={<Tags id={current.id} />} />
         {(["releases", "packages"] as const).map((kind) => (

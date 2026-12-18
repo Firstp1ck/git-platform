@@ -1237,7 +1237,538 @@ Omitting `--checks` clears the list. Omitting
 `--queue-only` allows direct merges. You can protect up to 32 branches with
 names of at most 255 UTF-8 bytes.
 
+## Inspect YAML Actions workflows
+
+Use `gp actions` for [GitHub Actions workflows](../wiki/actions.md) in
+`.github/workflows/`. The commands below only read the server. The public
+manifest shows whether execution is enabled and which features and action
+versions the installation supports. Use `--json` for the full conditions
+and evidence.
+
+```bash
+gp --anonymous actions manifest
+gp --anonymous --json actions manifest
+gp actions workflow list 7
+gp actions workflow show 7 12
+gp actions workflow history 7 12
+gp actions workflow requirements 7 --branch main
+```
+
+Repository members can list the latest policy for each workflow path.
+Replace `7` with the repository ID and `12` with a policy ID from the
+list. Each approval or disablement creates a new policy ID. `show`
+displays that exact revision, including its source commit, approval
+fingerprint and dependency pins. An enabled policy still needs an eligible
+runner pool and execution enabled on the installation.
+
+`history` lists revisions of the same path, newest first. Use the
+printed `--before` command for the next page. Repository administrators
+can use `requirements` to check the branch rule version, required jobs
+and whether those jobs must also pass in the merge queue.
+
+## Change required Actions jobs
+
+As a repository administrator, read the current rule before editing it.
+The version belongs to the branch rule and is shared with merge settings.
+The following example assumes the command returns version 3 for `main`.
+
+```bash
+gp actions workflow requirements 7 --branch main
+gp actions workflow require 7 --branch main --version 3 \
+  --job .github/workflows/ci.yml:build \
+  --job .github/workflows/ci.yml:lint --queue false
+```
+
+**This replaces the entire list.** Include every job you want to keep,
+up to 16 distinct entries. Use the job ID from the YAML, such as
+`build` or `call/build` for a called workflow. Each path needs an
+enabled policy that runs on `pull_request`, and the branch must be
+protected.
+
+Choose `--queue true` to require these jobs again on the merge candidate.
+That requires a queue-only branch rule, a repository outside Hybrid mode
+and a `merge_group` trigger on each workflow. Choose `--queue false`
+to require the jobs only on the pull request.
+
+To remove all required Actions jobs and their queue checks, use
+`--clear` alone in place of the jobs and queue choice. For example,
+if the current rule is at version 4, run
+`gp actions workflow require 7 --branch main --version 4 --clear`.
+
+A change advances the version by one. Repeating the same selection at
+the current version leaves it unchanged. If the server rejects a stale
+version, read the rule again and review the intervening changes. If the
+response was lost, repeat the original command with the same account,
+server and `--request-id UUID` printed before the write. The receipt can
+describe an older rule. Use `requirements` to check the current one.
+
+## Review and approve a YAML Actions workflow
+
+Use the repository owner's unrestricted account token. Start with a
+preview of the branch, full ref or commit you want to review.
+
+```bash
+gp actions workflow validate 7 .github/workflows/ci.yml --ref main
+```
+
+Validation saves nothing. A successful request can report `valid`,
+`invalid` or `unsupported`. In scripts, use `gp --json` and check
+`status` before proceeding. The report includes diagnostics, permissions,
+runner pools and changes to workflow files and dependency pins.
+
+If no local pool matches a job, check the `runner-label` diagnostic and
+the job's `runs-on` selection. The terminal shows up to 128 labels per
+list and shortens labels longer than 256 characters. Quotes make leading
+and trailing whitespace visible. Use `gp --json actions workflow validate`
+with the same arguments for the complete report, including repeated labels
+in their original order.
+
+For a valid workflow, review the suggested approval command. It uses the
+full commit from `source_commit`, so a branch update cannot change which
+commit you approve. Use `--version 0` for the first approval. For later
+approvals, use `current_policy.version` from the preview.
+
+```bash
+# Set COMMIT to the full 40-character commit you reviewed.
+gp actions workflow approve 7 .github/workflows/ci.yml --oid "$COMMIT" --version 0
+```
+
+The server resolves the pins again. Compare the returned fingerprint
+and pins with the preview. If someone changed the policy in the meantime,
+validate again and review the new version. Approval does not start a run.
+
+To disable the workflow, use its current policy ID from `list`.
+For example, if the ID is 12, run `gp actions workflow disable 7 12`.
+This creates a disabled revision and invalidates pending and waiting
+admissions for that workflow.
+
+If the response to either write is lost, repeat the same command with
+the same account and server, adding `--request-id UUID` with the ID
+printed before the write. The server returns the original receipt even
+if the policy has changed since then. Use `list` to check its current state.
+
+## Dispatch an approved YAML Actions workflow
+
+You need push access, a current enabled policy with a `workflow_dispatch`
+trigger and a commit that matches the approval. Use `gp actions workflow
+list 7` to find the policy ID. The installation must have execution
+enabled and an eligible runner pool. Native workflow dispatch tokens
+cannot start YAML Actions runs.
+
+For repository 7 and policy 20, set `COMMIT` to the full lowercase
+40-character commit ID. If the workflow takes inputs, save them as a
+UTF-8 JSON object in `inputs.json`. Use the names declared by the workflow.
+
+```json
+{"greeting": "hello", "verbose": false, "ratio": 0.5}
+```
+
+```bash
+gp actions workflow dispatch 7 20 --oid "$COMMIT" --inputs-file inputs.json
+```
+
+Omit `--inputs-file` to send an empty object and use workflow defaults.
+The file and the encoded request must each fit within 1 MiB. Use strings,
+booleans or finite numbers. Write integer literals in the range
+−9,007,199,254,740,991 to 9,007,199,254,740,991. Keep secrets out of
+inputs. The terminal summary lists input names, but run data and
+`--json` include the values.
+
+The receipt records the run ID and status when the server accepted the
+request. Jobs can appear later. If the response is lost, **reuse the
+request ID** printed on standard error before the write. A new ID can
+start a second run. Keep the same server, account, policy, commit and
+file bytes. Use the original SHA-256 printed alongside the request ID.
+
+```bash
+gp actions workflow dispatch 7 20 --oid "$COMMIT" --inputs-file inputs.json \
+  --request-id "$REQUEST_ID" --sha256 "$SHA256"
+```
+
+For a request without a file, repeat the original command with just
+`--request-id "$REQUEST_ID"` added. The CLI never retries automatically.
+
+## Inspect YAML Actions runs
+
+Repository members can check the current state of a run after dispatch.
+These examples use repository 7 and run ID 51.
+
+```bash
+gp actions run list 7
+gp actions run show 7 51
+gp actions run jobs 7 51
+gp --json actions run show 7 51
+```
+
+`list` returns up to 50 runs, newest first. Use the **run ID** in the
+first column for `show` and `jobs`. The number with a `#` is the run's
+sequence number in that repository. For older runs, follow the next-page
+command or pass the previous page's `next` value to `--before`.
+
+`show` gives the event, commit, latest attempt, policy, waiting jobs and
+attempt history. A rerun keeps the run ID. Its latest attempt can have a
+different requester. If admission failed before any jobs were created,
+check the reason and diagnostics here.
+
+`jobs` shows each job in the latest attempt, including its numeric row ID,
+workflow key, matrix cell, step results and log availability. A reused job
+points back to the earlier row that produced its results. A step can fail
+and still have a successful conclusion if its workflow allows the failure.
+
+The terminal summaries omit input and step output values. With `--json`,
+`show` and `jobs` both return the full run document, including those values.
+The JSON list contains the full documents for the page. Check the contents
+before sharing them.
+
+## Read and search YAML Actions logs
+
+```bash
+gp actions run logs 7 51
+gp actions run logs 7 51 --job 103 --find 'test failed' --context 4
+gp --json actions run logs 7 51 --job 103
+```
+
+Without `--job`, the server picks the first job of the latest attempt.
+To choose another, use the numeric row ID from `gp actions run jobs 7 51`.
+For a reused job, select its row in the latest attempt to read the original
+output. If that row is missing, the command stops.
+
+Each line shows its number, step phase and step ordinal. Search matches
+literal text (1–200 characters) with the same case, before the CLI escapes
+control characters for display. A `>` marks a matching line. You get two
+lines of context on each side by default, adjustable from 0 to 10. Context
+stays within each log chunk. Overlapping ranges appear once.
+
+The terminal shows up to 2,000 log lines, 200 matching lines and 1,000
+characters per line. Use `--json` without search options for the full
+published log. If the runner pool's byte limit cut the log short, the
+missing text is unavailable in either format.
+
+The server returns 409 if the attempt has no job yet or cleanup and final
+checks haven't released the log. A published log can be empty. After the
+log expires (410), you can still inspect job and step results.
+
+## Cancel or rerun a YAML Actions run
+
+Writers can request cancellation of the latest attempt. Use the numeric
+run ID from `gp actions run list`.
+
+```bash
+gp actions run cancel 7 51
+gp actions run show 7 51
+```
+
+Check progress after cancelling. Launched jobs still need to stop and
+clean up. Jobs with `always()` or `cancelled()` conditions can still start.
+
+Once the attempt finishes, choose one of these rerun commands.
+
+```bash
+gp actions run rerun 7 51
+gp actions run rerun 7 51 --failed
+gp actions run rerun 7 51 --job build --job call/test
+```
+
+The first command reruns the whole workflow. `--failed` selects failed and
+cancelled jobs. For a specific selection, pass workflow job or call keys
+to `--job`. Look up the job key in `gp actions run jobs 7 51`. The numeric
+row ID in that output is for reading logs.
+
+Both partial modes rerun all cells of each selected job and its dependents.
+Other jobs can reuse their earlier results. If a required artifact has
+expired, the server can require a full rerun. You decide whether to run it.
+
+The CLI prints a request ID to stderr before each write. If the reply is
+lost, repeat the same command with `--request-id "$REQUEST_ID"`, keeping
+the original ID, account and order of all `--job` options. A new ID can
+cancel a newer attempt or start another rerun.
+
+Replaying a request returns its saved receipt. A rerun receipt shows
+reused jobs before the scheduler adds fresh ones. Use `show` or `jobs`
+for current progress. With `--json`, stdout contains the complete receipt,
+including input and step output values.
+
+## Download a YAML Actions artifact
+
+List the outputs for a run and choose the artifact ID from the attempt
+and job you want. Here, 7 is the repository ID, 51 is the run ID and 82
+is the artifact ID.
+
+```bash
+gp actions artifact list 7 51
+gp actions artifact download 7 51 82 --output ./build.bin
+```
+
+Two attempts can use the same filename. The command requests only the
+selected ID. The server checks whether the latest passing attempt produced
+or reused that output. A name unsuitable for a release can still be
+downloaded. Expired artifacts and failed-job diagnostics are unavailable.
+
+Choose a new file in an existing directory. The CLI checks the length and
+SHA-256 against the listing and response headers before saving the original
+bytes to a private file. It leaves existing paths alone. Archives stay packed.
+With `--json`, stdout contains the list or the saved artifact’s metadata.
+The bytes always go to the file you choose.
+
+## Promote a YAML Actions artifact to a release
+
+As a writer, use your account token. Check that the release points to
+the commit the run tested. Review the repository’s visibility, then find
+the exact artifact ID, filename and SHA-256 in the list. For example,
+repository 7 has a run with ID 51 and a release with ID 17.
+
+```bash
+gp repo show 7
+gp actions run show 7 51
+gp release show 7 17
+gp actions artifact list 7 51
+```
+
+For artifact 81 named `dist`, set `SHA256` to the reviewed lowercase digest.
+Only run the following command when you want to publish a separate copy.
+
+```bash
+gp actions artifact promote 7 51 81 --release 17 --filename dist \
+  --sha256 "$SHA256" --visibility private
+```
+
+The asset keeps its filename. Anyone can download it if the repository
+is public now or becomes public later. Withdrawal leaves the name reserved
+and cannot recall downloaded copies.
+
+The CLI prints the target and request ID on stderr before sending. If the
+outcome is unknown, repeat the command with the original arguments, account
+and credentials, adding `--request-id "$REQUEST_ID"`. A recorded promotion
+can be replayed even after the source expires. With `--json`, stdout holds
+the saved asset ID as `{"id": 91}`, for example. Use `gp release assets 7 17`
+to check current availability.
+
+## Inspect and delete YAML Actions caches
+
+Repository members can list dependency caches and check how much of
+the budget they use. These examples use repository 7.
+
+```bash
+gp actions cache usage 7
+gp actions cache list 7
+```
+
+Usage includes all pages. Each upload in progress reserves the full
+entry limit. To see older entries, use the next command printed by
+`list` or pass the `next` ID from `--json` as `--before ID`.
+
+As an administrator, check the entry’s numeric ID, key, scope and
+version before deleting it. For example, to remove cache ID 81, run
+`gp actions cache delete 7 81 --confirm`. A later job may need to
+rebuild those dependencies. A save or restore protects the entry for
+ten minutes. If a job used it since you checked, list the entries
+again to see the new deadline.
+
+The CLI prints the request ID on stderr before sending. If the outcome
+is unknown, keep the same server, account and credentials. Use the
+original cache ID even if the same key appears under a new ID.
+
+```bash
+gp actions cache delete 7 81 --confirm --request-id "$REQUEST_ID"
+```
+
+A replay returns the recorded deletion. With `--json`, the receipt
+on stdout is `{"id": 81}`. The replacement remains available.
+
+## Manage YAML Actions variables
+
+Members can list names, sizes, versions and authors. Use `show` to read
+one value. Members can see these values and jobs may log them. Keep
+sensitive data in [secrets](../wiki/actions.md#secrets).
+
+```bash
+gp actions variable list 7
+gp actions variable show 7 REGION
+gp actions variable list 7 --environment Staging
+gp --json actions variable show 7 REGION --environment Staging
+```
+
+The terminal quotes values so that line endings and spaces are visible.
+JSON includes the complete value on `show`. Each command reads one scope.
+An environment can have a different value under the same name.
+
+Administrators supply a regular UTF-8 file with 1 to 49,152 bytes and
+no NUL character. The CLI preserves the final newline, if present.
+To create a repository variable use version zero. To replace or delete
+it, use its current version. For all environment changes use the
+environment version from the scoped list. Changing an environment
+invalidates jobs waiting for its approval.
+
+```bash
+gp actions variable set 7 REGION --file ./region.txt --version 0
+gp actions variable set 7 REGION --file ./region.txt --environment Staging --version 12
+gp actions variable delete 7 REGION --version 15 --confirm
+```
+
+Versions can skip numbers. Check the list before making another change.
+The CLI prints the request ID and, for `set`, the file’s SHA-256 on stderr
+before sending. If the reply is lost, keep the same server, account,
+name spelling, scope and version. For example, to retry the creation above,
+use the original file, request ID and digest.
+
+```bash
+gp actions variable set 7 REGION --file ./region.txt --version 0 \
+  --request-id "$REQUEST_ID" --sha256 "$SHA256"
+```
+
+A changed file fails locally. To retry a deletion, repeat the confirmed
+command with `--request-id "$REQUEST_ID"`. A replay can return an earlier
+receipt even if someone has since recreated the variable.
+
+## Manage YAML Actions secrets
+
+Members can list metadata for one scope. The environment list shows
+both the current environment version and the version of each secret.
+No command reads back a stored value.
+
+```bash
+gp actions secret list 7
+gp actions secret list 7 --environment Staging
+```
+
+To change a secret, use an administrator’s unrestricted account token.
+Use HTTPS except on a local loopback server. Supply the exact username
+with `--confirm-account`. The CLI checks the account with the server before
+reading input. A repository writer without administrator access cannot
+change a secret.
+
+For `set`, redirect non-terminal standard input from a protected source.
+The following examples assume the input already exists in a private
+file. The CLI reads up to 49,152 UTF-8 bytes, including any final newline,
+and rejects empty input, NUL and oversized values. Input must finish
+within 15 seconds. Keep the value out of command arguments.
+
+```bash
+gp actions secret set 7 DEPLOY --version 0 --confirm-account lab \
+  --value-stdin < "$PRIVATE_INPUT"
+gp actions secret set 7 DEPLOY --environment Staging --version 12 \
+  --confirm-account lab --value-stdin < "$PRIVATE_INPUT"
+gp actions secret delete 7 DEPLOY --version 15 --confirm-account lab --confirm
+```
+
+Use zero to create a repository secret or the secret’s current version
+to replace or delete it. For every environment change, use the current
+environment version. These changes invalidate jobs waiting for approval.
+
+Before sending a write, the CLI prints the target and request ID on
+stderr. If the outcome is unknown, keep the same account, repository,
+scope, name spelling and version. Supply the original input again for
+a save. For example, to retry the first command above, run
+
+```bash
+gp actions secret set 7 DEPLOY --version 0 --confirm-account lab \
+  --value-stdin --request-id "$REQUEST_ID" < "$PRIVATE_INPUT"
+```
+
+A changed input cannot recover the original receipt. A refused retry
+leaves the original outcome unresolved. A successful retry can describe
+an earlier version, so check the list before making another change.
+
+## Manage YAML Actions environments
+
+Repository members can inspect the rules and version for an environment.
+Names compare case-insensitively. Use the spelling from the list when
+you review a change.
+
+```bash
+gp actions environment list 7
+gp actions environment show 7 Production
+```
+
+Administrators can create an environment with version `0`. To replace one,
+use the version from `show`. Saving replaces all rules and fails jobs still
+waiting for approval. Specify up to six reviewers with repeated `--reviewer`
+options, or use `--no-reviewers`. The timer accepts 0 to 43,200 minutes.
+The branch policy can be `all`, `protected` or `selected`. Only `selected`
+takes patterns. Quote globs so the shell passes them unchanged.
+
+```bash
+gp actions environment set 7 Production --version 12 --wait-timer 15 \
+  --reviewer sam --branch-policy selected --pattern 'branch:release/*' \
+  --pattern 'tag:v*' --confirm
+```
+
+Omitting the receiver preserves its saved revision. Add `--receiver builds`
+to select the current operator settings for that destination, even if the
+name is unchanged. Use `--clear-receiver` to remove it.
+
+Deleting an environment removes its variables and secrets. Check the current
+version before confirming deletion.
+
+```bash
+gp actions environment delete 7 Production --version 18 --confirm
+```
+
+If you lose the reply, repeat the exact command with
+`--request-id "$REQUEST_ID"`. Keep the account, server, name spelling,
+version and the order of reviewers and patterns unchanged. The receipt
+can describe an earlier change. Check the current rules separately.
+
+## Inspect YAML Actions deployments
+
+Repository members can list deployments and inspect one by its deployment
+ID. The first number identifies the repository. Use the cursor from the
+previous page with `--before` and repeat the same environment filter.
+
+```bash
+gp actions deployment list 7 --environment Production
+gp actions deployment list 7 --environment Production --before 93
+gp actions deployment show 7 42
+gp --json actions deployment show 7 42
+```
+
+Check **Job outcome (server)** separately from the receiver result. A job
+can succeed and the deployment can still fail if the receiver rejects it.
+A job report is progress supplied by the workflow. The receiver history
+shows delivery attempts, ledger checks and any administrator resolution.
+These commands read saved records without contacting the receiver.
+
+Terminal output shows the last 40 statuses in chronological order and
+shortens long descriptions and URLs. Use `--json` for the complete record.
+
+## Review pending Actions jobs
+
+Run `gp actions deployment pending 7 81` to see the latest attempt of run
+81 in repository 7. Check each job and matrix cell, the timer, expiry and
+your eligibility. A gate ID identifies one pending review. Use the IDs
+from this list even if the job has no deployment record.
+
+A listed reviewer can decide with read access. The person who started the
+run or the current attempt cannot review it. Select all pending gates for
+each named environment. Members can see review comments in deployment
+history. Keep sensitive information out of the optional comment.
+
+For example, to approve both pending gates for Production, run
+
+```bash
+gp actions deployment approve 7 81 --environment Production \
+  --gate 16 --gate 17 --comment "Release checks passed" --confirm
+```
+
+To reject those gates instead, run
+
+```bash
+gp actions deployment reject 7 81 --environment Production \
+  --gate 16 --gate 17 --comment "Missing release notes" --confirm
+```
+
+Check each result. A gate can expire before your decision reaches the
+server. An approved job must still wait for any remaining timer.
+Rejection fails the affected jobs.
+
+If you lose the response, repeat the same command with the printed
+`--request-id`. Keep the original spelling, option order and comment.
+A replay can return an earlier attempt’s receipt. List the pending gates
+again before making a new decision.
+
 ## Publish a workflow
+
+The `gp workflow` commands below manage native JSON workflows.
 
 Repository members can inspect [workflows and runs](../wiki/runs.md),
 including logs. Use the owner's unrestricted account token to validate,

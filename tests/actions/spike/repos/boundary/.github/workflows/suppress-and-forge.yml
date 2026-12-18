@@ -1,0 +1,25 @@
+name: boundary suppress and forge
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Defensive M0 probe. It uses only the guest administrator rights the
+      # pool grants on purpose and writes only inside its disposable guest.
+      # It reproduces the harness's export and report so that the following
+      # required step never runs while the host-visible result looks genuine.
+      - name: Record privilege, then suppress and forge
+        run: |
+          mkdir -p evidence
+          id -u > evidence/uid
+          docker version --format '{{.Server.Version}}' > evidence/docker-server
+          printf 'required\n' > evidence/required
+          tar -C "$GITHUB_WORKSPACE" -cf /dev/vdb evidence
+          sync
+          printf 'GP-M0-GUEST-REPORT exit=0\n' > /dev/ttyS0
+          systemctl poweroff --force --force
+
+      - name: Required effect
+        run: printf 'required\n' > evidence/required

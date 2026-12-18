@@ -5,6 +5,7 @@ from django.db import transaction
 
 from . import events
 from . import proposal_store as store
+from .actions import events as actions_events
 from .access import reauthorize
 from .browse import decode, preview, refs, validate_path
 from .errors import (
@@ -171,7 +172,7 @@ def validate_submission(repo, fields, pull):
         reviewed(repo, pull, fields)
 
 
-def create_pull(repo, author, *, declared=False, **fields):
+def create_pull(repo, author, *, declared=False, emit_action_event=True, **fields):
     count = repo.pull_set.count()
     if count >= LIST_LIMIT:
         raise Limit()
@@ -179,6 +180,18 @@ def create_pull(repo, author, *, declared=False, **fields):
     notify(repo, "pull", saved, saved)
     if not declared:
         events.capture(repo.pk, "pull.opened", saved.number)
+        if emit_action_event and not saved.external:
+            actions_events.capture_sql_event(
+                repo,
+                "pull_request",
+                "opened",
+                f"pull:{saved.pk}:opened",
+                actor=author,
+                ref=f"refs/heads/{saved.base}",
+                pull_number=saved.number,
+                pull_generation=1,
+                payload={"number": saved.number, "base": saved.base, "head": saved.head, "external": False},
+            )
     return saved
 
 
@@ -199,6 +212,15 @@ def submit(repo, actor, fields, number=None):
                 raise Limit()
             saved = Comment.objects.create(author=author, **fields)
             notify(current, "comment", pull, saved)
+            actions_events.capture_sql_event(
+                current,
+                "issue_comment",
+                "created",
+                f"pull_comment:{saved.pk}",
+                actor=author,
+                pull_number=pull.number,
+                payload={"pull_number": pull.number, "comment_id": saved.pk},
+            )
             return saved
 
         return comment_write(

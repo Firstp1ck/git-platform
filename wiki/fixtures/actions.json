@@ -1,0 +1,2330 @@
+{
+  "manifest": {
+    "schema": "git-platform/actions-compatibility",
+    "schema_version": 1,
+    "manifest_version": "m8-10",
+    "engine_revision": "m4-rust-worker-v1",
+    "execution_enabled": false,
+    "redistribution_enabled": false,
+    "license_baseline": "MIT",
+    "worker_runtime": {
+      "language": "rust",
+      "name": "gp-worker",
+      "license": "MIT",
+      "status": "m0_verified_disabled_in_m1"
+    },
+    "parser_packages": {
+      "@actions/workflow-parser": "0.3.62",
+      "@actions/expressions": "0.3.62",
+      "yaml": "2.9.1"
+    },
+    "reviewed_action_pins": [
+      {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "repository": "actions/checkout",
+        "tag": "v4.4.0",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1."
+      },
+      {
+        "ref": "actions/upload-artifact@v4",
+        "repository": "actions/upload-artifact",
+        "tag": "v4.6.2",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "license": "MIT",
+        "status": "unsupported",
+        "note": "Pinned for static validation and M0 Linux spike only; execution disabled in M1."
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "policy.owner_approval",
+        "area": "definitions_and_policy",
+        "status": "limited",
+        "conditions": "Unrestricted repository owners can validate, preview, approve, list, inspect history, and disable workflow policies bound by content fingerprint.",
+        "evidence": "backend/hosting/tests/test_actions_m1.py",
+        "target_milestone": "M1"
+      },
+      {
+        "id": "runners.windows_and_macos",
+        "area": "platforms",
+        "status": "unsupported",
+        "conditions": "No native Windows or macOS pools are enrolled.",
+        "evidence": null,
+        "target_milestone": "M9"
+      }
+    ]
+  },
+  "policies": {
+    "items": [
+      {
+        "id": 12,
+        "path": ".github/workflows/ci.yml",
+        "version": 2,
+        "enabled": true,
+        "executable": false,
+        "author": "lab",
+        "created_at": "2026-12-17T10:05:00.250Z",
+        "source_commit": "4444444444444444444444444444444444444444",
+        "root_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "graph_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "approval_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "triggers": [
+          "pull_request",
+          "push",
+          "workflow_dispatch"
+        ],
+        "runner_pools": [
+          "ubuntu-latest"
+        ],
+        "max_permissions": {
+          "contents": "read"
+        },
+        "limits": {
+          "depth": 10,
+          "files": 32,
+          "file_bytes": 262144,
+          "total_bytes": 1048576
+        },
+        "engine_revision": "m4-rust-worker-v1",
+        "files": [
+          {
+            "file": ".github/actions/greet/action.yml",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
+            "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "file": ".github/workflows/ci.yml",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 412
+          }
+        ]
+      }
+    ]
+  },
+  "policies_empty": {
+    "items": []
+  },
+  "policy": {
+    "id": 12,
+    "path": ".github/workflows/ci.yml",
+    "version": 2,
+    "enabled": true,
+    "executable": false,
+    "author": "lab",
+    "created_at": "2026-12-17T10:05:00.250Z",
+    "source_commit": "4444444444444444444444444444444444444444",
+    "root_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "graph_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "approval_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "triggers": [
+      "pull_request",
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "limits": {
+      "depth": 10,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576
+    },
+    "engine_revision": "m4-rust-worker-v1",
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 118,
+        "tree_oid": "0123456789abcdef0123456789abcdef01234567",
+        "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "bytes": 412
+      }
+    ],
+    "pins": [
+      {
+        "call_path": ".github/actions/greet/action.yml",
+        "kind": "local_action",
+        "requested_ref": "./.github/actions/greet/action.yml",
+        "resolved_ref": ".github/actions/greet/action.yml",
+        "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "source_authority": "repository"
+      },
+      {
+        "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "kind": "remote_action",
+        "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+        "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "source_authority": "reviewed_pin"
+      },
+      {
+        "call_path": "remote:actions/upload-artifact@v4",
+        "kind": "remote_action",
+        "requested_ref": "actions/upload-artifact@v4",
+        "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      }
+    ]
+  },
+  "history": {
+    "items": [
+      {
+        "id": 12,
+        "path": ".github/workflows/ci.yml",
+        "version": 2,
+        "enabled": true,
+        "executable": false,
+        "author": "lab",
+        "created_at": "2026-12-17T10:05:00.250Z",
+        "source_commit": "4444444444444444444444444444444444444444",
+        "root_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "graph_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "approval_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "triggers": [
+          "pull_request",
+          "push",
+          "workflow_dispatch"
+        ],
+        "runner_pools": [
+          "ubuntu-latest"
+        ],
+        "max_permissions": {
+          "contents": "read"
+        },
+        "limits": {
+          "depth": 10,
+          "files": 32,
+          "file_bytes": 262144,
+          "total_bytes": 1048576
+        },
+        "engine_revision": "m4-rust-worker-v1",
+        "files": [
+          {
+            "file": ".github/actions/greet/action.yml",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
+            "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "file": ".github/workflows/ci.yml",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 412
+          }
+        ],
+        "pins": [
+          {
+            "call_path": ".github/actions/greet/action.yml",
+            "kind": "local_action",
+            "requested_ref": "./.github/actions/greet/action.yml",
+            "resolved_ref": ".github/actions/greet/action.yml",
+            "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source_authority": "repository"
+          },
+          {
+            "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "kind": "remote_action",
+            "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+            "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source_authority": "reviewed_pin"
+          },
+          {
+            "call_path": "remote:actions/upload-artifact@v4",
+            "kind": "remote_action",
+            "requested_ref": "actions/upload-artifact@v4",
+            "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "content_sha256": "",
+            "source_authority": "reviewed_pin"
+          }
+        ]
+      },
+      {
+        "id": 9,
+        "path": ".github/workflows/ci.yml",
+        "version": 1,
+        "enabled": true,
+        "executable": false,
+        "author": "lab",
+        "created_at": "2026-12-16T08:00:00Z",
+        "source_commit": "3333333333333333333333333333333333333333",
+        "root_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "graph_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+        "approval_fingerprint": "9999999999999999999999999999999999999999999999999999999999999999",
+        "triggers": [
+          "pull_request",
+          "push",
+          "workflow_dispatch"
+        ],
+        "runner_pools": [
+          "ubuntu-latest"
+        ],
+        "max_permissions": {
+          "contents": "read"
+        },
+        "limits": {
+          "depth": 10,
+          "files": 32,
+          "file_bytes": 262144,
+          "total_bytes": 1048576
+        },
+        "engine_revision": "m4-rust-worker-v1",
+        "files": [
+          {
+            "file": ".github/actions/greet/action.yml",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 118,
+            "tree_oid": "0123456789abcdef0123456789abcdef01234567",
+            "tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "content_tree_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "file": ".github/workflows/ci.yml",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 412
+          }
+        ],
+        "pins": [
+          {
+            "call_path": ".github/actions/greet/action.yml",
+            "kind": "local_action",
+            "requested_ref": "./.github/actions/greet/action.yml",
+            "resolved_ref": ".github/actions/greet/action.yml",
+            "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source_authority": "repository"
+          },
+          {
+            "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "kind": "remote_action",
+            "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+            "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source_authority": "reviewed_pin"
+          }
+        ]
+      }
+    ],
+    "next": null
+  },
+  "requirements": {
+    "branch": "main",
+    "version": 3,
+    "jobs": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "lint"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "test"
+      }
+    ],
+    "queue": false
+  },
+  "requirements_empty": {
+    "branch": "main",
+    "version": 1,
+    "jobs": [],
+    "queue": false
+  },
+  "not_found": {
+    "code": "not_found",
+    "detail": "Resource not found."
+  },
+  "forbidden": {
+    "code": "forbidden",
+    "detail": "You do not have permission for this operation."
+  },
+  "preview": {
+    "version": 1,
+    "executable": false,
+    "status": "valid",
+    "path": ".github/workflows/ci.yml",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "id": "build",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262"
+      },
+      {
+        "ref": "actions/upload-artifact@v4",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02"
+      }
+    ],
+    "local_dependencies": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "kind": "local_action",
+        "using": "composite",
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [],
+    "changed_pins": {
+      "files_added": [],
+      "files_removed": [],
+      "files_modified": [
+        ".github/actions/greet/action.yml"
+      ],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": {
+      "id": 12,
+      "version": 2,
+      "enabled": true,
+      "approval_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "source_commit": "4444444444444444444444444444444444444444",
+      "matches_active_approval": false
+    }
+  },
+  "preview_initial": {
+    "version": 1,
+    "executable": false,
+    "status": "valid",
+    "path": ".github/workflows/ci.yml",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "5864cf3c644870d22ac4c6d8706b9afdaffa39a0a81850235ef126af7ad5e526",
+    "approval_fingerprint": "cee726b0a0b83f57c0f1e801559e7ab3d1bd19a8d3b51b45aa1ba70af397fa79",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "id": "build",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "147da68fae41f8b34863144edb80597d9ee79005ee8eed32aaed65d3285db9bf",
+        "bytes": 195,
+        "tree_oid": "fb1f366917bc6afc9bc327428fa42d0c5ab38a0f",
+        "tree_sha256": "417345b3e655aca8df26fd1a1f65b123573dc2c9482babb7122bbdc038c6d04a",
+        "content_tree_sha256": "004bdf471817f6a37e6de5019258c5b1c4cb22b2c7e1a5aa592677b82c6724f1"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "commit": "11d5960a326750d5838078e36cf38b85af677262"
+      },
+      {
+        "ref": "actions/upload-artifact@v4",
+        "commit": "ea165f8d65b6e75b540449e92b4886f43607fa02"
+      }
+    ],
+    "local_dependencies": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "147da68fae41f8b34863144edb80597d9ee79005ee8eed32aaed65d3285db9bf",
+        "bytes": 195,
+        "kind": "local_action",
+        "using": "composite",
+        "tree_oid": "fb1f366917bc6afc9bc327428fa42d0c5ab38a0f",
+        "tree_sha256": "417345b3e655aca8df26fd1a1f65b123573dc2c9482babb7122bbdc038c6d04a",
+        "content_tree_sha256": "004bdf471817f6a37e6de5019258c5b1c4cb22b2c7e1a5aa592677b82c6724f1"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [],
+    "changed_pins": {
+      "files_added": [
+        ".github/actions/greet/action.yml",
+        ".github/workflows/ci.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [
+        "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "actions/upload-artifact@v4"
+      ],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "preview_invalid": {
+    "version": 1,
+    "executable": false,
+    "status": "invalid",
+    "path": ".github/workflows/node.yml",
+    "source_commit": "6666666666666666666666666666666666666666",
+    "root_sha256": "7c38d2e0442375caad6ec49d6015262a12ec86be709591634ba43cf812912208",
+    "graph_sha256": "e3d2d187702d9e0ccbdf9b63e0ac48e0c4b8e3e7c11271ba6e4fd36416832ea5",
+    "approval_fingerprint": "1e0f7406aa3bb14d9b0640ab3306480a81b95f6165bbbbdecda10c185de64989",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "push"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/node.yml",
+        "id": "run-node",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/workflows/node.yml",
+        "sha256": "7c38d2e0442375caad6ec49d6015262a12ec86be709591634ba43cf812912208",
+        "bytes": 104
+      },
+      {
+        "file": "local/action.yml",
+        "sha256": "424f023d9ada48f2b6be3ab05cc4deaa13cbcdd2a81636af14b7ebf196614333",
+        "bytes": 107,
+        "tree_oid": "cffb21122fa415305d9ced4fa382b0aeb5e1278d",
+        "tree_sha256": "2f435a067fef20730765f2713d4aa36e887ed8753a59ac079e9fe9c8977a243a",
+        "content_tree_sha256": "0008592ca8ed9b0e205ab9ed1e499550ee937e089245cff9391ca40081e77f39"
+      }
+    ],
+    "pins": [],
+    "local_dependencies": [
+      {
+        "file": "local/action.yml",
+        "sha256": "424f023d9ada48f2b6be3ab05cc4deaa13cbcdd2a81636af14b7ebf196614333",
+        "bytes": 107,
+        "kind": "local_action",
+        "using": "node20",
+        "tree_oid": "cffb21122fa415305d9ced4fa382b0aeb5e1278d",
+        "tree_sha256": "2f435a067fef20730765f2713d4aa36e887ed8753a59ac079e9fe9c8977a243a",
+        "content_tree_sha256": "0008592ca8ed9b0e205ab9ed1e499550ee937e089245cff9391ca40081e77f39"
+      }
+    ],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [
+      {
+        "file": "local/action.yml",
+        "line": 5,
+        "column": 9,
+        "path": "runs.main",
+        "key": "main",
+        "kind": "invalid",
+        "code": "action_entry_escape",
+        "reason": "runs.main must stay inside the local action directory",
+        "capability": "actions.local-reference"
+      }
+    ],
+    "changed_pins": {
+      "files_added": [
+        ".github/workflows/node.yml",
+        "local/action.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "preview_unsupported": {
+    "version": 1,
+    "executable": false,
+    "status": "unsupported",
+    "path": ".github/workflows/svc.yml",
+    "source_commit": "6666666666666666666666666666666666666666",
+    "root_sha256": "e29bf2eab50558f8d1cf8342a24febbe929e66788d3c04844a5fc8dae89fb5eb",
+    "graph_sha256": "b3f47facfdf4b2e21185929e453946104a62b1d0fed99ae61d13f6a98a061fe3",
+    "approval_fingerprint": "dbccaf22969828bd566c62ae2459ff0767bbd347d77f648038788d14b04036a3",
+    "engine_revision": "m4-rust-worker-v1",
+    "triggers": [
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "jobs": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "id": "never",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      },
+      {
+        "file": ".github/workflows/svc.yml",
+        "id": "runs",
+        "runs_on": "ubuntu-latest",
+        "uses": null
+      }
+    ],
+    "files": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "sha256": "e29bf2eab50558f8d1cf8342a24febbe929e66788d3c04844a5fc8dae89fb5eb",
+        "bytes": 267
+      }
+    ],
+    "pins": [],
+    "local_dependencies": [],
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "diagnostics": [
+      {
+        "file": ".github/workflows/svc.yml",
+        "line": 12,
+        "column": 5,
+        "path": "jobs.never.services",
+        "key": "services",
+        "kind": "unsupported",
+        "code": "job-key",
+        "reason": "job key is outside the local static profile",
+        "capability": "job.services"
+      }
+    ],
+    "changed_pins": {
+      "files_added": [
+        ".github/workflows/svc.yml"
+      ],
+      "files_removed": [],
+      "files_modified": [],
+      "pins_added": [],
+      "pins_removed": [],
+      "pins_modified": []
+    },
+    "current_policy": null
+  },
+  "approved": {
+    "id": 13,
+    "path": ".github/workflows/ci.yml",
+    "version": 3,
+    "enabled": true,
+    "executable": false,
+    "author": "lab",
+    "created_at": "2026-12-17T11:20:00.125Z",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "engine_revision": "m4-rust-worker-v1",
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "call_path": ".github/actions/greet/action.yml",
+        "kind": "local_action",
+        "requested_ref": "./.github/actions/greet/action.yml",
+        "resolved_ref": ".github/actions/greet/action.yml",
+        "content_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "source_authority": "repository"
+      },
+      {
+        "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "kind": "remote_action",
+        "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      },
+      {
+        "call_path": "remote:actions/upload-artifact@v4",
+        "kind": "remote_action",
+        "requested_ref": "actions/upload-artifact@v4",
+        "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      }
+    ]
+  },
+  "disabled": {
+    "id": 14,
+    "path": ".github/workflows/ci.yml",
+    "version": 4,
+    "enabled": false,
+    "executable": false,
+    "author": "lab",
+    "created_at": "2026-12-17T11:30:00.500Z",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "root_sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+    "graph_sha256": "ecdf3eb9fc80847992839f16c6c3213bb0a913f8f9294db4c49f0cc33177af72",
+    "approval_fingerprint": "fd9cb5af4648757d48066ae917de1e0d01cec0c2d16a4e804621091b6164e883",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "runner_pools": [
+      "ubuntu-latest"
+    ],
+    "max_permissions": {
+      "contents": "read"
+    },
+    "limits": {
+      "depth": 10,
+      "references": 256,
+      "files": 32,
+      "file_bytes": 262144,
+      "total_bytes": 1048576,
+      "diagnostics": 100,
+      "yaml_nesting": 64,
+      "yaml_aliases": 128,
+      "yaml_expanded_nodes": 20000
+    },
+    "engine_revision": "m4-rust-worker-v1",
+    "files": [
+      {
+        "file": ".github/actions/greet/action.yml",
+        "sha256": "3c55f42e7478bb6c8adbc7d306a8c5f3269bde3737ac02b64f172c3bb1dd57f3",
+        "bytes": 192,
+        "tree_oid": "2dc1d35165520f10db77e61a24bd69725c337088",
+        "tree_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "content_tree_sha256": "3465bad8f1cad06d7f4b51c2a9a8117ae6be172203aa82a2f1d05bab57cca1a4"
+      },
+      {
+        "file": ".github/workflows/ci.yml",
+        "sha256": "0f8c0a1ad8d8289b54a8ae9200fc71b2b85239c78f3e56e0f94a6b113c31ba45",
+        "bytes": 339
+      }
+    ],
+    "pins": [
+      {
+        "call_path": ".github/actions/greet/action.yml",
+        "kind": "local_action",
+        "requested_ref": "./.github/actions/greet/action.yml",
+        "resolved_ref": ".github/actions/greet/action.yml",
+        "content_sha256": "c87c318f4d5476ddecc6bcc2c0eea0348928cdc8a1b0eac626ab570cb4a4046b",
+        "source_authority": "repository"
+      },
+      {
+        "call_path": "remote:actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "kind": "remote_action",
+        "requested_ref": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "resolved_ref": "11d5960a326750d5838078e36cf38b85af677262",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      },
+      {
+        "call_path": "remote:actions/upload-artifact@v4",
+        "kind": "remote_action",
+        "requested_ref": "actions/upload-artifact@v4",
+        "resolved_ref": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "content_sha256": "",
+        "source_authority": "reviewed_pin"
+      }
+    ]
+  },
+  "policy_changed": {
+    "code": "actions_policy_changed",
+    "detail": "Refresh the Actions workflow policy and inspect the latest version."
+  },
+  "policy_disabled": {
+    "code": "actions_policy_disabled",
+    "detail": "Approve an enabled Actions policy revision first."
+  },
+  "request_id_conflict": {
+    "code": "request_id_conflict",
+    "detail": "The request ID was already used."
+  },
+  "approve_unsupported": {
+    "code": "actions_unsupported",
+    "detail": "job key is outside the local static profile"
+  },
+  "workflow_not_found": {
+    "code": "workflow_not_found",
+    "detail": ".github/workflows/none.yml does not exist at 6666666666666666666666666666666666666666."
+  },
+  "dispatch_request": {
+    "ref": "5555555555555555555555555555555555555555",
+    "inputs": {
+      "greeting": "",
+      "verbose": false,
+      "ratio": 0.5,
+      "level": "high"
+    },
+    "request_id": "0b5b3a5e-7f3c-4c39-9d43-5a1f3b0b9e21"
+  },
+  "dispatched": {
+    "id": 51,
+    "number": 3,
+    "path": ".github/workflows/dispatch.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "queued",
+    "attempt_count": 1,
+    "latest_attempt": {
+      "id": 61,
+      "attempt_number": 1,
+      "admission_id": 9,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {
+        "greeting": "",
+        "level": "high",
+        "note": "",
+        "ratio": 0.5,
+        "verbose": false
+      },
+      "status": "waiting",
+      "reason": "queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": []
+    },
+    "attempts": [
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "waiting",
+        "reason": "queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "execution_disabled": {
+    "code": "actions_execution_disabled",
+    "detail": "Actions execution is disabled on this installation."
+  },
+  "pool_unavailable": {
+    "code": "actions_pool_unavailable",
+    "detail": "No enabled eligible Linux runner pool is enrolled for label 'ubuntu-latest'."
+  },
+  "input_type": {
+    "code": "actions_input_type",
+    "detail": "Input 'verbose' requires a boolean value."
+  },
+  "input_unknown": {
+    "code": "actions_input_unknown",
+    "detail": "Unknown workflow_dispatch input: extra."
+  },
+  "approval_mismatch": {
+    "code": "actions_approval_mismatch",
+    "detail": "Workflow or local dependency content does not match the approved policy revision."
+  },
+  "require_request": {
+    "branch": "main",
+    "version": "2",
+    "jobs": ".github/workflows/ci.yml:lint\n.github/workflows/ci.yml:test",
+    "queue": "false",
+    "request_id": "6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"
+  },
+  "required": {
+    "branch": "main",
+    "version": 3,
+    "jobs": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "lint"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "test"
+      }
+    ],
+    "queue": false
+  },
+  "require_queue_request": {
+    "branch": "main",
+    "version": "3",
+    "jobs": ".github/workflows/ci.yml:call/build\n.github/workflows/ci.yml:test\n.github/workflows/ci.yml.yml:test",
+    "queue": "true",
+    "request_id": "1c9e7b52-3d4a-4e8f-a1b2-c3d4e5f60718"
+  },
+  "required_queue": {
+    "branch": "main",
+    "version": 4,
+    "jobs": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "call/build"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "job": "test"
+      },
+      {
+        "path": ".github/workflows/ci.yml.yml",
+        "job": "test"
+      }
+    ],
+    "queue": true
+  },
+  "require_clear_request": {
+    "branch": "main",
+    "version": "4",
+    "jobs": "",
+    "queue": "false",
+    "request_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+  },
+  "required_cleared": {
+    "branch": "main",
+    "version": 5,
+    "jobs": [],
+    "queue": false
+  },
+  "rule_changed": {
+    "code": "policy_changed",
+    "detail": "The branch rule changed. Refresh the rule."
+  },
+  "required_unprotected": {
+    "code": "invalid_input",
+    "detail": "Only a protected branch can require Actions jobs."
+  },
+  "runs_empty": {
+    "items": [],
+    "next": null
+  },
+  "repository_not_found": {
+    "code": "repository_not_found",
+    "detail": "Repository not found."
+  },
+  "runs": {
+    "next": null,
+    "items": [
+      {
+        "id": 53,
+        "number": 3,
+        "path": ".github/workflows/inspect.yml",
+        "event_name": "repository_dispatch",
+        "source_commit": "6666666666666666666666666666666666666666",
+        "created_at": "2026-12-17T11:00:00.125Z",
+        "status": "rejected",
+        "reason": "approval_fingerprint_mismatch",
+        "attempt_count": 1,
+        "latest_attempt": {
+          "id": 64,
+          "attempt_number": 1,
+          "admission_id": 12,
+          "actor": "lab",
+          "triggering_actor": "lab",
+          "trigger_kind": "automatic",
+          "policy_id": null,
+          "policy_version": null,
+          "engine_revision": "m4-rust-worker-v1",
+          "inputs": {
+            "event_id": 32,
+            "action": "ping",
+            "ref": "refs/heads/main"
+          },
+          "status": "rejected",
+          "reason": "approval_fingerprint_mismatch",
+          "diagnostics": [],
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "jobs": []
+        },
+        "attempts": [
+          {
+            "id": 64,
+            "attempt_number": 1,
+            "admission_id": 12,
+            "status": "rejected",
+            "reason": "approval_fingerprint_mismatch",
+            "created_at": "2026-12-17T11:00:00.125Z"
+          }
+        ]
+      },
+      {
+        "id": 52,
+        "number": 2,
+        "path": ".github/workflows/inspect.yml",
+        "event_name": "repository_dispatch",
+        "source_commit": "5555555555555555555555555555555555555555",
+        "created_at": "2026-12-17T11:00:00.125Z",
+        "status": "waiting",
+        "reason": "waiting_for_jobs",
+        "attempt_count": 1,
+        "latest_attempt": {
+          "id": 63,
+          "attempt_number": 1,
+          "admission_id": 11,
+          "actor": "lab",
+          "triggering_actor": "lab",
+          "trigger_kind": "automatic",
+          "policy_id": 20,
+          "policy_version": 1,
+          "engine_revision": "m4-rust-worker-v1",
+          "inputs": {
+            "event_id": 31,
+            "action": "ping",
+            "ref": "refs/heads/main"
+          },
+          "status": "waiting",
+          "reason": "waiting_for_jobs",
+          "diagnostics": [],
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "jobs": [
+            {
+              "id": 107,
+              "call_path": ".",
+              "job_id": "build",
+              "name": "build",
+              "matrix_key": "",
+              "reused_from": null,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "waiting",
+              "conclusion": "",
+              "reason": "queued",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": null,
+              "finished_at": null,
+              "published_at": null,
+              "log_expires_at": null,
+              "logs_available": false,
+              "logs_expired": false,
+              "claim_generation": 0,
+              "cleanup_verified": false,
+              "steps": []
+            },
+            {
+              "id": 108,
+              "call_path": ".",
+              "job_id": "skipped",
+              "name": "skipped",
+              "matrix_key": "",
+              "reused_from": null,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "skipped",
+              "conclusion": "skipped",
+              "reason": "condition_false",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": null,
+              "finished_at": "2026-12-17T11:00:00.125Z",
+              "published_at": null,
+              "log_expires_at": null,
+              "logs_available": false,
+              "logs_expired": false,
+              "claim_generation": 0,
+              "cleanup_verified": false,
+              "steps": []
+            }
+          ]
+        },
+        "attempts": [
+          {
+            "id": 63,
+            "attempt_number": 1,
+            "admission_id": 11,
+            "status": "waiting",
+            "reason": "waiting_for_jobs",
+            "created_at": "2026-12-17T11:00:00.125Z"
+          }
+        ]
+      },
+      {
+        "id": 51,
+        "number": 1,
+        "path": ".github/workflows/inspect.yml",
+        "event_name": "workflow_dispatch",
+        "source_commit": "5555555555555555555555555555555555555555",
+        "created_at": "2026-12-17T11:00:00.125Z",
+        "status": "waiting",
+        "reason": "waiting_for_jobs",
+        "attempt_count": 2,
+        "latest_attempt": {
+          "id": 62,
+          "attempt_number": 2,
+          "admission_id": 10,
+          "actor": "alex",
+          "triggering_actor": "lab",
+          "trigger_kind": "manual",
+          "policy_id": 20,
+          "policy_version": 1,
+          "engine_revision": "m4-rust-worker-v1",
+          "inputs": {},
+          "status": "waiting",
+          "reason": "waiting_for_jobs",
+          "diagnostics": [],
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "jobs": [
+            {
+              "id": 103,
+              "call_path": ".",
+              "job_id": "build",
+              "name": "build",
+              "matrix_key": "",
+              "reused_from": 101,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "succeeded",
+              "conclusion": "success",
+              "reason": "completed",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": "2026-12-17T11:00:00.125Z",
+              "published_at": "2026-12-17T11:00:00.125Z",
+              "log_expires_at": "2026-12-17T11:00:00.125Z",
+              "logs_available": true,
+              "logs_expired": false,
+              "claim_generation": 1,
+              "cleanup_verified": true,
+              "steps": [
+                {
+                  "ordinal": 1,
+                  "phase": "main",
+                  "step_id": "greet",
+                  "name": "Greet",
+                  "status": "completed",
+                  "outcome": "success",
+                  "conclusion": "success",
+                  "exit_code": 0,
+                  "signal_num": null,
+                  "outputs": {
+                    "greeting": "step-output-value-3b9e"
+                  },
+                  "started_at": "2026-12-17T11:00:00.125Z",
+                  "finished_at": "2026-12-17T11:00:00.125Z"
+                },
+                {
+                  "ordinal": 2,
+                  "phase": "main",
+                  "step_id": "",
+                  "name": "Never",
+                  "status": "skipped",
+                  "outcome": "skipped",
+                  "conclusion": "skipped",
+                  "exit_code": null,
+                  "signal_num": null,
+                  "outputs": {},
+                  "started_at": null,
+                  "finished_at": "2026-12-17T11:00:00.125Z"
+                }
+              ]
+            },
+            {
+              "id": 104,
+              "call_path": ".",
+              "job_id": "skipped",
+              "name": "skipped",
+              "matrix_key": "",
+              "reused_from": 102,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "skipped",
+              "conclusion": "skipped",
+              "reason": "condition_false",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": null,
+              "finished_at": "2026-12-17T11:00:00.125Z",
+              "published_at": null,
+              "log_expires_at": null,
+              "logs_available": false,
+              "logs_expired": false,
+              "claim_generation": 0,
+              "cleanup_verified": false,
+              "steps": []
+            },
+            {
+              "id": 105,
+              "call_path": ".",
+              "job_id": "test",
+              "name": "test (linux)",
+              "matrix_key": "000:{\"os\":\"linux\"}",
+              "reused_from": null,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "waiting",
+              "conclusion": "",
+              "reason": "queued",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": null,
+              "finished_at": null,
+              "published_at": null,
+              "log_expires_at": null,
+              "logs_available": false,
+              "logs_expired": false,
+              "claim_generation": 0,
+              "cleanup_verified": false,
+              "steps": []
+            },
+            {
+              "id": 106,
+              "call_path": ".",
+              "job_id": "test",
+              "name": "test (bsd)",
+              "matrix_key": "001:{\"os\":\"bsd\"}",
+              "reused_from": null,
+              "runner_label": "ubuntu-latest",
+              "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "status": "waiting",
+              "conclusion": "",
+              "reason": "queued",
+              "cancel_requested": false,
+              "created_at": "2026-12-17T11:00:00.125Z",
+              "started_at": null,
+              "finished_at": null,
+              "published_at": null,
+              "log_expires_at": null,
+              "logs_available": false,
+              "logs_expired": false,
+              "claim_generation": 0,
+              "cleanup_verified": false,
+              "steps": []
+            }
+          ]
+        },
+        "attempts": [
+          {
+            "id": 62,
+            "attempt_number": 2,
+            "admission_id": 10,
+            "status": "waiting",
+            "reason": "waiting_for_jobs",
+            "created_at": "2026-12-17T11:00:00.125Z"
+          },
+          {
+            "id": 61,
+            "attempt_number": 1,
+            "admission_id": 9,
+            "status": "failed",
+            "reason": "step_failed",
+            "created_at": "2026-12-17T11:00:00.125Z"
+          }
+        ]
+      }
+    ]
+  },
+  "run": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "waiting_for_jobs",
+    "attempt_count": 2,
+    "latest_attempt": {
+      "id": 62,
+      "attempt_number": 2,
+      "admission_id": 10,
+      "actor": "alex",
+      "triggering_actor": "lab",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "waiting_for_jobs",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 103,
+          "call_path": ".",
+          "job_id": "build",
+          "name": "build",
+          "matrix_key": "",
+          "reused_from": 101,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "succeeded",
+          "conclusion": "success",
+          "reason": "completed",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": "2026-12-17T11:00:00.125Z",
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": "2026-12-17T11:00:00.125Z",
+          "log_expires_at": "2026-12-17T11:00:00.125Z",
+          "logs_available": true,
+          "logs_expired": false,
+          "claim_generation": 1,
+          "cleanup_verified": true,
+          "steps": [
+            {
+              "ordinal": 1,
+              "phase": "main",
+              "step_id": "greet",
+              "name": "Greet",
+              "status": "completed",
+              "outcome": "success",
+              "conclusion": "success",
+              "exit_code": 0,
+              "signal_num": null,
+              "outputs": {
+                "greeting": "step-output-value-3b9e"
+              },
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            },
+            {
+              "ordinal": 2,
+              "phase": "main",
+              "step_id": "",
+              "name": "Never",
+              "status": "skipped",
+              "outcome": "skipped",
+              "conclusion": "skipped",
+              "exit_code": null,
+              "signal_num": null,
+              "outputs": {},
+              "started_at": null,
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": 102,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        },
+        {
+          "id": 105,
+          "call_path": ".",
+          "job_id": "test",
+          "name": "test (linux)",
+          "matrix_key": "000:{\"os\":\"linux\"}",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "waiting",
+          "conclusion": "",
+          "reason": "queued",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": null,
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        },
+        {
+          "id": 106,
+          "call_path": ".",
+          "job_id": "test",
+          "name": "test (bsd)",
+          "matrix_key": "001:{\"os\":\"bsd\"}",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "waiting",
+          "conclusion": "",
+          "reason": "queued",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": null,
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "waiting",
+        "reason": "waiting_for_jobs",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "failed",
+        "reason": "step_failed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "logs": {
+    "run_id": 51,
+    "attempt_number": 2,
+    "job_id": 103,
+    "published_at": "2026-12-17T11:00:00.125Z",
+    "expires_at": "2026-12-17T11:00:00.125Z",
+    "truncated": false,
+    "chunks": [
+      {
+        "seq": 1,
+        "phase": "setup",
+        "step_ordinal": 1,
+        "line_start": 1,
+        "line_count": 1,
+        "content": "Preparing workspace\n",
+        "truncated": false
+      },
+      {
+        "seq": 2,
+        "phase": "main",
+        "step_ordinal": 1,
+        "line_start": 2,
+        "line_count": 3,
+        "content": "one\nneedle [a].*\nred\ttab \u202e end\n",
+        "truncated": false
+      },
+      {
+        "seq": 3,
+        "phase": "main",
+        "step_ordinal": 2,
+        "line_start": 5,
+        "line_count": 1,
+        "content": "two without newline",
+        "truncated": false
+      },
+      {
+        "seq": 4,
+        "phase": "post",
+        "step_ordinal": 1,
+        "line_start": 6,
+        "line_count": 1,
+        "content": "cleanup needle done\n",
+        "truncated": false
+      }
+    ]
+  },
+  "logs_empty": {
+    "run_id": 51,
+    "attempt_number": 1,
+    "job_id": 107,
+    "published_at": "2026-12-17T11:00:00.125Z",
+    "expires_at": "2026-12-17T11:00:00.125Z",
+    "truncated": false,
+    "chunks": []
+  },
+  "logs_unavailable": {
+    "code": "actions_logs_unavailable",
+    "detail": "Logs are not published until execution cleanup and final checks complete."
+  },
+  "logs_expired": {
+    "code": "actions_logs_expired",
+    "detail": "Retained logs for this job have expired."
+  },
+  "run_cancel_request": {
+    "request_id": "3c1f6a52-8d0e-4b7a-9f21-6e5d4c3b2a10"
+  },
+  "run_cancelling": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "cancelling",
+    "reason": "cancel_requested",
+    "attempt_count": 1,
+    "latest_attempt": {
+      "id": 61,
+      "attempt_number": 1,
+      "admission_id": 9,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "cancelling",
+      "reason": "cancel_requested",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 101,
+          "call_path": ".",
+          "job_id": "build",
+          "name": "build",
+          "matrix_key": "",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "cancelling",
+          "conclusion": "",
+          "reason": "cancel_requested",
+          "cancel_requested": true,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": "2026-12-17T11:00:00.125Z",
+          "finished_at": null,
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 1,
+          "cleanup_verified": false,
+          "steps": [
+            {
+              "ordinal": 1,
+              "phase": "main",
+              "step_id": "greet",
+              "name": "Greet",
+              "status": "running",
+              "outcome": "",
+              "conclusion": "",
+              "exit_code": null,
+              "signal_num": null,
+              "outputs": {},
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": null
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": null,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelling",
+        "reason": "cancel_requested",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "run_finished": {
+    "code": "actions_run_finished",
+    "detail": "Run attempt has already finished."
+  },
+  "rerun_failed_request": {
+    "request_id": "5e2d7b14-0c9f-4a63-8b1e-2f4a6c8d0e13",
+    "failed": true
+  },
+  "run_reran_failed": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 2,
+    "latest_attempt": {
+      "id": 62,
+      "attempt_number": 2,
+      "admission_id": 10,
+      "actor": "alex",
+      "triggering_actor": "lab",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 103,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": 102,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "rerun_jobs_request": {
+    "request_id": "7a4c9e36-2b1d-4f85-a0c3-4e6b8d1f2a35",
+    "jobs": [
+      "test"
+    ]
+  },
+  "run_reran_jobs": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 3,
+    "latest_attempt": {
+      "id": 63,
+      "attempt_number": 3,
+      "admission_id": 11,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": [
+        {
+          "id": 105,
+          "call_path": ".",
+          "job_id": "build",
+          "name": "build",
+          "matrix_key": "",
+          "reused_from": 104,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "succeeded",
+          "conclusion": "success",
+          "reason": "completed",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": "2026-12-17T11:00:00.125Z",
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": "2026-12-17T11:00:00.125Z",
+          "log_expires_at": "2026-12-17T11:00:00.125Z",
+          "logs_available": true,
+          "logs_expired": false,
+          "claim_generation": 1,
+          "cleanup_verified": true,
+          "steps": [
+            {
+              "ordinal": 1,
+              "phase": "main",
+              "step_id": "greet",
+              "name": "Greet",
+              "status": "completed",
+              "outcome": "success",
+              "conclusion": "success",
+              "exit_code": 0,
+              "signal_num": null,
+              "outputs": {
+                "greeting": "step-output-value-3b9e"
+              },
+              "started_at": "2026-12-17T11:00:00.125Z",
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            },
+            {
+              "ordinal": 2,
+              "phase": "main",
+              "step_id": "",
+              "name": "Never",
+              "status": "skipped",
+              "outcome": "skipped",
+              "conclusion": "skipped",
+              "exit_code": null,
+              "signal_num": null,
+              "outputs": {},
+              "started_at": null,
+              "finished_at": "2026-12-17T11:00:00.125Z"
+            }
+          ]
+        },
+        {
+          "id": 106,
+          "call_path": ".",
+          "job_id": "skipped",
+          "name": "skipped",
+          "matrix_key": "",
+          "reused_from": 102,
+          "runner_label": "ubuntu-latest",
+          "job_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "status": "skipped",
+          "conclusion": "skipped",
+          "reason": "condition_false",
+          "cancel_requested": false,
+          "created_at": "2026-12-17T11:00:00.125Z",
+          "started_at": null,
+          "finished_at": "2026-12-17T11:00:00.125Z",
+          "published_at": null,
+          "log_expires_at": null,
+          "logs_available": false,
+          "logs_expired": false,
+          "claim_generation": 0,
+          "cleanup_verified": false,
+          "steps": []
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "id": 63,
+        "attempt_number": 3,
+        "admission_id": 11,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "failed",
+        "reason": "step_failed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "run_reran_full": {
+    "id": 51,
+    "number": 1,
+    "path": ".github/workflows/inspect.yml",
+    "event_name": "workflow_dispatch",
+    "source_commit": "5555555555555555555555555555555555555555",
+    "created_at": "2026-12-17T11:00:00.125Z",
+    "status": "waiting",
+    "reason": "rerun_queued",
+    "attempt_count": 4,
+    "latest_attempt": {
+      "id": 64,
+      "attempt_number": 4,
+      "admission_id": 12,
+      "actor": "alex",
+      "triggering_actor": "alex",
+      "trigger_kind": "manual",
+      "policy_id": 20,
+      "policy_version": 1,
+      "engine_revision": "m4-rust-worker-v1",
+      "inputs": {},
+      "status": "waiting",
+      "reason": "rerun_queued",
+      "diagnostics": [],
+      "created_at": "2026-12-17T11:00:00.125Z",
+      "jobs": []
+    },
+    "attempts": [
+      {
+        "id": 64,
+        "attempt_number": 4,
+        "admission_id": 12,
+        "status": "waiting",
+        "reason": "rerun_queued",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 63,
+        "attempt_number": 3,
+        "admission_id": 11,
+        "status": "succeeded",
+        "reason": "completed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 62,
+        "attempt_number": 2,
+        "admission_id": 10,
+        "status": "failed",
+        "reason": "step_failed",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      },
+      {
+        "id": 61,
+        "attempt_number": 1,
+        "admission_id": 9,
+        "status": "cancelled",
+        "reason": "cancelled",
+        "created_at": "2026-12-17T11:00:00.125Z"
+      }
+    ]
+  },
+  "rerun_unknown_job": {
+    "code": "actions_rerun_unknown_job",
+    "detail": "Run has no job 'nope'."
+  },
+  "artifacts": {
+    "items": [
+      {
+        "id": 84,
+        "name": "log",
+        "size": 6,
+        "sha256": "284d1e8c4918248233df17642bbb940c001e1fa856c18aab86ba6dbe7813eb13",
+        "attempt_number": 2,
+        "job": "probe",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": true
+      },
+      {
+        "id": 83,
+        "name": "log",
+        "size": 6,
+        "sha256": "5d28a90f4498a81461efbaf6f628a19d9778390bb5c81a393dd936181cc3d826",
+        "attempt_number": 1,
+        "job": "probe",
+        "job_status": "failed",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": false
+      },
+      {
+        "id": 82,
+        "name": "dist+linux",
+        "size": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "attempt_number": 1,
+        "job": "build",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": false
+      },
+      {
+        "id": 81,
+        "name": "dist",
+        "size": 5,
+        "sha256": "44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66",
+        "attempt_number": 1,
+        "job": "build",
+        "job_status": "succeeded",
+        "expires_at": "2026-12-31T11:00:00.125Z",
+        "expired": false,
+        "promotable": true
+      }
+    ]
+  },
+  "artifact_promote_request": {
+    "release_id": "17",
+    "filename": "dist",
+    "sha256": "44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66",
+    "visibility": "private",
+    "request_id": "bc572303-2426-48a2-a9f8-0d08581db19f"
+  },
+  "artifact_promoted": {
+    "id": 91
+  },
+  "cache_list": {
+    "items": [
+      {
+        "id": 1,
+        "key": "Linux-node-abc",
+        "scope": "refs/heads/main",
+        "version": "f1cccf041773f7b8605ad75c6d129d4c96b259dbfc7e7e19355f222915478576",
+        "size": 772,
+        "finalized_at": "2026-12-17T08:00:00Z",
+        "used_at": "2026-12-17T09:00:00.125Z",
+        "expires_at": "2026-12-24T09:00:00.125Z",
+        "protected_until": "2026-12-17T09:10:00.125Z",
+        "expired": false,
+        "protected": true
+      }
+    ],
+    "next": null
+  },
+  "cache_usage": {
+    "stored_count": 1,
+    "stored_bytes": 772,
+    "reserved_count": 1,
+    "reserved_bytes": 67108864,
+    "entry_limit_bytes": 67108864,
+    "repository_limit_bytes": 1073741824,
+    "repository_limit_entries": 512,
+    "installation_limit_bytes": 8589934592
+  },
+  "cache_delete_request": {
+    "request_id": "f626d4ea-05ab-47b1-a84a-4fa6ed59676a"
+  },
+  "cache_deleted": {
+    "id": 1
+  },
+  "variable_set_request": {
+    "request_id": "c51fcdb8-962e-4360-9461-354d39ff1072",
+    "version": "0",
+    "value": "  north\r\n"
+  },
+  "variable_set": {
+    "name": "TARGET",
+    "version": 2
+  },
+  "variable_list": {
+    "items": [
+      {
+        "name": "TARGET",
+        "version": 2,
+        "size": 9,
+        "updated_at": "2026-12-17T08:00:00Z",
+        "updated_by": "lab"
+      }
+    ]
+  },
+  "variable_show": {
+    "name": "TARGET",
+    "version": 2,
+    "size": 9,
+    "updated_at": "2026-12-17T08:00:00Z",
+    "updated_by": "lab",
+    "value": "  north\r\n"
+  },
+  "variable_delete_request": {
+    "request_id": "42214c90-90ea-4d98-b457-0578621bc272",
+    "version": "4"
+  },
+  "variable_deleted": {
+    "name": "TARGET",
+    "deleted": true
+  },
+  "environment_variable_set_request": {
+    "request_id": "c51fcdb8-962e-4360-9461-354d39ff1073",
+    "version": "1",
+    "value": "  Zürich\r\n"
+  },
+  "environment_variable_set": {
+    "environment": "Production",
+    "name": "TARGET",
+    "version": 3
+  },
+  "environment_variable_list": {
+    "environment": "Production",
+    "version": 3,
+    "items": [
+      {
+        "name": "TARGET",
+        "size": 11,
+        "updated_at": "2026-12-17T08:00:00Z",
+        "updated_by": "lab"
+      }
+    ]
+  },
+  "environment_variable_show": {
+    "environment": "Production",
+    "version": 3,
+    "name": "TARGET",
+    "size": 11,
+    "updated_at": "2026-12-17T08:00:00Z",
+    "updated_by": "lab",
+    "value": "  Zürich\r\n"
+  },
+  "environment_variable_delete_request": {
+    "request_id": "42214c90-90ea-4d98-b457-0578621bc273",
+    "version": "3"
+  },
+  "environment_variable_deleted": {
+    "environment": "Production",
+    "version": 5,
+    "name": "TARGET",
+    "deleted": true
+  },
+  "deployment_cli_page": {
+    "items": [
+      {
+        "id": 42,
+        "environment": "Production",
+        "revision": 3,
+        "run_id": 51,
+        "attempt_number": 2,
+        "job_id": 93,
+        "job": "deploy",
+        "matrix_key": "region=west",
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ref": "refs/heads/main",
+        "actor": "alex",
+        "reviewer": "lab",
+        "decided_at": "2026-12-17T08:00:01Z",
+        "url": "https://example.test/app",
+        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "created_at": "2026-12-17T08:00:00Z",
+        "state": "failure",
+        "receiver_state": "rejected"
+      }
+    ],
+    "next": null
+  },
+  "deployment_cli_detail": {
+    "id": 42,
+    "environment": "Production",
+    "revision": 3,
+    "run_id": 51,
+    "attempt_number": 2,
+    "job_id": 93,
+    "job": "deploy",
+    "matrix_key": "region=west",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "ref": "refs/heads/main",
+    "actor": "alex",
+    "reviewer": "lab",
+    "decided_at": "2026-12-17T08:00:01Z",
+    "url": "https://example.test/app",
+    "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "created_at": "2026-12-17T08:00:00Z",
+    "state": "failure",
+    "receiver_state": "rejected",
+    "comment": "Ship it.",
+    "statuses": [
+      {
+        "state": "waiting",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:00Z",
+        "source": "server"
+      },
+      {
+        "state": "queued",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:01Z",
+        "source": "server"
+      },
+      {
+        "state": "in_progress",
+        "description": "",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:02Z",
+        "source": "server"
+      },
+      {
+        "state": "pending",
+        "description": "Publishing",
+        "environment_url": "",
+        "log_url": "https://ci.example.test/93",
+        "created_at": "2026-12-17T08:00:03Z",
+        "source": "job"
+      },
+      {
+        "state": "success",
+        "description": "",
+        "environment_url": "https://example.test/app",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:04Z",
+        "source": "server"
+      },
+      {
+        "state": "pending",
+        "description": "Waiting for the receiver to confirm the deployment.",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:04Z",
+        "source": "receiver"
+      },
+      {
+        "state": "failure",
+        "description": "The receiver rejected the deployment.",
+        "environment_url": "",
+        "log_url": "",
+        "created_at": "2026-12-17T08:00:07Z",
+        "source": "receiver"
+      }
+    ],
+    "request": {
+      "receiver": "builds",
+      "state": "rejected",
+      "reason": "",
+      "attempt_count": 1,
+      "attempt_limit": 4,
+      "created_at": "2026-12-17T08:00:04Z",
+      "resolved_at": "2026-12-17T08:00:07Z",
+      "resolvable": false,
+      "resolution": null,
+      "attempts": [
+        {
+          "number": 1,
+          "started_at": "2026-12-17T08:00:05Z",
+          "finished_at": "2026-12-17T08:00:06Z",
+          "outcome": "timeout",
+          "http_status": null,
+          "checks": 1,
+          "checked_at": "2026-12-17T08:00:07Z",
+          "check_outcome": "rejected",
+          "check_status": 200
+        }
+      ]
+    }
+  },
+  "review_cli_pending": {
+    "run_id": 42,
+    "attempt": 2,
+    "items": [
+      {
+        "id": 81,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "000:{\"target\":\"one\"}",
+        "job_name": "deploy (one)",
+        "wait_timer_ends_at": "2026-12-17T08:05:00Z",
+        "expires_at": "2027-01-16T08:00:00Z",
+        "current_user_can_approve": true
+      },
+      {
+        "id": 82,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "001:{\"target\":\"two\"}",
+        "job_name": "deploy (two)",
+        "wait_timer_ends_at": "2026-12-17T08:05:00Z",
+        "expires_at": "2027-01-16T08:00:00Z",
+        "current_user_can_approve": true
+      }
+    ]
+  },
+  "review_cli_reject_request": {
+    "environments": "Production",
+    "gates": "82,81",
+    "state": "rejected",
+    "comment": "Hold for QA",
+    "request_id": "ccb2b0ea-4166-4b79-8d3a-c819ec40a162"
+  },
+  "review_cli_rejected": {
+    "run_id": 42,
+    "attempt": 2,
+    "items": [
+      {
+        "id": 81,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "000:{\"target\":\"one\"}",
+        "status": "rejected"
+      },
+      {
+        "id": 82,
+        "environment": "production",
+        "job_id": "deploy",
+        "matrix_key": "001:{\"target\":\"two\"}",
+        "status": "cancelled"
+      }
+    ]
+  }
+}

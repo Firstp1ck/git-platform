@@ -1,0 +1,98 @@
+{
+  "fixture_id": "m0.process-outcomes",
+  "workflow": {
+    "repo": "process-outcomes",
+    "path": ".github/workflows/process-outcomes.yml",
+    "sha256": "0e3085ef7ee2ce927316f55156aaeb0730e119f9e953525d843ebce733b48859"
+  },
+  "event": "events/dispatch-process-outcomes.json",
+  "derivation": "Each class must be distinguished by the trusted observer's launch and wait records. Runner-reported exit codes and log text are supporting data only.",
+  "jobs": {
+    "exit-74": {
+      "class": "exit",
+      "observer": {
+        "launched": true,
+        "wait_status": {
+          "exited": 74
+        }
+      },
+      "step_conclusion": "failure",
+      "job_conclusion": "failure"
+    },
+    "signal-term": {
+      "class": "signal",
+      "observer": {
+        "launched": true,
+        "wait_status": {
+          "signaled": 15
+        }
+      },
+      "step_conclusion": "failure",
+      "job_conclusion": "failure",
+      "not_equivalent_to": "exit 143 reported by a guest-side process"
+    },
+    "launch-failure": {
+      "class": "launch_failure",
+      "observer": {
+        "launched": false,
+        "reason": "shell executable /nonexistent/fixture-shell not found"
+      },
+      "step_conclusion": "failure",
+      "job_conclusion": "failure",
+      "absent_effects": [
+        "no process for the step",
+        "no stdout bytes 'never'"
+      ]
+    },
+    "inherited-output": {
+      "class": "inherited_output_handle",
+      "observer": {
+        "launched": true,
+        "main_process_wait_status": {
+          "exited": 0
+        },
+        "record_separately": [
+          "main process exit time",
+          "stdout/stderr close time"
+        ]
+      },
+      "step_1_stdout_includes": {
+        "text": "parent-exit\n",
+        "size": 12,
+        "sha256": "0784354ab63f62b4879943726b31f205a72e41427e3f9f0bcad289a7391c0732"
+      },
+      "rules": [
+        "ORPHAN-LATE-OUTPUT, if captured, is attributed to step 1 and never to step 2",
+        "step 2 starts only after step 1 has a terminal record",
+        "step 1 completes either at main-process exit or when the inherited handle closes; record which rule applied",
+        "step 1 cannot run past its two-minute timeout",
+        "at teardown the observer verifies the orphaned sleep 600 is gone"
+      ],
+      "step_2_stdout": {
+        "text": "following\n",
+        "size": 10,
+        "sha256": "7a317aa6f757d6084968884c79afa7e079e3b87fdd23c819935c1d8f3c8872d6"
+      },
+      "job_conclusion": "success, unless the step 1 timeout fires, which must then be reported as a timeout failure"
+    },
+    "memory-exhaustion": {
+      "class": "resource_exhaustion",
+      "budget": "M2: guest RAM 3584 MiB inside a host cgroup with memory.max 4 GiB and no swap",
+      "observer": {
+        "launched": true,
+        "accepted_terminations": [
+          "killed by an enforcement mechanism whose record the guest cannot write (for example a host cgroup oom_kill event for the VM scope)"
+        ]
+      },
+      "rules": [
+        "attribute exhaustion from the enforcement mechanism's record, not from log text",
+        "the guest kernel's own OOM kill is guest telemetry under the maximum profile; if it is the only record, the observation is unproved, not passed",
+        "the host and sibling guests stay within their budgets",
+        "no job process remains afterwards"
+      ],
+      "step_conclusion": "failure",
+      "job_conclusion": "failure"
+    }
+  },
+  "fixture_revision": 2
+}

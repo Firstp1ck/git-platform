@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import transaction
 
 from .. import membership, receives
+from ..actions import invalidation as actions_invalidation
 from ..access import unrestricted
 from ..api import available_name, endpoint
 from ..collaboration import replay, submission
@@ -191,6 +192,10 @@ def finish(repo):
                 update.detail = "Stopped on mode change."
                 update.save(update_fields=["state", "detail"])
             access.suspend(repo, plan.actor)
+        vis_changed = repo.visibility != visibility(destination)
+        actions_invalidation.invalidate_pending(
+            repo, reason="visibility_changed" if vis_changed else "mode_changed"
+        )
         mode.mode = destination
         mode.store = move["store"]
         mode.move = None
@@ -198,7 +203,7 @@ def finish(repo):
         mode.paths = []
         mode.version += 1
         mode.save()
-        if repo.visibility != visibility(destination):
+        if vis_changed:
             repo.visibility = visibility(destination)
             repo.save(update_fields=["visibility"])
         membership.log(repo, plan.actor, "Set repository mode", destination)

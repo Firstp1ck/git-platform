@@ -1,0 +1,150 @@
+#!/usr/bin/python3 -IB
+"""Launch client executed by the unmodified Runner.Worker in place of bash or node.
+
+In the Worker's mount namespace this file is what the PATH shim named bash
+and externals/node24/bin/node resolve to. It forwards argv, the working
+directory and the environment to the supervisor as one launch request,
+relays the step's stdout and stderr to its own, forwards SIGINT and SIGTERM as
+cancel frames and exits with the status the supervisor observed.
+
+The client runs in the Worker domain and is not trusted: the supervisor
+decides, launches and observes on its own. The client only keeps the Worker
+working unchanged. Its configuration sits beside it, read-only to the
+Worker, and never comes from the environment, which workflow steps can
+change through GITHUB_ENV.
+
+A response lost on the way back is recovered by reconnecting with the same
+request_id; the supervisor answers from its stored result and runs nothing
+again. At most RECONNECTS reconnects are made, each within CONNECT_SECONDS.
+"""
+
+import base64
+import json
+import os
+import selectors
+import signal
+import socket
+import struct
+import sys
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, "gp-wlaunch.json")
+RECONNECTS = 3
+CONNECT_SECONDS = 5
+RECONNECT_PAUSE = 0.5
+TICK = 0.2
+MAX_FRAME = 65536
+
+pending_signals = []
+
+
+def note_signal(signum, _frame):
+    pending_signals.append(signal.Signals(signum).name)
+
+
+def frame(obj):
+    data = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return struct.pack(">I", len(data)) + data
+
+
+def take_frames(buffer):
+    frames = []
+    while len(buffer) >= 4:
+        (size,) = struct.unpack(">I", buffer[:4])
+        if size > MAX_FRAME:
+            raise ValueError("frame too large")
+        if len(buffer) < 4 + size:
+            break
+        frames.append(json.loads(buffer[4:4 + size]))
+        del buffer[:4 + size]
+    return frames
+
+
+def next_launch_number(state_dir):
+    """Count this job's launches in the Worker domain, for the injected fault only."""
+    path = os.path.join(state_dir, "launch-count")
+    try:
+        with open(path) as handle:
+            count = int(handle.read().strip() or "0")
+    except FileNotFoundError:
+        count = 0
+    count += 1
+    with open(path, "w") as handle:
+        handle.write(str(count))
+    return count
+
+
+def attempt(sock_path, request):
+    """One connection. Returns ("result", status) | ("refused", reason) | ("lost", None)."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(CONNECT_SECONDS)
+    try:
+        sock.connect(sock_path)
+    except OSError:
+        sock.close()
+        return "lost", None
+    sock.settimeout(None)
+    selector = selectors.DefaultSelector()
+    selector.register(sock, selectors.EVENT_READ)
+    buffer = bytearray()
+    outs = {1: sys.stdout.buffer, 2: sys.stderr.buffer}
+    try:
+        sock.sendall(frame(request))
+        while True:
+            while pending_signals:
+                sock.sendall(frame({"type": "cancel", "signal": pending_signals.pop(0)}))
+            if not selector.select(TICK):
+                continue
+            data = sock.recv(65536)
+            if not data:
+                return "lost", None
+            buffer += data
+            for item in take_frames(buffer):
+                if item.get("type") == "stream":
+                    out = outs.get(item.get("fd"), outs[1])
+                    out.write(base64.b64decode(item.get("data", "")))
+                    out.flush()
+                elif item.get("type") == "result":
+                    return "result", int(item.get("exit_status", 1))
+                elif item.get("type") == "refused":
+                    return "refused", str(item.get("reason", "unknown"))[:200]
+    except (OSError, ValueError):
+        return "lost", None
+    finally:
+        selector.close()
+        sock.close()
+
+
+def main():
+    with open(CONFIG) as handle:
+        config = json.load(handle)
+    name = os.path.basename(sys.argv[0])
+    mode = {"bash": "bash", "node": "node"}.get(name)
+    if mode is None:
+        sys.stderr.write(f"gp-wlaunch: unsupported launcher name {name!r}\n")
+        return 1
+    fault = config.get("fault_suppress_launch")
+    if fault is not None and next_launch_number(config["state_dir"]) == fault:
+        # Injected for W11 only: the supervisor must notice the launch is missing.
+        sys.stdout.write(f"GP-WORKER-STEP step={fault} launched exit=0\n")
+        return 0
+    signal.signal(signal.SIGINT, note_signal)
+    signal.signal(signal.SIGTERM, note_signal)
+    request = {"type": "launch", "request_id": uuid.uuid4().hex, "mode": mode, "argv": list(sys.argv),
+               "cwd": os.getcwd(), "env": dict(os.environ)}
+    for _ in range(1 + RECONNECTS):
+        kind, value = attempt(config["socket"], request)
+        if kind == "result":
+            return value
+        if kind == "refused":
+            sys.stderr.write(f"gp-wlaunch: supervisor refused launch: {value}\n")
+            return 1
+        time.sleep(RECONNECT_PAUSE)
+    sys.stderr.write("gp-wlaunch: no result from the supervisor\n")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

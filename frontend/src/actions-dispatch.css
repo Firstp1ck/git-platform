@@ -1,0 +1,81 @@
+/* Manual dispatch of one approved workflow. Builds on the Actions list and
+   approval styles; input rows stack at phone width so nothing scrolls sideways. */
+.action-dispatch h2 {
+  margin: 0;
+  font-size: 18px;
+  min-width: 0;
+}
+.action-dispatch .panel > .subtle,
+.dispatch-status > .subtle {
+  margin: 0;
+}
+.dispatch-fields input[name="commit"],
+.dispatch-input input {
+  font-family: var(--mono);
+}
+.dispatch-fields .hint,
+.dispatch-inputs .notice {
+  margin: 0;
+}
+.dispatch-commit-note {
+  flex-wrap: wrap;
+}
+.dispatch-inputs {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 12px 14px 14px;
+  margin: 0;
+  min-width: 0;
+}
+.dispatch-inputs legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.dispatch-warning {
+  border-left: 4px solid var(--warning);
+}
+.dispatch-input {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(7rem, 9rem) minmax(0, 3fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.dispatch-input label {
+  min-width: 0;
+}
+.dispatch-input input,
+.dispatch-input select {
+  width: 100%;
+  min-width: 0;
+}
+.dispatch-input input[aria-invalid="true"],
+.dispatch-fields input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.dispatch-confirm h2,
+.dispatch-status h2 {
+  font-size: 16px;
+}
+.dispatch-confirm .pairs code {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .dispatch-input {
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-top: 1px solid var(--edge);
+    padding-top: 10px;
+  }
+  .dispatch-input > label:first-child {
+    grid-column: 1 / -1;
+  }
+  .dispatch-input > label:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  .dispatch-input > button {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .dispatch-inputs {
+    padding: 10px;
+  }
+}

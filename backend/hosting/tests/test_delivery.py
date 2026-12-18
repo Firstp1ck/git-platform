@@ -116,6 +116,8 @@ class DeliveryTests(IntegrationCase):
                 head, body = wire.split(b"\r\n\r\n", 1)
                 start, *lines = head.decode().split("\r\n")
                 fields = dict(line.split(": ", 1) for line in lines)
+                if len({name.lower() for name in fields}) != len(lines):
+                    raise AssertionError("Duplicate request header")
                 while len(body) < int(fields["Content-Length"]):
                     block = stream.recv(1024)
                     if not block:
@@ -123,6 +125,8 @@ class DeliveryTests(IntegrationCase):
                     body += block
                 if wait:
                     wait.wait(timeout=3)
+                if callable(reply):
+                    reply = reply(start, fields, body)
                 if reply:
                     stream.sendall(reply)
                 return start, fields, body

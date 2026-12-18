@@ -6,6 +6,7 @@ import logging
 from django.db import DatabaseError, transaction
 
 from . import languages
+from .actions import events as actions_events
 from .errors import GIT_LIMIT, Limit, Problem, Unavailable
 from .git import GitTimeout, git
 from .models import LatestChange, MirrorAttempt, PendingReceive
@@ -70,6 +71,7 @@ def reconcile(work, *, accept_gap=False, refresh=True, mirror=False):
         ensure_no_mirror(work.repo)
     repo = work.repo
     try:
+        actions_events.finish_receive(work, accept_gap=accept_gap)
         pending = PendingReceive.objects.filter(repo=repo).first()
         if not pending:
             return

@@ -1,0 +1,14 @@
+name: Local test double for artifact download
+description: >-
+  Test-only stand-in for the shared-matrix scheduler test. It is not actions/download-artifact and
+  contains none of its code. It finds one named artifact through the artifact v4 service, downloads
+  it through its signed URL and extracts it into the workspace.
+inputs:
+  name:
+    required: true
+outputs:
+  download-path:
+    description: Directory the archive was extracted into.
+runs:
+  using: node20
+  main: main.js

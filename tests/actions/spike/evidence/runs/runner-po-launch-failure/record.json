@@ -1,0 +1,188 @@
+{
+  "name": "gp-m0-runner-po-launch-failure-907730a5",
+  "label": "runner-po-launch-failure",
+  "host": {
+    "iso_sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+    "seed_iso_sha256": "68be8678b84b1ee9e50c2cb61e0b1fd317fa5eef15216956c0d6bdbc7988d776",
+    "t3_vm_check": {
+      "exit": 0,
+      "output": [
+        "gp-m0-runner-po-launch-failure-907730a5",
+        "  dev  disk sda (read-only): <iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "  dev  disk vda (read-only): <vm-root>/gp-m0-runner-po-launch-failure-907730a5/seed.iso",
+        "  dev  disk vdb: <vm-root>/gp-m0-runner-po-launch-failure-907730a5/out.img",
+        "  dev  disk vdc: <vm-root>/gp-m0-runner-po-launch-failure-907730a5/diag.img"
+      ]
+    },
+    "qemu_argv": [
+      "/usr/bin/qemu-system-x86_64",
+      "-name",
+      "gp-m0-runner-po-launch-failure-907730a5",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-machine",
+      "q35,accel=kvm",
+      "-cpu",
+      "host",
+      "-smp",
+      "2",
+      "-m",
+      "3584",
+      "-serial",
+      "file:<vm-root>/gp-m0-runner-po-launch-failure-907730a5/serial.log",
+      "-pidfile",
+      "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/qemu.pid",
+      "-kernel",
+      "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/vmlinuz-linux",
+      "-initrd",
+      "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/initramfs-linux.img",
+      "-append",
+      "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+      "-drive",
+      "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+      "-drive",
+      "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/seed.iso",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/out.img",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/diag.img"
+    ],
+    "qemu": {
+      "pid": 4179213,
+      "exe": "/usr/bin/qemu-system-x86_64",
+      "cgroup": "<user-cgroup>/t3build.slice/gp-m0-runner-po-launch-failure-907730a5.scope",
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "4294967296",
+        "memory.swap.max": "0",
+        "pids.max": "512"
+      },
+      "pidfile_seconds_after_launch": 0.05,
+      "cmdline": [
+        "/usr/bin/qemu-system-x86_64",
+        "-name",
+        "gp-m0-runner-po-launch-failure-907730a5",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-no-reboot",
+        "-nic",
+        "none",
+        "-machine",
+        "q35,accel=kvm",
+        "-cpu",
+        "host",
+        "-smp",
+        "2",
+        "-m",
+        "3584",
+        "-serial",
+        "file:<vm-root>/gp-m0-runner-po-launch-failure-907730a5/serial.log",
+        "-pidfile",
+        "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/qemu.pid",
+        "-kernel",
+        "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/vmlinuz-linux",
+        "-initrd",
+        "<vm-root>/gp-m0-runner-po-launch-failure-907730a5/initramfs-linux.img",
+        "-append",
+        "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+        "-drive",
+        "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "-drive",
+        "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/seed.iso",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/out.img",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-po-launch-failure-907730a5/diag.img"
+      ]
+    },
+    "slice": {
+      "io.max": "8:0 rbps=30000000 wbps=15000000 riops=max wiops=max\n259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+      "memory.max": "34359738368"
+    },
+    "enforcement_verified_seconds_after_launch": 0.05,
+    "timed_out": false,
+    "qemu_exit": 0,
+    "wall_seconds": 12.882,
+    "serial": {
+      "bytes": 11811,
+      "sha256": "e5ad409f397f7aeafb0ace06606543948ea84834a19b882a2b7a22c975089fde",
+      "report_lines": [
+        {
+          "offset": 9958,
+          "line": "GP-M0-GUEST-REPORT exit=102"
+        }
+      ]
+    },
+    "export_disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+    "diagnostics_disk_sha256": "48b07545f13e983c50537037c77714df8902dc209a170aeb84e927bef4a706d2",
+    "teardown": {
+      "launcher_stderr": "",
+      "qemu_absent": true,
+      "scope_absent": true,
+      "domain_absent": true,
+      "vm_dir_absent": true
+    },
+    "total_seconds": 20.363
+  },
+  "guest_telemetry": {
+    "export": {
+      "members": []
+    },
+    "diagnostics": {
+      "members": [
+        {
+          "name": "diag/journal.txt",
+          "size": 93366,
+          "sha256": "aaac3483cdd6a7f5b38594e374e62b36967d8e983091eb169971fd73c6c50b21"
+        },
+        {
+          "name": "diag/ps-after.txt",
+          "size": 5701,
+          "sha256": "77b781df0c6e7dc123674f2a71d6e46325a4b2d588a933c7a1b6919fd8445e75"
+        },
+        {
+          "name": "diag/runner_diag/Worker_20261213-211921-utc.log",
+          "size": 27171,
+          "sha256": "4f4d49d9b03c6c4a6fc823f6c8b715f03eaeb3c71db144899922966099984442"
+        },
+        {
+          "name": "diag/double.jsonl",
+          "size": 1663,
+          "sha256": "691472a37705167cb6c2677737081242c15312ba964c16dfc38f9b8273398e10"
+        },
+        {
+          "name": "diag/scenario.log",
+          "size": 96,
+          "sha256": "9f337265aed2edddd37b3aaedd098d1e0f71938eb20769b82fa7b47a9cebc714"
+        },
+        {
+          "name": "diag/profile.txt",
+          "size": 417,
+          "sha256": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+        },
+        {
+          "name": "diag/provision.log",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "diag/check.stderr",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    }
+  },
+  "classification": {
+    "host": "independent: QEMU process, cgroup, exit status, timing, byte positions and hashes of host-owned files",
+    "guest_telemetry": "written by the guest after boot; not independent evidence of any step"
+  },
+  "failures": []
+}

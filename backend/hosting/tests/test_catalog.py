@@ -10,6 +10,8 @@ from django.urls import resolve
 
 from hosting import accounts, urls
 from hosting.access import SLUG
+from hosting.actions.environments import ROUTE_NAME as ENVIRONMENT_NAME
+from hosting.actions.variables import ROUTE_NAME
 from hosting.collaboration import ID
 
 GROUP = re.compile(r"(?P<slash>\(\?:/)?\(\?P<(\w+)>([^()]+)\)\)?(\?)?")
@@ -20,10 +22,10 @@ def expand(pattern):
     """Expand the named alternatives and optional suffixes used in hosting.urls."""
     match = GROUP.search(pattern)
     if not match:
-        yield pattern.replace("<str:token_id>", "{token_id}")
+        yield pattern.replace("<str:token_id>", "{token_id}").replace("<str:claim_id>", "{claim_id}")
         return
     slash, key, choices, optional = match.groups()
-    if choices in (ID, SLUG):
+    if choices in (ID, SLUG, ROUTE_NAME, ENVIRONMENT_NAME):
         variants = ["{id}" if key == "pk" else "{" + key + "}"]
     else:
         variants = [("/" if slash else "") + choice for choice in choices.split("|")]
@@ -38,7 +40,7 @@ def segment(value):
     if not match:
         return re.escape(value)
     name = match[1]
-    if name in ("user", "owner", "name"):
+    if name in ("user", "owner", "name", "variable", "secret"):
         return SLUG
     if name in ("id", "number") or name.endswith("_id"):
         return ID
@@ -81,6 +83,7 @@ def expected_access(view, method, params):
             return "member"
         groups = {
             "public": {
+                "actions.views.capabilities",
                 "appearance.themes",
                 "catalog.schema",
                 "discovery.explore",
@@ -100,6 +103,30 @@ def expected_access(view, method, params):
             },
             "bearer": {"accounts.identity"},
             "member": {
+                "actions.views.collection",
+                "actions.views.detail",
+                "actions.views.repo_events",
+                "actions.views.caches",
+                "actions.views.cache_usage",
+                "actions.views.variables_list",
+                "actions.views.variable",
+                "actions.views.environments_list",
+                "actions.views.environment",
+                "actions.views.environment_variables",
+                "actions.views.environment_variable",
+                "actions.views.secrets_list",
+                "actions.views.environment_secrets",
+                "actions.views.pending_deployments",
+                "actions.views.runs",
+                "actions.views.run_detail",
+                "actions.views.run_dependencies",
+                "actions.views.run_logs",
+                "actions.views.run_artifacts",
+                "actions.views.run_artifact_content",
+                "actions.views.deployments_list",
+                "actions.views.deployment_detail",
+                "actions.views.pull_required_jobs",
+                "actions.views.pull_fork_approvals",
                 "api.repos",
                 "advice.policy",
                 "advice.entries",
@@ -123,6 +150,8 @@ def expected_access(view, method, params):
             "collaborate": {"advice.preview", "contributions.detail"},
             "push": {"projects.picker"},
             "owner": {
+                "actions.views.sources",
+                "actions.views.required_jobs",
                 "automation.requirements",
                 "mirrors.views.collection",
                 "integrations.extensions",
@@ -154,7 +183,19 @@ def expected_access(view, method, params):
                 "forks.cancel",
                 "membership.requests",
             },
+            "bearer": {
+                "actions.views.supervisor_poll",
+                "actions.views.supervisor_permit",
+                "actions.views.supervisor_heartbeat",
+                "actions.views.supervisor_observe",
+            },
             "push": {
+                "actions.views.dispatch",
+                "actions.views.repo_dispatch",
+                "actions.views.run_cancel",
+                "actions.views.run_rerun",
+                "actions.views.run_artifact_promote",
+                "actions.views.pull_fork_approvals",
                 "community.control",
                 "api.pulls",
                 "artifacts.promote",
@@ -172,6 +213,25 @@ def expected_access(view, method, params):
                 "projects.change",
             },
             "owner": {
+                "actions.views.validate",
+                "actions.views.approve",
+                "actions.views.disable",
+                "actions.views.source_accept",
+                "actions.views.source_revoke",
+                "actions.views.variable",
+                "actions.views.cache_delete",
+                "actions.views.variable_delete",
+                "actions.views.environment",
+                "actions.views.environment_delete",
+                "actions.views.environment_variable",
+                "actions.views.environment_variable_delete",
+                "actions.views.secret",
+                "actions.views.secret_delete",
+                "actions.views.environment_secret",
+                "actions.views.environment_secret_delete",
+                "actions.views.deployment_resolve",
+                "actions.views.sources",
+                "actions.views.required_jobs",
                 "community.settings",
                 "advice.policy",
                 "automation.definitions",
@@ -207,6 +267,11 @@ def expected_replay(view, method):
         "accounts.recover",
         "accounts.recovery",
         "api.repos",
+        "actions.views.validate",
+        "actions.views.supervisor_poll",
+        "actions.views.supervisor_permit",
+        "actions.views.supervisor_heartbeat",
+        "actions.views.supervisor_observe",
         "automation.validate",
     }:
         return "none"
@@ -245,6 +310,25 @@ class CatalogTests(SimpleTestCase):
         for (a, method), (b, other) in combinations(keys, 2):
             if method == other:
                 self.assertFalse(overlap(a, b), (method, a, b))
+
+    def test_actions_cache_management(self):
+        path = "/repos/{id}/actions/caches"
+        rows = {row["path"]: row for row in self.rows if row["path"].startswith(path)}
+        listing = rows[path]
+        usage = rows[path + "/usage"]
+        delete = rows[path + "/{cache_id}/delete"]
+        self.assertEqual((listing["query"], listing["response"]), (["before"], "items"))
+        self.assertEqual((usage["query"], usage["response"]), ([], "object"))
+        self.assertEqual(delete["body"], ["request_id"])
+        self.assertTrue(listing["client"] and usage["client"])
+        self.assertFalse(delete["client"])
+
+    def test_actions_artifact_download(self):
+        path = "/repos/{id}/actions/runs/{run_id}/artifacts/{artifact_id}/content"
+        (row,) = [row for row in self.rows if row["path"] == path]
+        self.assertEqual((row["method"], row["access"], row["response"]), ("GET", "member", "bytes"))
+        self.assertEqual(row["query"], [])
+        self.assertFalse(row["client"])
 
     def test_session_methods(self):
         for action, statuses in (

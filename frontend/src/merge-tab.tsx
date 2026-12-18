@@ -25,6 +25,7 @@ import {
 import { AttemptBrowser, Evidence, Inputs, ReviewHistory } from "./merge-history";
 import { ReviewAgents } from "./review-agents";
 import { RunnerChecks } from "./runner-checks";
+import { ActionsChecks } from "./actions-checks";
 import { sameTips } from "./threads";
 import { Loading, Person, Problem, Timestamp, WriteProblem } from "./ui";
 
@@ -555,6 +556,15 @@ export function MergeTab({
               paused={disabled || !canSubmit || !revision}
               refresh={refresh}
               dirty={setRunning}
+            />
+          )}
+          {member && !suspended && !moved && (
+            <ActionsChecks
+              key={JSON.stringify([root, user, generation])}
+              root={root}
+              repository={repository}
+              number={pull.number}
+              summary={summary}
             />
           )}
           {member && (

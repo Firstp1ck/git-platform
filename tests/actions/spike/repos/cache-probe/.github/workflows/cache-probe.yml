@@ -1,0 +1,35 @@
+name: cache probe
+on:
+  workflow_dispatch:
+    inputs:
+      key-suffix:
+        description: Suffix appended to the cache key.
+        required: true
+        type: string
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore cache
+        id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: cache-dir
+          key: m0-cache-probe-${{ inputs.key-suffix }}
+          restore-keys: |
+            m0-cache-probe-
+
+      - name: Record restore result
+        env:
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          printf '%s\n' "$HIT" > cache-hit.txt
+          if [ -f cache-dir/payload ]; then cp cache-dir/payload restored-payload; fi
+
+      - name: Write payload for save
+        env:
+          KEY_SUFFIX: ${{ inputs.key-suffix }}
+        run: |
+          mkdir -p cache-dir
+          printf 'cached by %s\n' "$KEY_SUFFIX" > cache-dir/payload

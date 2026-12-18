@@ -423,8 +423,11 @@ false, zero, empty and false for the four rule fields in wire order.
 
 Run process_merge_queue REPO_ID [--limit COUNT] and reconcile_merges
 REPO_ID as Django management commands. Process up to ten entries by
-default and at most 50, one at a time in ascending attempt ID. A
-nonempty queue needs an operator invocation. Reconcile interrupted
+default and at most 50, one at a time, always the oldest waiting entry
+of a target. An entry waiting for queue checks (see the Actions wiki)
+keeps its place and the invocation moves on to other targets; later
+entries of its target wait behind it. A nonempty queue needs an
+operator invocation. Reconcile interrupted
 immediate attempts on the same path. Report counts and IDs without
 credentials. Recovery must work without a running web process. Distinguish
 a busy repository lock from recovery_required in operator output.

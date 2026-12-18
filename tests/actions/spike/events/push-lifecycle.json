@@ -1,0 +1,43 @@
+{
+  "synthetic": true,
+  "event_name": "push",
+  "payload": {
+    "ref": "refs/heads/main",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "f94527ceea72490fcb3ea1ab1bd8955809ae6a68",
+    "created": true,
+    "deleted": false,
+    "forced": false,
+    "base_ref": null,
+    "repository": {
+      "full_name": "fixture-owner/lifecycle",
+      "name": "lifecycle",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "pusher": {
+      "name": "fixture-writer",
+      "email": "fixture-writer@example.invalid"
+    },
+    "sender": {
+      "login": "fixture-writer"
+    },
+    "head_commit": {
+      "id": "f94527ceea72490fcb3ea1ab1bd8955809ae6a68",
+      "tree_id": "95220cf385ab86dbfc702e82fb3dd55719e98cd7",
+      "message": "fixture: lifecycle\n",
+      "timestamp": "2026-12-13T00:00:00Z",
+      "author": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      },
+      "committer": {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid"
+      }
+    }
+  }
+}

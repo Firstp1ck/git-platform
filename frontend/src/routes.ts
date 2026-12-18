@@ -43,8 +43,28 @@ export function returnTarget(search: string) {
     )
   )
     return path;
+  const settings = /^\/repos\/(\d+)\/actions\/(?:variables|secrets|environments)$/.exec(path);
+  if (settings) return validLogId(settings[1]!) ? path : "/";
+  const deployments = /^\/repos\/(\d+)\/actions\/deployments(?:\/(\d+))?$/.exec(path);
+  if (deployments) {
+    return validLogId(deployments[1]!) &&
+      (!deployments[2] || validLogId(deployments[2])) &&
+      deploymentQuery(next.slice(raw.length))
+      ? target
+      : "/";
+  }
+  const caches = /^\/repos\/(\d+)\/actions\/caches$/.exec(path);
+  if (caches) {
+    const before = cacheCursor(next.slice(raw.length));
+    if (!validLogId(caches[1]!) || before === undefined) return "/";
+    return path + (before ? "?before=" + before : "");
+  }
+  const promotion = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/artifacts\/(\d+)\/promote$/.exec(path);
+  if (promotion) return promotion.slice(1).every(validLogId) ? target : "/";
+  const log = /^\/repos\/(\d+)\/actions\/runs\/(\d+)\/jobs\/(\d+)\/logs$/.exec(path);
+  if (log) return log.slice(1).every(validLogId) ? target : "/";
   const match =
-    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
+    /^\/repos\/(\d+)(?:\/(?:settings|search|stargazers|tags|actions(?:\/(?:requirements|runs(?:\/([0-9]+))?|([0-9]+)(?:\/dispatch)?))?|(?:projects|runs|contributions)(?:\/([0-9]+))?|(?:issues|pulls|discussions|releases|packages)(?:\/(?:new|([0-9]+)))?))?$/.exec(
       path,
     );
   return match &&
@@ -90,4 +110,30 @@ export function pageLink(
   if (value) next.set(field, String(value));
   else next.delete(field);
   return path + (next.size ? "?" + next : "");
+}
+
+/** null is the newest page. An invalid query must never silently open it. */
+export function cacheCursor(search: string) {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  const value = params.get("before");
+  return params.size === 1 && value && validLogId(value) ? value : undefined;
+}
+
+export function validLogId(value: string) {
+  return positiveId.test(value) && Number.isSafeInteger(Number(value));
+}
+
+export function deploymentQuery(search: string) {
+  const params = new URLSearchParams(search);
+  const environment = params.get("environment");
+  const before = params.get("before");
+  if (
+    params.size !== Number(environment !== null) + Number(before !== null) ||
+    (before !== null && !validLogId(before)) ||
+    (environment !== null &&
+      (!/^[A-Za-z0-9._-]{1,255}$/.test(environment) || /^\.+$/.test(environment)))
+  )
+    return null;
+  return { environment, before };
 }

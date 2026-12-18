@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "event_name": "workflow_dispatch",
+  "sha": "c39811412eedb49e3036e891881669029c26212a",
+  "payload": {
+    "ref": "refs/heads/main",
+    "workflow": ".github/workflows/genuine.yml",
+    "inputs": {},
+    "repository": {
+      "full_name": "fixture-owner/boundary",
+      "name": "boundary",
+      "owner": {
+        "login": "fixture-owner"
+      },
+      "default_branch": "main",
+      "private": true
+    },
+    "sender": {
+      "login": "fixture-writer"
+    }
+  }
+}

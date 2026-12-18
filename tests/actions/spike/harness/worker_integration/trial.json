@@ -1,0 +1,23 @@
+{
+ "overlay_id": "worker-integration.trial",
+ "overlay_revision": 2,
+ "trial": 3,
+ "why": "Trial 1 stopped at W04 and trial 2 passed all 12 cases with the stock .NET 8 Runner.Worker; both ledgers stay closed. On 14 December 2026 the owner asked to settle the runner language and try a Rust replacement. This overlay authorizes one fresh ledger for the same twelve frozen cases in the frozen order, with the frozen cap of 12 starts, no retries and no development boots, using the MIT-licensed Rust Worker replacement (tests/actions/spike/rust_worker) and the pinned Node 24 binary instead of the .NET 8 runner archive.",
+ "base": {
+  "budget_sha256": "fa68261c81fc264badd5ae947ea1f537407da28ff3fb20dfdf83cef8f493618b",
+  "cases_sha256": "d88ef4dd939f2b5f7b25372c18bcfa86759dd4169651b05ef07e7b4ae731a08e"
+ },
+ "supersedes": [
+  {
+   "ledger_dir": "/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-worker-integration-20261214",
+   "authorization": "git-platform-m0-worker-integration-20261214"
+  },
+  {
+   "ledger_dir": "/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-worker-integration-20261214-trial2",
+   "authorization": "git-platform-m0-worker-integration-20261214-trial2"
+  }
+ ],
+ "worker": "rust",
+ "ledger_dir": "/mnt/SSD_NVME_4TB/Development/Reviews/git-platform-worker-integration-20261214-trial3-rust",
+ "authorization": "git-platform-m0-worker-integration-20261214-trial3-rust"
+}

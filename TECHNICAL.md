@@ -331,6 +331,34 @@ Each processing or reconciliation pass deletes up to 64 expired files.
 If a backlog remains, processing defers waiting jobs until the next
 pass. Metadata remains available to authorized readers after cleanup.
 
+Migration 0027 lets [Actions jobs](wiki/actions.md#artifact-storage) store
+artifacts in the same tables and directory. Uploads stage under
+`artifacts/<repository>/staging/` and install under
+`artifacts/<repository>/actions/`, both private. An upload in progress
+counts toward the quota at its reserved size. `reconcile_actions` closes
+expired or orphaned uploads and deletes their files. Reversing 0027 is
+refused once an Actions upload exists; restore the pre-upgrade backup
+instead. Migration 0028 adds a trigger check that stops an
+`INSERT OR REPLACE` from displacing an existing artifact row. The sweep
+of unowned files records its position in `sweep-cursor` files under
+`artifacts/`, so each pass continues where the previous one stopped.
+Migration 0029 adds the block list that signed uploads record and
+makes artifact names unique per run attempt. It refuses to apply while
+an open upload shares its name with another upload or artifact of the
+same attempt; drain the Actions workers and run `reconcile_actions`
+first. The artifact service is served at `/twirp/` and signed transfers
+under `/_actions/runtime/blob/`; blob bodies may reach the 8 MiB file
+limit instead of the 1 MiB request limit. Reversing 0029 is refused
+while any artifact reservation exists.
+Migration 0030 adds the Actions dependency cache. Archives live under
+`caches/<repository>/entries/` and uploads in progress under
+`caches/<repository>/incoming/`, both private; `sweep-cursor` files
+under `caches/` record where the sweep of unowned files stopped. The
+cache service is served at `/twirp/` and signed transfers under
+`/_actions/runtime/cache/`, whose bodies may reach the 64 MiB request
+limit. Caches are disposable: reversing 0030 drops the table, after
+which the `caches` directory can be deleted.
+
 ### Recover interrupted jobs
 
 After an interruption, stop the worker and run
@@ -390,6 +418,17 @@ within 24 hours. The queue holds 1,000 outstanding events per repository.
 If the missed count increases, reconcile the receiver against the host.
 Removing a subscription stops waiting work. A transmission already in
 progress can still arrive.
+
+## Verify delayed Actions deployments
+
+The deployment worker uses `deliver_deployments` and the environment's
+pinned destination. To require signed job provenance, follow the
+[deployment proof setup](wiki/actions.md#verify-a-deployment-after-the-job-finishes)
+before enabling delivery. The receiver needs the public keys, the
+installation's issuer and its own exact HTTPS URL. Only the delivery
+worker needs the private deployment signing keys. Keep the transport
+HMAC enabled. A signed ledger query can settle a lost reply even when
+the worker cannot read its deployment signing keys.
 
 ## Ask a review agent
 

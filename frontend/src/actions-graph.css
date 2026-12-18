@@ -1,0 +1,90 @@
+.action-graph {
+  overflow-wrap: anywhere;
+}
+.action-graph .graph-tools {
+  align-items: end;
+  gap: 12px;
+}
+.graph-tools label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.graph-tools select {
+  font-family: var(--mono);
+}
+.graph-tools button[aria-pressed="true"],
+.graph-group button[aria-current="true"],
+.graph-flow .graph-current {
+  border: 1px solid var(--selected-edge);
+  background: var(--tint);
+}
+.graph-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  background: var(--inset);
+  border-radius: 10px;
+  text-align: center;
+}
+.graph-flow > .lucide {
+  color: var(--violet);
+  width: 26px;
+  height: 26px;
+}
+.graph-flow .absent {
+  visibility: hidden;
+}
+.graph-flow .graph-current {
+  padding: 12px;
+  border-radius: 8px;
+}
+.graph-detail.stack,
+.graph-list.stack {
+  gap: 14px;
+}
+.graph-group.stack,
+.graph-group ul {
+  gap: 8px;
+}
+.graph-group ul {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.graph-group li,
+.graph-group code {
+  min-width: 0;
+  max-width: 100%;
+}
+.graph-group button {
+  padding: 6px 9px;
+  min-height: 34px;
+}
+.graph-flow .graph-group ul,
+.graph-flow .row {
+  justify-content: center;
+}
+.graph-flow li,
+.graph-flow li button {
+  width: 100%;
+}
+.graph-group ul[aria-label="Job rows"],
+.graph-group ul[aria-label="Jobs and calls"] {
+  flex-direction: column;
+}
+@media (max-width: 760px) {
+  .graph-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .graph-flow > .lucide {
+    justify-self: center;
+    rotate: 90deg;
+  }
+  .graph-flow .absent {
+    display: none;
+  }
+}

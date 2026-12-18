@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
+from django.db.models import Min
 
 from hosting.errors import Problem
 from hosting.merges import dispatch, reconcile
@@ -31,9 +32,25 @@ class MergeCommand(BaseCommand):
                 f"Repository {repo_id} operation failed. Run reconcile_merges before retrying."
             ) from None
 
+    def front(self, repo, yielded):
+        """The oldest waiting entry of the first target branch that has not yielded in this run.
+
+        Only the front entry of a target is ever dispatched, so a later entry cannot overtake it.
+        """
+        fronts = (
+            MergeAttempt.objects.filter(pull__repo=repo, status="waiting", queued=True)
+            .values("target_ref")
+            .annotate(first=Min("pk"))
+            .order_by("first")
+        )
+        pk = next((row["first"] for row in fronts if row["target_ref"] not in yielded), None)
+        return pk and MergeAttempt.objects.select_related("actor", "pull").get(pk=pk)
+
     def process(self, repo, limit):
         count = 0
         unresolved = False
+        # Targets whose front entry is still waiting for its queue checks give the others a turn.
+        yielded = set()
         # Release between jobs so a pending push, revocation or cancellation
         # can take effect before the next independently authorized publication.
         for _ in range(limit or 1):
@@ -49,16 +66,14 @@ class MergeCommand(BaseCommand):
                     raise CommandError(f"Verification timed out. Run reconcile_merges {repo.pk}.")
                 if limit is None:
                     break
-                attempt = (
-                    MergeAttempt.objects.filter(pull__repo=repo, status="waiting", queued=True)
-                    .select_related("actor", "pull")
-                    .order_by("pk")
-                    .first()
-                )
+                attempt = self.front(repo, yielded)
                 if not attempt:
                     break
                 dispatch(work, attempt)
                 self.report(repo, attempt)
+                if attempt.status == "waiting":
+                    yielded.add(attempt.target_ref)
+                    continue
                 if attempt.status == "publishing":
                     raise CommandError(f"Verification timed out. Run reconcile_merges {repo.pk}.")
                 count += 1

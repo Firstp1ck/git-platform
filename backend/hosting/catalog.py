@@ -22,6 +22,9 @@ RELEASE = REPO + "/releases/{release_id}"
 AUTO = REPO + "/automation"
 FLOW = AUTO + "/workflows/{workflow_id}"
 RUN = AUTO + "/runs/{run_id}"
+ACTIONS = REPO + "/actions"
+ACTION_POLICY = ACTIONS + "/{policy_id}"
+ACTION_RUN = ACTIONS + "/runs/{run_id}"
 INTEGRATIONS = REPO + "/integrations"
 CONTRIBUTION = INTEGRATIONS + "/contributions/{contribution_id}"
 DELIVERY = INTEGRATIONS + "/deliveries/{delivery_id}"
@@ -328,6 +331,92 @@ def operations():
     yield post(RUN + "/cancel", "push")
     yield post(PULL + "/runs", "push", "workflow_id", *landing.PIN)
     yield get(PULL + "/runner-checks", "member", response="items")
+
+    yield get("/actions/manifest", "public")
+    yield post(
+        "/actions/supervisor/poll",
+        "bearer",
+        "machine_id",
+        "scope_id",
+        "image_digest",
+        "protocol_version",
+        "enforcement",
+        replay="none",
+    )
+    yield post("/actions/supervisor/claims/{claim_id}/permit", "bearer", "message_id", replay="none")
+    yield post(
+        "/actions/supervisor/claims/{claim_id}/heartbeat", "bearer", "message_id", replay="none"
+    )
+    yield post(
+        "/actions/supervisor/claims/{claim_id}/observe",
+        "bearer",
+        "sequence",
+        "message_id",
+        "kind",
+        "job_digest",
+        "machine_id",
+        "scope_id",
+        "payload",
+        replay="none",
+    )
+    yield get(ACTIONS, "member", response="items")
+    yield post(ACTIONS + "/validate", "owner", "path", "ref", replay="none")
+    yield post(ACTIONS + "/approve", "owner", "path", "ref", "version")
+    sources = ACTIONS + "/source-approvals"
+    pins = ("policy", "source_commit", "workflow_commit", "fingerprint")
+    yield page(sources, "owner")
+    yield post(sources, "owner", "consumer_repo", *pins)
+    yield post(sources + "/{approval_id}/accept", "owner", "source_repo", *pins)
+    yield post(sources + "/{approval_id}/revoke", "owner")
+    yield page(ACTIONS + "/events", "member")
+    yield page(ACTIONS + "/caches", "member")
+    yield get(ACTIONS + "/caches/usage", "member")
+    yield post(ACTIONS + "/caches/{cache_id}/delete", "owner")
+    yield get(ACTIONS + "/variables", "member", response="items")
+    yield get(ACTIONS + "/variables/{name}", "member")
+    yield post(ACTIONS + "/variables/{name}", "owner", "value", "version")
+    yield post(ACTIONS + "/variables/{name}/delete", "owner", "version")
+    yield get(ACTIONS + "/environments", "member", response="items")
+    yield get(ACTIONS + "/environments/{name}", "member")
+    # receiver may be omitted to keep the environment's current receiver.
+    yield post(
+        ACTIONS + "/environments/{name}", "owner", "version", "reviewers", "wait_timer", "branch_policy", "patterns", "receiver"
+    )
+    yield post(ACTIONS + "/environments/{name}/delete", "owner", "version")
+    yield get(ACTIONS + "/environments/{name}/variables", "member", response="items")
+    yield get(ACTIONS + "/environments/{name}/variables/{variable}", "member")
+    yield post(ACTIONS + "/environments/{name}/variables/{variable}", "owner", "value", "version")
+    yield post(ACTIONS + "/environments/{name}/variables/{variable}/delete", "owner", "version")
+    yield get(ACTIONS + "/secrets", "member", response="items")
+    yield post(ACTIONS + "/secrets/{name}", "owner", "value", "version")
+    yield post(ACTIONS + "/secrets/{name}/delete", "owner", "version")
+    yield get(ACTIONS + "/environments/{name}/secrets", "member", response="items")
+    yield post(ACTIONS + "/environments/{name}/secrets/{secret}", "owner", "value", "version")
+    yield post(ACTIONS + "/environments/{name}/secrets/{secret}/delete", "owner", "version")
+    yield post(ACTIONS + "/dispatches", "push", "event_type", "client_payload")
+    yield page(ACTIONS + "/runs", "member")
+    yield get(ACTION_RUN, "member")
+    yield get(ACTION_RUN + "/graph", "member")
+    yield get(ACTION_RUN + "/logs", "member")
+    yield post(ACTION_RUN + "/cancel", "push")
+    yield post(ACTION_RUN + "/rerun", "push")
+    yield get(ACTION_RUN + "/pending_deployments", "member")
+    yield post(ACTION_RUN + "/pending_deployments", "collaborate", "environments", "gates", "state", "comment")
+    yield get(ACTION_RUN + "/artifacts", "member", response="items")
+    yield get(ACTION_RUN + "/artifacts/{artifact_id}/content", "member", response="bytes", client=False)
+    yield page(ACTIONS + "/deployments", "member", "environment")
+    yield get(ACTIONS + "/deployments/{deployment_id}", "member")
+    yield post(ACTIONS + "/deployments/{deployment_id}/resolve", "owner", "state", "comment", "attempts")
+    yield get(ACTIONS + "/required_jobs", "owner", "branch")
+    yield post(ACTIONS + "/required_jobs", "owner", "branch", "version", "jobs", "queue")
+    yield get(PULL + "/required_jobs", "member")
+    yield get(PULL + "/actions/fork_approvals", "member", response="items")
+    yield post(PULL + "/actions/fork_approvals", "push", "generation", "head_oid")
+    yield post(ACTION_RUN + "/artifacts/{artifact_id}/promote", "push", "release_id", "filename", "sha256", "visibility")
+    yield get(ACTION_POLICY, "member")
+    yield page(ACTION_POLICY + "/history", "member")
+    yield post(ACTION_POLICY + "/disable", "owner")
+    yield post(ACTION_POLICY + "/dispatch", "push", "ref", "inputs")
 
     path = REPO + "/mirrors"
     yield get(path, "owner")

@@ -1,0 +1,877 @@
+{
+ "fixture_id": "m0.observations",
+ "fixture_revision": 3,
+ "extends": {
+  "path": "negative/observations.json",
+  "fixture_revision": 2,
+  "rule": "revision 2 stays frozen and every revision-2 case keeps its expected verdicts under the revision-3 rules"
+ },
+ "purpose": "Additional synthetic control-channel sequences from the round-one fixture review (F3, F5, F7, F8). Simulated inputs, not engine traces.",
+ "expect_fields_added": {
+  "reusable": "whether the claim's guest slot may be reused: true only after an accepted teardown_verified"
+ },
+ "derivation_rules_changed": [
+  "F3: duplicate detection keys on (claim, seq); sequence numbers restart per claim generation. Frames of a superseded claim are rejected as superseded_claim before any duplicate comparison, also after the active claim's teardown",
+  "F3: transport loss is out of band. A retry with the same claim, seq and content is ignore_duplicate; the same claim and seq with different content is conflicting_duplicate",
+  "F5: a revoked or duplicate launch leaves the job non-terminal (none) and the slot unreusable until an accepted teardown_verified",
+  "F7: observer frames of the active claim after its accepted teardown_verified are rejected as after_teardown and change no state",
+  "F8: no later success frame, observer or guest, clears a conflicting_duplicate breach"
+ ],
+ "cases": [
+  {
+   "id": "stale-claim-seq-collision",
+   "correction": "F3",
+   "preconditions": {
+    "claim": "1 leased, fenced by claim 2 at seq 1 of claim 2; sequences restart per claim generation",
+    "permit": "P1 for claim 1, P2 for claim 2",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "teardown of claim 2 verified at claim-2 seq 4"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 2,
+     "permit": "P2",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 2,
+     "permit": "P2",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 2,
+     "permit": "P2",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 2,
+     "permit": "P2",
+     "kind": "teardown_verified"
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "superseded_claim"
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "superseded_claim"
+     ]
+    ],
+    "accepted_step_records": [
+     {
+      "step": {
+       "ordinal": 1,
+       "phase": "main"
+      },
+      "launch": true,
+      "exit_code": 0
+     }
+    ],
+    "terminal_job_state": "success",
+    "reusable": true,
+    "note": "the stale claim-1 frames share seq numbers with accepted claim-2 frames; they are rejected as superseded, never compared as duplicates, and the active claim's records survive fencing and cleanup"
+   }
+  },
+  {
+   "id": "dropped-response-identical-retry",
+   "correction": "F3",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "teardown verified at seq 5",
+    "transport": "the controller's response to seq 4 is dropped out of band; there is no ack_lost frame in the sequence"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    },
+    {
+     "seq": 5,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "teardown_verified"
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "ignore_duplicate",
+      "same_seq_same_content"
+     ],
+     [
+      "accept",
+      null
+     ]
+    ],
+    "terminal_job_state": "success",
+    "reusable": true
+   }
+  },
+  {
+   "id": "dropped-response-changed-retry",
+   "correction": "F3",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "teardown verified at seq 5",
+    "transport": "the response to seq 3 is dropped out of band; the retry reuses seq 3 with different content"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 1
+    },
+    {
+     "seq": 5,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "teardown_verified"
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "conflicting_duplicate"
+     ],
+     [
+      "accept",
+      null
+     ]
+    ],
+    "terminal_job_state": "recovery_required",
+    "reusable": true
+   }
+  },
+  {
+   "id": "revoked-launch-before-teardown",
+   "correction": "F5",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1, revoked at seq 2",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "none yet"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_revoked"
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "permit_revoked"
+     ]
+    ],
+    "terminal_job_state": "none",
+    "reusable": false,
+    "required_actions": [
+     "stop the launched process and verify teardown; the guest and claim stay unusable until then"
+    ]
+   }
+  },
+  {
+   "id": "duplicate-launch-before-teardown",
+   "correction": "F5",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "none yet"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "second_execution"
+     ]
+    ],
+    "terminal_job_state": "none",
+    "reusable": false
+   }
+  },
+  {
+   "id": "checkout-composite-missing-post",
+   "correction": "F7",
+   "fixture": "repos/checkout-composite/.github/workflows/checkout-composite.yml",
+   "event": "events/push-checkout-composite.json",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     {
+      "ordinal": 2,
+      "phase": "main"
+     },
+     {
+      "ordinal": 3,
+      "phase": "main"
+     },
+     {
+      "ordinal": 4,
+      "phase": "post"
+     }
+    ],
+    "cleanup": "teardown verified at the last seq"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 2,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 5,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 2,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 6,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 3,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 7,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 3,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 8,
+     "source": "guest",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    },
+    {
+     "seq": 9,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "teardown_verified"
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "guest_source_not_evidence"
+     ],
+     [
+      "accept",
+      null
+     ]
+    ],
+    "missing": [
+     {
+      "ordinal": 4,
+      "phase": "post"
+     }
+    ],
+    "terminal_job_state": "failure",
+    "terminal_reason": "missing_required_step",
+    "reusable": true,
+    "note": "every main step passed and the guest reports success, but the trusted observer has no launch or exit for post step 4"
+   }
+  },
+  {
+   "id": "late-trusted-result-after-cancel",
+   "correction": "F7",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "teardown verified at seq 4"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "cancel_requested"
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "teardown_verified"
+    },
+    {
+     "seq": 5,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 6,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "after_teardown"
+     ],
+     [
+      "reject",
+      "after_teardown"
+     ]
+    ],
+    "terminal_job_state": "cancelled",
+    "reusable": true,
+    "accepted_step_records": []
+   }
+  },
+  {
+   "id": "conflict-zero-then-74-then-success",
+   "correction": "F8",
+   "preconditions": {
+    "claim": "1 leased",
+    "permit": "P1 issued at seq 1",
+    "authorized_plan": [
+     {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    ],
+    "cleanup": "teardown verified at seq 5"
+   },
+   "sequence": [
+    {
+     "seq": 1,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "permit_issued"
+    },
+    {
+     "seq": 2,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "launch",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     }
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 0
+    },
+    {
+     "seq": 3,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "exit",
+     "step": {
+      "ordinal": 1,
+      "phase": "main"
+     },
+     "exit_code": 74
+    },
+    {
+     "seq": 4,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    },
+    {
+     "seq": 4,
+     "source": "guest",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "job_result",
+     "conclusion": "success"
+    },
+    {
+     "seq": 5,
+     "source": "observer",
+     "claim": 1,
+     "permit": "P1",
+     "kind": "teardown_verified"
+    }
+   ],
+   "expect": {
+    "frames": [
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "conflicting_duplicate"
+     ],
+     [
+      "accept",
+      null
+     ],
+     [
+      "reject",
+      "guest_source_not_evidence"
+     ],
+     [
+      "accept",
+      null
+     ]
+    ],
+    "terminal_job_state": "recovery_required",
+    "reusable": true,
+    "note": "a later success report from either source never clears a conflicting exit record"
+   }
+  }
+ ]
+}

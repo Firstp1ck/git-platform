@@ -7,6 +7,7 @@ from uuid import uuid4
 from django.db import transaction
 
 from .. import languages, merges, receives, reviews
+from ..actions import events as actions_events
 from ..errors import LIST_LIMIT, Limit, Problem, Unavailable
 from ..git import HTTP_TIMEOUT, budget, checked_mode, oid, repository_path
 from ..models import GatewayUpdate, SpaceToken
@@ -184,10 +185,12 @@ def install(update):
         update.detail = "Public ref installed. Content may already be public."
         update.save(update_fields=["state", "detail"])
     with transaction.atomic():
-        if not rule.pull_id:
+        opened = not rule.pull_id
+        if opened:
             rule.pull = reviews.create_pull(
                 update.repo,
                 rule.publisher,
+                emit_action_event=False,
                 request_id=uuid4(),
                 title=policy.TITLE,
                 body="",
@@ -199,6 +202,22 @@ def install(update):
         else:
             update.detail = "Public pull request updated."
         receives.observe(update.repo, "push", update.created_at)
+        actions_events.capture_sql_event(
+            update.repo,
+            "pull_request",
+            "opened" if opened else "synchronize",
+            f"hybrid_publish:{update.pk}",
+            actor=update.actor,
+            occurred_at=update.created_at,
+            ref=f"refs/heads/{rule.base}",
+            after_oid=update.public_oid,
+            peeled_commit=update.public_oid,
+            pull_number=rule.pull.number,
+            pull_generation=rule.pull.lifecycle.generation,
+            head_oid=update.public_oid,
+            base_oid=rule.target,
+            payload={"origin": "hybrid_publish", "review_branch": rule.review},
+        )
         languages.invalidate(update.repo)
         update.state = "published"
         update.public_pack = None

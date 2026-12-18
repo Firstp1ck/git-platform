@@ -1,0 +1,2 @@
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-13T21:32:53Z"}
+Error: listen tcp: lookup <nil>: no such host

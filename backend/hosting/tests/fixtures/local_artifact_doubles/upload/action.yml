@@ -1,0 +1,18 @@
+name: Local test double for artifact upload
+description: >-
+  Test-only stand-in for the shared-matrix scheduler test. It is not actions/upload-artifact and
+  contains none of its code. It zips one workspace file and uploads it through the artifact v4
+  service with the job's runtime token.
+inputs:
+  name:
+    required: true
+  path:
+    required: true
+outputs:
+  artifact-id:
+    description: Database ID the service returned from FinalizeArtifact.
+  artifact-digest:
+    description: SHA-256 of the uploaded archive, as sent to FinalizeArtifact.
+runs:
+  using: node20
+  main: main.js

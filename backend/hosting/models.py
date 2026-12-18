@@ -679,6 +679,15 @@ class WorkflowRequirements(models.Model):
     names = models.JSONField()
 
 
+class ActionRequirements(models.Model):
+    """Actions jobs a protected branch rule requires: a sorted list of `{"path", "job"}`."""
+
+    policy = models.OneToOneField(MergePolicy, primary_key=True, on_delete=models.PROTECT)
+    jobs = models.JSONField()
+    # Queued merges publish only a candidate whose merge_group runs passed the same jobs.
+    queue = models.BooleanField(default=False)
+
+
 class DispatchToken(models.Model):
     repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
     workflow = models.ForeignKey(Workflow, on_delete=models.PROTECT)
@@ -750,7 +759,13 @@ class RunLog(models.Model):
 
 
 class RunArtifact(models.Model):
-    run = models.ForeignKey(Run, on_delete=models.PROTECT)
+    """A stored output of exactly one producer: a native `Run` step, or an Actions upload whose
+    `reservation` names the job. Actions rows leave `step` empty and `space` unset."""
+
+    run = models.ForeignKey(Run, null=True, on_delete=models.PROTECT)
+    reservation = models.OneToOneField(
+        "ArtifactReservation", null=True, on_delete=models.PROTECT, related_name="artifact"
+    )
     space = models.ForeignKey("Space", null=True, on_delete=models.PROTECT)
     step = models.CharField(max_length=32)
     filename = models.CharField(max_length=120)
@@ -766,6 +781,197 @@ class RunArtifact(models.Model):
             models.CheckConstraint(
                 condition=Q(size__gte=1, size__lte=8 * 1024**2), name="artifact_size"
             ),
+            models.CheckConstraint(
+                condition=Q(run__isnull=False, reservation__isnull=True)
+                | Q(run__isnull=True, reservation__isnull=False),
+                name="artifact_producer",
+            ),
+        ]
+
+
+ARTIFACT_RESERVATION_STATES = ("open", "finalized", "abandoned")
+
+
+class ArtifactReservation(models.Model):
+    """Space an Actions job holds while it uploads one artifact. An open reservation counts its
+    `max_size` and one file against the repository quota; finalizing swaps it for its artifact
+    row. The token names its private staging and installed files; no client name reaches a path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    token = models.CharField(max_length=32, unique=True)
+    max_size = models.PositiveIntegerField()
+    # The declared media type. Artifact version 7 uploads a single file unzipped under its own
+    # type; only `application/zip` is checked as an archive, and downloads serve this type.
+    content_type = models.CharField(max_length=127, default="application/zip")
+    state = models.CharField(
+        max_length=16, default="open", choices=[(s, s) for s in ARTIFACT_RESERVATION_STATES]
+    )
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True)
+    # Staged blocks in upload order as [block_id, size] pairs; Put Block List must name them all.
+    blocks = models.JSONField(default=list)
+
+    class Meta:
+        # A name is unique among an attempt's open uploads and live artifacts. That spans jobs,
+        # so the store checks it in its write transaction and reservation_insert enforces it.
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(max_size__gte=1, max_size__lte=8 * 1024**2), name="reservation_size"
+            ),
+            models.CheckConstraint(
+                condition=Q(state__in=ARTIFACT_RESERVATION_STATES), name="reservation_state"
+            ),
+            models.CheckConstraint(
+                condition=Q(state="open", closed_at__isnull=True)
+                | (~Q(state="open") & Q(closed_at__isnull=False)),
+                name="reservation_closed",
+            ),
+        ]
+        indexes = [models.Index(fields=["state", "expires_at"])]
+
+
+class ActionArtifactDependency(models.Model):
+    """One Actions job's successful download of another job's artifact from its own run.
+
+    Written once per consumer and artifact, after the final access check of a runtime GET and
+    before the bytes are released. A selected or failed rerun that keeps the producer refuses with
+    `actions_rerun_requires_full` when a recorded input is no longer available. Rows hold
+    identities only, never bytes, URLs or credentials, and outlive retention purges; SQL triggers
+    (migration 0050) keep them append-only and bound to a real execution of the same run.
+    """
+
+    consumer = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    artifact = models.ForeignKey(RunArtifact, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["consumer", "artifact"], name="one_action_artifact_dependency"),
+        ]
+
+
+CACHE_ENTRY_STATES = ("open", "finalized", "abandoned", "evicted")
+
+
+class CacheEntry(models.Model):
+    """One Actions dependency cache entry: an archive saved under a key and version in one scope
+    (a branch, tag or pull request merge ref) of a repository. The first writer of a live key and
+    version wins; a finalized entry is immutable apart from its last use. The token names the
+    private file; no client key reaches a path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey("ActionJob", on_delete=models.PROTECT, related_name="+")
+    scope = models.CharField(max_length=255)
+    key = models.CharField(max_length=512)
+    version = models.CharField(max_length=64)
+    token = models.CharField(max_length=32, unique=True)
+    state = models.CharField(max_length=16, default="open", choices=[(s, s) for s in CACHE_ENTRY_STATES])
+    size = models.PositiveIntegerField(null=True)
+    sha256 = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField()
+    # The upload deadline of an open entry.
+    expires_at = models.DateTimeField()
+    finalized_at = models.DateTimeField(null=True)
+    used_at = models.DateTimeField(null=True)
+    closed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "scope", "key", "version"],
+                condition=Q(state__in=("open", "finalized")),
+                name="cache_entry_live",
+            ),
+            models.CheckConstraint(condition=Q(state__in=CACHE_ENTRY_STATES), name="cache_entry_state"),
+            models.CheckConstraint(
+                condition=Q(state__in=("open", "finalized"), closed_at__isnull=True)
+                | Q(state__in=("abandoned", "evicted"), closed_at__isnull=False),
+                name="cache_entry_closed",
+            ),
+            # A finalized entry, and an entry evicted from it, keep the metadata finalization sealed.
+            models.CheckConstraint(
+                condition=Q(state__in=("open", "abandoned"))
+                | Q(size__isnull=False, finalized_at__isnull=False, used_at__isnull=False),
+                name="cache_entry_sealed",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "scope", "version", "state"]),
+            models.Index(fields=["state", "used_at"]),
+        ]
+
+
+ACTION_VARIABLE_VALUE_BYTES = 48 * 1024
+ACTION_VARIABLE_NAME_LENGTH = 128
+ACTION_VARIABLES_PER_REPO = 500
+
+
+class ActionSettingsClock(models.Model):
+    """Repository-wide revision of Actions settings. Each settings write takes the next revision
+    as the written row's version, so a version never repeats for a name: a client holding the
+    version of a deleted row cannot change a later row that reuses its name."""
+
+    repo = models.OneToOneField(Repository, on_delete=models.PROTECT, related_name="+")
+    revision = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(revision__gte=1), name="action_settings_clock_revision"),
+        ]
+
+
+class ActionVariable(models.Model):
+    """One repository variable for the Actions `vars` context. Names are stored upper-cased
+    because GitHub compares them case-insensitively. Values are configuration, not secrets: they
+    reach logs unmasked. Each write sets the version to the repository's next settings revision;
+    clients send it back to replace or delete, so two administrators cannot overwrite each other
+    unseen."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    value = models.TextField()
+    version = models.PositiveIntegerField()
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name"], name="action_variable_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_variable_version"),
+        ]
+
+
+ACTION_SECRETS_PER_SCOPE = 100
+ACTION_SECRET_KEY_ID_LENGTH = 32
+ACTION_SECRET_NONCE_BYTES = 12
+ACTION_SECRET_TAG_BYTES = 16
+
+
+class ActionSecret(models.Model):
+    """One repository secret, stored only as AES-256-GCM ciphertext under the operator's key
+    `key_id`. Names follow the variable rules. Each value write sets the version to the
+    repository's next settings revision, which the ciphertext's associated data names, so a
+    ciphertext copied to another row or version fails to decrypt. A key rotation re-encrypts the
+    same value and keeps the version, updater and update time."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    version = models.PositiveBigIntegerField()
+    key_id = models.CharField(max_length=ACTION_SECRET_KEY_ID_LENGTH)
+    nonce = models.BinaryField(max_length=ACTION_SECRET_NONCE_BYTES)
+    ciphertext = models.BinaryField(max_length=ACTION_VARIABLE_VALUE_BYTES + ACTION_SECRET_TAG_BYTES)
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "name"], name="action_secret_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_secret_version"),
         ]
 
 
@@ -1514,3 +1720,1231 @@ class MirrorAttempt(models.Model):
                 name="valid_mirror_attempt",
             ),
         ]
+
+
+ACTION_PIN_KINDS = ("local_action", "local_workflow", "remote_action")
+ACTION_PIN_AUTHORITIES = ("repository", "reviewed_pin")
+ACTION_ATTEMPT_STATUSES = (
+    "pending",
+    "rejected",
+    "invalidated",
+    "waiting",
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "succeeded",
+    "failed",
+    "cancelled",
+)
+ACTION_TRIGGER_KINDS = ("automatic", "manual")
+ACTION_POOL_TRUST_CLASSES = ("standard", "isolated")
+ACTION_POOL_EGRESS_POLICIES = ("deny", "gateway_only")
+ACTION_JOB_STATUSES = (
+    "waiting",
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "skipped",
+)
+ACTION_JOB_CONCLUSIONS = ("", "success", "failure", "cancelled", "skipped")
+ACTION_CLAIM_STATUSES = (
+    "leased",
+    "running",
+    "cleaning",
+    "cancelling",
+    "recovery_required",
+    "completed",
+    "failed",
+    "cancelled",
+    "fenced",
+)
+ACTION_STEP_PHASES = ("setup", "main", "post", "cleanup")
+ACTION_STEP_STATUSES = ("pending", "running", "completed", "skipped", "failed", "cancelled")
+ACTION_OBSERVATION_KINDS = (
+    "launch_ack",
+    "step_start",
+    "step_end",
+    "step_skip",
+    "heartbeat",
+    "cleanup_proof",
+    "cancel_ack",
+    "complete",
+)
+
+
+class ActionDefinition(models.Model):
+    """Immutable validated snapshot of one `.github/workflows/*.yml|.yaml` root and dependency closure."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+    source_commit = models.CharField(max_length=40)
+    root_bytes = models.BinaryField()
+    root_sha256 = models.CharField(max_length=64)
+    graph_sha256 = models.CharField(max_length=64)
+    approval_fingerprint = models.CharField(max_length=64, db_index=True)
+    files = models.JSONField()
+    triggers = models.JSONField()
+    runner_pools = models.JSONField()
+    max_permissions = models.JSONField()
+    limits = models.JSONField()
+    engine_revision = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "path", "source_commit", "graph_sha256"],
+                name="action_definition_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "path", "approval_fingerprint"]),
+        ]
+
+
+class ActionPin(models.Model):
+    """Immutable dependency pin captured for an ActionDefinition."""
+
+    definition = models.ForeignKey(ActionDefinition, on_delete=models.PROTECT, related_name="pins")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    call_path = models.CharField(max_length=255)
+    kind = models.CharField(max_length=20)
+    requested_ref = models.CharField(max_length=255)
+    resolved_ref = models.CharField(max_length=255)
+    content_sha256 = models.CharField(max_length=64, default="")
+    source_authority = models.CharField(max_length=20)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["definition", "call_path", "requested_ref"],
+                name="action_pin_unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=ACTION_PIN_KINDS)
+                & Q(source_authority__in=ACTION_PIN_AUTHORITIES),
+                name="valid_action_pin",
+            ),
+        ]
+
+
+class ActionPolicy(models.Model):
+    """Append-only owner approval policy version for a workflow path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+    version = models.PositiveBigIntegerField()
+    enabled = models.BooleanField(default=True)
+    definition = models.ForeignKey(ActionDefinition, on_delete=models.PROTECT)
+    approval_fingerprint = models.CharField(max_length=64)
+    triggers = models.JSONField()
+    runner_pools = models.JSONField()
+    max_permissions = models.JSONField()
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "path", "version"],
+                name="action_policy_version",
+            ),
+            models.CheckConstraint(condition=Q(version__gt=0), name="action_policy_positive_version"),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "path", "id"]),
+        ]
+
+
+class ActionRun(models.Model):
+    """Immutable run identity unique per repository event and workflow path."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    number = models.PositiveBigIntegerField()
+    event_key = models.CharField(max_length=128)
+    event_name = models.CharField(max_length=64)
+    path = models.CharField(max_length=255)
+    source_commit = models.CharField(max_length=40)
+    definition = models.ForeignKey(ActionDefinition, null=True, on_delete=models.PROTECT)
+    policy = models.ForeignKey(ActionPolicy, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "number"], name="action_run_number"),
+            models.UniqueConstraint(
+                fields=["repo", "event_key", "path"], name="action_run_event_workflow"
+            ),
+            models.CheckConstraint(condition=Q(number__gt=0), name="action_run_positive_number"),
+        ]
+
+
+class ActionAttempt(models.Model):
+    """Append-only admission attempt for an ActionRun. Execution remains disabled in M1."""
+
+    run = models.ForeignKey(ActionRun, on_delete=models.PROTECT, related_name="attempts")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    attempt_number = models.PositiveBigIntegerField()
+    admission_id = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="action_attempts")
+    # The actor of the run's first attempt, kept by reruns as `github.actor` while `actor` is the
+    # writer who asked for the rerun and whose credential the attempt binds. Null: same as actor.
+    event_actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    original_owner = models.ForeignKey(
+        User, on_delete=models.PROTECT, related_name="owned_action_attempts"
+    )
+    trigger_kind = models.CharField(max_length=16)
+    session_digest = models.CharField(max_length=64, null=True)
+    token_id = models.PositiveBigIntegerField(null=True)
+    token_digest = models.CharField(max_length=64, null=True)
+    token_scope = models.CharField(max_length=7, null=True)
+    token_repo_id = models.PositiveBigIntegerField(null=True)
+    policy = models.ForeignKey(ActionPolicy, null=True, on_delete=models.PROTECT)
+    policy_version = models.PositiveBigIntegerField(null=True)
+    visibility_version = models.PositiveBigIntegerField(default=0)
+    mode_version = models.PositiveBigIntegerField(default=1)
+    engine_revision = models.CharField(max_length=64)
+    inputs = models.JSONField()
+    graph_digest = models.CharField(max_length=64, default="")
+    status = models.CharField(max_length=24)
+    reason = models.CharField(max_length=64)
+    diagnostics = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "attempt_number"], name="action_attempt_number"
+            ),
+            models.UniqueConstraint(
+                fields=["repo", "admission_id"], name="action_attempt_admission"
+            ),
+            models.CheckConstraint(
+                condition=Q(attempt_number__gt=0)
+                & Q(admission_id__gt=0)
+                & Q(status__in=ACTION_ATTEMPT_STATUSES)
+                & Q(trigger_kind__in=ACTION_TRIGGER_KINDS),
+                name="valid_action_attempt",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "status", "admission_id"]),
+        ]
+
+
+class ActionPool(models.Model):
+    """Operator-enrolled Linux execution pool with explicit trust, label, and resource policy."""
+
+    name = models.CharField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=False)
+    tenant = models.CharField(max_length=64, default="default")
+    trust_class = models.CharField(max_length=16, default="standard")
+    labels = models.JSONField(default=list)
+    eligible_repos = models.JSONField(default=list)
+    image_digest = models.CharField(max_length=128)
+    protocol_version = models.PositiveIntegerField(default=1)
+    egress_policy = models.CharField(max_length=16, default="deny")
+    max_concurrent_jobs = models.PositiveIntegerField(default=1)
+    max_waiting_runs = models.PositiveIntegerField(default=32)
+    vcpus = models.PositiveIntegerField(default=2)
+    memory_mib = models.PositiveIntegerField(default=4096)
+    swap_mib = models.PositiveIntegerField(default=0)
+    pids_max = models.PositiveIntegerField(default=512)
+    scratch_mib = models.PositiveIntegerField(default=16384)
+    log_bytes_max = models.PositiveIntegerField(default=4 * 1024 * 1024)
+    job_timeout_seconds = models.PositiveIntegerField(default=1800)
+    run_timeout_seconds = models.PositiveIntegerField(default=7200)
+    setup_timeout_seconds = models.PositiveIntegerField(default=120)
+    cleanup_timeout_seconds = models.PositiveIntegerField(default=60)
+    policy_revision = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(trust_class__in=ACTION_POOL_TRUST_CLASSES)
+                & Q(egress_policy__in=ACTION_POOL_EGRESS_POLICIES)
+                & Q(protocol_version__gt=0)
+                & Q(max_concurrent_jobs__gt=0)
+                & Q(max_waiting_runs__gt=0)
+                & Q(vcpus__gt=0)
+                & Q(memory_mib__gt=0)
+                & Q(swap_mib=0)
+                & Q(pids_max__gt=0)
+                & Q(scratch_mib__gt=0)
+                & Q(log_bytes_max__gt=0)
+                & Q(job_timeout_seconds__gt=0)
+                & Q(run_timeout_seconds__gte=F("job_timeout_seconds"))
+                & Q(setup_timeout_seconds__gt=0)
+                & Q(cleanup_timeout_seconds__gt=0),
+                name="valid_action_pool",
+            ),
+        ]
+
+
+class ActionSupervisor(models.Model):
+    """Operator-enrolled supervisor identity authenticating only to supervisor channel routes."""
+
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT, related_name="supervisors")
+    name = models.CharField(max_length=64)
+    machine_id = models.CharField(max_length=128)
+    token_digest = models.CharField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=True)
+    protocol_version = models.PositiveIntegerField(default=1)
+    revoked_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["pool", "name"], name="action_supervisor_name"),
+            models.CheckConstraint(
+                condition=Q(protocol_version__gt=0),
+                name="valid_action_supervisor",
+            ),
+        ]
+
+
+class ActionJob(models.Model):
+    """Authorized job unit inside an ActionAttempt with immutable plan, pool policy, and terminal publication."""
+
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="jobs")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    pool_policy_revision = models.CharField(max_length=64)
+    call_path = models.CharField(max_length=255, default=".")
+    job_id = models.CharField(max_length=128)
+    matrix_key = models.CharField(max_length=128, default="")
+    # A partial rerun copies a kept job's finished row from the previous attempt; it is inserted
+    # terminal, never claimed, and its steps and logs stay on the row it was copied from.
+    reused_from = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
+    runner_label = models.CharField(max_length=64)
+    job_digest = models.CharField(max_length=64)
+    plan = models.JSONField()
+    status = models.CharField(max_length=24, default="waiting")
+    conclusion = models.CharField(max_length=16, default="")
+    reason = models.CharField(max_length=64, default="queued")
+    cancel_requested = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+    published_at = models.DateTimeField(null=True)
+    log_expires_at = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attempt", "call_path", "job_id", "matrix_key"],
+                name="action_job_identity",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=ACTION_JOB_STATUSES)
+                & Q(conclusion__in=ACTION_JOB_CONCLUSIONS),
+                name="valid_action_job",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["pool", "status", "runner_label", "id"]),
+            models.Index(fields=["repo", "status", "id"]),
+        ]
+
+
+class JobAttempt(models.Model):
+    """One leased supervisor claim generation with a single-use launch permit and cleanup proof."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="claims")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    supervisor = models.ForeignKey(ActionSupervisor, on_delete=models.PROTECT)
+    generation = models.PositiveBigIntegerField()
+    claim_id = models.CharField(max_length=32, unique=True)
+    job_digest = models.CharField(max_length=64)
+    machine_id = models.CharField(max_length=128)
+    scope_id = models.CharField(max_length=128)
+    permit_id = models.CharField(max_length=32, null=True, unique=True)
+    permit_message_id = models.CharField(max_length=64, null=True)
+    permit_issued_at = models.DateTimeField(null=True)
+    permit_consumed_at = models.DateTimeField(null=True)
+    heartbeat_at = models.DateTimeField()
+    lease_expires_at = models.DateTimeField(db_index=True)
+    job_deadline_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=24, default="leased")
+    reason = models.CharField(max_length=64, default="leased")
+    cleanup_verified = models.BooleanField(default=False)
+    cleanup_proof = models.JSONField(default=dict)
+    last_sequence = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "generation"], name="job_attempt_generation"),
+            models.UniqueConstraint(
+                fields=["job"],
+                condition=Q(
+                    status__in=("leased", "running", "cleaning", "cancelling", "recovery_required")
+                ),
+                name="one_active_job_claim",
+            ),
+            models.CheckConstraint(
+                condition=Q(generation__gt=0) & Q(status__in=ACTION_CLAIM_STATUSES),
+                name="valid_job_attempt",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["pool", "status", "lease_expires_at"]),
+        ]
+
+
+class ActionAttemptGraph(models.Model):
+    """Immutable job graph of one ActionAttempt: per-job templates and the control-plane contexts.
+
+    Job rows are created from these templates as their `needs` settle, so a rerun or a later
+    advance never re-reads the workflow. `cancel_requested_at` is the run-level cancel marker that
+    `cancelled()` reads; it can only be set once.
+    """
+
+    attempt = models.OneToOneField(ActionAttempt, on_delete=models.PROTECT, related_name="graph")
+    templates = models.JSONField()
+    contexts = models.JSONField()
+    max_jobs = models.PositiveIntegerField()
+    cancel_requested_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(max_jobs__gt=0), name="valid_action_attempt_graph"),
+        ]
+
+
+class ActionJobOutput(models.Model):
+    """Append-only job outputs, recorded once when the job reaches a terminal state."""
+
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="output")
+    outputs = models.JSONField()
+    dropped = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ActionCallInstance(models.Model):
+    """The decision for one reusable workflow call in an attempt's graph, recorded once.
+
+    `call_path` is the call's graph key (`build`, or `build/inner` when nested). A call that runs
+    stores its evaluated, typed `inputs`, which every job it calls reads as `inputs`; a call that
+    does not run (its `if:` was false, its needs failed, or its inputs were invalid) has its jobs
+    materialized as finished in the same transaction. Rows are append-only.
+    """
+
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="call_instances")
+    call_path = models.CharField(max_length=128)
+    run = models.BooleanField()
+    inputs = models.JSONField(default=dict)
+    reason = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["attempt", "call_path"], name="action_call_instance_identity"),
+        ]
+
+
+class ActionConcurrency(models.Model):
+    """One run's or one job's place in a repository concurrency group.
+
+    `job` is null for a workflow-level slot. At most one slot per (repo, group) holds the group;
+    the others wait in creation order. A slot moves pending → holding → released, or ends
+    cancelled while pending; it is released only once its owner is terminal (after cleanup).
+    `group_key` is the SHA-256 of the case-folded group, since groups compare case-insensitively.
+    """
+
+    STATUSES = ("pending", "holding", "released", "cancelled")
+    QUEUES = ("single", "max")
+
+    repo = models.ForeignKey(Repository, on_delete=models.CASCADE, related_name="action_concurrency")
+    group_key = models.CharField(max_length=64)
+    group = models.CharField(max_length=400)
+    attempt = models.ForeignKey(ActionAttempt, on_delete=models.PROTECT, related_name="concurrency_slots")
+    job = models.ForeignKey(
+        ActionJob, null=True, on_delete=models.PROTECT, related_name="concurrency_slots"
+    )
+    queue = models.CharField(max_length=8, default="single")
+    cancel_in_progress = models.BooleanField(default=False)
+    status = models.CharField(max_length=16)
+    reason = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    acquired_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "group_key"],
+                condition=Q(status="holding"),
+                name="one_action_concurrency_holder",
+            ),
+            models.UniqueConstraint(
+                fields=["attempt"],
+                condition=Q(job__isnull=True),
+                name="one_action_workflow_concurrency",
+            ),
+            models.UniqueConstraint(
+                fields=["job"],
+                condition=Q(job__isnull=False),
+                name="one_action_job_concurrency",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("pending", "holding", "released", "cancelled"))
+                & Q(queue__in=("single", "max"))
+                & ~(Q(cancel_in_progress=True) & Q(queue="max"))
+                & (Q(status="pending") | Q(status="cancelled") | Q(acquired_at__isnull=False))
+                & (Q(status__in=("pending", "holding")) | Q(finished_at__isnull=False)),
+                name="valid_action_concurrency",
+            ),
+        ]
+        indexes = [models.Index(fields=["repo", "group_key", "status", "id"])]
+
+
+ACTION_ENVIRONMENT_BRANCH_POLICIES = ("all", "protected", "selected")
+ACTION_ENVIRONMENT_GATE_STATUSES = ("pending", "approved", "rejected", "expired", "invalidated")
+
+
+class ActionEnvironment(models.Model):
+    """Protection rules jobs naming this environment must pass before a runner takes them.
+
+    `key` is the lower-cased name, since GitHub compares environment names case-insensitively.
+    `reviewers` holds user IDs, any one of whom may approve; an empty list needs no approval.
+    `patterns` holds `branch:<pattern>` and `tag:<pattern>` lines for the selected branch policy.
+    The version comes from the repository's settings clock, like a variable's."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=255)
+    key = models.CharField(max_length=255)
+    version = models.PositiveBigIntegerField()
+    reviewers = models.JSONField()
+    wait_minutes = models.PositiveIntegerField()
+    branch_policy = models.CharField(max_length=16)
+    patterns = models.JSONField()
+    # The operator destination (GIT_PLATFORM_DESTINATIONS) that receives this environment's
+    # deployment requests, with the generation and revision it had when an administrator chose it.
+    # All three are set together or all empty; empty means deployments are only recorded.
+    receiver = models.CharField(max_length=64, null=True, default=None)
+    receiver_generation = models.PositiveIntegerField(null=True, default=None)
+    receiver_revision = models.CharField(max_length=64, null=True, default=None)
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["repo", "key"], name="action_environment_key"),
+            models.CheckConstraint(
+                condition=Q(version__gte=1)
+                & Q(wait_minutes__lte=43200)
+                & Q(branch_policy__in=ACTION_ENVIRONMENT_BRANCH_POLICIES),
+                name="valid_action_environment",
+            ),
+        ]
+
+
+class ActionEnvironmentGate(models.Model):
+    """One job's wait for its environment, bound to the environment revision it was admitted
+    under. `environment_pk` is not a foreign key: deleting the environment must leave the gate,
+    which then no longer matches any row and fails its job. A decision is recorded on the gate,
+    since one approval or rejection settles it."""
+
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="environment_gate")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_name = models.CharField(max_length=255)
+    revision = models.PositiveBigIntegerField()
+    needs_review = models.BooleanField()
+    release_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    digest = models.CharField(max_length=64)
+    status = models.CharField(max_length=16)
+    decided_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    decided_at = models.DateTimeField(null=True)
+    comment = models.TextField(default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=ACTION_ENVIRONMENT_GATE_STATUSES), name="valid_action_environment_gate"
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "expires_at"])]
+
+
+ACTION_ENVIRONMENT_VARIABLES = 100
+ACTION_ENVIRONMENT_VARIABLE_BYTES = 256 * 1024
+
+
+class ActionEnvironmentVariable(models.Model):
+    """One environment variable for the `vars` context of jobs that name the environment. Names
+    and values follow the repository-variable rules. A variable has no version of its own: SQL
+    triggers advance the environment's version on every insert, update and delete, so an approval
+    bound to that version also covers the values."""
+
+    environment = models.ForeignKey(ActionEnvironment, on_delete=models.CASCADE, related_name="variables")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    value = models.TextField()
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment", "name"], name="action_environment_variable_name"),
+        ]
+
+
+class ActionEnvironmentSecret(models.Model):
+    """One environment secret, encrypted like a repository secret. Its version is the environment
+    version its last value write produced: SQL triggers advance the environment's version on every
+    value write and delete, but not on a key rotation, which keeps the version."""
+
+    environment = models.ForeignKey(ActionEnvironment, on_delete=models.CASCADE, related_name="secrets")
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=ACTION_VARIABLE_NAME_LENGTH)
+    version = models.PositiveBigIntegerField()
+    key_id = models.CharField(max_length=ACTION_SECRET_KEY_ID_LENGTH)
+    nonce = models.BinaryField(max_length=ACTION_SECRET_NONCE_BYTES)
+    ciphertext = models.BinaryField(max_length=ACTION_VARIABLE_VALUE_BYTES + ACTION_SECRET_TAG_BYTES)
+    updated_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment", "name"], name="action_environment_secret_name"),
+            models.CheckConstraint(condition=Q(version__gte=1), name="action_environment_secret_version"),
+        ]
+
+
+class ActionEnvironmentSnapshot(models.Model):
+    """The variables of one environment revision, written once when the first gate at that
+    revision opens. Gates name the revision, so a job reads the values its approval covered even
+    after the environment changes or is deleted."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    environment_pk = models.PositiveBigIntegerField()
+    revision = models.PositiveBigIntegerField()
+    variables = models.JSONField(default=dict)
+    # The environment's receiver at this revision, so a job reports to the receiver its approval
+    # covered even if the environment changes while it runs.
+    receiver = models.CharField(max_length=64, null=True, default=None)
+    receiver_generation = models.PositiveIntegerField(null=True, default=None)
+    receiver_revision = models.CharField(max_length=64, null=True, default=None)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["environment_pk", "revision"], name="action_environment_snapshot"),
+        ]
+
+
+ACTION_DEPLOYMENT_URL_CHARS = 512
+
+
+class ActionDeployment(models.Model):
+    """The deployment one gated job records, written with its gate unless the job sets
+    `deployment: false`. Every field but the URL is copied from the gate, job and run and never
+    changes; the URL the job reports is set once before the job finishes. The status history is
+    derived from the gate, the job and its claims, plus statuses the job posts itself."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.OneToOneField(ActionJob, on_delete=models.PROTECT, related_name="deployment")
+    gate = models.OneToOneField(ActionEnvironmentGate, on_delete=models.PROTECT, related_name="deployment")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_name = models.CharField(max_length=255)
+    environment_key = models.CharField(max_length=255)
+    revision = models.PositiveBigIntegerField()
+    digest = models.CharField(max_length=64)
+    sha = models.CharField(max_length=40)
+    ref = models.CharField(max_length=255)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    url = models.CharField(max_length=ACTION_DEPLOYMENT_URL_CHARS, default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["repo", "environment_key", "id"])]
+
+
+ACTION_DEPLOYMENT_REQUEST_STATES = ("pending", "sending", "accepted", "rejected", "unresolved", "stopped")
+# Requests in these states hold later jobs naming the same environment: the receiver has not
+# answered yet, or may have acted without the platform knowing.
+ACTION_DEPLOYMENT_REQUEST_HOLDING = ("pending", "sending", "unresolved")
+ACTION_DEPLOYMENT_ATTEMPT_OUTCOMES = (
+    "sending",
+    "accepted",
+    "rejected",
+    "uncertain",
+    "timeout",
+    "transport",
+    "interrupted",
+)
+ACTION_DEPLOYMENT_ATTEMPTS = 4
+# What the receiver's signed ledger GET answered about an unresolved attempt (M7f2): 200 with
+# `accepted` or `rejected`, 404 for a request it never recorded, a 200 without a readable state,
+# another status, or no answer at all.
+ACTION_DEPLOYMENT_CHECK_OUTCOMES = ("accepted", "rejected", "absent", "invalid", "uncertain", "timeout", "transport")
+ACTION_DEPLOYMENT_RESOLUTIONS = ("accepted", "rejected")
+
+
+class ActionDeploymentRequest(models.Model):
+    """The intent to tell an environment's receiver about one successful deployment.
+
+    Written in the transaction that records the job's success, with the destination's name,
+    generation and revision from the environment revision the job ran under and a body fixed at
+    that moment. Only attempt rows move the state (SQL triggers in migrations 0048 and 0049):
+    sending, its result, a receiver check that settles an unresolved request, and a resend after
+    the receiver answered that it never recorded it. `stopped` ends a request whose authority or
+    target lapsed before it was sent, or after the receiver confirmed it never recorded it. After
+    the last attempt only an `ActionDeploymentResolution` settles a request the receiver did not.
+    """
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    deployment = models.OneToOneField(ActionDeployment, on_delete=models.PROTECT, related_name="request")
+    environment_pk = models.PositiveBigIntegerField()
+    environment_key = models.CharField(max_length=255)
+    destination = models.CharField(max_length=64)
+    destination_generation = models.PositiveIntegerField()
+    destination_revision = models.CharField(max_length=64)
+    body = models.TextField()
+    state = models.CharField(max_length=16, default="pending")
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    reason = models.CharField(max_length=64, default="")
+    created_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=ACTION_DEPLOYMENT_REQUEST_STATES)
+                & Q(attempt_count__lte=ACTION_DEPLOYMENT_ATTEMPTS),
+                name="valid_action_deployment_request",
+            ),
+        ]
+        indexes = [models.Index(fields=["repo", "environment_key", "state", "id"])]
+
+
+class ActionDeploymentAttempt(models.Model):
+    """One transmission of a deployment request, written before the request is sent.
+
+    The check fields record the receiver's latest answer to the signed ledger GET about this
+    attempt while it is the request's last and unresolved; `checks` counts the queries. Only the
+    latest answer is kept, so an unresolved request cannot grow without bound."""
+
+    request = models.ForeignKey(ActionDeploymentRequest, on_delete=models.PROTECT, related_name="attempts")
+    number = models.PositiveSmallIntegerField()
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=12, default="sending")
+    http_status = models.PositiveSmallIntegerField(null=True)
+    checks = models.PositiveIntegerField(default=0)
+    checked_at = models.DateTimeField(null=True)
+    check_outcome = models.CharField(max_length=12, default="")
+    check_status = models.PositiveSmallIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "number"], name="one_action_deployment_attempt"),
+            models.CheckConstraint(
+                condition=Q(number__range=(1, ACTION_DEPLOYMENT_ATTEMPTS))
+                & Q(outcome__in=ACTION_DEPLOYMENT_ATTEMPT_OUTCOMES),
+                name="valid_action_deployment_attempt",
+            ),
+        ]
+
+
+class ActionDeploymentResolution(models.Model):
+    """An administrator's audited decision on a request still unresolved after its last attempt.
+    Written once and never changed; a SQL trigger (migration 0049) settles the request with it."""
+
+    request = models.OneToOneField(ActionDeploymentRequest, on_delete=models.PROTECT, related_name="resolution")
+    state = models.CharField(max_length=16)
+    comment = models.CharField(max_length=1000)
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+
+
+class ActionStep(models.Model):
+    """Observed step lifecycle inside a JobAttempt, separating outcome from conclusion."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="steps")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="steps")
+    ordinal = models.PositiveIntegerField()
+    phase = models.CharField(max_length=16, default="main")
+    step_id = models.CharField(max_length=64, default="")
+    name = models.CharField(max_length=200)
+    expected = models.BooleanField(default=True)
+    status = models.CharField(max_length=16, default="pending")
+    outcome = models.CharField(max_length=16, default="")
+    conclusion = models.CharField(max_length=16, default="")
+    exit_code = models.IntegerField(null=True)
+    signal_num = models.IntegerField(null=True)
+    outputs = models.JSONField(default=dict)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "phase", "ordinal"], name="action_step_ordinal"
+            ),
+            models.CheckConstraint(
+                condition=Q(ordinal__gt=0)
+                & Q(phase__in=ACTION_STEP_PHASES)
+                & Q(status__in=ACTION_STEP_STATUSES),
+                name="valid_action_step",
+            ),
+        ]
+
+
+class ActionObservation(models.Model):
+    """Append-only authenticated supervisor observation frame for deduplication and audit."""
+
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="observations")
+    sequence = models.PositiveBigIntegerField()
+    message_id = models.CharField(max_length=64)
+    kind = models.CharField(max_length=24)
+    payload_digest = models.CharField(max_length=64)
+    payload = models.JSONField()
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "sequence"], name="action_observation_sequence"
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0) & Q(kind__in=ACTION_OBSERVATION_KINDS),
+                name="valid_action_observation",
+            ),
+        ]
+
+
+class ActionLogChunk(models.Model):
+    """Ordered sanitized step/phase log chunks published only after cleanup and final checks."""
+
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="log_chunks")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="log_chunks")
+    phase = models.CharField(max_length=16, default="main")
+    step_ordinal = models.PositiveIntegerField(default=0)
+    seq = models.PositiveBigIntegerField()
+    line_start = models.PositiveBigIntegerField(default=1)
+    line_count = models.PositiveBigIntegerField(default=0)
+    content = models.TextField()
+    byte_length = models.PositiveIntegerField(default=0)
+    truncated = models.BooleanField(default=False)
+    published = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(null=True, db_index=True)
+    purged = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["claim", "seq"], name="action_log_chunk_sequence"
+            ),
+            models.CheckConstraint(
+                condition=Q(seq__gt=0) & Q(phase__in=ACTION_STEP_PHASES),
+                name="valid_action_log_chunk",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["job", "published", "seq"]),
+        ]
+
+
+class ActionQuarantine(models.Model):
+    """Quarantined machine/scope identity blocking reuse until verified teardown."""
+
+    pool = models.ForeignKey(ActionPool, on_delete=models.PROTECT)
+    supervisor = models.ForeignKey(ActionSupervisor, on_delete=models.PROTECT)
+    claim = models.ForeignKey(JobAttempt, null=True, on_delete=models.PROTECT)
+    machine_id = models.CharField(max_length=128)
+    scope_id = models.CharField(max_length=128)
+    reason = models.CharField(max_length=128)
+    resolved_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["pool", "machine_id", "resolved_at"]),
+            models.Index(fields=["pool", "scope_id", "resolved_at"]),
+        ]
+
+
+ACTION_EVENT_NAMES = (
+    "push",
+    "create",
+    "delete",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_target",
+    "issues",
+    "issue_comment",
+    "release",
+    "discussion",
+    "discussion_comment",
+    "schedule",
+    "repository_dispatch",
+    "workflow_run",
+    "workflow_dispatch",
+    "merge_group",
+    "discovery_gap",
+)
+ACTION_EVENT_STATUSES = ("pending", "processed", "gap", "suppressed")
+ACTION_PENDING_ORIGINS = ("http_receive", "mirror_pull", "hybrid_direct", "hybrid_publish")
+
+
+class ActionPendingReceive(models.Model):
+    """Pre-receive ref baseline captured before Git mutation so M3 never fabricates pushes."""
+
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    operation_id = models.CharField(max_length=64)
+    origin = models.CharField(max_length=24, default="http_receive")
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    ref_baseline = models.JSONField(null=True)
+    default_branch = models.CharField(max_length=255, default="")
+    started = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(origin__in=ACTION_PENDING_ORIGINS),
+                name="valid_action_pending_origin",
+            ),
+        ]
+
+
+class ActionEvent(models.Model):
+    """Durable, deduplicated Git or SQL-native event record for Actions scheduling (M3)."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_events")
+    origin_op = models.CharField(max_length=96)
+    occurrence = models.PositiveIntegerField(default=0)
+    event_name = models.CharField(max_length=48)
+    action = models.CharField(max_length=32, default="")
+    actor = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    occurred_at = models.DateTimeField()
+    visibility_version = models.PositiveBigIntegerField(default=0)
+    mode_version = models.PositiveBigIntegerField(default=0)
+    payload_schema = models.CharField(max_length=32, default="v1")
+    payload = models.JSONField(default=dict)
+    ref = models.CharField(max_length=255, default="")
+    before_oid = models.CharField(max_length=40, default="")
+    after_oid = models.CharField(max_length=40, default="")
+    peeled_commit = models.CharField(max_length=40, default="")
+    forced = models.BooleanField(default=False)
+    pull_number = models.PositiveIntegerField(null=True)
+    pull_generation = models.PositiveIntegerField(null=True)
+    head_oid = models.CharField(max_length=40, default="")
+    base_oid = models.CharField(max_length=40, default="")
+    is_gap = models.BooleanField(default=False)
+    origin_run_id = models.PositiveBigIntegerField(null=True)
+    status = models.CharField(max_length=20, default="pending")
+    processed_at = models.DateTimeField(null=True)
+    diagnostics = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repo", "origin_op", "occurrence"],
+                name="action_event_unique_occurrence",
+            ),
+            models.CheckConstraint(
+                condition=Q(event_name__in=ACTION_EVENT_NAMES) & Q(status__in=ACTION_EVENT_STATUSES),
+                name="valid_action_event",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "repo", "id"]),
+            models.Index(fields=["repo", "event_name", "id"]),
+        ]
+
+
+class ActionSourcePin(models.Model):
+    """Quota-bound private Git object pin retaining exact event commits until consumers close."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_source_pins")
+    event = models.ForeignKey(
+        ActionEvent, null=True, on_delete=models.PROTECT, related_name="source_pins"
+    )
+    ref = models.CharField(max_length=255)
+    commit_oid = models.CharField(max_length=40)
+    base_oid = models.CharField(max_length=40, default="")
+    head_oid = models.CharField(max_length=40, default="")
+    tree_oid = models.CharField(max_length=40, default="")
+    pin_ref = models.CharField(max_length=255, default="")
+    byte_length = models.PositiveBigIntegerField(default=0)
+    expires_at = models.DateTimeField(null=True, db_index=True)
+    purged = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["repo", "purged", "expires_at"]),
+            models.Index(fields=["repo", "commit_oid"]),
+        ]
+
+
+MERGE_CANDIDATE_STATUSES = ("testing", "used", "invalidated")
+
+
+class MergeCandidate(models.Model):
+    """The one commit a queued merge attempt tests with `merge_group` and publishes if it passes.
+
+    Built once at the front of the target's queue and kept under `refs/git-platform/queue/<attempt>`
+    while under test. `used` means the attempt published this exact commit; `invalidated` means the
+    attempt ended first. Never rebuilt, because preparation stamps a new commit time.
+    """
+
+    attempt = models.OneToOneField(
+        MergeAttempt, primary_key=True, on_delete=models.PROTECT, related_name="candidate"
+    )
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    base_oid = models.CharField(max_length=40)
+    head_oid = models.CharField(max_length=40)
+    tree_oid = models.CharField(max_length=40)
+    candidate_oid = models.CharField(max_length=40)
+    logical_ref = models.CharField(max_length=255)
+    rule_version = models.PositiveBigIntegerField()
+    event = models.OneToOneField(ActionEvent, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=12, default="testing")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=MERGE_CANDIDATE_STATUSES), name="merge_candidate_status"
+            ),
+        ]
+
+
+class ActionForkApproval(models.Model):
+    """A member's approval to run Actions once for one published fork revision.
+
+    Fork pull request events never run on their own. Each approval captures one `pull_request`
+    event with origin `fork_approval:<id>`, and only such an event, for the revision that is still
+    current, runs, as an untrusted run on isolated pools. A new revision needs a new approval.
+    """
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    pull = models.ForeignKey(Pull, on_delete=models.PROTECT, related_name="+")
+    revision = models.ForeignKey(ProposalRevision, on_delete=models.PROTECT, related_name="+")
+    approver = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ActionEventCursor(models.Model):
+    """Durable per-repository event processing cursor and unresolved discovery-gap marker."""
+
+    repo = models.OneToOneField(Repository, primary_key=True, on_delete=models.PROTECT)
+    last_event_id = models.PositiveBigIntegerField(default=0)
+    unresolved_gap = models.BooleanField(default=False)
+    gap_event = models.ForeignKey(
+        ActionEvent, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ActionScheduleEntry(models.Model):
+    """Validated five-field cron schedule entry bound to an enabled ActionPolicy."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_schedules")
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT, related_name="schedules")
+    entry_index = models.PositiveIntegerField()
+    cron_expr = models.CharField(max_length=128)
+    timezone_name = models.CharField(max_length=64, default="UTC")
+    last_due_utc = models.DateTimeField(null=True)
+    next_due_utc = models.DateTimeField(null=True, db_index=True)
+    skipped_slots = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["policy", "entry_index"], name="action_schedule_entry_unique"
+            ),
+        ]
+
+
+class ActionScheduleRun(models.Model):
+    """Unique UTC schedule occurrence ledger preventing duplicate fires across competing timers."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT)
+    entry_index = models.PositiveIntegerField()
+    scheduled_utc = models.DateTimeField()
+    event = models.ForeignKey(ActionEvent, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["policy", "entry_index", "scheduled_utc"],
+                name="action_schedule_run_unique_slot",
+            ),
+        ]
+
+
+ACTION_BUNDLE_REF_KINDS = ("commit", "tag", "branch")
+ACTION_BUNDLE_RUNTIMES = ("node20", "node24", "composite", "docker")
+ACTION_GRANT_KINDS = ("api_git", "transfer", "oidc", "runtime")
+ACTION_DEPLOYMENT_STATES = (
+    "error",
+    "failure",
+    "inactive",
+    "in_progress",
+    "queued",
+    "pending",
+    "success",
+)
+ACTION_COMPAT_SURFACES = ("rest", "graphql", "git", "runtime", "egress")
+
+
+class ActionBundle(models.Model):
+    """Reviewed immutable local/mirrored action bundle pinned by commit and content SHA-256 (M4)."""
+
+    repository = models.CharField(max_length=128)
+    subpath = models.CharField(max_length=255, default="")
+    requested_ref = models.CharField(max_length=128)
+    ref_kind = models.CharField(max_length=16, default="commit")
+    resolved_commit = models.CharField(max_length=40)
+    content_sha256 = models.CharField(max_length=64, db_index=True)
+    runtime = models.CharField(max_length=16, default="node20")
+    license_name = models.CharField(max_length=64, default="MIT")
+    archive_bytes = models.BinaryField()
+    approved = models.BooleanField(default=True)
+    reviewed_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "subpath", "requested_ref", "ref_kind"],
+                name="action_bundle_ref_unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(ref_kind__in=ACTION_BUNDLE_REF_KINDS)
+                & Q(runtime__in=ACTION_BUNDLE_RUNTIMES),
+                name="valid_action_bundle",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repository", "subpath", "requested_ref"]),
+        ]
+
+
+class ActionGrant(models.Model):
+    """Short-lived job-scoped credential strictly isolated from native session and bearer tokens (M4)."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="action_grants")
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="grants")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="grants")
+    kind = models.CharField(max_length=16)
+    token_digest = models.CharField(max_length=64, unique=True)
+    scopes = models.JSONField(default=dict)
+    audience = models.CharField(max_length=128, default="local-compat")
+    authority_version = models.PositiveBigIntegerField(default=1)
+    generation = models.PositiveBigIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True)
+    revoke_reason = models.CharField(max_length=64, default="")
+    request_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=ACTION_GRANT_KINDS) & Q(generation__gt=0),
+                name="valid_action_grant",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["claim", "kind", "revoked_at"]),
+            models.Index(fields=["job", "revoked_at"]),
+        ]
+
+
+class ActionDeploymentStatus(models.Model):
+    """Deployment status entries written through the scoped Actions compatibility API (M4/M7)."""
+
+    repo = models.ForeignKey(
+        Repository, on_delete=models.PROTECT, related_name="action_deployment_statuses"
+    )
+    deployment_id = models.PositiveBigIntegerField()
+    run = models.ForeignKey(ActionRun, null=True, on_delete=models.PROTECT)
+    job = models.ForeignKey(ActionJob, null=True, on_delete=models.PROTECT)
+    environment = models.CharField(max_length=128, default="default")
+    state = models.CharField(max_length=16)
+    description = models.CharField(max_length=255, default="")
+    target_url = models.CharField(max_length=512, default="")
+    creator = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=ACTION_DEPLOYMENT_STATES) & Q(deployment_id__gt=0),
+                name="valid_action_deployment_status",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["repo", "deployment_id", "id"]),
+        ]
+
+
+class ActionCompatFailure(models.Model):
+    """Durable record of unsupported or denied compatibility API/GraphQL/Git calls per job claim."""
+
+    repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    job = models.ForeignKey(ActionJob, on_delete=models.PROTECT, related_name="compat_failures")
+    claim = models.ForeignKey(JobAttempt, on_delete=models.PROTECT, related_name="compat_failures")
+    surface = models.CharField(max_length=16)
+    method = models.CharField(max_length=16, default="")
+    path = models.CharField(max_length=255, default="")
+    code = models.CharField(max_length=64)
+    detail = models.CharField(max_length=512, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(surface__in=ACTION_COMPAT_SURFACES),
+                name="valid_action_compat_failure",
+            ),
+        ]
+
+
+class ActionSourceApproval(models.Model):
+    """A source owner's offer bound to an immutable consumer policy revision."""
+
+    source_repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    consumer_repo = models.ForeignKey(Repository, on_delete=models.PROTECT, related_name="+")
+    source_owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    consumer_owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    source_visibility_version = models.PositiveBigIntegerField()
+    consumer_visibility_version = models.PositiveBigIntegerField()
+    source_mode_version = models.PositiveBigIntegerField()
+    consumer_mode_version = models.PositiveBigIntegerField()
+    source_commit = models.CharField(max_length=40)
+    policy = models.ForeignKey(ActionPolicy, on_delete=models.PROTECT)
+    offered_at = models.DateTimeField(auto_now_add=True)
+    accepted_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
+    revoked_from = models.ForeignKey(
+        Repository, null=True, on_delete=models.PROTECT, related_name="+"
+    )

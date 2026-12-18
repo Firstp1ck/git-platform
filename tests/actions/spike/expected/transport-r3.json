@@ -1,0 +1,41 @@
+{
+ "fixture_id": "m0.transport",
+ "fixture_revision": 3,
+ "corrections": [
+  "SOL-F1",
+  "Neon F2",
+  "F10"
+ ],
+ "extends": {
+  "path": "expected/transport.json"
+ },
+ "artifact_authorization": {
+  "actors": {
+   "A": "produce (green), the uploading job",
+   "B": "consume (green), needs A in the same run",
+   "C": "a job in the same run without needs on A",
+   "other_run": "any job of another run"
+  },
+  "allow": [
+   "A: CreateArtifact and FinalizeArtifact with A's backend IDs and A's token",
+   "B: ListArtifacts with B's backend IDs (name_filter, then id_filter) under B's token",
+   "B: GetSignedArtifactURL with A's backend IDs taken from the list response, still authenticated as B; the request IDs need not equal B's",
+   "B: the reads above after A's guest teardown and cleanup"
+  ],
+  "refuse": [
+   "C: any list, signed URL or blob read of A's artifact",
+   "other_run: any read of A's artifact",
+   "B: reads before A's FinalizeArtifact is accepted (premature read)",
+   "B: CreateArtifact or FinalizeArtifact using A's backend IDs (writing as A)"
+  ],
+  "replaces_check": "artifact_independent_checks item 'a token scoped to another run or job is refused by the double' is narrowed to the refuse list; B's signed-URL request with A's IDs is allowed"
+ },
+ "cache_isolation": {
+  "rules": [
+   "each cache run starts in a fresh, empty guest",
+   "each trilogy starts with a fresh, empty double",
+   "before the restore step of every run the trusted observer verifies the cache payload path is absent from the workspace"
+  ]
+ },
+ "observed_vs_expected": "the M0 double recorded but did not enforce artifact authorization, so no allow or refuse rule above has been observed; see the decision record"
+}

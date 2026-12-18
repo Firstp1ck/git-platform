@@ -1,0 +1,23 @@
+name: checkout composite
+on:
+  push:
+
+jobs:
+  composite:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Digest checked-out file
+        id: digest
+        uses: ./.github/actions/digest-file
+        with:
+          path: data/input.txt
+
+      - name: Record composite output
+        env:
+          DIGEST: ${{ steps.digest.outputs.sha256 }}
+        run: printf '%s\n' "$DIGEST" > composite-output.txt

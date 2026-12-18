@@ -499,6 +499,7 @@ test("preview and recovery controls remain readable with unusual canvas and acce
 }) => {
   await open(page, path, { "/themes": publicCatalog, [path]: initial });
   await button(page, "Create").click();
+  await expect(page.getByLabel("Theme name")).toBeFocused();
   await page.getByLabel("Canvas", { exact: true }).fill("#777777");
   await page.getByLabel("Accent", { exact: true }).fill("#ffffff");
   await page.keyboard.press("Tab");

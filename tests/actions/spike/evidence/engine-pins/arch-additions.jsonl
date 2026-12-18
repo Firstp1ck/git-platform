@@ -1,0 +1,9 @@
+{"name":"containerd","version":"2.4.3-1","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"docker","version":"1:29.10.2-1","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"git","version":"2.56.1-1","arch":"x86_64","licenses":["GPL-2.0-only"]}
+{"name":"libpathrs","version":"0.2.7-1","arch":"x86_64","licenses":["MPL-2.0 OR LGPL-3.0-or-later"]}
+{"name":"perl-error","version":"0.17031-1","arch":"any","licenses":["Artistic-1.0-Perl","GPL-1.0-or-later"]}
+{"name":"perl-mailtools","version":"2.22-3","arch":"any","licenses":["PerlArtistic","GPL"]}
+{"name":"perl-timedate","version":"2.36-1","arch":"any","licenses":["GPL-1.0-or-later","Artistic-1.0-Perl"]}
+{"name":"runc","version":"1.6.0-1","arch":"x86_64","licenses":["Apache-2.0"]}
+{"name":"zlib-ng","version":"2.3.3-1","arch":"x86_64","licenses":["Zlib"]}

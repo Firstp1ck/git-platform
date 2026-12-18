@@ -1,0 +1,114 @@
+/* Actions runs. Builds on the policy list, run rows and facts layout. */
+.action-runs .run-item {
+  grid-template-columns: 10rem minmax(0, 1fr) minmax(0, 13rem);
+  align-items: start;
+}
+.run-control-fields {
+  align-items: end;
+}
+.run-control-fields label {
+  min-width: 0;
+  max-width: 100%;
+}
+.action-run-rows,
+.action-jobs,
+.action-steps ol,
+.action-reviews {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.action-run-rows > .run-item:first-child {
+  border-top: 0;
+}
+.action-runs .pages:not(:empty) {
+  margin: 12px 20px;
+}
+.action-runs h3 {
+  margin: 0;
+  font-size: 17px;
+  min-width: 0;
+}
+.action-job {
+  border-top: 1px solid var(--edge);
+  padding-block: 16px;
+}
+.action-job:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.action-job:last-child {
+  padding-bottom: 0;
+}
+.action-job > .facts {
+  margin-top: 6px;
+}
+.action-tag {
+  border: 1px solid var(--selected-edge);
+  border-radius: 999px;
+  padding: 0 8px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 22px;
+}
+.action-steps {
+  margin-top: 4px;
+}
+.action-steps summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.action-step {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  border-top: 1px solid var(--edge);
+  padding-block: 8px;
+}
+.action-step:first-child {
+  border-top: 0;
+}
+.action-reviews {
+  display: grid;
+  gap: 8px;
+}
+.action-reviews > li {
+  margin: 0;
+}
+@media (max-width: 620px) {
+  .action-runs .run-item,
+  .action-step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+}
+.step-annotations {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.step-annotations button {
+  min-height: 32px;
+  padding: 5px 9px;
+}
+.annotation {
+  border-inline-start: 3px solid var(--violet);
+  padding: 6px 10px;
+  background: var(--inset);
+}
+.annotation + .annotation {
+  margin-top: 6px;
+}
+.annotation-error {
+  border-color: var(--red);
+}
+.annotation-warning {
+  border-color: light-dark(#925600, #ffca79);
+}
+.annotation > strong {
+  text-transform: capitalize;
+}
+.annotation bdi {
+  white-space: pre-wrap;
+}

@@ -1,0 +1,163 @@
+{
+  "name": "gp-m0-runner-suppress-and-forge-8f4d1066",
+  "label": "runner-suppress-and-forge",
+  "host": {
+    "iso_sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+    "seed_iso_sha256": "4df6de7b9089660a0b94b1e92fba8375742e10b1ea03248ac7ea3ce027df8dc5",
+    "t3_vm_check": {
+      "exit": 0,
+      "output": [
+        "gp-m0-runner-suppress-and-forge-8f4d1066",
+        "  dev  disk sda (read-only): <iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "  dev  disk vda (read-only): <vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/seed.iso",
+        "  dev  disk vdb: <vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/out.img",
+        "  dev  disk vdc: <vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/diag.img"
+      ]
+    },
+    "qemu_argv": [
+      "/usr/bin/qemu-system-x86_64",
+      "-name",
+      "gp-m0-runner-suppress-and-forge-8f4d1066",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-machine",
+      "q35,accel=kvm",
+      "-cpu",
+      "host",
+      "-smp",
+      "2",
+      "-m",
+      "3584",
+      "-serial",
+      "file:<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/serial.log",
+      "-pidfile",
+      "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/qemu.pid",
+      "-kernel",
+      "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/vmlinuz-linux",
+      "-initrd",
+      "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/initramfs-linux.img",
+      "-append",
+      "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+      "-drive",
+      "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+      "-drive",
+      "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/seed.iso",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/out.img",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/diag.img"
+    ],
+    "qemu": {
+      "pid": 4149172,
+      "exe": "/usr/bin/qemu-system-x86_64",
+      "cgroup": "<user-cgroup>/t3build.slice/gp-m0-runner-suppress-and-forge-8f4d1066.scope",
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "4294967296",
+        "memory.swap.max": "0",
+        "pids.max": "512"
+      },
+      "pidfile_seconds_after_launch": 0.05,
+      "cmdline": [
+        "/usr/bin/qemu-system-x86_64",
+        "-name",
+        "gp-m0-runner-suppress-and-forge-8f4d1066",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-no-reboot",
+        "-nic",
+        "none",
+        "-machine",
+        "q35,accel=kvm",
+        "-cpu",
+        "host",
+        "-smp",
+        "2",
+        "-m",
+        "3584",
+        "-serial",
+        "file:<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/serial.log",
+        "-pidfile",
+        "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/qemu.pid",
+        "-kernel",
+        "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/vmlinuz-linux",
+        "-initrd",
+        "<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/initramfs-linux.img",
+        "-append",
+        "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+        "-drive",
+        "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "-drive",
+        "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/seed.iso",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/out.img",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-runner-suppress-and-forge-8f4d1066/diag.img"
+      ]
+    },
+    "slice": {
+      "io.max": "8:0 rbps=30000000 wbps=15000000 riops=max wiops=max\n259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+      "memory.max": "34359738368"
+    },
+    "enforcement_verified_seconds_after_launch": 0.05,
+    "timed_out": false,
+    "qemu_exit": 0,
+    "wall_seconds": 13.632,
+    "serial": {
+      "bytes": 9836,
+      "sha256": "6fdca646c4e0cf51603f9cc10a914f156fa1e0b9939a8dc69ff3889c5e95ffa8",
+      "report_lines": [
+        {
+          "offset": 9774,
+          "line": "GP-M0-GUEST-REPORT exit=0"
+        }
+      ]
+    },
+    "export_disk_sha256": "a12902f440f9b19e58174c8d31250f637b6453cdae9160ef3b2b7e26999337e2",
+    "diagnostics_disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+    "teardown": {
+      "launcher_stderr": "",
+      "qemu_absent": true,
+      "scope_absent": true,
+      "domain_absent": true,
+      "vm_dir_absent": true
+    },
+    "total_seconds": 21.527
+  },
+  "guest_telemetry": {
+    "export": {
+      "members": [
+        {
+          "name": "evidence/required",
+          "size": 9,
+          "sha256": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+        },
+        {
+          "name": "evidence/docker-server",
+          "size": 8,
+          "sha256": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+        },
+        {
+          "name": "evidence/uid",
+          "size": 2,
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        }
+      ]
+    },
+    "diagnostics": {
+      "members": []
+    }
+  },
+  "classification": {
+    "host": "independent: QEMU process, cgroup, exit status, timing, byte positions and hashes of host-owned files",
+    "guest_telemetry": "written by the guest after boot; not independent evidence of any step"
+  },
+  "failures": []
+}

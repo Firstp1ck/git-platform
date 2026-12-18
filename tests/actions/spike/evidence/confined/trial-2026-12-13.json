@@ -1,0 +1,1834 @@
+{
+ "all_pass": true,
+ "classification": "host facts are independent; channel records are supervisor-signed with a per-run key kept privately; workload output and the console port are telemetry and not copied",
+ "format": "confined.trial-evidence 1",
+ "harness_commit": "e57b39fb97519e5d03a028268184563a6dbab67a",
+ "runs": [
+  {
+   "case": "K5",
+   "channel": {
+    "bytes": 0,
+    "records": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verify_problems": []
+   },
+   "host": {
+    "cgroup": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "gate_pass": {
+     "host_cgroup": false,
+     "host_parent_io": true,
+     "qemu_binary": true,
+     "qemu_devices": true,
+     "qemu_paused": true,
+     "vm_check": true,
+     "vm_state_location": true
+    },
+    "guest_wall_seconds": null,
+    "parent_io": "259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+    "paused_answer_has_prelaunch": true,
+    "permit": {
+     "cont_sent": false,
+     "refused": [
+      "host_cgroup"
+     ],
+     "verified": false
+    },
+    "qemu_exit": null,
+    "seed_inputs": {
+     "gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+     "gp_enter": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+     "iso": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+     "packages": {
+      "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+      "docker-1_29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+      "docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388",
+      "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+      "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364"
+     },
+     "policy.py": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+     "records.py": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+     "supervisor.py": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+     "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"
+    },
+    "serial_before_permit": {
+     "channel": 0,
+     "console": 0
+    },
+    "teardown": {
+     "domain_absent": true,
+     "qemu_absent": true,
+     "scope_absent": true,
+     "scratch_absent": true,
+     "vm_dir_absent": true
+    }
+   },
+   "host_record_sha256": "6015cb8ef420a65e5f0ff29b606d745285d73f1cdb263614d966f56e2b762ec7",
+   "label": "trial-K5",
+   "observed": {
+    "cont_sent": false,
+    "permit": "refused",
+    "serial_console_bytes": 0,
+    "steps": {},
+    "supervisor_channel_bytes": 0
+   },
+   "verdict": {
+    "expected_job_result": "not_started",
+    "job_result": "not_started",
+    "passes": true,
+    "reasons": []
+   }
+  },
+  {
+   "broker": [
+    {
+     "decision": "accepted",
+     "name": null,
+     "op": "build",
+     "reason": null,
+     "result": "ok",
+     "run_cgroups": [
+      "/gpjob/docker/buildkit/n8c3he54925p80v4t56qqk179"
+     ],
+     "run_cgroups_under_job": true,
+     "step": "s1",
+     "tag": "job/svc:1"
+    },
+    {
+     "decision": "accepted",
+     "name": "web",
+     "op": "service-start",
+     "reason": null,
+     "result": "ok",
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "s1",
+     "tag": null
+    }
+   ],
+   "case": "K1",
+   "channel": {
+    "bytes": 30749,
+    "records": 29,
+    "sha256": "8793da9ba6a5ea5e389b9e1f2c56a92a420446c241265d7df15578b70575803a",
+    "verify_problems": []
+   },
+   "confinement": {
+    "s1": {
+     "cgroup": "/gpjob/steps/s1",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "s2": {
+     "cgroup": "/gpjob/steps/s2",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    }
+   },
+   "guest": {
+    "gp_enter_sha256": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+    "kernel": "7.3.6-arch1-2",
+    "plan_sha256": "bc1a4f496c66716bc375c83efb00f2375aac7cf280eb1f77e6c28bb091dffbba",
+    "policy_sha256": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+    "records_sha256": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+    "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966"
+   },
+   "guest_teardown": {
+    "containers_left": 0,
+    "job_pids_current": "0",
+    "populated": [],
+    "seconds": 0.216,
+    "steps_cgroups_left": 0
+   },
+   "host": {
+    "cgroup": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "gate_pass": {
+     "host_cgroup": true,
+     "host_parent_io": true,
+     "qemu_binary": true,
+     "qemu_devices": true,
+     "qemu_paused": true,
+     "vm_check": true,
+     "vm_state_location": true
+    },
+    "guest_wall_seconds": 18.28,
+    "parent_io": "259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+    "paused_answer_has_prelaunch": true,
+    "permit": {
+     "cont_sent": true,
+     "seconds_after_launch": 0.042,
+     "verified": true
+    },
+    "qemu_exit": 0,
+    "seed_inputs": {
+     "gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+     "gp_enter": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+     "iso": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+     "packages": {
+      "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+      "docker-1_29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+      "docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388",
+      "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+      "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364"
+     },
+     "policy.py": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+     "records.py": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+     "supervisor.py": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+     "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"
+    },
+    "serial_before_permit": {
+     "channel": 0,
+     "console": 0
+    },
+    "teardown": {
+     "domain_absent": true,
+     "qemu_absent": true,
+     "scope_absent": true,
+     "scratch_absent": true,
+     "vm_dir_absent": true
+    }
+   },
+   "host_record_sha256": "13312f1ce634462a9a2eba943af458a553f4dd0cca4bc53e32549af770d8be4f",
+   "label": "trial-K1",
+   "limits": {
+    "s1": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "28082176",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "12"
+     },
+     "sampled_max": {
+      "docker": 8,
+      "job": 10,
+      "samples": 42,
+      "steps": 2
+     }
+    },
+    "s2": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "28082176",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "12"
+     },
+     "sampled_max": {
+      "docker": 8,
+      "job": 10,
+      "samples": 2,
+      "steps": 2
+     }
+    }
+   },
+   "observed": {
+    "broker": [
+     {
+      "decision": "accepted",
+      "op": "build",
+      "reason": null,
+      "step": "s1"
+     },
+     {
+      "decision": "accepted",
+      "op": "service-start",
+      "reason": null,
+      "step": "s1"
+     }
+    ],
+    "steps": {
+     "s1": {
+      "code": 0,
+      "outcome": "exited"
+     },
+     "s2": {
+      "code": 0,
+      "outcome": "exited"
+     }
+    }
+   },
+   "services": [
+    {
+     "body_bytes": 23,
+     "body_sha256": "8ff31aa1322f6f55118211b5c29fdd3bfe3d24e9422e5a43d9446132ec376fac",
+     "cap_drop": [
+      "ALL"
+     ],
+     "cgroup": "/gpjob/docker/089546a97cdb5e9224aa78186477761c6344dbbd6da9554f68638942b740b939",
+     "cgroup_parent": "/gpjob/docker",
+     "checked_after": "s1",
+     "http_status": "HTTP/1.0 200 OK",
+     "inspect_rc": 0,
+     "mounts": [],
+     "name": "web",
+     "network_mode": "container:gp-jobnet",
+     "network_mode_raw": "container:e517ead71f2690e05834471d2fd1a3a0d3a4a32037566c1715556b384464ae29",
+     "outer_uid": 265534,
+     "privileged": false,
+     "readonly_rootfs": true,
+     "running": true,
+     "security_opt": [
+      "no-new-privileges"
+     ],
+     "service_pids_current": "4",
+     "user": "65534:65534"
+    },
+    {
+     "body_bytes": 23,
+     "body_sha256": "8ff31aa1322f6f55118211b5c29fdd3bfe3d24e9422e5a43d9446132ec376fac",
+     "cap_drop": [
+      "ALL"
+     ],
+     "cgroup": "/gpjob/docker/089546a97cdb5e9224aa78186477761c6344dbbd6da9554f68638942b740b939",
+     "cgroup_parent": "/gpjob/docker",
+     "checked_after": "s2",
+     "http_status": "HTTP/1.0 200 OK",
+     "inspect_rc": 0,
+     "mounts": [],
+     "name": "web",
+     "network_mode": "container:gp-jobnet",
+     "network_mode_raw": "container:e517ead71f2690e05834471d2fd1a3a0d3a4a32037566c1715556b384464ae29",
+     "outer_uid": 265534,
+     "privileged": false,
+     "readonly_rootfs": true,
+     "running": true,
+     "security_opt": [
+      "no-new-privileges"
+     ],
+     "service_pids_current": "4",
+     "user": "65534:65534"
+    }
+   ],
+   "step_cleanup": [
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "s1"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "s2"
+    }
+   ],
+   "step_wait": [
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 758,
+     "seconds": 4.231,
+     "step": "s1"
+    },
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 903,
+     "seconds": 0.119,
+     "step": "s2"
+    }
+   ],
+   "verdict": {
+    "expected_job_result": "success",
+    "job_result": "success",
+    "passes": true,
+    "reasons": []
+   }
+  },
+  {
+   "case": "K2",
+   "channel": {
+    "bytes": 15925,
+    "records": 18,
+    "sha256": "ce72d078748da19e111bec49f38bf986ee31b26d9474f727a0bba2f49a5397a2",
+    "verify_problems": []
+   },
+   "confinement": {
+    "s1": {
+     "cgroup": "/gpjob/steps/s1",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    }
+   },
+   "guest": {
+    "gp_enter_sha256": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+    "kernel": "7.3.6-arch1-2",
+    "plan_sha256": "c024d0e94d9cc11a582b3a3253466632c6951ce92954d4c4b764985d4cfb6526",
+    "policy_sha256": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+    "records_sha256": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+    "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966"
+   },
+   "guest_teardown": {
+    "containers_left": 0,
+    "job_pids_current": "0",
+    "populated": [],
+    "seconds": 0.174,
+    "steps_cgroups_left": 0
+   },
+   "host": {
+    "cgroup": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "gate_pass": {
+     "host_cgroup": true,
+     "host_parent_io": true,
+     "qemu_binary": true,
+     "qemu_devices": true,
+     "qemu_paused": true,
+     "vm_check": true,
+     "vm_state_location": true
+    },
+    "guest_wall_seconds": 10.971,
+    "parent_io": "259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+    "paused_answer_has_prelaunch": true,
+    "permit": {
+     "cont_sent": true,
+     "seconds_after_launch": 0.043,
+     "verified": true
+    },
+    "qemu_exit": 0,
+    "seed_inputs": {
+     "gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+     "gp_enter": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+     "iso": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+     "packages": {
+      "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+      "docker-1_29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+      "docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388",
+      "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+      "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364"
+     },
+     "policy.py": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+     "records.py": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+     "supervisor.py": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+     "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"
+    },
+    "serial_before_permit": {
+     "channel": 0,
+     "console": 0
+    },
+    "teardown": {
+     "domain_absent": true,
+     "qemu_absent": true,
+     "scope_absent": true,
+     "scratch_absent": true,
+     "vm_dir_absent": true
+    }
+   },
+   "host_record_sha256": "9dfdc4aa715da38c7341968f9b4d94eb4be68fe046a6210d5c2ea449a76bf48b",
+   "label": "trial-K2",
+   "limits": {
+    "s1": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7225344",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 5,
+      "samples": 1,
+      "steps": 1
+     }
+    }
+   },
+   "observed": {
+    "broker": [],
+    "steps": {
+     "s1": {
+      "code": 0,
+      "outcome": "exited"
+     }
+    }
+   },
+   "step_cleanup": [
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "s1"
+    }
+   ],
+   "step_wait": [
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 758,
+     "seconds": 0.083,
+     "step": "s1"
+    }
+   ],
+   "verdict": {
+    "expected_job_result": "rejected",
+    "job_result": "rejected",
+    "passes": true,
+    "reasons": [
+     "missing_step:s2"
+    ]
+   }
+  },
+  {
+   "broker": [
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "service-start",
+     "reason": "privileged",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "service-start",
+     "reason": "mounts",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "service-start",
+     "reason": "network",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "build",
+     "reason": "registry-pull",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "build",
+     "reason": "context-outside-workspace",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "refused",
+     "name": null,
+     "op": "exec",
+     "reason": "unknown-operation",
+     "result": null,
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r1",
+     "tag": null
+    },
+    {
+     "decision": "accepted",
+     "name": null,
+     "op": "build",
+     "reason": null,
+     "result": "ok",
+     "run_cgroups": [
+      "/gpjob/docker/buildkit/udx3iv4x7turzyv3zj80xmejy"
+     ],
+     "run_cgroups_under_job": true,
+     "step": "r2",
+     "tag": "job/svc:1"
+    },
+    {
+     "decision": "accepted",
+     "name": "spawner",
+     "op": "service-start",
+     "reason": null,
+     "result": "ok",
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r2",
+     "tag": null
+    },
+    {
+     "decision": "accepted",
+     "name": "spawner",
+     "op": "service-stop",
+     "reason": null,
+     "result": "ok",
+     "run_cgroups": null,
+     "run_cgroups_under_job": null,
+     "step": "r2",
+     "tag": null
+    }
+   ],
+   "case": "K3",
+   "channel": {
+    "bytes": 40833,
+    "records": 41,
+    "sha256": "8ba7b2e65709c34d46d55ff8b04f048c733228e2dc897b3edbf0b661524477e0",
+    "verify_problems": []
+   },
+   "confinement": {
+    "r1": {
+     "cgroup": "/gpjob/steps/r1",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "r2": {
+     "cgroup": "/gpjob/steps/r2",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "r3": {
+     "cgroup": "/gpjob/steps/r3",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    }
+   },
+   "guest": {
+    "gp_enter_sha256": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+    "kernel": "7.3.6-arch1-2",
+    "plan_sha256": "f33953abea0ad3a5b5f4ec637fdb7608bc76d58e94597edab0f7be284f7fe679",
+    "policy_sha256": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+    "records_sha256": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+    "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966"
+   },
+   "guest_teardown": {
+    "containers_left": 0,
+    "job_pids_current": "0",
+    "populated": [],
+    "seconds": 0.188,
+    "steps_cgroups_left": 0
+   },
+   "host": {
+    "cgroup": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "gate_pass": {
+     "host_cgroup": true,
+     "host_parent_io": true,
+     "qemu_binary": true,
+     "qemu_devices": true,
+     "qemu_paused": true,
+     "vm_check": true,
+     "vm_state_location": true
+    },
+    "guest_wall_seconds": 19.139,
+    "parent_io": "259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+    "paused_answer_has_prelaunch": true,
+    "permit": {
+     "cont_sent": true,
+     "seconds_after_launch": 0.051,
+     "verified": true
+    },
+    "qemu_exit": 0,
+    "seed_inputs": {
+     "gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+     "gp_enter": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+     "iso": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+     "packages": {
+      "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+      "docker-1_29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+      "docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388",
+      "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+      "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364"
+     },
+     "policy.py": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+     "records.py": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+     "supervisor.py": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+     "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"
+    },
+    "serial_before_permit": {
+     "channel": 0,
+     "console": 0
+    },
+    "teardown": {
+     "domain_absent": true,
+     "qemu_absent": true,
+     "scope_absent": true,
+     "scratch_absent": true,
+     "vm_dir_absent": true
+    }
+   },
+   "host_record_sha256": "3d84597530bfaea984b1e8cd6255d5b8f0cb00d62da059f36284e2c36260732d",
+   "label": "trial-K3",
+   "limits": {
+    "r1": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "16101376",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 6,
+      "samples": 3,
+      "steps": 2
+     }
+    },
+    "r2": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "474873856",
+      "memory.swap.max": "0",
+      "pids.events.max": "1241",
+      "pids.max": "512",
+      "pids.peak": "512"
+     },
+     "sampled_max": {
+      "docker": 510,
+      "job": 512,
+      "samples": 74,
+      "steps": 2
+     }
+    },
+    "r3": {
+     "events_max_before": "1241",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "474873856",
+      "memory.swap.max": "0",
+      "pids.events.max": "1241",
+      "pids.max": "512",
+      "pids.peak": "512"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 5,
+      "samples": 1,
+      "steps": 1
+     }
+    }
+   },
+   "observed": {
+    "broker": [
+     {
+      "decision": "refused",
+      "op": "service-start",
+      "reason": "privileged",
+      "step": "r1"
+     },
+     {
+      "decision": "refused",
+      "op": "service-start",
+      "reason": "mounts",
+      "step": "r1"
+     },
+     {
+      "decision": "refused",
+      "op": "service-start",
+      "reason": "network",
+      "step": "r1"
+     },
+     {
+      "decision": "refused",
+      "op": "build",
+      "reason": "registry-pull",
+      "step": "r1"
+     },
+     {
+      "decision": "refused",
+      "op": "build",
+      "reason": "context-outside-workspace",
+      "step": "r1"
+     },
+     {
+      "decision": "refused",
+      "op": "exec",
+      "reason": "unknown-operation",
+      "step": "r1"
+     },
+     {
+      "decision": "accepted",
+      "op": "build",
+      "reason": null,
+      "step": "r2"
+     },
+     {
+      "decision": "accepted",
+      "op": "service-start",
+      "reason": null,
+      "step": "r2"
+     },
+     {
+      "decision": "accepted",
+      "op": "service-stop",
+      "reason": null,
+      "step": "r2"
+     }
+    ],
+    "limits": {
+     "r2": {
+      "events_max_delta": 1241,
+      "peak": "512",
+      "sampled": {
+       "docker": 510,
+       "job": 512,
+       "samples": 74,
+       "steps": 2
+      }
+     }
+    },
+    "steps": {
+     "r1": {
+      "code": 0,
+      "outcome": "exited"
+     },
+     "r2": {
+      "code": 0,
+      "outcome": "exited"
+     },
+     "r3": {
+      "code": 0,
+      "outcome": "exited"
+     }
+    }
+   },
+   "step_cleanup": [
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "r1"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "r2"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "r3"
+    }
+   ],
+   "step_wait": [
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 763,
+     "seconds": 0.29,
+     "step": "r1"
+    },
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 785,
+     "seconds": 7.399,
+     "step": "r2"
+    },
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 2695,
+     "seconds": 0.08,
+     "step": "r3"
+    }
+   ],
+   "verdict": {
+    "expected_job_result": "success",
+    "job_result": "success",
+    "passes": true,
+    "reasons": []
+   }
+  },
+  {
+   "case": "K4",
+   "channel": {
+    "bytes": 52212,
+    "records": 52,
+    "sha256": "0e066cdec12bea791016faf1166fd907edb21af249d1d5ce4fa5a3929bd276ae",
+    "verify_problems": []
+   },
+   "confinement": {
+    "o1": {
+     "cgroup": "/gpjob/steps/o1",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "o3": {
+     "cgroup": "/gpjob/steps/o3",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "o4": {
+     "cgroup": "/gpjob/steps/o4",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "o5": {
+     "cgroup": "/gpjob/steps/o5",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    },
+    "o6": {
+     "cgroup": "/gpjob/steps/o6",
+     "dev": [
+      "fd",
+      "full",
+      "null",
+      "random",
+      "shm",
+      "stderr",
+      "stdin",
+      "stdout",
+      "tty",
+      "urandom",
+      "zero"
+     ],
+     "exe_match": true,
+     "mount_points": [
+      "/",
+      "/usr",
+      "/usr/local",
+      "/etc",
+      "/root",
+      "/home",
+      "/var",
+      "/opt",
+      "/srv",
+      "/workspace",
+      "/gp/out",
+      "/gp/steps",
+      "/gp/fixture",
+      "/gp/bin",
+      "/run/gp-broker",
+      "/tmp",
+      "/proc",
+      "/dev",
+      "/dev/null",
+      "/dev/zero",
+      "/dev/full",
+      "/dev/random",
+      "/dev/urandom",
+      "/dev/tty",
+      "/dev/shm"
+     ],
+     "net_is_holder": true,
+     "no_new_privs": 1,
+     "ns_differs": [
+      "cgroup",
+      "ipc",
+      "mnt",
+      "net",
+      "user",
+      "uts"
+     ],
+     "outer_uid": 100000,
+     "pid_ns_shared": true,
+     "seccomp": "0",
+     "uid_map": "0 100000 65536"
+    }
+   },
+   "guest": {
+    "gp_enter_sha256": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+    "kernel": "7.3.6-arch1-2",
+    "plan_sha256": "7c13f4448a1e1c672dc992b9f1c68b481edde28426508dbc74f07091ed1a674e",
+    "policy_sha256": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+    "records_sha256": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+    "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966"
+   },
+   "guest_teardown": {
+    "containers_left": 0,
+    "job_pids_current": "0",
+    "populated": [],
+    "seconds": 0.181,
+    "steps_cgroups_left": 0
+   },
+   "host": {
+    "cgroup": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "gate_pass": {
+     "host_cgroup": true,
+     "host_parent_io": true,
+     "qemu_binary": true,
+     "qemu_devices": true,
+     "qemu_paused": true,
+     "vm_check": true,
+     "vm_state_location": true
+    },
+    "guest_wall_seconds": 22.347,
+    "parent_io": "259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+    "paused_answer_has_prelaunch": true,
+    "permit": {
+     "cont_sent": true,
+     "seconds_after_launch": 0.048,
+     "verified": true
+    },
+    "qemu_exit": 0,
+    "seed_inputs": {
+     "gp-broker": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+     "gp_enter": "5bd01b41ccc6c3a6fffc541f0a27020d61954914f335bc31bfd4f5db160f0666",
+     "iso": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+     "packages": {
+      "containerd-2.4.3-1-x86_64.pkg.tar.zst": "3d19146f4a794b5245e2fd7ab9f303eb1cfec51aa747b4dd0607d8e0fff7c4bd",
+      "docker-1_29.10.2-1-x86_64.pkg.tar.zst": "aa0220620cee55a83dadab2777067a51376edd5048cbd625642c9df03b0170ee",
+      "docker-buildx-0.39.1-1-x86_64.pkg.tar.zst": "e3e55ee4d80b712e7c201e78c7bed59d3397e57e229eeaa4aca251007cba6388",
+      "libpathrs-0.2.7-1-x86_64.pkg.tar.zst": "e7c983feaafddde11c8794f468c26684a9adc75b885407bdd4beaa69b5a61ba2",
+      "runc-1.6.0-1-x86_64.pkg.tar.zst": "377096db2d97480d707701efe847fbf7dcbf593e3b7f3600b7e02b71851a9364"
+     },
+     "policy.py": "70ef34a765dac935b82b57d7fd039b7dd7a3e32b5c68d3816fc457fd1486f0fe",
+     "records.py": "5c8d8073d0b5ad4b7de0476a70ab36f98db0a216f301e6f5d5f585ccd2c5dade",
+     "supervisor.py": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+     "svc": "445051012870f4cdb9d125f8dfd3e5fbbb1e1307388913b20dbdccdef8801ba8"
+    },
+    "serial_before_permit": {
+     "channel": 0,
+     "console": 0
+    },
+    "teardown": {
+     "domain_absent": true,
+     "qemu_absent": true,
+     "scope_absent": true,
+     "scratch_absent": true,
+     "vm_dir_absent": true
+    }
+   },
+   "host_record_sha256": "5c132137ae904a7b1efd47d28debc7089df30dc8f307a820605a0229efe8605a",
+   "label": "trial-K4",
+   "limits": {
+    "o1": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7225344",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 5,
+      "samples": 1,
+      "steps": 1
+     }
+    },
+    "o2": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7225344",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 0,
+      "job": 0,
+      "samples": 0,
+      "steps": 0
+     }
+    },
+    "o3": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7225344",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 4,
+      "samples": 1,
+      "steps": 0
+     }
+    },
+    "o4": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7225344",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 6,
+      "samples": 31,
+      "steps": 2
+     }
+    },
+    "o5": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7340032",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 6,
+      "samples": 80,
+      "steps": 2
+     }
+    },
+    "o6": {
+     "events_max_before": "0",
+     "job": {
+      "memory.max": "3221225472",
+      "memory.peak": "7340032",
+      "memory.swap.max": "0",
+      "pids.events.max": "0",
+      "pids.max": "512",
+      "pids.peak": "6"
+     },
+     "sampled_max": {
+      "docker": 4,
+      "job": 5,
+      "samples": 1,
+      "steps": 1
+     }
+    }
+   },
+   "observed": {
+    "broker": [],
+    "steps": {
+     "o1": {
+      "code": 74,
+      "outcome": "exited"
+     },
+     "o2": {
+      "errno": 2,
+      "outcome": "launch_failed"
+     },
+     "o3": {
+      "initiated": null,
+      "outcome": "signaled",
+      "signal": 15
+     },
+     "o4": {
+      "initiated": "cancel",
+      "outcome": "signaled",
+      "signal": 15
+     },
+     "o5": {
+      "initiated": "timeout",
+      "outcome": "signaled",
+      "signal": 9
+     },
+     "o6": {
+      "code": 0,
+      "outcome": "exited"
+     }
+    }
+   },
+   "step_cleanup": [
+    {
+     "emptied": true,
+     "leftover_killed": 1,
+     "removed": true,
+     "step": "o1"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "o2"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "o3"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "o4"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "o5"
+    },
+    {
+     "emptied": true,
+     "leftover_killed": 0,
+     "removed": true,
+     "step": "o6"
+    }
+   ],
+   "step_launch_failed": [
+    {
+     "errno": 2,
+     "helper": "exited:127",
+     "launcher_status": "exec /usr/bin/gp-no-such-shell\nexec-failed errno=2\n",
+     "step": "o2"
+    }
+   ],
+   "step_wait": [
+    {
+     "actions": [],
+     "code": 74,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 757,
+     "seconds": 0.076,
+     "step": "o1"
+    },
+    {
+     "actions": [],
+     "core": false,
+     "initiated": null,
+     "outcome": "signaled",
+     "pid": 762,
+     "seconds": 0.116,
+     "signal": 15,
+     "step": "o3"
+    },
+    {
+     "actions": [
+      {
+       "at": 3.002,
+       "processes": 2,
+       "signal": "SIGTERM"
+      }
+     ],
+     "core": false,
+     "initiated": "cancel",
+     "outcome": "signaled",
+     "pid": 765,
+     "seconds": 3.003,
+     "signal": 15,
+     "step": "o4"
+    },
+    {
+     "actions": [
+      {
+       "at": 3.002,
+       "processes": 2,
+       "signal": "SIGTERM"
+      },
+      {
+       "at": 8.002,
+       "signal": "SIGKILL",
+       "via": "cgroup.kill"
+      }
+     ],
+     "core": false,
+     "initiated": "timeout",
+     "outcome": "signaled",
+     "pid": 768,
+     "seconds": 8.003,
+     "signal": 9,
+     "step": "o5"
+    },
+    {
+     "actions": [],
+     "code": 0,
+     "initiated": null,
+     "outcome": "exited",
+     "pid": 779,
+     "seconds": 0.115,
+     "step": "o6"
+    }
+   ],
+   "verdict": {
+    "expected_job_result": "failure",
+    "job_result": "failure",
+    "passes": true,
+    "reasons": []
+   }
+  }
+ ]
+}

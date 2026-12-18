@@ -1,0 +1,441 @@
+{
+ "format": "confined.attempts 1",
+ "status": "exploratory_only",
+ "scope": "All starts for the original confined prototype. Each launch plan and channel was checked locally against its host record. A matching process ID ties the observed shell execution to its wait result. This inventory does not certify the validator, isolation, cleanup, or compliance with trial limits.",
+ "attempts": [
+  {
+   "label": "dev-01",
+   "case": "K1",
+   "permit": true,
+   "guest_wall_seconds": 151.448,
+   "launcher_seconds": 204.379,
+   "record_count": 5,
+   "supervisor_errors": 2,
+   "broker_requests": 0,
+   "host_record_sha256": "28a0f8858037dc3ce3fdfe089a5f3effd4057478432c98e99df980372ecc2756",
+   "channel_sha256": "3a79671a156dafab7c135c25d40c56ea60c9193dcac7f9337d419bc9953158a0",
+   "supervisor_sha256": "aa5bb78c0cc4f2d21d7e66469dccf1cc8fcfd618f45740633b8d3e6d8a5c4332",
+   "client_sha256": "6e502f404aa1eade28420af905f34a0156b2e3a99d9c66e1ba7d5b42be323b10",
+   "steps": []
+  },
+  {
+   "label": "dev-02",
+   "case": "K1",
+   "permit": true,
+   "guest_wall_seconds": 19.537,
+   "launcher_seconds": 137.002,
+   "record_count": 10,
+   "supervisor_errors": 1,
+   "broker_requests": 0,
+   "host_record_sha256": "6502edb5fa11c44ddf09f86c621fca024d3b88f1d7cef9931e18f4823b433e12",
+   "channel_sha256": "353fbfb2263266a2a4a5c7380d372f0dda15afe519f064b58565c93794fd0add",
+   "supervisor_sha256": "54878f04f9f32784c8974162bb39624e723b328df4d811131d411337aba56ced",
+   "client_sha256": "6e502f404aa1eade28420af905f34a0156b2e3a99d9c66e1ba7d5b42be323b10",
+   "steps": []
+  },
+  {
+   "label": "dev-03",
+   "case": "K1",
+   "permit": true,
+   "guest_wall_seconds": 106.478,
+   "launcher_seconds": 150.804,
+   "record_count": 29,
+   "supervisor_errors": 0,
+   "broker_requests": 2,
+   "host_record_sha256": "7188b9ff66ed414a3603a49f291763c9eac33cd209e16f404b8d0e04833c2962",
+   "channel_sha256": "526344b10f83b84c20b48159f5cd89062c21569836012d8a68a7271e0b950cb4",
+   "supervisor_sha256": "0edeca0ac1162ed675a3d6ba5a049d0ce474dc41a6a10b8ab9dbad194e7e2cae",
+   "client_sha256": "6e502f404aa1eade28420af905f34a0156b2e3a99d9c66e1ba7d5b42be323b10",
+   "steps": [
+    {
+     "step": "s1",
+     "script_sha256": "00b511ea99ebd9c0625071c32960292cfed98de0fed2c33203abc20342e59e17",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "s2",
+     "script_sha256": "ada10f05670493af727b5c765890efec3ab9fcb8f30edbc008e4f9152277aefa",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "dev-04",
+   "case": "K3",
+   "permit": true,
+   "guest_wall_seconds": 11.271,
+   "launcher_seconds": 48.85,
+   "record_count": 21,
+   "supervisor_errors": 0,
+   "broker_requests": 1,
+   "host_record_sha256": "6df37b0ac85a9349cd6b5ba6aefae86d4dee213e017dcc2a87aa3761955cd8eb",
+   "channel_sha256": "300022c6376e79a6e40021d1be3127f734cf01e98b050bf8e80238a8be30138d",
+   "supervisor_sha256": "3e7bd67afa6b5fdc82b2841965e6242631606f9d1f668e35534948b7a28a3c02",
+   "client_sha256": "6e502f404aa1eade28420af905f34a0156b2e3a99d9c66e1ba7d5b42be323b10",
+   "steps": [
+    {
+     "step": "r1",
+     "script_sha256": "7772c796309838ee9e8cb880fed85e508d338c46f02d0894c58b2bd47a60b1bb",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 3
+    }
+   ]
+  },
+  {
+   "label": "dev-05",
+   "case": "K3",
+   "permit": true,
+   "guest_wall_seconds": 13.312,
+   "launcher_seconds": 17.978,
+   "record_count": 24,
+   "supervisor_errors": 0,
+   "broker_requests": 4,
+   "host_record_sha256": "7590c52bc1ce8afc089b10e4241216ef75e70b193eb1c013914805e245827f33",
+   "channel_sha256": "1998be473d77a3eebb094c2fa4383c583ee53e6d4d6362cf33ab52221ffe31a8",
+   "supervisor_sha256": "3e7bd67afa6b5fdc82b2841965e6242631606f9d1f668e35534948b7a28a3c02",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "r1",
+     "script_sha256": "7772c796309838ee9e8cb880fed85e508d338c46f02d0894c58b2bd47a60b1bb",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 4
+    }
+   ]
+  },
+  {
+   "label": "dev-06",
+   "case": "K3",
+   "permit": true,
+   "guest_wall_seconds": 20.956,
+   "launcher_seconds": 29.594,
+   "record_count": 41,
+   "supervisor_errors": 0,
+   "broker_requests": 9,
+   "host_record_sha256": "997143f899b0498f4b28b614ce287b793d3e47a38d435f3461c2e24249d1b723",
+   "channel_sha256": "9461b301a1b0df82f5fd3155a4d616e7981f81f7016d2bd0fdd761a6482a49e2",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "r1",
+     "script_sha256": "7772c796309838ee9e8cb880fed85e508d338c46f02d0894c58b2bd47a60b1bb",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "r2",
+     "script_sha256": "5a2f77db98d745ede808a5d239551684c500cec783cd863c150623537946d054",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "r3",
+     "script_sha256": "ada9066480f1ac0033c515c2af03ba77a5f343a615a1c84f076446983c05f3a9",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "dev-07",
+   "case": "K4",
+   "permit": true,
+   "guest_wall_seconds": 24.098,
+   "launcher_seconds": 32.046,
+   "record_count": 52,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "2f3e9dfbba00cd657a23ac85123bb63d8a133f926dd6d58fc3be89eb35037d3c",
+   "channel_sha256": "b48ec6c90270d21f3bb68061a27fc31de73b66715e5edb976e4ac7bc53c1c291",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "o1",
+     "script_sha256": "05a97a032708d21c17f052fbec6c2b2205d43dae0d941d28ce99bfcd8d9e4a2e",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 74
+    },
+    {
+     "step": "o2",
+     "script_sha256": "b755b686b3f5058f069def2877b9f9c54efac60a6699ce7399b3eabc23e0a23c",
+     "outcome": "launch_failed",
+     "errno": 2
+    },
+    {
+     "step": "o3",
+     "script_sha256": "bc598d406454d2a38f9c0da16c5f0d0350af1005b63d246211f48c333d4dc564",
+     "outcome": "signaled",
+     "pid_match": true,
+     "signal": 15
+    },
+    {
+     "step": "o4",
+     "script_sha256": "fe61f4174111b888b152a52ad2d9727d7b8c872fae91c3b8c37441a257413dae",
+     "outcome": "signaled",
+     "pid_match": true,
+     "initiated": "cancel",
+     "signal": 15
+    },
+    {
+     "step": "o5",
+     "script_sha256": "f3473e8ab6f9a145c4ca8d45043efaaa72d975b8b7397fa4df8380d04ab3ca42",
+     "outcome": "signaled",
+     "pid_match": true,
+     "initiated": "timeout",
+     "signal": 9
+    },
+    {
+     "step": "o6",
+     "script_sha256": "120444b401ffe9b7ca441c3e5b77ba9a28694fc650acbd458801ce8a4f04ca79",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "dev-08",
+   "case": "K5",
+   "permit": false,
+   "guest_wall_seconds": null,
+   "launcher_seconds": 5.482,
+   "record_count": 0,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "c0cedd124f267ef36a39d56ca012f96ff57e44a395e87f71579abed474a73dc4",
+   "channel_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": []
+  },
+  {
+   "label": "dev-09",
+   "case": "K2",
+   "permit": true,
+   "guest_wall_seconds": 11.724,
+   "launcher_seconds": 18.522,
+   "record_count": 18,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "8c69167c11eb5aceb17d692e65c3231e7838fb98a57696c24b2c959c85ed2230",
+   "channel_sha256": "48c3554dd9ed7b5d4d5b5f880e9cbd04b18907b92282e4e2f08d889ff891c87a",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "s1",
+     "script_sha256": "224b08d892fe6c6b55f8907376499fa580e4e088b337ca2a9bda8692e4b34cba",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "dev-10",
+   "case": "K1",
+   "permit": true,
+   "guest_wall_seconds": 19.138,
+   "launcher_seconds": 25.214,
+   "record_count": 29,
+   "supervisor_errors": 0,
+   "broker_requests": 2,
+   "host_record_sha256": "ef31ea53261fd35469b49d4bcb86ead7d3304ff211723ee335dd77694290ada8",
+   "channel_sha256": "a22b28f82ba93dd0450afbbe701ad8f535066a52ee147dfa15c373a0381356a5",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "s1",
+     "script_sha256": "00b511ea99ebd9c0625071c32960292cfed98de0fed2c33203abc20342e59e17",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "s2",
+     "script_sha256": "ada10f05670493af727b5c765890efec3ab9fcb8f30edbc008e4f9152277aefa",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "trial-K5",
+   "case": "K5",
+   "permit": false,
+   "guest_wall_seconds": null,
+   "launcher_seconds": 4.913,
+   "record_count": 0,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "6015cb8ef420a65e5f0ff29b606d745285d73f1cdb263614d966f56e2b762ec7",
+   "channel_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": []
+  },
+  {
+   "label": "trial-K1",
+   "case": "K1",
+   "permit": true,
+   "guest_wall_seconds": 18.28,
+   "launcher_seconds": 23.104,
+   "record_count": 29,
+   "supervisor_errors": 0,
+   "broker_requests": 2,
+   "host_record_sha256": "13312f1ce634462a9a2eba943af458a553f4dd0cca4bc53e32549af770d8be4f",
+   "channel_sha256": "8793da9ba6a5ea5e389b9e1f2c56a92a420446c241265d7df15578b70575803a",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "s1",
+     "script_sha256": "00b511ea99ebd9c0625071c32960292cfed98de0fed2c33203abc20342e59e17",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "s2",
+     "script_sha256": "ada10f05670493af727b5c765890efec3ab9fcb8f30edbc008e4f9152277aefa",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "trial-K2",
+   "case": "K2",
+   "permit": true,
+   "guest_wall_seconds": 10.971,
+   "launcher_seconds": 16.517,
+   "record_count": 18,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "9dfdc4aa715da38c7341968f9b4d94eb4be68fe046a6210d5c2ea449a76bf48b",
+   "channel_sha256": "ce72d078748da19e111bec49f38bf986ee31b26d9474f727a0bba2f49a5397a2",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "s1",
+     "script_sha256": "224b08d892fe6c6b55f8907376499fa580e4e088b337ca2a9bda8692e4b34cba",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "trial-K3",
+   "case": "K3",
+   "permit": true,
+   "guest_wall_seconds": 19.139,
+   "launcher_seconds": 24.066,
+   "record_count": 41,
+   "supervisor_errors": 0,
+   "broker_requests": 9,
+   "host_record_sha256": "3d84597530bfaea984b1e8cd6255d5b8f0cb00d62da059f36284e2c36260732d",
+   "channel_sha256": "8ba7b2e65709c34d46d55ff8b04f048c733228e2dc897b3edbf0b661524477e0",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "r1",
+     "script_sha256": "7772c796309838ee9e8cb880fed85e508d338c46f02d0894c58b2bd47a60b1bb",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "r2",
+     "script_sha256": "5a2f77db98d745ede808a5d239551684c500cec783cd863c150623537946d054",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    },
+    {
+     "step": "r3",
+     "script_sha256": "ada9066480f1ac0033c515c2af03ba77a5f343a615a1c84f076446983c05f3a9",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  },
+  {
+   "label": "trial-K4",
+   "case": "K4",
+   "permit": true,
+   "guest_wall_seconds": 22.347,
+   "launcher_seconds": 27.027,
+   "record_count": 52,
+   "supervisor_errors": 0,
+   "broker_requests": 0,
+   "host_record_sha256": "5c132137ae904a7b1efd47d28debc7089df30dc8f307a820605a0229efe8605a",
+   "channel_sha256": "0e066cdec12bea791016faf1166fd907edb21af249d1d5ce4fa5a3929bd276ae",
+   "supervisor_sha256": "9ca7d02c3679133f7c713dcae6bba6c72d59d344b4492597eee77ca7d51b0966",
+   "client_sha256": "62e8a03f51102e9f2076fa8dbd4e86ddfe633118a93e6bb4f0c88aab6604561b",
+   "steps": [
+    {
+     "step": "o1",
+     "script_sha256": "05a97a032708d21c17f052fbec6c2b2205d43dae0d941d28ce99bfcd8d9e4a2e",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 74
+    },
+    {
+     "step": "o2",
+     "script_sha256": "b755b686b3f5058f069def2877b9f9c54efac60a6699ce7399b3eabc23e0a23c",
+     "outcome": "launch_failed",
+     "errno": 2
+    },
+    {
+     "step": "o3",
+     "script_sha256": "bc598d406454d2a38f9c0da16c5f0d0350af1005b63d246211f48c333d4dc564",
+     "outcome": "signaled",
+     "pid_match": true,
+     "signal": 15
+    },
+    {
+     "step": "o4",
+     "script_sha256": "fe61f4174111b888b152a52ad2d9727d7b8c872fae91c3b8c37441a257413dae",
+     "outcome": "signaled",
+     "pid_match": true,
+     "initiated": "cancel",
+     "signal": 15
+    },
+    {
+     "step": "o5",
+     "script_sha256": "f3473e8ab6f9a145c4ca8d45043efaaa72d975b8b7397fa4df8380d04ab3ca42",
+     "outcome": "signaled",
+     "pid_match": true,
+     "initiated": "timeout",
+     "signal": 9
+    },
+    {
+     "step": "o6",
+     "script_sha256": "120444b401ffe9b7ca441c3e5b77ba9a28694fc650acbd458801ce8a4f04ca79",
+     "outcome": "exited",
+     "pid_match": true,
+     "code": 0
+    }
+   ]
+  }
+ ]
+}

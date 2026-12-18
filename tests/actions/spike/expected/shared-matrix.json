@@ -1,0 +1,494 @@
+{
+  "fixture_id": "m0.shared-matrix",
+  "workflow": {
+    "repo": "shared-matrix",
+    "path": ".github/workflows/shared-matrix.yml",
+    "sha256": "a0b177b86ecd6c8ad7bea1f233423c4fee22d7727ad6575b81d7e1dba6d695a5"
+  },
+  "event": "events/push-shared-matrix.json",
+  "derivation": "Hand-derived from the workflow text and the pinned GitHub documentation. No engine output was used.",
+  "parse": {
+    "name": "shared matrix",
+    "triggers": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "jobs": {
+      "define-matrix": {
+        "runs_on": "ubuntu-latest",
+        "needs": [],
+        "outputs": {
+          "colors": "${{ steps.colors.outputs.colors }}"
+        },
+        "steps": [
+          {
+            "id": "colors",
+            "name": "Define Colors",
+            "kind": "run",
+            "script": {
+              "text": "echo 'colors=[\"red\", \"green\", \"blue\"]' >> \"$GITHUB_OUTPUT\"\n",
+              "size": 59,
+              "sha256": "90a2d121048209d29451cd6f9ebca2c620ac72dee84e26883dba93c05d908b78"
+            }
+          }
+        ]
+      },
+      "produce-artifacts": {
+        "runs_on": "ubuntu-latest",
+        "needs": [
+          "define-matrix"
+        ],
+        "matrix": {
+          "color": "${{ fromJSON(needs.define-matrix.outputs.colors) }}"
+        }
+      },
+      "consume-artifacts": {
+        "runs_on": "ubuntu-latest",
+        "needs": [
+          "define-matrix",
+          "produce-artifacts"
+        ],
+        "matrix": {
+          "color": "${{ fromJSON(needs.define-matrix.outputs.colors) }}"
+        }
+      }
+    },
+    "action_references": [
+      {
+        "job": "produce-artifacts",
+        "step": "Produce Artifact",
+        "requested": "actions/upload-artifact@v4",
+        "pin_id": "upload-artifact-v4.6.2"
+      },
+      {
+        "job": "consume-artifacts",
+        "step": "Retrieve Artifact",
+        "requested": "actions/download-artifact@v5",
+        "pin_id": "download-artifact-v5.0.0"
+      }
+    ]
+  },
+  "recorded_outputs": {
+    "define-matrix": {
+      "colors": {
+        "text": "[\"red\", \"green\", \"blue\"]",
+        "size": 24,
+        "sha256": "a10134048b09540fef5e3283f68128a9e3fce2491faa3b596b759a822226b6ce"
+      }
+    },
+    "note": "The defining step appends one key=value line to GITHUB_OUTPUT. The value is the text after the first '=' without the trailing newline."
+  },
+  "matrix_expansion": {
+    "produce-artifacts": [
+      {
+        "color": "red"
+      },
+      {
+        "color": "green"
+      },
+      {
+        "color": "blue"
+      }
+    ],
+    "consume-artifacts": [
+      {
+        "color": "red"
+      },
+      {
+        "color": "green"
+      },
+      {
+        "color": "blue"
+      }
+    ]
+  },
+  "full_graph": {
+    "job_count": 7,
+    "jobs": [
+      "define-matrix",
+      "produce-artifacts/color=red",
+      "produce-artifacts/color=green",
+      "produce-artifacts/color=blue",
+      "consume-artifacts/color=red",
+      "consume-artifacts/color=green",
+      "consume-artifacts/color=blue"
+    ],
+    "order": [
+      "every produce-artifacts cell starts after define-matrix succeeds",
+      "every consume-artifacts cell starts after define-matrix and all three produce-artifacts cells succeed"
+    ],
+    "cells": {
+      "produce-artifacts/color=red": {
+        "job": "produce-artifacts",
+        "matrix": {
+          "color": "red"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Define Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "env": {
+              "color": "red"
+            },
+            "script": {
+              "text": "echo \"$color\" > color\n",
+              "size": 22,
+              "sha256": "151c92794dadbf42341eb03ffadfe1c259cd12c4b7433b2a2f9d06b97ff45df6"
+            },
+            "expected_process": {
+              "exit_code": 0
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Produce Artifact",
+            "kind": "uses",
+            "requested": "actions/upload-artifact@v4",
+            "resolved": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 (v4.6.2)",
+            "with": {
+              "name": "red",
+              "path": "color"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "red\n",
+            "size": 4,
+            "sha256": "6ace33171ce0acb6891e3cc311d75a97aa429d77c05cba600d49ed9652ed49de"
+          }
+        },
+        "artifact": {
+          "name": "red",
+          "entries": {
+            "color": {
+              "text": "red\n",
+              "size": 4,
+              "sha256": "6ace33171ce0acb6891e3cc311d75a97aa429d77c05cba600d49ed9652ed49de"
+            }
+          }
+        },
+        "conclusion": "success"
+      },
+      "consume-artifacts/color=red": {
+        "job": "consume-artifacts",
+        "matrix": {
+          "color": "red"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Retrieve Artifact",
+            "kind": "uses",
+            "requested": "actions/download-artifact@v5",
+            "resolved": "actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 (v5.0.0)",
+            "with": {
+              "name": "red"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Report Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "script": {
+              "text": "cat color\n",
+              "size": 10,
+              "sha256": "7075c07a5a025fe0871467d7bbe329548147fde2e81354915ea4441308234bff"
+            },
+            "expected_process": {
+              "exit_code": 0,
+              "stdout": {
+                "text": "red\n",
+                "size": 4,
+                "sha256": "6ace33171ce0acb6891e3cc311d75a97aa429d77c05cba600d49ed9652ed49de"
+              }
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "red\n",
+            "size": 4,
+            "sha256": "6ace33171ce0acb6891e3cc311d75a97aa429d77c05cba600d49ed9652ed49de"
+          }
+        },
+        "conclusion": "success"
+      },
+      "produce-artifacts/color=green": {
+        "job": "produce-artifacts",
+        "matrix": {
+          "color": "green"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Define Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "env": {
+              "color": "green"
+            },
+            "script": {
+              "text": "echo \"$color\" > color\n",
+              "size": 22,
+              "sha256": "151c92794dadbf42341eb03ffadfe1c259cd12c4b7433b2a2f9d06b97ff45df6"
+            },
+            "expected_process": {
+              "exit_code": 0
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Produce Artifact",
+            "kind": "uses",
+            "requested": "actions/upload-artifact@v4",
+            "resolved": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 (v4.6.2)",
+            "with": {
+              "name": "green",
+              "path": "color"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "green\n",
+            "size": 6,
+            "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+          }
+        },
+        "artifact": {
+          "name": "green",
+          "entries": {
+            "color": {
+              "text": "green\n",
+              "size": 6,
+              "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+            }
+          }
+        },
+        "conclusion": "success"
+      },
+      "consume-artifacts/color=green": {
+        "job": "consume-artifacts",
+        "matrix": {
+          "color": "green"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Retrieve Artifact",
+            "kind": "uses",
+            "requested": "actions/download-artifact@v5",
+            "resolved": "actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 (v5.0.0)",
+            "with": {
+              "name": "green"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Report Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "script": {
+              "text": "cat color\n",
+              "size": 10,
+              "sha256": "7075c07a5a025fe0871467d7bbe329548147fde2e81354915ea4441308234bff"
+            },
+            "expected_process": {
+              "exit_code": 0,
+              "stdout": {
+                "text": "green\n",
+                "size": 6,
+                "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+              }
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "green\n",
+            "size": 6,
+            "sha256": "068d48ea288a4f2178367c403a39abbb8d7ade9766b5cf33bedfabf4fd6443f2"
+          }
+        },
+        "conclusion": "success"
+      },
+      "produce-artifacts/color=blue": {
+        "job": "produce-artifacts",
+        "matrix": {
+          "color": "blue"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Define Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "env": {
+              "color": "blue"
+            },
+            "script": {
+              "text": "echo \"$color\" > color\n",
+              "size": 22,
+              "sha256": "151c92794dadbf42341eb03ffadfe1c259cd12c4b7433b2a2f9d06b97ff45df6"
+            },
+            "expected_process": {
+              "exit_code": 0
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Produce Artifact",
+            "kind": "uses",
+            "requested": "actions/upload-artifact@v4",
+            "resolved": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 (v4.6.2)",
+            "with": {
+              "name": "blue",
+              "path": "color"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "blue\n",
+            "size": 5,
+            "sha256": "a0bee6616b5e5eae6799cb4525a884a82e7161614f11122bbdf4383b2ac05998"
+          }
+        },
+        "artifact": {
+          "name": "blue",
+          "entries": {
+            "color": {
+              "text": "blue\n",
+              "size": 5,
+              "sha256": "a0bee6616b5e5eae6799cb4525a884a82e7161614f11122bbdf4383b2ac05998"
+            }
+          }
+        },
+        "conclusion": "success"
+      },
+      "consume-artifacts/color=blue": {
+        "job": "consume-artifacts",
+        "matrix": {
+          "color": "blue"
+        },
+        "steps": [
+          {
+            "ordinal": 1,
+            "phase": "main",
+            "name": "Retrieve Artifact",
+            "kind": "uses",
+            "requested": "actions/download-artifact@v5",
+            "resolved": "actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 (v5.0.0)",
+            "with": {
+              "name": "blue"
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          },
+          {
+            "ordinal": 2,
+            "phase": "main",
+            "name": "Report Color",
+            "kind": "run",
+            "shell": "bash (default)",
+            "script": {
+              "text": "cat color\n",
+              "size": 10,
+              "sha256": "7075c07a5a025fe0871467d7bbe329548147fde2e81354915ea4441308234bff"
+            },
+            "expected_process": {
+              "exit_code": 0,
+              "stdout": {
+                "text": "blue\n",
+                "size": 5,
+                "sha256": "a0bee6616b5e5eae6799cb4525a884a82e7161614f11122bbdf4383b2ac05998"
+              }
+            },
+            "outcome": "success",
+            "conclusion": "success"
+          }
+        ],
+        "workspace_after": {
+          "color": {
+            "text": "blue\n",
+            "size": 5,
+            "sha256": "a0bee6616b5e5eae6799cb4525a884a82e7161614f11122bbdf4383b2ac05998"
+          }
+        },
+        "conclusion": "success"
+      }
+    }
+  },
+  "m0_selection": {
+    "defining_job": "not executed; the controller supplies recorded_outputs.define-matrix",
+    "selected": [
+      {
+        "cell": "produce-artifacts/color=green",
+        "guest": "A",
+        "executions": 1
+      },
+      {
+        "cell": "consume-artifacts/color=green",
+        "guest": "B",
+        "executions": 1,
+        "starts_after": "produce-artifacts/color=green is terminal success and artifact green is finalized"
+      }
+    ],
+    "guests_distinct": true,
+    "absent": {
+      "jobs": [
+        "define-matrix",
+        "produce-artifacts/color=red",
+        "produce-artifacts/color=blue",
+        "consume-artifacts/color=red",
+        "consume-artifacts/color=blue"
+      ],
+      "artifacts": [
+        "red",
+        "blue"
+      ],
+      "rule": "No process, artifact request or workspace for an absent job may be observed. The consume dependency on the absent producers is satisfied by authorization of the selected cell only, not by running them."
+    },
+    "network": {
+      "github_reachable": false,
+      "ambient_action_cache": false,
+      "action_sources": "only the pinned bundles in the compatibility manifest, verified by commit and tree before use"
+    },
+    "synthetic_steps": "Engine-created bookkeeping steps (for example job set-up and completion) are not user steps. Record them separately; they never satisfy or replace an expected step below.",
+    "evidence_rule": "Compare workspace and artifact bytes read by the trusted observer. Log text, including Report Color stdout, is supporting data and never the oracle."
+  }
+}

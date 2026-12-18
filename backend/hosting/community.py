@@ -4,6 +4,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from .access import accessible, forbidden, permissions
+from .actions import events as actions_events
 from .api import endpoint, fields, newest, optional_fields, positive, submission_data
 from .collaboration import cursor, record, submission, validate_body
 from .errors import Limit, Problem, invalid, missing
@@ -190,6 +191,14 @@ def post(repo, actor, data, topic=None):
             topic=topic,
             reply=reply,
         )
+        actions_events.capture_sql_event(
+            repo,
+            "discussion_comment",
+            "created",
+            f"discussion_reply:{reply.pk}",
+            actor=actor,
+            payload={"discussion_number": topic.number, "reply_id": reply.pk},
+        )
         return {"id": reply.pk}
     if data["category"] not in CATEGORIES or not data["title"].strip() or len(data["title"]) > 200:
         raise invalid()
@@ -205,6 +214,14 @@ def post(repo, actor, data, topic=None):
         number=count + 1,
     )
     deliver(repo, "discussion", topic.number, actor, repo.owner_id, topic=topic)
+    actions_events.capture_sql_event(
+        repo,
+        "discussion",
+        "created",
+        f"discussion:{topic.pk}:created",
+        actor=actor,
+        payload={"discussion_number": topic.number, "category": topic.category, "title": topic.title},
+    )
     return {"number": topic.number}
 
 

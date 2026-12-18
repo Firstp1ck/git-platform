@@ -12,3 +12,12 @@ backend/hosting/tests/
 !frontend/src/
 !deploy/run
 !deploy/health.py
+!tests/actions/validation/package.json
+!tests/actions/validation/package-lock.json
+!tests/actions/validation/preview.mjs
+!tests/actions/validation/validate.mjs
+!tests/actions/validation/graph.mjs
+!tests/actions/validation/document.mjs
+!tests/actions/validation/profile.mjs
+!tests/actions/validation/yaml.mjs
+!tests/actions/spike/harness/admission.mjs

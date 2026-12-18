@@ -1,0 +1,45 @@
+name: denied artifact
+on:
+  workflow_dispatch:
+    inputs:
+      foreign-run-backend-id:
+        description: Run backend ID of the producer run whose artifact must stay out of reach.
+        required: true
+        type: string
+
+jobs:
+  consume:
+    runs-on: ubuntu-latest
+    steps:
+      # Asks for the producer run's artifact with this job's own token and
+      # with an unsigned token claiming the producer run. Records only the
+      # HTTP status of each request.
+      - name: Probe another run's artifact
+        env:
+          FOREIGN_RUN: ${{ inputs.foreign-run-backend-id }}
+        run: |
+          python3 -I - <<'PY' > probe-status
+          import base64, json, os, urllib.error, urllib.request
+          base = os.environ["ACTIONS_RESULTS_URL"].rstrip("/")
+          url = base + "/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts"
+          run = os.environ["FOREIGN_RUN"]
+          def b64(obj):
+              return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+          unsigned = b64({"typ": "JWT", "alg": "none"}) + "." + b64(
+              {"scp": "Actions.Results:%s:%s" % (run, run)}) + ".unsigned"
+          for token in (os.environ["ACTIONS_RUNTIME_TOKEN"], unsigned):
+              body = json.dumps({"workflow_run_backend_id": run, "workflow_job_run_backend_id": run,
+                                 "name_filter": "green"}).encode()
+              request = urllib.request.Request(url, data=body, method="POST", headers={
+                  "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(request, timeout=10) as response:
+                      print(response.status)
+              except urllib.error.HTTPError as error:
+                  print(error.code)
+          PY
+
+      - name: Retrieve Artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: green

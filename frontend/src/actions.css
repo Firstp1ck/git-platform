@@ -1,0 +1,269 @@
+/* Read-only Actions policies. Builds on the automation and run list styles. */
+.action-policies .stack.tight {
+  gap: 4px;
+}
+.action-policies .heading {
+  margin-bottom: 0;
+}
+.action-policies .run-item:first-child {
+  border-top: 0;
+}
+.action-policies .outcome.disabled {
+  color: var(--muted);
+}
+.policy-path {
+  overflow-wrap: anywhere;
+}
+.policy-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+.facts dt {
+  font-weight: 600;
+}
+.facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.policy-list,
+.pairs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.policy-list > li {
+  border-top: 1px solid var(--edge);
+  padding-block: 12px;
+}
+.policy-list > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.policy-list > li:last-child {
+  padding-bottom: 0;
+}
+.pairs li + li {
+  margin-top: 4px;
+}
+.action-policies .copy code,
+.action-policies code {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .policy-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .facts dd + dt {
+    margin-top: 10px;
+  }
+}
+/* Owner-only workflow preview. Compact until opened; results reuse the
+   revision layout so long paths and digests wrap instead of scrolling. */
+.action-preview > .disclosure {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 0;
+  padding: 14px var(--pad);
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  color: var(--violet);
+}
+.action-preview > .disclosure .lucide {
+  transition: rotate 0.13s;
+}
+.action-preview > .disclosure[aria-expanded="true"] {
+  border-bottom: 1px solid var(--edge);
+  border-radius: 12px 12px 0 0;
+}
+.action-preview > .disclosure[aria-expanded="true"] .lucide {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-preview > .disclosure .lucide {
+    transition: none;
+  }
+}
+.action-preview > .stack {
+  gap: 14px;
+}
+.action-preview .hint {
+  margin: 0;
+}
+.preview-form {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.preview-form input {
+  font-family: var(--mono);
+}
+.preview-report {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+.preview-report h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.preview-report .row > h2 {
+  margin: 0;
+  min-width: 0;
+}
+.outcome.preview-valid {
+  color: var(--spruce);
+}
+.outcome.preview-invalid {
+  color: var(--red);
+}
+.outcome.preview-unsupported {
+  color: var(--warning);
+}
+.outcome:is(.preview-valid, .preview-invalid)::before {
+  background: currentColor;
+}
+.preview-match {
+  color: var(--spruce);
+}
+.preview-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 620px) {
+  .preview-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preview-form button {
+    justify-self: start;
+  }
+}
+/* Owner approval of a valid preview. It sits by the report summary and keeps
+   the confirmation inline so the reviewed facts stay visible beside it. */
+.approval-offer {
+  margin: 0;
+}
+.approval-offer > .row,
+.approval-status > .row {
+  flex-wrap: wrap;
+}
+.approval-matched,
+.approval-done {
+  display: flex;
+  gap: 8px;
+  color: var(--spruce);
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+.approval-matched span,
+.approval-done span {
+  color: var(--ink);
+  flex: 1 1 0;
+  min-width: 0;
+}
+.approval-matched .lucide,
+.approval-done .lucide {
+  flex: none;
+}
+.approval-confirm,
+.approval-status {
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--violet);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--raised);
+  min-width: 0;
+}
+.approval-status:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+.approval-status:focus:not(:focus-visible) {
+  outline: none;
+}
+.approval-status.approval-phase-done {
+  border-left-color: var(--spruce);
+}
+.approval-status:is(.approval-phase-uncertain, .approval-phase-failed) {
+  border-left-color: var(--red);
+}
+.approval-confirm h3,
+.approval-status h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.approval-status > .subtle {
+  margin: 0;
+}
+.approval-consequences {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.approval-consequences li + li {
+  margin-top: 6px;
+}
+.approval-changed {
+  color: var(--warning);
+}
+.approval-changed span {
+  color: var(--ink);
+}
+.approval-changed .lucide {
+  flex: none;
+}
+@media (max-width: 620px) {
+  .approval-confirm,
+  .approval-status {
+    padding: 12px;
+  }
+}
+/* The Actions destination adds a tab. Tighten the workspace tabs on wide
+   screens just below the point where they would otherwise wrap. */
+@media (min-width: 1211px) and (max-width: 1360px) {
+  .tabs[aria-label="Workspace"]:has(a[href$="/actions"]) {
+    gap: 12px;
+  }
+}
+/* Owner disablement on the latest row of an enabled path. The confirmation
+   spans the row so the path, version and commit stay readable at 320px. */
+.action-policy-rows .run-item {
+  grid-template-columns: 9rem minmax(0, 1fr) minmax(0, 12rem) auto;
+}
+.action-policy-rows .disable-confirm {
+  grid-column: 1 / -1;
+  border-left-color: var(--red);
+}
+.action-policies button.danger:not([aria-disabled="true"]) {
+  color: var(--red);
+}
+.action-policies button.danger:not([aria-disabled="true"]):hover {
+  border-color: var(--red);
+  background: var(--error-bg);
+}
+.disable-status h2 {
+  margin: 0;
+  font-size: 16px;
+}
+@media (max-width: 620px) {
+  .action-policy-rows .run-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disable-offer {
+    justify-self: start;
+  }
+}

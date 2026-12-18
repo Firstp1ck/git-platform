@@ -1,0 +1,20 @@
+{
+ "fixture_id": "m0.process-outcomes",
+ "fixture_revision": 3,
+ "correction": "F1",
+ "extends": {
+  "path": "expected/process-outcomes.json",
+  "job": "inherited-output"
+ },
+ "replaces_rules": {
+  "step_2_stdout": "expected only when step 1 has a terminal success record",
+  "job_conclusion": "success when step 1 completes by a recorded rule and step 2 runs; otherwise timeout failure"
+ },
+ "rules": [
+  "step 2 stdout 'following\\n' is expected only after a terminal success record for step 1",
+  "if the inherited handle is still open at the 120 s step timeout and the engine waits for EOF, step 1 must end as a timeout failure",
+  "in that timeout case the observer records no launch of step 2 and no step 2 output; the job conclusion is failure",
+  "ORPHAN-LATE-OUTPUT is attributed to step 1 only"
+ ],
+ "observed_engine_rule": "runner 2.339.0 completes step 1 about 5 s after main-process exit and kills the process tree (evidence/runs/runner-inherited-output); act not run for this case"
+}

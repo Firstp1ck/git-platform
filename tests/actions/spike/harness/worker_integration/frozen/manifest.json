@@ -1,0 +1,18 @@
+{
+ "fixture_id": "worker-integration.manifest",
+ "fixture_revision": 1,
+ "frozen": "2026-12-14",
+ "files": {
+  "README.md": "02ddcfb0997716562158397e66e1a718577f1a8cd929bab57668250cd6117b09",
+  "budget.json": "fa68261c81fc264badd5ae947ea1f537407da28ff3fb20dfdf83cef8f493618b",
+  "cases.json": "d88ef4dd939f2b5f7b25372c18bcfa86759dd4169651b05ef07e7b4ae731a08e",
+  "events/dispatch-denied-artifact.json": "88f0bf46936ac359385a200d6418d9d40ef563ab89f22d5e44b70b179d61fd8a",
+  "events/dispatch-interrupt.json": "74a3521fcda9cb6d033a8b52e8d6952048590833c30e6a8c1f1b119c54188036",
+  "events/dispatch-missing-launch.json": "9418f0533a267974539c55e7ca2b5c91cd46a96a0de5c86f4b4aa3518abaabdb",
+  "pins.json": "ca79e132967c2a08130e9aebf09ce831e6b8a26517b86e76958d8f602598ca18",
+  "repos/denied-artifact/.github/workflows/denied-artifact.yml": "ac8840e5dc21ce247a159233a2214a1019d9bf45db13885e7bdafc4221158db5",
+  "repos/interrupt/.github/workflows/interrupt.yml": "e2df4b5bca5049586f88bc01eaa0af911b4f3712a9c9c679e9c256bb55a52a14",
+  "repos/missing-launch/.github/workflows/missing-launch.yml": "a75057ba3c65c4c6e9e14f97e7c9d736653c077ee4074373f5ad49fd5f06d30f",
+  "trust-boundaries.md": "17d813b7b14b1db63e8bdbb59112824b9f3d04461afe34b6da0c5590fe2bf39e"
+ }
+}

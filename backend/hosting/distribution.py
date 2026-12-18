@@ -7,6 +7,7 @@ from django.db import transaction
 from django.http import JsonResponse
 
 from . import events, files, sources
+from .actions import events as actions_events
 from .access import auth_required, authorized, forbidden, permissions, reauthorize
 from .api import endpoint, fields, newest, read_snapshot
 from .browse import browse_commit
@@ -279,6 +280,17 @@ def publish_source(actor, repo, receipt, data, upload=None):
                 **source, author=actor.user, title=data["title"], notes=data["notes"]
             )
             events.capture(repo.pk, "release.published", row.pk, row.commit)
+            actions_events.capture_sql_event(
+                repo,
+                "release",
+                "published",
+                f"release:{row.pk}:published",
+                actor=actor.user,
+                ref=f"refs/tags/{row.ref}",
+                after_oid=row.oid,
+                peeled_commit=row.commit,
+                payload={"release_id": row.pk, "tag": row.ref, "title": row.title},
+            )
             return publish(receipt, repo, "Publish release", row)
 
 

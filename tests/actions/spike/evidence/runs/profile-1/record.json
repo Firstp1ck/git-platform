@@ -1,0 +1,179 @@
+{
+  "name": "gp-m0-profile-a805a0de",
+  "label": "profile",
+  "host": {
+    "iso_sha256": "f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468",
+    "seed_iso_sha256": "494f8d3ef0d58b9a3d495e2690581920524f843b99d3579329c04bc3e56b74da",
+    "t3_vm_check": {
+      "exit": 0,
+      "output": [
+        "gp-m0-profile-a805a0de",
+        "  dev  disk sda (read-only): <iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "  dev  disk vda (read-only): <vm-root>/gp-m0-profile-a805a0de/seed.iso",
+        "  dev  disk vdb: <vm-root>/gp-m0-profile-a805a0de/out.img",
+        "  dev  disk vdc: <vm-root>/gp-m0-profile-a805a0de/diag.img"
+      ]
+    },
+    "qemu_argv": [
+      "/usr/bin/qemu-system-x86_64",
+      "-name",
+      "gp-m0-profile-a805a0de",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-machine",
+      "q35,accel=kvm",
+      "-cpu",
+      "host",
+      "-smp",
+      "2",
+      "-m",
+      "3584",
+      "-serial",
+      "file:<vm-root>/gp-m0-profile-a805a0de/serial.log",
+      "-pidfile",
+      "<vm-root>/gp-m0-profile-a805a0de/qemu.pid",
+      "-kernel",
+      "<vm-root>/gp-m0-profile-a805a0de/vmlinuz-linux",
+      "-initrd",
+      "<vm-root>/gp-m0-profile-a805a0de/initramfs-linux.img",
+      "-append",
+      "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+      "-drive",
+      "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+      "-drive",
+      "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-profile-a805a0de/seed.iso",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-profile-a805a0de/out.img",
+      "-drive",
+      "if=virtio,format=raw,file=<vm-root>/gp-m0-profile-a805a0de/diag.img"
+    ],
+    "qemu": {
+      "pid": 4106968,
+      "exe": "/usr/bin/qemu-system-x86_64",
+      "cgroup": "<user-cgroup>/t3build.slice/gp-m0-profile-a805a0de.scope",
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "4294967296",
+        "memory.swap.max": "0",
+        "pids.max": "512"
+      },
+      "pidfile_seconds_after_launch": 0.05,
+      "cmdline": [
+        "/usr/bin/qemu-system-x86_64",
+        "-name",
+        "gp-m0-profile-a805a0de",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-no-reboot",
+        "-nic",
+        "none",
+        "-machine",
+        "q35,accel=kvm",
+        "-cpu",
+        "host",
+        "-smp",
+        "2",
+        "-m",
+        "3584",
+        "-serial",
+        "file:<vm-root>/gp-m0-profile-a805a0de/serial.log",
+        "-pidfile",
+        "<vm-root>/gp-m0-profile-a805a0de/qemu.pid",
+        "-kernel",
+        "<vm-root>/gp-m0-profile-a805a0de/vmlinuz-linux",
+        "-initrd",
+        "<vm-root>/gp-m0-profile-a805a0de/initramfs-linux.img",
+        "-append",
+        "cow_spacesize=1G archisobasedir=arch archisosearchuuid=2026-12-01-16-10-24-00 console=ttyS0,115200 panic=3 systemd.run=\"/usr/bin/mount -o ro /dev/vda /mnt\" systemd.run=\"/bin/bash /mnt/check\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff",
+        "-drive",
+        "media=cdrom,if=ide,format=raw,readonly=on,file=<iso-cache>/archlinux-2026.12.01-x86_64.iso",
+        "-drive",
+        "if=virtio,format=raw,readonly=on,file=<vm-root>/gp-m0-profile-a805a0de/seed.iso",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-profile-a805a0de/out.img",
+        "-drive",
+        "if=virtio,format=raw,file=<vm-root>/gp-m0-profile-a805a0de/diag.img"
+      ]
+    },
+    "slice": {
+      "io.max": "8:0 rbps=30000000 wbps=15000000 riops=max wiops=max\n259:0 rbps=100000000 wbps=50000000 riops=max wiops=max",
+      "memory.max": "34359738368"
+    },
+    "enforcement_verified_seconds_after_launch": 0.05,
+    "timed_out": false,
+    "qemu_exit": 0,
+    "wall_seconds": 10.38,
+    "serial": {
+      "bytes": 9793,
+      "sha256": "14a95c1a9046ce86ffcb48ad2966f224494a557ef53d57c83586e0feaa2df5c3",
+      "report_lines": [
+        {
+          "offset": 9731,
+          "line": "GP-M0-GUEST-REPORT exit=0"
+        }
+      ]
+    },
+    "export_disk_sha256": "8d1704c001c28ff39cc3eaa58fb551ac059cb1fa0df0a83eeb19452bf5f65442",
+    "diagnostics_disk_sha256": "3997d803d1a22000ecf050689056b36b6ec684f199c0e536e02388c2503de078",
+    "teardown": {
+      "launcher_stderr": "",
+      "qemu_absent": true,
+      "scope_absent": true,
+      "domain_absent": true,
+      "vm_dir_absent": true
+    },
+    "total_seconds": 16.337
+  },
+  "guest_telemetry": {
+    "export": {
+      "members": [
+        {
+          "name": "evidence/uid",
+          "size": 2,
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        }
+      ]
+    },
+    "diagnostics": {
+      "members": [
+        {
+          "name": "diag/journal.txt",
+          "size": 94857,
+          "sha256": "318de566967997f32bd01ac726405ab0bb5345e8d5e66b831dc3ac260458aa3a"
+        },
+        {
+          "name": "diag/scenario.log",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "diag/profile.txt",
+          "size": 417,
+          "sha256": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218"
+        },
+        {
+          "name": "diag/provision.log",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "diag/check.stderr",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    }
+  },
+  "classification": {
+    "host": "independent: QEMU process, cgroup, exit status, timing, byte positions and hashes of host-owned files",
+    "guest_telemetry": "written by the guest after boot; not independent evidence of any step"
+  },
+  "failures": []
+}

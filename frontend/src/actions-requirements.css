@@ -1,0 +1,128 @@
+/* Required Actions jobs for one branch. Builds on the Actions list and approval styles;
+   job rows stack at phone width so long paths wrap instead of scrolling sideways. */
+.action-requirements h2 {
+  margin: 0;
+  font-size: 18px;
+  min-width: 0;
+}
+.action-requirements .panel > .subtle,
+.action-requirements .panel > .hint,
+.requirements-status > .subtle,
+.requirements-fields .hint {
+  margin: 0;
+}
+.requirements-branch {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.requirements-branch label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.requirements-branch input,
+.requirements-row input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--mono);
+}
+.requirements-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.requirements-jobs li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  padding-block: 6px;
+  border-top: 1px solid var(--edge);
+}
+.requirements-jobs li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.requirements-field {
+  color: var(--muted);
+  font-size: 13px;
+}
+.requirements-rules {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.requirements-rules li + li {
+  margin-top: 4px;
+}
+.requirements-rows,
+.requirements-queue {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 12px 14px 14px;
+  margin: 0;
+  min-width: 0;
+}
+.requirements-rows legend,
+.requirements-queue legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.requirements-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.requirements-row label {
+  min-width: 0;
+}
+.requirements-row input[aria-invalid="true"],
+.requirements-branch input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.requirements-rows > .row {
+  flex-wrap: wrap;
+}
+.requirements-choice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.requirements-choice input {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  accent-color: var(--violet);
+  margin-top: 3px;
+}
+.requirements-confirm h2,
+.requirements-status h2 {
+  font-size: 16px;
+}
+.requirements-confirm > .row,
+.requirements-switch > .row,
+.action-requirements .problem > .row {
+  flex-wrap: wrap;
+}
+.requirements-switch p {
+  margin: 0;
+}
+.action-requirements .problem.stack .lucide {
+  flex: none;
+}
+@media (max-width: 620px) {
+  .requirements-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-top: 1px solid var(--edge);
+    padding-top: 10px;
+  }
+  .requirements-row > label:first-child {
+    grid-column: 1 / -1;
+  }
+  .requirements-rows,
+  .requirements-queue {
+    padding: 10px;
+  }
+  .requirements-jobs li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

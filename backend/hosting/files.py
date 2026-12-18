@@ -44,6 +44,16 @@ def mismatch():
     return Problem(400, "digest_mismatch", "Check the file size and checksum.")
 
 
+FILENAME_RULE = "Choose a filename of up to 120 letters, digits, spaces, dots, underscores or hyphens."
+
+
+def valid_filename(name):
+    """Whether `name` may name a stored file: it starts with an ASCII letter or digit, holds at
+    most 120 letters, digits, spaces, dots, underscores or hyphens, and does not end with a space
+    or dot. The file_metadata trigger enforces the same rule."""
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}", name)) and not name.endswith((" ", "."))
+
+
 def metadata(request, *keys):
     if (
         not binary_post(request)
@@ -62,13 +72,8 @@ def metadata(request, *keys):
     except (ValueError, RecursionError):
         raise invalid() from None
     data = string_fields(values, ("request_id", "filename", "size", "sha256", *keys))
-    filename = data["filename"]
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}", filename) or filename.endswith(
-        (" ", ".")
-    ):
-        raise invalid(
-            "Choose a filename of up to 120 letters, digits, spaces, dots, underscores or hyphens."
-        )
+    if not valid_filename(data["filename"]):
+        raise invalid(FILENAME_RULE)
     if not re.fullmatch(r"[a-f0-9]{64}", data["sha256"]):
         raise invalid()
     # HTTP allows leading zeros. The upload metadata size stays canonical.
@@ -159,19 +164,21 @@ def verified_content(row):
     return attachment(row, body)
 
 
-def attachment(row, body):
+def attachment(row, body, *, filename=None):
     if (
         not isinstance(body, bytes)
         or len(body) != row.size
         or hashlib.sha256(body).hexdigest() != row.sha256
     ):
         raise Unavailable("File verification")
+    if filename is None:
+        filename = row.filename
     return HttpResponse(
         body,
         content_type=OCTETS,
         headers={
             "Content-Length": str(row.size),
-            "Content-Disposition": f'attachment; filename="{row.filename}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-SHA256": row.sha256,
             "X-Content-Type-Options": "nosniff",
         },

@@ -50,9 +50,10 @@ export function AutomationSettings({ root }: { root: string }) {
       />
       <div className="row">
         <h1>Automation</h1>
-        <Link className="push" to={root + "/runs"}>
-          View runs
+        <Link className="push" to={root + "/actions"}>
+          View Actions policies
         </Link>
+        <Link to={root + "/runs"}>View runs</Link>
         <button disabled={checking} onClick={checkPermissions}>
           Refresh automation
         </button>

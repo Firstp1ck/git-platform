@@ -1,0 +1,24 @@
+name: Check out approved sources
+description: Materialize a pinned source tree in a new workspace directory
+inputs:
+  repository:
+    description: Source owner/name
+    required: true
+  commit:
+    description: Exact lowercase Git commit ID
+    required: true
+  sources:
+    description: JSON array of repository and numeric id bindings including the root
+    required: true
+  path:
+    description: New top-level workspace directory
+    required: true
+  submodules:
+    description: Set to recursive to resolve approved gitlinks
+    default: 'false'
+  lfs:
+    description: Set to true to download verified Git LFS content
+    default: 'false'
+runs:
+  using: node24
+  main: main.cjs

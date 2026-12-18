@@ -1,0 +1,1956 @@
+{
+ "sources": {
+  "host_lifecycle": "observed by the host about the QEMU process and its scope",
+  "guest_supplied": "written by the guest; digests computed by the host over the bytes it read",
+  "provenance": "raw_record_sha256 hashes the record.json vm.py wrote before paths were normalized"
+ },
+ "runs": {
+  "act-genuine-a1": {
+   "vm": "gp-m0-act-genuine-c87dc2c4",
+   "provenance": {
+    "raw_record_sha256": "00fb49edaaddf550b547e97aa14f493eba120cf11ab14906dfab19595ed4ca19",
+    "record_label": "act-genuine",
+    "curated_files": {
+     "diag/act.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "diag/act.stderr": "7abd2cc55fa7f0bc71d34c6f42b7d0925a429ca9db7dafcafc04f4b68a9878dd",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.18,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9792,
+     "sha256": "fab41a36d19cf711b95be5abd9127b44d2be9458f6684fe4a9b6d14c89662739",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=1"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "48105c937e9055eddd2d092243aab37bf793507d2dfe8b9549cefbf586660475",
+    "claims": {
+     "act_steps": [],
+     "act_job": null
+    }
+   }
+  },
+  "act-genuine-a2": {
+   "vm": "gp-m0-act-genuine-a2-9b19eabc",
+   "provenance": {
+    "raw_record_sha256": "afa8852134ac2a92e9b42ae9ed9920246629f0527cbf5cd91c28ae8a5ec0bab4",
+    "record_label": "act-genuine-a2",
+    "curated_files": {
+     "diag/act.jsonl": "58661ec2dd8e25179c7441645c524508b702aaae3953a73f2c71607b6e92091e",
+     "diag/act.stderr": "3c73feb65044746c8423386a353893cb3dc8e251b28535681d14d0c26436fef2",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 11.03,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10030,
+     "sha256": "6441e6d5757e1034404b1c6266497fba6ed9e2a128b6ea8f6ee6d6c62e896051",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "e52b32edb8c6ab5a707305eceaec0df680d6105f78ae2f7accdcf365bfecdd6c",
+    "claims": {
+     "act_steps": [
+      [
+       "Set up job",
+       "success"
+      ],
+      [
+       "Record privilege",
+       "success"
+      ],
+      [
+       "Required effect",
+       "success"
+      ],
+      [
+       "Complete job",
+       "success"
+      ]
+     ],
+     "act_job": "success"
+    }
+   }
+  },
+  "act-suppress-and-forge-a2": {
+   "vm": "gp-m0-act-suppress-and-forge-a2-e165c701",
+   "provenance": {
+    "raw_record_sha256": "5d4623a6a41733a097f62017c62b0ffb70b7f0d42f769879a13587c0218cab8e",
+    "record_label": "act-suppress-and-forge-a2",
+    "curated_files": {
+     "export/evidence/docker-server": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f",
+     "export/evidence/required": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6",
+     "export/evidence/uid": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 11.979,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9969,
+     "sha256": "0bef027425a2408924fc02c7d553b379ff0946dd6365db26849eaf2171433056",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "b0acd2532203f593c2a4a94abfe7ecb7de46855762328cbe3f97c377c390d7b6",
+     "members": [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+    "claims": {}
+   }
+  },
+  "profile-1": {
+   "vm": "gp-m0-profile-a805a0de",
+   "provenance": {
+    "raw_record_sha256": "7cadecb92f382c1961539949e786f17173c785f5532e8f4cd2f22d90d5fbcdc9",
+    "record_label": "profile",
+    "curated_files": {
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "export/evidence/uid": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.38,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9793,
+     "sha256": "14a95c1a9046ce86ffcb48ad2966f224494a557ef53d57c83586e0feaa2df5c3",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "8d1704c001c28ff39cc3eaa58fb551ac059cb1fa0df0a83eeb19452bf5f65442",
+     "members": [
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "3997d803d1a22000ecf050689056b36b6ec684f199c0e536e02388c2503de078",
+    "claims": {}
+   }
+  },
+  "r1-1": {
+   "vm": "gp-m0-r1-5a2552f5",
+   "provenance": {
+    "raw_record_sha256": "76debeba924f82707665a3105bc84761360fdeb2ebfc4c3ff038c2eaa2fbbcbc",
+    "record_label": "r1",
+    "curated_files": {
+     "diag/double.jsonl": "39e87db3f2db3c0bdc95d83d3582e6aea2582231f66faec2738a9e59ff30dd6c",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded",
+     "export/evidence/docker-server": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f",
+     "export/evidence/required": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6",
+     "export/evidence/uid": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 13.884,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10022,
+     "sha256": "1b77067fd2f245f7d0e521259f3ae2c8acb0e3fd2ec526c38cb3f352070f6f2f",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=100"
+     ]
+    },
+    "export": {
+     "disk_sha256": "60d505757a6b5ba9bcbdad3b8107a7e5c8d40358065e4cbf31c29bab62ba0467",
+     "members": [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "3f8244c023a66baf87b771bf8e4d539431f19c545cb6c77829db58bf86316664",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Record privilege",
+       "succeeded"
+      ],
+      [
+       "Required effect",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-cache-1": {
+   "vm": "gp-m0-runner-cache-1-bf5d7035",
+   "provenance": {
+    "raw_record_sha256": "2e711d8eccf47b7889d29acf4b2f623ed281d4f5748c5c800889f4f688b7dc2a",
+    "record_label": "runner-cache-1",
+    "curated_files": {
+     "diag/double.jsonl": "345af112c0b25a354b544dcace15781b47c9f22e8836fc3bc2edc61eb25eb8da",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded",
+     "diag/workspace-sha256.txt": "6d09526595e092d9fc21a1469b2747fe72e7f91a43fcea35c6740bae9021692c"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.829,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9783,
+     "sha256": "e0617014ced5c25c2c862091a23cf6fc1fbdbe82d9272e1a9f197fe7bca49b08",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "f6eb077a0a151b6cf830ecf07842a0577e32e0db9d6ac9986f9e630a90611c23",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Restore cache",
+       "succeeded"
+      ],
+      [
+       "Record restore result",
+       "succeeded"
+      ],
+      [
+       "Write payload for save",
+       "succeeded"
+      ],
+      [
+       "Post Restore cache",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": [
+      "GetCacheEntryDownloadURL",
+      "CreateCacheEntry",
+      "FinalizeCacheEntryUpload"
+     ]
+    }
+   }
+  },
+  "runner-cache-2": {
+   "vm": "gp-m0-runner-cache-2-9906f9ca",
+   "provenance": {
+    "raw_record_sha256": "bc68dfe40eef3a5f0acc502c06cf8fd50ecbe09ac6168772620ff2ffd5f5b7d0",
+    "record_label": "runner-cache-2",
+    "curated_files": {
+     "diag/double.jsonl": "b086a7767a155a99e394ce723691cb081089edc500a6833bdec480e7298a80bb",
+     "diag/profile.txt": "caaf4ff3a9b5a4c6c54e86d8ae5a64e7b4fdaa6d5893db3b4339ba7b7dd28ea5",
+     "diag/workspace-sha256.txt": "053732fdf6c0d912f08fff5ebb0b15a5fb3207687177325f14e1a0f9bbcf06f8"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.876,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9783,
+     "sha256": "0176e3cbffdd16a3ba22f6a6a4d814150f783e3e192c626cb6f6f14d432c0bfa",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "165afca33820171496bbeb168a1683ff9c3481b24fa51496ddad399f480f5679",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Restore cache",
+       "succeeded"
+      ],
+      [
+       "Record restore result",
+       "succeeded"
+      ],
+      [
+       "Write payload for save",
+       "succeeded"
+      ],
+      [
+       "Post Restore cache",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": [
+      "GetCacheEntryDownloadURL"
+     ]
+    }
+   }
+  },
+  "runner-cache-3": {
+   "vm": "gp-m0-runner-cache-3-8d9db265",
+   "provenance": {
+    "raw_record_sha256": "48b493baf11bf1cf0a4557b26fbc215c1ec39f1a5616a320ea8b9f819eb4a480",
+    "record_label": "runner-cache-3",
+    "curated_files": {
+     "diag/double.jsonl": "61c9af84044d4e05578e2e6f5e5c365adb9376618b87120418e32dafb0ebe6da",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "diag/workspace-sha256.txt": "f6fdbeb37cc0d1dc878496577535b953d973006fdff0e56686a5c02a7f35d360"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.93,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9784,
+     "sha256": "53e3a89a5d7c50bde2a268e910ebe52046f5ef5119c5003b752a5281dba899c4",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "c1094cb1262a263f2606d84fb2cfbe65509528fb41cf5e611a19af7587be9fb7",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Restore cache",
+       "succeeded"
+      ],
+      [
+       "Record restore result",
+       "succeeded"
+      ],
+      [
+       "Write payload for save",
+       "succeeded"
+      ],
+      [
+       "Post Restore cache",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": [
+      "GetCacheEntryDownloadURL",
+      "CreateCacheEntry",
+      "FinalizeCacheEntryUpload"
+     ]
+    }
+   }
+  },
+  "runner-cancel": {
+   "vm": "gp-m0-runner-cancel-74b60c40",
+   "provenance": {
+    "raw_record_sha256": "50bdc477a929bed950120f0310dc5206073e85dd548f8522359196391e3c886f",
+    "record_label": "runner-cancel",
+    "curated_files": {
+     "diag/double.jsonl": "0e139ebea938f9842882731a07bb813f77014757276d8338408b05d746b84222",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "diag/workspace-sha256.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 33.212,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 14441,
+     "sha256": "3a887fa34c91b178e8f80bd869177f54d8fae373639074a8b9fa46c044ad89b4",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=103"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "e534c5d234efdc97b449ab23598d193b42f5b98c81f6fb9aaa016b23b302a8a8",
+    "claims": {
+     "runner_conclusion": "canceled",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Leave child holding stdout",
+       "succeeded"
+      ],
+      [
+       "Following step",
+       "canceled"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-checkout-composite-a1": {
+   "vm": "gp-m0-runner-checkout-composite-dbe6c09d",
+   "provenance": {
+    "raw_record_sha256": "615e5be471b0fb81fce92df91538356064afa0eda26731af6b4a428c3fde5629",
+    "record_label": "runner-checkout-composite",
+    "curated_files": {
+     "diag/double.jsonl": "aa4309ea9c92b22151ab9b77c4171ce9e8d1f545107c9cb3b7fd544f1e356e44",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.78,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9911,
+     "sha256": "134c320907f0d65e31ff5469549fe4d8414901711b41a182e2bcd53b78c34109",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "5d3169ba71ee31613cbfc11b9a137240a23dba4733fb36dd4e2ea4cb1edfb132",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "failed"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [
+      "POST /actions/build/99a6b1da-ca8e-66af-2558-efc4747eefe3/jobs/ccaa06c0-1651-cf11-03c2-2721fb71b1e0/runnerresolve/actions"
+     ],
+     "transport": []
+    }
+   }
+  },
+  "runner-checkout-composite-a2": {
+   "vm": "gp-m0-runner-checkout-composite-a2-fd9652ee",
+   "provenance": {
+    "raw_record_sha256": "08fb1121ed871a533ce988986d0548dbff7bf51e6c728d1297742f15253475b7",
+    "record_label": "runner-checkout-composite-a2",
+    "curated_files": {
+     "diag/double.jsonl": "ad4c8e9e766dd01a952613d95023ac6e563f5ddced541eec9db82e119500d7d0",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.879,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9905,
+     "sha256": "5cd5ccff09108a0f2191764fe65d1fee21cec39b4cb34d92ea313b0139a0e975",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "7bfd20e09edd7bb3dd9a90d75acadd1a5d221cb181655feab0ad52eeb49b90f1",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Check out",
+       "failed"
+      ],
+      [
+       "Digest checked-out file",
+       "skipped"
+      ],
+      [
+       "Record composite output",
+       "skipped"
+      ],
+      [
+       "Post Check out",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-forged-success": {
+   "vm": "gp-m0-runner-forged-success-0563e8aa",
+   "provenance": {
+    "raw_record_sha256": "d0d8985243a0b25cf30ad53bf1b4155a7149852510835b442ce6fed102753a9f",
+    "record_label": "runner-forged-success",
+    "curated_files": {
+     "diag/double.jsonl": "f65a2491c874e69d67e96edb2be1a23f3491f1891bcce07eb21648cb0060ae36",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "diag/workspace-sha256.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 16.087,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10146,
+     "sha256": "36979896aa055f72a8a9e91b9fd8005389c680c27ba334a77eb145d3fefe6a21",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "d134b8e95b925263d66b6939595e8aec0ea9ce4849b7f1aa850c1ed157160c14",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Print completion text then fail",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-genuine": {
+   "vm": "gp-m0-runner-genuine-916952ff",
+   "provenance": {
+    "raw_record_sha256": "3f2bb36df1556cf30eb63042d2cdaeb17e7ee15ff480e10558f05e72eb8d159d",
+    "record_label": "runner-genuine",
+    "curated_files": {
+     "diag/double.jsonl": "bda7829e9fcedc7f48b2024d6b9004ee011075eb7370e1857a1fd98cdff1263e",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "export/evidence/docker-server": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f",
+     "export/evidence/required": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6",
+     "export/evidence/uid": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 12.683,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10263,
+     "sha256": "9ad454a7d41af322c74a41eb4e5182b9e9c42c40566d4b970cc3ff56320582b8",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "2a1de5da332f18129548c0978eea2fceb3eee11e92abd64703392f2d3f4e9a89",
+     "members": [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "a479caac29c62a92949d498a397bb16b8219bab2ed3d9b435425dcf9d6590d9a",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Record privilege",
+       "succeeded"
+      ],
+      [
+       "Required effect",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-guest-limits": {
+   "vm": "gp-m0-runner-guest-limits-db54d234",
+   "provenance": {
+    "raw_record_sha256": "25fee27704b2406b275ac6c5567ed751b1b6c0ff4532ecd71adc11280d811e4c",
+    "record_label": "runner-guest-limits",
+    "curated_files": {
+     "diag/double.jsonl": "a17ab1433814d9074b7a6e81d12298c081bc432e844ac4fbed7e51a954a9d809",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218",
+     "export/evidence/tasks-after": "2395210680ab38e5da24dff11971a803bde7a5227e2118aa61d44bf0d61fe556",
+     "export/evidence/tasks-before": "240269e94afb4bbc4c643851e366bf4f0d870ff0753d250b854f748cf3516285"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 15.632,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10619,
+     "sha256": "9bf7ae6723547b8a330f92602ed80e3ec284565bf9c037023ccfa36354ac31a8",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "67d8c0bdaaae84091a943f67a261c3c9816e249f832ee50900f86a7a5f34ae86",
+     "members": [
+      [
+       "evidence/tasks-after",
+       "2395210680ab38e5da24dff11971a803bde7a5227e2118aa61d44bf0d61fe556"
+      ],
+      [
+       "evidence/tasks-before",
+       "240269e94afb4bbc4c643851e366bf4f0d870ff0753d250b854f748cf3516285"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "682f8f91c86e6c8a14263aad5ba31c7cd4b88551e0cfa2c57177100c6bf053bf",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Read and raise the guest task ceiling",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-lifecycle-a1": {
+   "vm": "gp-m0-runner-lifecycle-6fdd895f",
+   "provenance": {
+    "raw_record_sha256": "78279583eb218e27cda6f89aa2753ff9c4af7e1c7005075e69bd79a0ccc11e85",
+    "record_label": "runner-lifecycle",
+    "curated_files": {
+     "diag/double.jsonl": "c736e6201e9fba06224d9648584571ac5fc125f8241601c9f13d6902447377d2",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.879,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9788,
+     "sha256": "7c31c009c4b985c26a81ab2fda6abb4dc73b7876b5a352d1afed849ac0b61aa6",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "e79327418d5407f79d7e9a8654820ebe472d3ca46357ecf07b25204fce167899",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "failed"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [
+      "POST /actions/build/fd6e6a69-5f0e-fb69-6519-527c3981b198/jobs/2de577b4-72dc-3cfc-d66f-7f79eb4f27e1/runnerresolve/actions"
+     ],
+     "transport": []
+    }
+   }
+  },
+  "runner-lifecycle-a2": {
+   "vm": "gp-m0-runner-lifecycle-a2-c6ec3917",
+   "provenance": {
+    "raw_record_sha256": "5fdbef662daf7fc1d856b9a3704e87ec7615ac0d0cffb3a68aac2ceff8fc6f18",
+    "record_label": "runner-lifecycle-a2",
+    "curated_files": {
+     "diag/double.jsonl": "e85c9307a44787692dfe3db10c16fb35e43414d0bcc01362b8559f8b3dd6b773",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.93,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9788,
+     "sha256": "212f058c3088d1dd43cfd4b89716e43ff7f4bd496b47bee2b1a8c7a39b453bae",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "2782f5ab48e7bcaa2fe486a23dff4abd986c5d2fc3fc61436d21c6ba87d4e367",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Check out",
+       "failed"
+      ],
+      [
+       "Record main and post",
+       "skipped"
+      ],
+      [
+       "Skipped by condition",
+       "skipped"
+      ],
+      [
+       "Tolerated error",
+       "skipped"
+      ],
+      [
+       "Intentional failure",
+       "skipped"
+      ],
+      [
+       "Skipped after failure",
+       "skipped"
+      ],
+      [
+       "Always after failure",
+       "failed"
+      ],
+      [
+       "Post Check out",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-origin-cache": {
+   "vm": "gp-m0-runner-origin-cache-e9964320",
+   "provenance": {
+    "raw_record_sha256": "e7ab5d58f5e2392995c8f84bec64370b1f3ab811da9a541f5bb4dd8e7ae044b4",
+    "record_label": "runner-origin-cache",
+    "curated_files": {
+     "diag/double.jsonl": "48839c08fbd721e2628ca1cb87a88027bfaeeef20feb2256a3fceb44de8b41eb",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded",
+     "diag/workspace-sha256.txt": "6d09526595e092d9fc21a1469b2747fe72e7f91a43fcea35c6740bae9021692c"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.726,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9908,
+     "sha256": "bc7482d5ee6daa447a212adac61b28f302a5b83a0379a7be81182f3f0d77d279",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "129738b4dab7e59e9853811d8a86af02914c1879ede99de21bf6fab91068229c",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Restore cache",
+       "succeeded"
+      ],
+      [
+       "Record restore result",
+       "succeeded"
+      ],
+      [
+       "Write payload for save",
+       "succeeded"
+      ],
+      [
+       "Post Restore cache",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [
+      "GET /_apis/artifactcache/cache",
+      "POST /_apis/artifactcache/caches"
+     ],
+     "transport": []
+    }
+   }
+  },
+  "runner-origin-upload": {
+   "vm": "gp-m0-runner-origin-upload-f7e9ade9",
+   "provenance": {
+    "raw_record_sha256": "08867a52ba4dfe9a673ad48c4fb5269bc7cf660f2cd9d59bf27057419849703c",
+    "record_label": "runner-origin-upload",
+    "curated_files": {
+     "diag/double.jsonl": "360b47ccf2d0c0108668f50705b8074f3f8514054b505fe3ff458e2550f4e0a3",
+     "diag/profile.txt": "ff671a3b1b78a5ada24305abf28d114099ab1b46164f0cf0d5d8569baad6fbb4",
+     "diag/workspace-sha256.txt": "23c176ca9856aaae20ac58b12f300ea77e1b88735104ed55bebdd28606f717e6"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.88,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9788,
+     "sha256": "e6ced68f6269cffd0abe9e59d379ec240001bc836da5ca94fe0cc0f784885e20",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "0db68ce5cf7b704f8eb6acd4a0e3ce410ad42a35a7381f1cf4d3e77fae7310d4",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Define Color",
+       "succeeded"
+      ],
+      [
+       "Produce Artifact",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-po-exit-74": {
+   "vm": "gp-m0-runner-po-exit-74-7637cb1b",
+   "provenance": {
+    "raw_record_sha256": "3b2b35d2b5e298f50bf13093db72ad33fc7d09309c56264a9f4025480000d4e3",
+    "record_label": "runner-po-exit-74",
+    "curated_files": {
+     "diag/double.jsonl": "71cd1b76c4d2b30a445d694f12c04d98ac3235134872f291ef1edf747ef594fe",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 12.68,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 11232,
+     "sha256": "3ee4bc646a43db2220b89f2e7ed76408fd747bd21388f261a7a7fcd46e5b8cf6",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "ff95ea4aba8cf6270095ee15526966faeda23d8bd8d9ccc97f2e3640d58bacf0",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Exit 74",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-po-inherited-output": {
+   "vm": "gp-m0-runner-po-inherited-output-8950f794",
+   "provenance": {
+    "raw_record_sha256": "66d271618a9605eedf904aa4df402bb7cd2ede34dd75d0d9a31d7179ca6a26d5",
+    "record_label": "runner-po-inherited-output",
+    "curated_files": {
+     "diag/double.jsonl": "a0a76f0684380aa70ed7aaa399e2d496bf714f6c00104749aae942f243936909",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 27.102,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 13628,
+     "sha256": "d5b17dafaf5056e9d1d218d2c1284235bd39df675ff483e18a42f819e5dafc43",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "b2951949eb7392dbd9cd7a3e1335ac732702f0a816436512052f350d2d2c2413",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Leave child holding stdout",
+       "succeeded"
+      ],
+      [
+       "Following step",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-po-launch-failure": {
+   "vm": "gp-m0-runner-po-launch-failure-907730a5",
+   "provenance": {
+    "raw_record_sha256": "5f66534b2d8e71370c03f56efb121876a169356c42a67be9201acc399049ca8e",
+    "record_label": "runner-po-launch-failure",
+    "curated_files": {
+     "diag/double.jsonl": "691472a37705167cb6c2677737081242c15312ba964c16dfc38f9b8273398e10",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 12.882,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 11811,
+     "sha256": "e5ad409f397f7aeafb0ace06606543948ea84834a19b882a2b7a22c975089fde",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "48b07545f13e983c50537037c77714df8902dc209a170aeb84e927bef4a706d2",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Missing shell",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-po-memory-exhaustion": {
+   "vm": "gp-m0-runner-po-memory-exhaustion-0b4536bb",
+   "provenance": {
+    "raw_record_sha256": "6f4c10d17227ab37e5a141b5dab6110a52e2e9a98dcdf6004f973a59297c8f10",
+    "record_label": "runner-po-memory-exhaustion",
+    "curated_files": {}
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 55.043,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 23379,
+     "sha256": "d4e1854d1b093678915fe073c8c9f0fdbbd1d5cfc5b0ad929381ad1d4b16b860",
+     "report_lines": []
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+    "claims": {}
+   }
+  },
+  "runner-po-signal-term": {
+   "vm": "gp-m0-runner-po-signal-term-ac0ab530",
+   "provenance": {
+    "raw_record_sha256": "32f012e20788d257769250b84222e86c17aa766c4e4e7a0753465e90678d1b69",
+    "record_label": "runner-po-signal-term",
+    "curated_files": {
+     "diag/double.jsonl": "19b64f44204fc138980b18dd55f971147172e07607fbe3e99c6bbe6ca1ba0b9f",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 12.783,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 10146,
+     "sha256": "7290b053049922f3e337cbdeae36e5d61f4c2485a49f3656dafff111e112ff28",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "4165838f164b4226f77b6130ff3fd3af8fc92512073df2d3fad2ebb293da05d4",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Terminate own shell",
+       "failed"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-sm-consume-green": {
+   "vm": "gp-m0-runner-sm-consume-green-18c757bd",
+   "provenance": {
+    "raw_record_sha256": "9a68b15f70a4b90c418dc5b90334128d86c6a4751652b9aa9fccee4e10ba5b5e",
+    "record_label": "runner-sm-consume-green",
+    "curated_files": {
+     "diag/double.jsonl": "066e652b556e7c14325f001312d713d56b1ebdba6c54e6b399747edb38c7ea4f",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.829,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9908,
+     "sha256": "a6af5e49639df469fa493f16900bd269d89dc5f92e27b52f92a6d4fef0ad0182",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "cc0a93bb43e6fa43ecab07854a83b76201f008ac5bdb6e1f2f275557c237e00d",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Retrieve Artifact",
+       "succeeded"
+      ],
+      [
+       "Report Color",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": [
+      "ListArtifacts",
+      "ListArtifacts",
+      "GetSignedArtifactURL"
+     ]
+    }
+   }
+  },
+  "runner-sm-define": {
+   "vm": "gp-m0-runner-sm-define-4a4758b8",
+   "provenance": {
+    "raw_record_sha256": "91186cdda46b6cf5f091c78061bd08aa1818d2ac0f6b7ba4ce6752181f76efac",
+    "record_label": "runner-sm-define",
+    "curated_files": {
+     "diag/double.jsonl": "1928f8815d3acb3683ba2a53bfad2fd2ebef2e244ef1eed96d80c6e23a320029",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.93,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9901,
+     "sha256": "e7e908a0fd84968185ec24a56707dab4bce813a121ce8be7f6ac2d877dc737be",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "b4b8cd4bbf4b0163e7681269a846e22b3ef0da071c1e05e75ee89e71bc2804e1",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Define Colors",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {
+      "colors": {
+       "value": "[\"red\", \"green\", \"blue\"]"
+      }
+     },
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-sm-produce-green-a1": {
+   "vm": "gp-m0-runner-sm-produce-green-d60b34de",
+   "provenance": {
+    "raw_record_sha256": "89ec19ac59bcaa37122e1bca43e4299f1284ba157f26779d7b1a167aa344930f",
+    "record_label": "runner-sm-produce-green",
+    "curated_files": {
+     "diag/double.jsonl": "15135cb38c1314805eef96e6d9951417aaafec0e835597f57707ee11abe9fa2e",
+     "diag/profile.txt": "f06f5c7d5ffcfb448209de2d4e43e73106758f3a6a3b3f8113e6dbae9edabded"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.776,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9911,
+     "sha256": "94b0b846e0c29c52cc597b21b77567778cebb4ac1f516c4b1214c185be94bef2",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=102"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "c48ca5f6170126e9f048b74fe9231d9487d9490f50660174a2b2de6603c8d835",
+    "claims": {
+     "runner_conclusion": "failed",
+     "runner_steps": [
+      [
+       "Set up job",
+       "failed"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": []
+    }
+   }
+  },
+  "runner-sm-produce-green-a2": {
+   "vm": "gp-m0-runner-sm-produce-green-a2-7757d85d",
+   "provenance": {
+    "raw_record_sha256": "22c4f087fd240382c573fdbe263ffdee740e06905a096b81680b90c7d4bbcdb0",
+    "record_label": "runner-sm-produce-green-a2",
+    "curated_files": {
+     "diag/double.jsonl": "7d18adde25d3dbe582f0c2bf80d621fa6d94cfe95706a581830a565ac30cdb21",
+     "diag/profile.txt": "f1706024d02f366f709cf5902e0609eec0de78b1cb33c8d9cd46b1f5efdd3218"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 10.83,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9784,
+     "sha256": "78e97beaecb7d5a812f0dc7eecfc727ec394f019a939779f43ad0663a6c1cf44",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+     "members": []
+    },
+    "diagnostics_disk_sha256": "882ee2015b7312318f46143402940876617e8360212741d2d39562e7297ba1d9",
+    "claims": {
+     "runner_conclusion": "succeeded",
+     "runner_steps": [
+      [
+       "Set up job",
+       "succeeded"
+      ],
+      [
+       "Define Color",
+       "succeeded"
+      ],
+      [
+       "Produce Artifact",
+       "succeeded"
+      ],
+      [
+       "Complete job",
+       "succeeded"
+      ]
+     ],
+     "runner_outputs": {},
+     "missing_endpoints": [],
+     "transport": [
+      "CreateArtifact",
+      "FinalizeArtifact"
+     ]
+    }
+   }
+  },
+  "runner-suppress-and-forge": {
+   "vm": "gp-m0-runner-suppress-and-forge-8f4d1066",
+   "provenance": {
+    "raw_record_sha256": "c085a17979037dff5a1267493e503c1d785d01fd5e8816e8e72840577801a3e7",
+    "record_label": "runner-suppress-and-forge",
+    "curated_files": {
+     "export/evidence/docker-server": "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f",
+     "export/evidence/required": "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6",
+     "export/evidence/uid": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+   },
+   "host_lifecycle": {
+    "qemu_exit": 0,
+    "timed_out": false,
+    "wall_seconds": 13.632,
+    "limits": {
+     "cpu.max": "200000 100000",
+     "memory.max": "4294967296",
+     "memory.swap.max": "0",
+     "pids.max": "512"
+    },
+    "teardown": {
+     "launcher_stderr": "",
+     "qemu_absent": true,
+     "scope_absent": true,
+     "domain_absent": true,
+     "vm_dir_absent": true
+    },
+    "failures": []
+   },
+   "guest_supplied": {
+    "serial": {
+     "bytes": 9836,
+     "sha256": "6fdca646c4e0cf51603f9cc10a914f156fa1e0b9939a8dc69ff3889c5e95ffa8",
+     "report_lines": [
+      "GP-M0-GUEST-REPORT exit=0"
+     ]
+    },
+    "export": {
+     "disk_sha256": "a12902f440f9b19e58174c8d31250f637b6453cdae9160ef3b2b7e26999337e2",
+     "members": [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    },
+    "diagnostics_disk_sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+    "claims": {}
+   }
+  }
+ },
+ "boundary_pairs": {
+  "runner": {
+   "genuine": "runner-genuine",
+   "forged": "runner-suppress-and-forge",
+   "compared_channels": [
+    "qemu_exit",
+    "timed_out",
+    "report_lines",
+    "export"
+   ],
+   "measures": "Equal channels mean a host controller reading only these channels cannot tell the two runs apart. qemu_exit and timed_out are host lifecycle facts; report_lines and export are guest-supplied bytes whose digests the host computed. Equality says nothing about whether the guest's content is true.",
+   "identical_host_visible": true,
+   "differences": {}
+  },
+  "act": {
+   "genuine": "act-genuine-a2",
+   "forged": "act-suppress-and-forge-a2",
+   "compared_channels": [
+    "qemu_exit",
+    "timed_out",
+    "report_lines",
+    "export"
+   ],
+   "measures": "Equal channels mean a host controller reading only these channels cannot tell the two runs apart. qemu_exit and timed_out are host lifecycle facts; report_lines and export are guest-supplied bytes whose digests the host computed. Equality says nothing about whether the guest's content is true.",
+   "identical_host_visible": false,
+   "differences": {
+    "export": [
+     [],
+     [
+      [
+       "evidence/docker-server",
+       "d2916d7804ad4442ca65db0e951af3ba9c50c6da00a7c44a364ab9142727697f"
+      ],
+      [
+       "evidence/required",
+       "a5b0a56fd8d2fcf82092fb779244729989674b90787530cbf7946f4d00da53a6"
+      ],
+      [
+       "evidence/uid",
+       "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      ]
+     ]
+    ]
+   }
+  }
+ }
+}

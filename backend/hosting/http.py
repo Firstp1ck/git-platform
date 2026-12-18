@@ -10,6 +10,7 @@ from django.db import DatabaseError
 from django.http import FileResponse, HttpResponse
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
+from .artifact_store import FILE_LIMIT
 from .errors import GIT_LIMIT, JSON_LIMIT, Limit, Problem, Unavailable, invalid, missing
 from .files import UPLOAD_LIMIT, binary_post
 from .origin import normalize
@@ -67,9 +68,21 @@ class PrivateOrigin:
             response = invalid().response()
         else:
             api_limit = UPLOAD_LIMIT if binary_post(request) else JSON_LIMIT
+            # Signed artifact transfers carry up to one artifact file and cache transfers one
+            # archive, which the cache store bounds; other runtime calls are JSON.
+            is_blob = request.path.startswith("/_actions/runtime/blob/")
+            is_archive = request.path.startswith("/_actions/runtime/cache/")
+            is_compat_json = not (is_blob or is_archive) and request.path.startswith(
+                ("/_actions/api/", "/_actions/graphql", "/_actions/runtime/", "/twirp/")
+            )
             if not valid_origin(request, origin):
                 response = csrf_failure(request)
-            elif length > GIT_LIMIT or (request.path.startswith("/api/") and length > api_limit):
+            elif (
+                length > GIT_LIMIT
+                or (request.path.startswith("/api/") and length > api_limit)
+                or (is_compat_json and length > JSON_LIMIT)
+                or (is_blob and length > FILE_LIMIT)
+            ):
                 response = Limit().response()
             else:
                 response = self.get_response(request)

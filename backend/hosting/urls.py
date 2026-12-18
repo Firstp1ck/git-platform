@@ -1,3 +1,5 @@
+import re
+
 from django.urls import path, re_path
 
 from . import (
@@ -27,6 +29,13 @@ from . import (
     transport,
 )
 from .access import SLUG
+from .actions import artifact_rpc, cache_rpc, oidc, source_lfs_transport, source_transport
+from .actions import compat_api as actions_compat
+from .actions import environments as actions_environments
+from .actions import git_compat as actions_git
+from .actions import twirp as actions_twirp
+from .actions import variables as actions_variables
+from .actions import views as actions
 from .collaboration import ID
 from .mirrors import views as mirrors
 from .spaces import files as space_files
@@ -55,6 +64,15 @@ DELIVERY = INTEGRATIONS + rf"/deliveries/(?P<delivery_id>{ID})"
 AUTO = REPO + "/automation"
 FLOW = AUTO + rf"/workflows/(?P<workflow_id>{ID})"
 RUN = AUTO + rf"/runs/(?P<run_id>{ID})"
+ACTIONS = REPO + "/actions"
+ACTION_SOURCE = ACTIONS + rf"/source-approvals/(?P<approval_id>{ID})"
+ACTION_POLICY = ACTIONS + rf"/(?P<policy_id>{ID})"
+ACTION_RUN = ACTIONS + rf"/runs/(?P<run_id>{ID})"
+ACTION_VARIABLE = ACTIONS + rf"/variables/(?P<name>{actions_variables.ROUTE_NAME})"
+ACTION_ENVIRONMENT = ACTIONS + rf"/environments/(?P<name>{actions_environments.ROUTE_NAME})"
+ACTION_ENVIRONMENT_VARIABLE = ACTION_ENVIRONMENT + rf"/variables/(?P<variable>{actions_variables.ROUTE_NAME})"
+ACTION_SECRET = ACTIONS + rf"/secrets/(?P<name>{actions_variables.ROUTE_NAME})"
+ACTION_ENVIRONMENT_SECRET = ACTION_ENVIRONMENT + rf"/secrets/(?P<secret>{actions_variables.ROUTE_NAME})"
 
 SPACE = REPO + rf"/spaces/(?P<name>{SLUG})"
 urlpatterns = [
@@ -132,6 +150,56 @@ urlpatterns = [
     re_path(RUN + r"/cancel\Z", automation.cancel),
     re_path(PULL + r"/runs\Z", automation.pull_run),
     re_path(PULL + r"/runner-checks\Z", automation.checks),
+    path("api/v1/actions/manifest", actions.capabilities),
+    path("api/v1/actions/supervisor/poll", actions.supervisor_poll),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/permit", actions.supervisor_permit),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/heartbeat", actions.supervisor_heartbeat),
+    path("api/v1/actions/supervisor/claims/<str:claim_id>/observe", actions.supervisor_observe),
+    re_path(ACTIONS + r"\Z", actions.collection),
+    re_path(ACTIONS + r"/source-approvals\Z", actions.sources),
+    re_path(ACTION_SOURCE + r"/accept\Z", actions.source_accept),
+    re_path(ACTION_SOURCE + r"/revoke\Z", actions.source_revoke),
+    re_path(ACTIONS + r"/validate\Z", actions.validate),
+    re_path(ACTIONS + r"/approve\Z", actions.approve),
+    re_path(ACTIONS + r"/events\Z", actions.repo_events),
+    re_path(ACTIONS + r"/dispatches\Z", actions.repo_dispatch),
+    re_path(ACTIONS + r"/runs\Z", actions.runs),
+    re_path(ACTION_RUN + r"\Z", actions.run_detail),
+    re_path(ACTION_RUN + r"/graph\Z", actions.run_dependencies),
+    re_path(ACTION_RUN + r"/logs\Z", actions.run_logs),
+    re_path(ACTION_RUN + r"/cancel\Z", actions.run_cancel),
+    re_path(ACTION_RUN + r"/rerun\Z", actions.run_rerun),
+    re_path(ACTIONS + r"/caches\Z", actions.caches),
+    re_path(ACTIONS + r"/caches/usage\Z", actions.cache_usage),
+    re_path(ACTIONS + rf"/caches/(?P<cache_id>{ID})/delete\Z", actions.cache_delete),
+    re_path(ACTIONS + r"/variables\Z", actions.variables_list),
+    re_path(ACTION_VARIABLE + r"\Z", actions.variable),
+    re_path(ACTION_VARIABLE + r"/delete\Z", actions.variable_delete),
+    re_path(ACTIONS + r"/environments\Z", actions.environments_list),
+    re_path(ACTION_ENVIRONMENT + r"\Z", actions.environment),
+    re_path(ACTION_ENVIRONMENT + r"/delete\Z", actions.environment_delete),
+    re_path(ACTION_ENVIRONMENT + r"/variables\Z", actions.environment_variables),
+    re_path(ACTION_ENVIRONMENT_VARIABLE + r"\Z", actions.environment_variable),
+    re_path(ACTION_ENVIRONMENT_VARIABLE + r"/delete\Z", actions.environment_variable_delete),
+    re_path(ACTIONS + r"/secrets\Z", actions.secrets_list),
+    re_path(ACTION_SECRET + r"\Z", actions.secret),
+    re_path(ACTION_SECRET + r"/delete\Z", actions.secret_delete),
+    re_path(ACTION_ENVIRONMENT + r"/secrets\Z", actions.environment_secrets),
+    re_path(ACTION_ENVIRONMENT_SECRET + r"\Z", actions.environment_secret),
+    re_path(ACTION_ENVIRONMENT_SECRET + r"/delete\Z", actions.environment_secret_delete),
+    re_path(ACTION_RUN + r"/pending_deployments\Z", actions.pending_deployments),
+    re_path(ACTION_RUN + r"/artifacts\Z", actions.run_artifacts),
+    re_path(ACTION_RUN + rf"/artifacts/(?P<artifact_id>{ID})/content\Z", actions.run_artifact_content),
+    re_path(ACTIONS + r"/deployments\Z", actions.deployments_list),
+    re_path(ACTIONS + r"/required_jobs\Z", actions.required_jobs),
+    re_path(PULL + r"/required_jobs\Z", actions.pull_required_jobs),
+    re_path(PULL + r"/actions/fork_approvals\Z", actions.pull_fork_approvals),
+    re_path(ACTIONS + rf"/deployments/(?P<deployment_id>{ID})\Z", actions.deployment_detail),
+    re_path(ACTIONS + rf"/deployments/(?P<deployment_id>{ID})/resolve\Z", actions.deployment_resolve),
+    re_path(ACTION_RUN + rf"/artifacts/(?P<artifact_id>{ID})/promote\Z", actions.run_artifact_promote),
+    re_path(ACTION_POLICY + r"(?P<history>/history)?\Z", actions.detail),
+    re_path(ACTION_POLICY + r"/disable\Z", actions.disable),
+    re_path(ACTION_POLICY + r"/dispatch\Z", actions.dispatch),
     re_path(ATTACHMENTS + r"\Z", distribution.attachments),
     re_path(ATTACHMENTS + FILE, distribution.file_detail),
     re_path(REPO + r"/branch\Z", distribution.branch),
@@ -224,6 +292,85 @@ urlpatterns = [
         rf"^git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
         transport.remote,
     ),
+    re_path(
+        r"^_actions/sources/(?P<source_repo>[1-9][0-9]{0,18})/(?P<source_commit>[0-9a-f]{40})/grant\Z",
+        source_transport.issue,
+    ),
+    re_path(
+        r"^_actions/sources/(?P<approval_id>[1-9][0-9]{0,18})/"
+        r"(?P<endpoint>archive|snapshot\.git/info/refs|snapshot\.git/git-upload-pack)\Z",
+        source_transport.transfer,
+    ),
+    re_path(
+        r"^_actions/sources/(?P<approval_id>[1-9][0-9]{0,18})/"
+        r"snapshot\.git/info/lfs/objects/(?P<target>batch|[0-9a-f]{64})\Z",
+        source_lfs_transport.transfer,
+    ),
+    re_path(
+        rf"^_actions/git/(?P<owner>{SLUG})/(?P<name>{SLUG})\.git/(?P<endpoint>info/refs|git-upload-pack|git-receive-pack)\Z",
+        actions_git.scoped_remote,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})\Z",
+        actions_compat.rest_repo,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/git/ref/(?P<ref>.+)\Z",
+        actions_compat.rest_git_ref,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/commits/(?P<sha>[0-9a-fA-F]+)\Z",
+        actions_compat.rest_commit,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/pulls\Z",
+        actions_compat.rest_pulls,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/pulls/(?P<number>{ID})\Z",
+        actions_compat.rest_pulls,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs\Z",
+        actions_compat.rest_actions_runs,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs/(?P<run_id>{ID})\Z",
+        actions_compat.rest_actions_runs,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/runs/(?P<run_id>{ID})/artifacts\Z",
+        actions_compat.rest_actions_runs,
+        {"artifacts": True},
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/actions/artifacts/(?P<artifact_id>{ID})/zip\Z",
+        actions_compat.rest_artifact_zip,
+    ),
+    re_path(
+        rf"^_actions/api/v3/repos/(?P<owner>{SLUG})/(?P<name>{SLUG})/deployments/(?P<dep_id>{ID})/statuses\Z",
+        actions_compat.rest_deployment_statuses,
+    ),
+    re_path(r"^_actions/api/v3/(?P<rest>.*)\Z", actions_compat.rest_unsupported),
+    path("_actions/graphql", actions_compat.graphql_endpoint),
+    path("_actions/oidc/.well-known/openid-configuration", oidc.discovery_view),
+    path("_actions/oidc/jwks", oidc.jwks_view),
+    path("_actions/runtime/grants/renew", actions_compat.runtime_renew_transfer_grant),
+    re_path(
+        r"^_actions/runtime/bundles/(?P<digest_hex>[0-9a-f]{64})\Z",
+        actions_compat.runtime_bundle_download,
+    ),
+    path("_actions/runtime/idtoken", oidc.id_token_view),
+    re_path(r"^_actions/runtime/blob/(?P<token>[0-9a-f]{32})\Z", artifact_rpc.blob),
+    re_path(r"^_actions/runtime/cache/(?P<token>[0-9a-f]{32})\Z", cache_rpc.archive),
+    re_path(r"^_actions/runtime/(?P<rest>.*)\Z", actions_compat.runtime_unsupported),
+    # The results clients resolve `/twirp/...` against ACTIONS_RESULTS_URL, so the path is absolute.
+    re_path(rf"^twirp/{re.escape(artifact_rpc.SERVICE)}/(?P<method>[A-Za-z0-9_]{{1,64}})\Z", artifact_rpc.twirp),
+    re_path(rf"^twirp/{re.escape(cache_rpc.SERVICE)}/(?P<method>[A-Za-z0-9_]{{1,64}})\Z", cache_rpc.twirp),
+    re_path(
+        r"^twirp/(?P<service>[A-Za-z0-9_.]{1,128})/(?P<method>[A-Za-z0-9_]{1,64})\Z",
+        actions_twirp.unknown,
+    ),
     path("assets/<path:asset>", http.web),
-    re_path(r"^(?!(?:api|assets|git)(?:/|$)).*\Z", http.web),
+    re_path(r"^(?!(?:api|assets|git|_actions|twirp)(?:/|$)).*\Z", http.web),
 ]

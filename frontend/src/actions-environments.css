@@ -1,0 +1,33 @@
+.action-environments {
+  overflow-wrap: anywhere;
+}
+.action-environments :is(h2, p) {
+  margin: 0;
+}
+.action-environments h2 {
+  font-size: 1.1rem;
+}
+.action-environments .environment-tools {
+  align-items: end;
+}
+.action-environments :is(label, input, textarea, select, .row > div, code) {
+  min-width: 0;
+  max-width: 100%;
+}
+.action-environments textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--mono);
+}
+.action-environments code {
+  white-space: break-spaces;
+  unicode-bidi: isolate;
+}
+.action-environments dd code {
+  display: block;
+}
+.environment-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}

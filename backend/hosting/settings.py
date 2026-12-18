@@ -94,3 +94,31 @@ ARTIFACT_DAYS = int(os.environ.get("GIT_PLATFORM_ARTIFACT_DAYS", "30"))
 ARTIFACT_BYTES = int(os.environ.get("GIT_PLATFORM_ARTIFACT_BYTES", 128 * 1024**2))
 if not 1 <= ARTIFACT_DAYS <= 365 or not 1 <= ARTIFACT_BYTES <= 2**40:
     raise RuntimeError("Use 1–365 days and a positive artifact quota of at most 1 TiB.")
+
+# Actions dependency caches: a budget per repository and a high-water mark across all of them.
+ACTIONS_CACHE_BYTES = int(os.environ.get("GIT_PLATFORM_ACTIONS_CACHE_BYTES", 1024**3))
+ACTIONS_CACHE_TOTAL_BYTES = int(os.environ.get("GIT_PLATFORM_ACTIONS_CACHE_TOTAL_BYTES", 8 * 1024**3))
+if not 1 <= ACTIONS_CACHE_BYTES <= 2**40 or not 1 <= ACTIONS_CACHE_TOTAL_BYTES <= 2**42:
+    raise RuntimeError("Use positive Actions cache budgets of at most 1 TiB per repository and 4 TiB in total.")
+
+# Actions execution stays disabled independently of the native GIT_PLATFORM_RUNNER toggle.
+ACTIONS_ENABLED = os.environ.get("GIT_PLATFORM_ACTIONS_ENABLED") == "1"
+ACTIONS_LOG_DAYS = int(os.environ.get("GIT_PLATFORM_ACTIONS_LOG_DAYS", "30"))
+if not 1 <= ACTIONS_LOG_DAYS <= 365:
+    raise RuntimeError("Use 1–365 days for GIT_PLATFORM_ACTIONS_LOG_DAYS.")
+
+# The Actions secret key file lives outside DATA, so backups of the data directory hold only
+# ciphertext. It is read on each use, never at startup: a missing or bad file disables secret
+# writes instead of the server.
+ACTIONS_SECRET_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_SECRET_KEYS", "")
+# The OIDC signing key file follows the same rules: outside DATA, read on each use, and a missing
+# or bad file disables job identity tokens instead of the server.
+ACTIONS_OIDC_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_OIDC_KEYS", "")
+# Deployment proofs (M7f3) use their own key file under the same rules, never the OIDC keys, so a
+# receiver can never take a job's identity token for a proof the platform signed.
+ACTIONS_DEPLOYMENT_KEYS = os.environ.get("GIT_PLATFORM_ACTIONS_DEPLOYMENT_KEYS", "")
+# Audiences a job may request besides its owner's default, as a comma-separated list such as
+# "sts.amazonaws.com,https://deploy.example". Anything else is refused.
+ACTIONS_OIDC_AUDIENCES = frozenset(
+    a.strip() for a in os.environ.get("GIT_PLATFORM_ACTIONS_OIDC_AUDIENCES", "").split(",") if a.strip()
+)

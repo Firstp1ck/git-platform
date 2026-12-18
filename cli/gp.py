@@ -69,6 +69,7 @@ class _Lazy:
         return getattr(module, attr)
 
 
+gp_actions = _Lazy("gp_actions")
 gp_advice = _Lazy("gp_advice")
 gp_api = _Lazy("gp_api")
 gp_community = _Lazy("gp_community")
@@ -110,10 +111,15 @@ def is_automation(action):
     )
 
 
+def is_actions(action):
+    return action.startswith("actions_")
+
+
 PACKAGE_READS = {"packages", "package", "package_resolve", "package_download"}
 
 SHORTCUTS = {"doctor", "browse", "clone", "checkout", "push", "status"}
 PUBLIC_READS = {
+    "actions_manifest",
     "space_mode",
     "community_show",
     "discussion_list",
@@ -852,6 +858,267 @@ def automation_commands(commands):
             parser.option("--context", choices=tuple(map(str, range(11))), help="default 2")
 
 
+def actions_commands(commands):
+    actions = commands.add_parser("actions").add_subparsers(required=True)
+    actions.add_parser("manifest", allow_abbrev=False).set_defaults(action="actions_manifest")
+    workflows = actions.add_parser("workflow").add_subparsers(required=True)
+    command(workflows, "list", "actions_list")
+    for name in ("show", "history"):
+        parser = command(workflows, name, "actions_" + name)
+        parser.add_argument("policy", type=positive, metavar="POLICY", help="policy version ID")
+        if name == "history":
+            paged(parser)
+    requirements = command(workflows, "requirements", "actions_requirements")
+    requirements.option("--branch", type=branch, required=True)
+    for name in ("validate", "approve"):
+        parser = command(workflows, name, "actions_" + name)
+        parser.add_argument(
+            "path", type=actions_path, metavar="PATH", help=".github/workflows/NAME.yml"
+        )
+        if name == "validate":
+            parser.option(
+                "--ref", type=actions_ref, required=True, help="branch, full ref or commit"
+            )
+        else:
+            parser.option("--oid", type=pinned_oid, required=True, help="commit from validate")
+            parser.option("--version", type=version, required=True, help="current version or 0")
+            retryable(parser, canonical=True)
+    require = command(workflows, "require", "actions_require")
+    require.option("--branch", type=branch, required=True)
+    require.option("--version", type=version, required=True, help="rule version from requirements")
+    require.add_argument(
+        "--job",
+        dest="jobs",
+        action="append",
+        metavar="PATH:JOB",
+        help="repeat once per job; the list replaces every required job",
+    )
+    require.option("--queue", choices=("true", "false"), help="required with --job")
+    require.option(
+        "--clear", nargs=0, default=False, help="remove every required job and queue check"
+    )
+    retryable(require, canonical=True)
+    disable = command(workflows, "disable", "actions_disable")
+    disable.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
+    retryable(disable, canonical=True)
+    dispatch = command(workflows, "dispatch", "actions_dispatch")
+    dispatch.add_argument("policy", type=positive, metavar="POLICY", help="current policy ID")
+    dispatch.option("--oid", type=pinned_oid, required=True, help="full commit to run")
+    dispatch.option(
+        "--inputs-file",
+        dest="file",
+        metavar="FILE",
+        help="JSON object of typed inputs, up to 1 MiB; no secrets",
+    )
+    dispatch.option(
+        "--sha256", metavar="HEX", help="original inputs file digest, required on retry"
+    )
+    retryable(dispatch, canonical=True)
+    deployments = actions.add_parser("deployment").add_subparsers(required=True)
+    listing = command(deployments, "list", "actions_deployment_list")
+    listing.option("--environment", metavar="NAME", help="filter by environment name")
+    paged(listing)
+    show = command(deployments, "show", "actions_deployment_show")
+    show.add_argument("deployment", type=positive, metavar="DEPLOYMENT", help="deployment ID")
+    for verb in ("pending", "approve", "reject"):
+        parser = command(deployments, verb, "actions_review_" + verb)
+        parser.add_argument("run", type=positive, metavar="RUN", help="Actions run ID")
+        if verb == "pending":
+            parser.description = "List the latest attempt's pending gates and review eligibility."
+            continue
+        parser.add_argument(
+            "--environment",
+            action="append",
+            required=True,
+            metavar="NAME",
+            help="repeat for each environment to review",
+        )
+        parser.add_argument(
+            "--gate",
+            action="append",
+            required=True,
+            metavar="GATE",
+            help="repeat for every gate listed by pending in the selected environments",
+        )
+        parser.option("--comment", default="", help="review comment of up to 1000 characters")
+        parser.option("--confirm", nargs=0, required=True, help=f"{verb} the selected gates")
+        retryable(parser, canonical=True)
+    environments = actions.add_parser("environment").add_subparsers(required=True)
+    for verb in ("list", "show", "set", "delete"):
+        parser = command(environments, verb, "actions_environment_" + verb)
+        if verb != "list":
+            parser.add_argument("name", metavar="NAME")
+        if verb in ("set", "delete"):
+            version_help = "current version" + (" (0 to create)" if verb == "set" else "")
+            parser.option("--version", required=True, metavar="V", help=version_help)
+            effect = (
+                "replace all rules"
+                if verb == "set"
+                else "delete the environment, variables and secrets"
+            )
+            parser.option(
+                "--confirm",
+                nargs=0,
+                required=True,
+                help=f"{effect} and invalidate jobs waiting for approval",
+            )
+            retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option("--wait-timer", required=True, metavar="MINUTES", help="0 to 43200")
+            parser.option(
+                "--branch-policy", required=True, choices=("all", "protected", "selected")
+            )
+            parser.add_argument(
+                "--pattern",
+                action="append",
+                default=[],
+                metavar="branch:GLOB|tag:GLOB",
+                help="repeat for each selected rule (up to 50)",
+            )
+            reviewers = parser.add_mutually_exclusive_group(required=True)
+            reviewers.add_argument(
+                "--reviewer",
+                action="append",
+                type=identifier,
+                metavar="USER",
+                help="repeat for up to six reviewers",
+            )
+            reviewers.add_argument("--no-reviewers", action=Once, nargs=0)
+            receiver = parser.add_mutually_exclusive_group()
+            receiver.add_argument(
+                "--receiver",
+                action=Once,
+                metavar="NAME",
+                help="bind the current destination revision (omit to keep the saved revision)",
+            )
+            receiver.add_argument(
+                "--clear-receiver", action=Once, nargs=0, help="remove the receiver"
+            )
+    variables = actions.add_parser("variable").add_subparsers(required=True)
+    for verb in ("list", "show", "set", "delete"):
+        parser = command(variables, verb, "actions_variable_" + verb)
+        parser.option("--environment", metavar="ENV", help="use this environment's variables")
+        if verb != "list":
+            parser.add_argument("name", metavar="NAME")
+        if verb in ("set", "delete"):
+            parser.option(
+                "--version",
+                required=True,
+                metavar="V",
+                help="current variable or environment version (0 only to create a repository variable)",
+            )
+            retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option(
+                "--file",
+                required=True,
+                metavar="PATH",
+                help="1 to 49152 bytes of UTF-8 configuration visible to members. Never use secrets.",
+            )
+            parser.option("--sha256", metavar="HEX", help="original file digest, required on retry")
+        if verb == "delete":
+            parser.option("--confirm", nargs=0, required=True, help="confirm variable deletion")
+    secrets = actions.add_parser("secret").add_subparsers(required=True)
+    for verb in ("list", "set", "delete"):
+        parser = command(secrets, verb, "actions_secret_" + verb)
+        parser.option("--environment", metavar="ENV", help="use this environment's secrets")
+        if verb == "list":
+            continue
+        parser.add_argument("name", metavar="NAME")
+        parser.option(
+            "--version",
+            required=True,
+            metavar="V",
+            help="current secret or environment version (0 only to create a repository secret)",
+        )
+        parser.option(
+            "--confirm-account",
+            type=identifier,
+            required=True,
+            metavar="USER",
+            help="exact username of the administrator making this change",
+        )
+        retryable(parser, canonical=True)
+        if verb == "set":
+            parser.option(
+                "--value-stdin",
+                nargs=0,
+                required=True,
+                help="pipe 1 to 49152 UTF-8 bytes without NUL. Line endings are preserved.",
+            )
+        else:
+            parser.option("--confirm", nargs=0, required=True, help="confirm secret deletion")
+    caches = actions.add_parser("cache").add_subparsers(required=True)
+    paged(command(caches, "list", "actions_cache_list"))
+    command(caches, "usage", "actions_cache_usage")
+    delete = command(caches, "delete", "actions_cache_delete")
+    delete.add_argument("cache", type=positive, metavar="CACHE", help="cache entry ID")
+    delete.option("--confirm", nargs=0, required=True, help="deletion can slow future jobs")
+    retryable(delete, canonical=True)
+    artifacts = actions.add_parser("artifact").add_subparsers(required=True)
+    for name in ("list", "download", "promote"):
+        parser = command(artifacts, name, "actions_artifact_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name in ("download", "promote"):
+            parser.add_argument("file_id", type=positive, metavar="ARTIFACT")
+        if name == "download":
+            parser.option("--output", required=True, metavar="PATH")
+        if name == "promote":
+            parser.option(
+                "--release", type=positive, required=True, help="release ID at the tested commit"
+            )
+            parser.option("--filename", required=True, metavar="NAME", help="exact artifact name")
+            parser.option(
+                "--sha256", required=True, metavar="HEX", help="reviewed lowercase digest"
+            )
+            parser.option("--visibility", required=True, choices=("private", "public"))
+            retryable(parser, canonical=True)
+    runs = actions.add_parser("run").add_subparsers(required=True)
+    listing = command(runs, "list", "actions_run_list")
+    paged(listing)
+    for name in ("show", "jobs", "logs"):
+        parser = command(runs, name, "actions_run_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name == "logs":
+            parser.option("--job", type=positive, metavar="JOB", help="job row ID from run jobs")
+            parser.option("--find", help="literal, case-sensitive text, 1–200 characters")
+            parser.option(
+                "--context", choices=tuple(map(str, range(11))), help="default 2; needs --find"
+            )
+    for name in ("cancel", "rerun"):
+        parser = command(runs, name, "actions_run_" + name)
+        parser.add_argument("run", type=positive, metavar="RUN", help="run ID, not the #N number")
+        if name == "rerun":
+            parser.option(
+                "--failed",
+                nargs=0,
+                default=False,
+                help="failed and cancelled jobs and their dependents",
+            )
+            parser.add_argument(
+                "--job",
+                dest="jobs",
+                action="append",
+                metavar="KEY",
+                help="workflow job or call key from run jobs, not a row ID; repeat per job",
+            )
+        retryable(parser, canonical=True)
+
+
+def actions_path(value):
+    if not gp_actions.workflow_path(value) or len(value.encode()) > 255:
+        raise argparse.ArgumentTypeError("expected .github/workflows/NAME.yml or .yaml")
+    return value
+
+
+def actions_ref(value):
+    if not gp_actions.validation_ref(value):
+        raise argparse.ArgumentTypeError(
+            "expected a branch, a full refs/ name or a full lowercase SHA-1 commit"
+        )
+    return value
+
+
 def mirror_commands(commands):
     mirrors = commands.add_parser(
         "mirror", help="Preview and manage repository mirrors as owner"
@@ -1098,6 +1365,11 @@ TOP_LEVEL_COMMANDS = (
     ("tag", "distribution", None),
     ("release", "distribution", None),
     ("package", "distribution", None),
+    (
+        "actions",
+        "actions",
+        "Validate, approve, disable, dispatch and read YAML Actions workflow policies and runs",
+    ),
     ("workflow", "automation", None),
     ("run", "automation", None),
     ("mirror", "mirror", "Preview and manage repository mirrors as owner"),
@@ -1232,6 +1504,8 @@ def _build_command(commands, selected):
         distribution_commands(commands)
     elif group == "automation":
         automation_commands(commands)
+    elif group == "actions":
+        actions_commands(commands)
     elif group == "integration":
         integration_commands(commands)
     elif group == "mirror":
@@ -1299,6 +1573,30 @@ def arguments(argv):
     try:
         args = root.parse_args(argv)
     except UsageError:
+        if (
+            "actions" in argv
+            and "deployment" in argv
+            and any(value.partition("=")[0] == "--comment" for value in argv)
+        ):
+            # A malformed global option can prevent command selection before argparse echoes the comment.
+            raise UsageError(
+                "Use --comment once with approve or reject. Include ID RUN,"
+                " --environment NAME, --gate GATE and --confirm."
+            ) from None
+        if selected == "actions" and any(
+            tuple(argv[i : i + 2]) == ("actions", "secret") for i in range(len(argv))
+        ):
+            raise UsageError(
+                "Invalid secret arguments. Use --value-stdin for set and --confirm for delete."
+                " See gp actions secret --help."
+            ) from None
+        if selected == "actions" and any(
+            tuple(argv[i : i + 2]) == ("actions", "variable") for i in range(len(argv))
+        ):
+            # argparse can quote a value supplied by mistake.
+            raise UsageError(
+                "Invalid variable arguments. Use --file for set and --confirm for delete. See gp actions variable --help."
+            ) from None
         if selected == "mirror":
             raise UsageError("Invalid mirror arguments. See gp mirror --help.") from None
         if selected == "space":
@@ -1318,6 +1616,16 @@ def arguments(argv):
     if args.action == "run_logs":
         if args.json and any(v is not None for v in (args.step, args.find, args.context)):
             raise UsageError("--json returns the entire log. Remove --step, --find and --context.")
+        if args.find is not None and not 1 <= len(args.find) <= 200:
+            raise UsageError("--find must contain 1–200 characters.")
+        args.context = int(args.context or "2")
+    if args.action == "actions_run_logs":
+        if args.json and (args.find is not None or args.context is not None):
+            raise UsageError(
+                "--json returns the complete log of the job. Remove --find and --context."
+            )
+        if args.context is not None and args.find is None:
+            raise UsageError("--context needs --find.")
         if args.find is not None and not 1 <= len(args.find) <= 200:
             raise UsageError("--find must contain 1–200 characters.")
         args.context = int(args.context or "2")
@@ -1444,6 +1752,8 @@ def code_search_endpoint(args):
 
 
 def endpoint(args):
+    if is_actions(args.action):
+        return gp_actions.endpoint(args)
     if args.action.startswith("mirror_"):
         return gp_mirrors.endpoint(args)
     if args.action.startswith("space_"):
@@ -1817,6 +2127,16 @@ def pull_endpoint(pulls, args):
     raise UsageError("Unknown pull request command.")
 
 
+CONTROL_RETRY = (
+    " Keep the same server, account and run, and for a rerun the same --failed or --job options"
+    " in the same order. Check gp actions run show before starting a new request; a new request"
+    " ID can start another attempt."
+)
+DISPATCH_RETRY = (
+    " Use the same server, account, policy and commit. A new request ID can start a second run."
+)
+
+
 def report(
     as_json,
     code,
@@ -1843,10 +2163,19 @@ def report(
             detail += (
                 f" Keep --origin {share.origin} --actor {share.actor} and the same reviewed bytes."
             )
+        elif action == "actions_artifact_promote":
+            detail += (
+                " Keep the same server, account, credentials, repository, run, artifact,"
+                " release, filename and visibility. Reuse this request ID even after expiry."
+            )
         elif action == "workflow_publish":
             detail += " Keep the original definition bytes, name and version."
         elif action == "space_upload":
             detail += " Keep the original bytes, filename, space and version."
+        elif action == "actions_variable_set":
+            detail += " Keep the original file bytes."
+        elif action == "actions_dispatch":
+            detail += " Keep the original inputs file bytes." + DISPATCH_RETRY
         else:
             detail += " Keep the original bytes, filename, target, visibility and source."
     elif uncertain and request_id:
@@ -1857,8 +2186,36 @@ def report(
             )
         if action == "workflow_dispatch":
             detail += " Use the original credential. A different token may create a separate run."
+        if action in ("actions_approve", "actions_disable"):
+            detail += (
+                " Do not start a new request until gp actions workflow history shows the result."
+            )
+        if action == "actions_require":
+            detail += (
+                " Keep the same branch, version, jobs and queue choice. Once the change applies,"
+                " a new request with this version is refused as stale."
+            )
+        if action == "actions_dispatch":
+            detail += DISPATCH_RETRY
+        if action in ("actions_run_cancel", "actions_run_rerun"):
+            detail += CONTROL_RETRY
+        if action == "actions_cache_delete":
+            detail += (
+                " Keep the same server, account, credentials, repository and cache ID."
+                " A new entry with the same key has a different ID."
+            )
     elif uncertain:
         detail += " Outcome unknown. Check repo list before retrying the same name."
+    if uncertain and action in ("actions_review_approve", "actions_review_reject"):
+        detail += gp_actions.reviews.RETRY
+    if uncertain and action in ("actions_environment_set", "actions_environment_delete"):
+        detail += gp_actions.environments.RETRY
+    if uncertain and action in ("actions_variable_set", "actions_variable_delete"):
+        detail += gp_actions.variables.RETRY
+    if uncertain and action in ("actions_secret_set", "actions_secret_delete"):
+        detail += gp_actions.secrets.RETRY
+        if action == "actions_secret_set":
+            detail += " Pipe the original bytes again."
     if action in ("fork", "cancel_fork") and (uncertain or status in (403, 404, 413)):
         detail += " Check Account or gp repo pending-forks with an account token."
         if action == "fork" and status == 413:
@@ -1914,7 +2271,11 @@ def request(
 ):
     space = args.action.startswith("space_")
     mirror = args.action.startswith("mirror_")
-    write = body is not None and args.action not in ("workflow_validate", "space_plan")
+    write = body is not None and args.action not in (
+        "workflow_validate",
+        "space_plan",
+        "actions_validate",
+    )
     automation = is_automation(args.action)
     community = is_community(args.action)
     integration = is_integration(args.action)
@@ -1965,6 +2326,18 @@ def request(
             code, detail = data["code"], data["detail"]
         else:
             code, detail = "http_error", "Server returned no valid API error."
+        if args.action.startswith("actions_review_"):
+            code, detail = gp_actions.reviews.problem(status, code)
+            structured = structured and code != "http_error"
+        if args.action.startswith("actions_environment_"):
+            code, detail = gp_actions.environments.problem(status, code)
+            structured = structured and code != "http_error"
+        if args.action.startswith("actions_variable_"):
+            code, detail = gp_actions.variables.problem(status, code)
+            structured = structured and code != "http_error"
+        if args.action.startswith("actions_secret_"):
+            code, detail = gp_actions.secrets.problem(code)
+            structured = structured and code != "http_error"
         if space:
             code, detail = gp_spaces.problem(status, code)
         if mirror:
@@ -2004,6 +2377,8 @@ def request(
             detail += " This server may not support automation."
         if not args.json and code == "policy_changed" and args.action == "workflow_require":
             detail += f" Refresh with gp workflow requirements {args.id} --branch={shell_argument(args.branch)}."
+        if is_actions(args.action) and not args.json:
+            detail += gp_actions.problem_hint(args, status, code)
         if advice:
             detail += gp_advice.hint(args, status, code)
         if integration and not args.json:
@@ -2041,9 +2416,17 @@ def request(
                 or args.action in PUBLICATIONS
                 or upload
                 or args.action == "pins_set"
+                or is_actions(args.action)
             )
             and not structured
         ):
+            uncertain = True
+        if (
+            write
+            and args.action.startswith(("actions_secret_", "actions_environment_", "actions_review_"))
+            and (args.request_id or code == "request_id_conflict")
+        ):
+            # Refusal of a retry cannot settle the original submission.
             uncertain = True
         if args.action in LANDING_WRITES or (
             (automation or integration or advice) and write and code == "recovery_required"
@@ -2090,6 +2473,8 @@ def request(
         valid = status == 200 and gp_integrations.validate(args, data)
     elif automation:
         valid = status == 200 and gp_runs.validate(args, data)
+    elif is_actions(args.action):
+        valid = status == 200 and gp_actions.validate(args, data)
     else:
         created = (
             write
@@ -2103,7 +2488,8 @@ def request(
         report(
             args.json,
             "invalid_response",
-            "Invalid or incomplete API response.",
+            "Invalid or incomplete API response."
+            + (gp_actions.invalid_hint(args) if is_actions(args.action) else ""),
             status=status,
             request_id=request_id,
             uncertain=write,
@@ -2128,9 +2514,18 @@ def download(args, client, path):
         result, metadata = request(args, origin, token, path)
         if result:
             return result, None
-        file = metadata["file"] if args.action == "package_download" else metadata
-        if file["removed_at"]:
-            if args.action == "run_download":
+        if args.action == "actions_artifact_download":
+            file = next((row for row in metadata["items"] if row["id"] == args.file_id), None)
+            if file is None:
+                report(args.json, "not_found", f"Run {args.run} has no artifact {args.file_id}.")
+                return 1, None
+            path += f"/{args.file_id}"
+            removed = file["expired"]
+        else:
+            file = metadata["file"] if args.action == "package_download" else metadata
+            removed = file["removed_at"]
+        if removed:
+            if args.action in ("run_download", "actions_artifact_download"):
                 report(args.json, "artifact_expired", "This workflow artifact has expired.")
                 return 1, None
             report(
@@ -2200,6 +2595,8 @@ def announce_write(args, request_id):
         warning = (
             f"Dispatch workflow {args.workflow} at {args.oid}. Retry with the original credential."
         )
+    elif is_actions(args.action):
+        warning = gp_actions.warning(args)
     elif args.action == "pr_run":
         warning = f"Run workflow {args.workflow} on PR #{args.number} generation {args.generation} at {args.head_oid} against {args.base_oid}."
     elif args.action in ("run_rerun", "run_cancel"):
@@ -2234,7 +2631,9 @@ def announce_write(args, request_id):
     notice = {"request_id": request_id}
     if args.action in UPLOADS:
         notice.update(filename=args.filename, sha256=args.sha256)
-    elif args.action in ("workflow_publish", "advice_share", "space_upload"):
+    elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
+        args.action in ("actions_dispatch", "actions_variable_set") and args.sha256
+    ):
         notice["sha256"] = args.sha256
     if warning:
         notice["warning"] = warning
@@ -2245,7 +2644,9 @@ def announce_write(args, request_id):
             print(warning, file=sys.stderr)
         if args.action in UPLOADS:
             print(f"Filename: {args.filename}  SHA-256: {args.sha256}", file=sys.stderr)
-        elif args.action in ("workflow_publish", "advice_share", "space_upload"):
+        elif args.action in ("workflow_publish", "advice_share", "space_upload") or (
+            args.action in ("actions_dispatch", "actions_variable_set") and args.sha256
+        ):
             print(f"SHA-256: {args.sha256}", file=sys.stderr)
         print(f"Request ID: {request_id}", file=sys.stderr, flush=True)
 
@@ -2325,10 +2726,18 @@ def refresh_receipt(args, data, origin, token):
 def main(argv):
     token = None
     client = None
+    pending_retry = {}
     machine = "--json" in argv
     try:
         args = arguments(argv)
         machine = args.json or args.action in ("api", "schema")
+        # Failure before a retry reaches the server cannot settle the original write.
+        if getattr(args, "request_id", None) and args.action.startswith(
+            ("actions_secret_", "actions_environment_", "actions_review_")
+        ):
+            pending_retry = dict(
+                request_id=args.request_id, uncertain=True, action=args.action, account=args.account
+            )
         if args.action == "account":
             data = gp_accounts.administer(args)
             print(json.dumps(data) if args.json else gp_tools.human(args, data))
@@ -2375,6 +2784,8 @@ def main(argv):
             payload["request_id"] = request_id
         if args.action.startswith("mirror_"):
             gp_mirrors.authorize(args, client, payload)
+        if args.action.startswith("actions_secret_"):
+            gp_actions.secrets.authorize(args, client, payload)
         upload = None
         if args.action in UPLOADS or args.action == "space_upload":
             body, upload = prepare_upload(args, payload)
@@ -2386,7 +2797,25 @@ def main(argv):
             gp_spaces.authorize(args, client)
         elif args.account and token and args.action not in DOWNLOADS and client.identity is None:
             client.verify()
-        if args.action in PERSONAL_ACTIONS or is_community(args.action) or args.action == "detail":
+        if args.action in (
+            "actions_cache_list",
+            "actions_cache_usage",
+            "actions_secret_list",
+            "actions_deployment_list",
+            "actions_deployment_show",
+            "actions_review_pending",
+            "actions_environment_list",
+            "actions_environment_show",
+            "actions_variable_list",
+            "actions_variable_show",
+        ):
+            # A disconnected GET on the identity socket would be retried automatically.
+            client.close()
+        if (
+            args.action in PERSONAL_ACTIONS
+            or is_community(args.action)
+            or args.action in ("detail", "actions_dispatch", "actions_run_rerun")
+        ):
             args.identity = client.identity
         if args.action == "visibility":
             result = preview_visibility(args, origin, token)
@@ -2411,19 +2840,19 @@ def main(argv):
             error.detail,
             token=token,
             status=error.status,
-            request_id=error.request_id,
             retry_after=error.retry_after,
-            account=args.account,
+            **(pending_retry or dict(request_id=error.request_id, account=args.account)),
         )
         return error.exit_code
     except KeyboardInterrupt:
-        report(machine, "interrupted", "Interrupted.")
+        report(machine, "interrupted", "Interrupted.", **pending_retry)
         return 130
     except OSError:
         report(
             machine,
             "io_error",
             "Local I/O failed or timed out. Check files and permissions.",
+            **pending_retry,
         )
         return 3
     except (UsageError, UnicodeError) as error:
@@ -2432,6 +2861,7 @@ def main(argv):
             "usage",
             str(error),
             token=token or os.environ.get("GIT_PLATFORM_TOKEN"),
+            **pending_retry,
         )
         return 2
     except Exception as error:
@@ -2477,6 +2907,8 @@ def main(argv):
             output = gp_integrations.human(args, data)
         elif is_automation(args.action):
             output = gp_runs.human(args, data, origin)
+        elif is_actions(args.action):
+            output = gp_actions.human(args, data)
         else:
             output = human(args, data)
         print(output, end="" if output.endswith("\n") else "\n")

@@ -1,0 +1,603 @@
+{
+ "_comment": "Shared expression corpus. backend/hosting/tests/test_actions_m5.py evaluates every case with evaluate.mjs (pinned @actions/expressions) and with workers/actions/expressions.py and requires identical results, except cases marked known_divergence.",
+ "contexts": {
+  "github": {
+   "event_name": "push",
+   "ref": "refs/heads/main",
+   "run_number": 7,
+   "event": {
+    "head_commit": {
+     "message": "Fix: it's done"
+    },
+    "commits": [
+     {
+      "id": "a",
+      "author": {
+       "name": "Ann"
+      }
+     },
+     {
+      "id": "b",
+      "author": {
+       "name": "Bob"
+      }
+     }
+    ]
+   }
+  },
+  "matrix": {
+   "OS": "ubuntu",
+   "node": 20,
+   "flags": [
+    "x",
+    "y"
+   ],
+   "empty": "",
+   "zero": 0,
+   "nul": null,
+   "obj": {
+    "K": "v",
+    "k": "dup"
+   }
+  },
+  "needs": {
+   "define-matrix": {
+    "result": "success",
+    "outputs": {
+     "colors": "[\"red\",\"green\"]",
+     "num": "3",
+     "json": "{\"a\":{\"b\":[1,2]}}",
+     "blank": ""
+    }
+   }
+  },
+  "env": {
+   "A": "1",
+   "B": "true",
+   "C": "  2  ",
+   "D": "0x1F",
+   "E": "1e3",
+   "F": "abc",
+   "G": ".5",
+   "H": "-0"
+  },
+  "steps": {
+   "s1": {
+    "outcome": "success",
+    "conclusion": "success",
+    "outputs": {
+     "v": "out"
+    }
+   }
+  },
+  "vars": {},
+  "inputs": {
+   "flag": true,
+   "count": 2,
+   "name": "x"
+  }
+ },
+ "status": {
+  "success": true,
+  "failure": false,
+  "cancelled": false,
+  "always": true
+ },
+ "cases": [
+  {
+   "expr": "true"
+  },
+  {
+   "expr": "false"
+  },
+  {
+   "expr": "null"
+  },
+  {
+   "expr": "1"
+  },
+  {
+   "expr": "-1"
+  },
+  {
+   "expr": "1.5"
+  },
+  {
+   "expr": "0x1F"
+  },
+  {
+   "expr": "0o17"
+  },
+  {
+   "expr": "0b101"
+  },
+  {
+   "expr": "1e3"
+  },
+  {
+   "expr": "NaN"
+  },
+  {
+   "expr": "Infinity"
+  },
+  {
+   "expr": "-Infinity"
+  },
+  {
+   "expr": "'abc'"
+  },
+  {
+   "expr": "'it''s'"
+  },
+  {
+   "expr": "'a''b''c'",
+   "known_divergence": "@actions/expressions 0.3.62 unescapes only the first '' in a string literal; the GitHub runner and the Python port unescape every occurrence.",
+   "python": "a'b'c"
+  },
+  {
+   "expr": "github.ref"
+  },
+  {
+   "expr": "github.REF"
+  },
+  {
+   "expr": "github['ref']"
+  },
+  {
+   "expr": "github['event']['head_commit']['message']"
+  },
+  {
+   "expr": "github.event.commits.*.author.name"
+  },
+  {
+   "expr": "github.event.commits.*.id"
+  },
+  {
+   "expr": "github.event.commits[1].author.name"
+  },
+  {
+   "expr": "github.event.commits[5]"
+  },
+  {
+   "expr": "github.event.commits['1']"
+  },
+  {
+   "expr": "github.event.commits[1.7].id"
+  },
+  {
+   "expr": "github.missing.deep"
+  },
+  {
+   "expr": "matrix.OS"
+  },
+  {
+   "expr": "matrix.os"
+  },
+  {
+   "expr": "matrix.flags[0]"
+  },
+  {
+   "expr": "matrix.obj.k"
+  },
+  {
+   "expr": "matrix.obj.K"
+  },
+  {
+   "expr": "matrix.nul"
+  },
+  {
+   "expr": "matrix.empty"
+  },
+  {
+   "expr": "needs.define-matrix.outputs.colors"
+  },
+  {
+   "expr": "fromJSON(needs.define-matrix.outputs.colors)"
+  },
+  {
+   "expr": "fromJSON(needs.define-matrix.outputs.colors)[1]"
+  },
+  {
+   "expr": "fromJSON(needs.define-matrix.outputs.json).a.b[1]"
+  },
+  {
+   "expr": "fromJSON(needs.define-matrix.outputs.num) + 0 == 3"
+  },
+  {
+   "expr": "fromJSON('true')"
+  },
+  {
+   "expr": "fromJSON('null')"
+  },
+  {
+   "expr": "fromJSON('1.25')"
+  },
+  {
+   "expr": "fromJSON('\"s\"')"
+  },
+  {
+   "expr": "fromJSON('[1,\"a\",null,true]')"
+  },
+  {
+   "expr": "fromJSON('{\"A\":1,\"a\":2}').a"
+  },
+  {
+   "expr": "fromJSON('')"
+  },
+  {
+   "expr": "fromJSON('{bad')"
+  },
+  {
+   "expr": "toJSON(matrix.flags)"
+  },
+  {
+   "expr": "toJSON(matrix)"
+  },
+  {
+   "expr": "toJSON('s')"
+  },
+  {
+   "expr": "toJSON(1)"
+  },
+  {
+   "expr": "toJSON(null)"
+  },
+  {
+   "expr": "toJSON(fromJSON('{\"a\":[1,{\"b\":null}]}'))"
+  },
+  {
+   "expr": "contains('Hello', 'ELL')"
+  },
+  {
+   "expr": "contains(matrix.flags, 'X')"
+  },
+  {
+   "expr": "contains(matrix.flags, 'z')"
+  },
+  {
+   "expr": "contains(github.event.commits.*.author.name, 'bob')"
+  },
+  {
+   "expr": "contains(1234, 23)"
+  },
+  {
+   "expr": "contains(true, 'tru')"
+  },
+  {
+   "expr": "startsWith('Hello', 'he')"
+  },
+  {
+   "expr": "startsWith(github.ref, 'refs/heads/')"
+  },
+  {
+   "expr": "endsWith('Hello', 'LO')"
+  },
+  {
+   "expr": "endsWith(123, 3)"
+  },
+  {
+   "expr": "format('{0} {1}', 'a', 'b')"
+  },
+  {
+   "expr": "format('{{0}} {0}', 'x')"
+  },
+  {
+   "expr": "format('{0}{0}', 1.5)"
+  },
+  {
+   "expr": "format('{1}', 'a')"
+  },
+  {
+   "expr": "format('{0', 'a')"
+  },
+  {
+   "expr": "format('}', 'a')"
+  },
+  {
+   "expr": "format('{0} {1}', true, null)"
+  },
+  {
+   "expr": "join(matrix.flags)"
+  },
+  {
+   "expr": "join(matrix.flags, '-')"
+  },
+  {
+   "expr": "join('abc', ',')"
+  },
+  {
+   "expr": "join(github.event.commits.*.id, ', ')"
+  },
+  {
+   "expr": "case(true, 'a', 'b')"
+  },
+  {
+   "expr": "case(false, 'a', 'b')"
+  },
+  {
+   "expr": "case(matrix.node == 20, 'twenty', matrix.node == 18, 'eighteen', 'other')"
+  },
+  {
+   "expr": "case(0, 'a', '', 'b', 'c')"
+  },
+  {
+   "expr": "1 == 1"
+  },
+  {
+   "expr": "1 == '1'"
+  },
+  {
+   "expr": "'1' == 1.0"
+  },
+  {
+   "expr": "'abc' == 'ABC'"
+  },
+  {
+   "expr": "'' == 0"
+  },
+  {
+   "expr": "null == 0"
+  },
+  {
+   "expr": "null == ''"
+  },
+  {
+   "expr": "null == false"
+  },
+  {
+   "expr": "true == 1"
+  },
+  {
+   "expr": "true == '1'"
+  },
+  {
+   "expr": "'true' == true"
+  },
+  {
+   "expr": "NaN == NaN"
+  },
+  {
+   "expr": "matrix.flags == matrix.flags"
+  },
+  {
+   "expr": "matrix.obj == matrix.obj"
+  },
+  {
+   "expr": "1 != 2"
+  },
+  {
+   "expr": "'a' < 'b'"
+  },
+  {
+   "expr": "'B' > 'a'"
+  },
+  {
+   "expr": "2 > '10'"
+  },
+  {
+   "expr": "'2' > '10'"
+  },
+  {
+   "expr": "null < 1"
+  },
+  {
+   "expr": "true > false"
+  },
+  {
+   "expr": "1 <= 1"
+  },
+  {
+   "expr": "'abc' >= 'ABC'"
+  },
+  {
+   "expr": "env.A == 1"
+  },
+  {
+   "expr": "env.B == true"
+  },
+  {
+   "expr": "env.C == 2"
+  },
+  {
+   "expr": "env.D == 31"
+  },
+  {
+   "expr": "env.E == 1000"
+  },
+  {
+   "expr": "env.F == 0"
+  },
+  {
+   "expr": "env.G == 0.5"
+  },
+  {
+   "expr": "env.H == 0"
+  },
+  {
+   "expr": "!0"
+  },
+  {
+   "expr": "!''"
+  },
+  {
+   "expr": "!'0'"
+  },
+  {
+   "expr": "!null"
+  },
+  {
+   "expr": "!matrix.flags"
+  },
+  {
+   "expr": "!!matrix.empty"
+  },
+  {
+   "expr": "1 && 'x'"
+  },
+  {
+   "expr": "0 && 'x'"
+  },
+  {
+   "expr": "'' || 'fallback'"
+  },
+  {
+   "expr": "null || 0 || 'last'"
+  },
+  {
+   "expr": "matrix.nul || 'default'"
+  },
+  {
+   "expr": "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+  },
+  {
+   "expr": "github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')"
+  },
+  {
+   "expr": "(1 == 1) && !(2 == 3)"
+  },
+  {
+   "expr": "inputs.flag && inputs.count > 1"
+  },
+  {
+   "expr": "inputs.name == 'X'"
+  },
+  {
+   "expr": "steps.s1.outputs.v"
+  },
+  {
+   "expr": "steps.s1.outcome == 'success'"
+  },
+  {
+   "expr": "success()"
+  },
+  {
+   "expr": "failure()"
+  },
+  {
+   "expr": "always()"
+  },
+  {
+   "expr": "cancelled()"
+  },
+  {
+   "expr": "success() && github.ref == 'refs/heads/main'"
+  },
+  {
+   "expr": "!cancelled()"
+  },
+  {
+   "expr": "matrix.node + 1"
+  },
+  {
+   "expr": "github.run_number"
+  },
+  {
+   "expr": "1.0"
+  },
+  {
+   "expr": "100000000000000000000"
+  },
+  {
+   "expr": "1e21"
+  },
+  {
+   "expr": "0.1"
+  },
+  {
+   "expr": "123456789.123"
+  },
+  {
+   "expr": "-0"
+  },
+  {
+   "expr": "0.000001"
+  },
+  {
+   "expr": "0.0000001"
+  },
+  {
+   "expr": "github.event.commits.*.author"
+  },
+  {
+   "expr": "github.event.commits.*.*"
+  },
+  {
+   "expr": "matrix.*"
+  },
+  {
+   "expr": "github['event']['commits'][0]['ID']"
+  },
+  {
+   "expr": "foo.bar"
+  },
+  {
+   "expr": "contains()"
+  },
+  {
+   "expr": "format()"
+  },
+  {
+   "expr": "unknownFn(1)"
+  },
+  {
+   "expr": "1 =="
+  },
+  {
+   "expr": "'unterminated"
+  },
+  {
+   "expr": "github..ref"
+  },
+  {
+   "expr": "github["
+  },
+  {
+   "expr": "a b"
+  },
+  {
+   "expr": "0.000001"
+  },
+  {
+   "expr": "1/3"
+  },
+  {
+   "expr": "2.5e-16"
+  },
+  {
+   "expr": "0.1 + 0.2"
+  },
+  {
+   "expr": "1.7976931348623157e308"
+  },
+  {
+   "expr": "fromJSON('0.30000000000000004')"
+  },
+  {
+   "expr": "fromJSON('1e-7')"
+  },
+  {
+   "expr": "format('{0}', fromJSON('0.1234567890123456789'))"
+  },
+  {
+   "expr": "toJSON(fromJSON('{\"a\":1,\"A\":2}'))"
+  },
+  {
+   "expr": "contains(fromJSON('[1,2]'), '1')"
+  },
+  {
+   "expr": "fromJSON('[]') == fromJSON('[]')"
+  },
+  {
+   "expr": "github.event.commits.*.author.missing"
+  },
+  {
+   "expr": "toJSON(github.event.commits.*.id)"
+  },
+  {
+   "expr": "'ı' == 'I'"
+  },
+  {
+   "expr": "'é' == 'É'"
+  }
+ ]
+}

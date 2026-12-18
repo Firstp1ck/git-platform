@@ -47,7 +47,10 @@ bare repositories and paths copied by the backup procedure. Operators
 provision signing material separately from the application.
 
 The JSON file has a destinations array. Each record has name, generation,
-host, port, address, path and key. An optional [extension manifest](extensions.md)
+host, port, address, path and key. Set the optional boolean `deployment_proof`
+to `true` for [signed job provenance on deployment POSTs](actions.md#verify-a-deployment-after-the-job-finishes).
+The setting participates in the destination revision. Ordinary event deliveries
+keep their existing signature format. An optional [extension manifest](extensions.md)
 describes the service and limits the events it may receive. The entire
 manifest participates in the destination revision. Name uses the workflow name grammar.
 Generation is an operator-assigned integer between 1 and 2,147,483,647. Host is a lowercase

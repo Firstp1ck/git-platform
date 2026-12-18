@@ -1,6 +1,7 @@
 from django.db import connection
 
 from . import events
+from .actions import events as actions_events
 from .api import Projection, endpoint, fields, items
 from .collaboration import (
     DISCUSSION_LIMIT,
@@ -63,6 +64,14 @@ def create(repo, user, title, body, *, declared=False):
     notify(repo, "issue", issue, issue)
     if not declared:
         events.capture(repo.pk, "issue.opened", issue.number)
+        actions_events.capture_sql_event(
+            repo,
+            "issues",
+            "opened",
+            f"issue:{issue.pk}:opened",
+            actor=user,
+            payload={"issue_number": issue.number, "title": issue.title},
+        )
     return summary(issue)
 
 
@@ -112,6 +121,14 @@ def comment(repo, number, user, body):
         raise Limit()
     note = issue.issuecomment_set.create(author=user, body=body)
     notify(repo, "issue_comment", issue, note)
+    actions_events.capture_sql_event(
+        repo,
+        "issue_comment",
+        "created",
+        f"issue_comment:{note.pk}",
+        actor=user,
+        payload={"issue_number": issue.number, "comment_id": note.pk},
+    )
     return message_data(note)
 
 
@@ -121,14 +138,35 @@ def comments(request, repo, number):
     return record(attempt, comment, repo, number, request.user, **data)
 
 
-def change_state(repo, number, state):
-    return set_state(get_issue(repo, number), state, ("open", "closed"))
+def change_state(repo, number, state, *, actor=None, request_id=""):
+    issue = get_issue(repo, number)
+    prev = issue.state
+    res = set_state(issue, state, ("open", "closed"))
+    if prev != state:
+        action = "closed" if state == "closed" else "reopened"
+        actions_events.capture_sql_event(
+            repo,
+            "issues",
+            action,
+            f"issue:{issue.pk}:{action}:{request_id or state}",
+            actor=actor,
+            payload={"issue_number": issue.number, "state": state},
+        )
+    return res
 
 
 @endpoint("POST", post="can_push", atomic_post=True)
 def state(request, repo, number):
     attempt, data = submission(request, "state")
-    return record(attempt, change_state, repo, number, **data)
+    return record(
+        attempt,
+        change_state,
+        repo,
+        number,
+        actor=request.user,
+        request_id=str(attempt.request_id),
+        **data,
+    )
 
 
 def conflict():

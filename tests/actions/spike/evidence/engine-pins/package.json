@@ -1,0 +1,1 @@
+{"name":"gp-m0-parser","private":true,"dependencies":{"@actions/expressions":"0.3.62","@actions/workflow-parser":"0.3.62"}}
